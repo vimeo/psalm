@@ -13,12 +13,14 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\DeprecatedMethod;
+use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalMethod;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
+use function array_values;
 use function count;
 use function in_array;
 use function strtolower;
@@ -44,12 +46,17 @@ final class MethodCallProhibitionAnalyzer
 
         CliOutput::checkMethodCall($statements_analyzer, $context, $method_id, $code_location);
         self::checkBuiltinDeprecation($statements_analyzer, $method_id, $code_location, $suppressed_issues);
+        self::checkForbidden($statements_analyzer, $method_id, $code_location, $suppressed_issues);
 
         $method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
         if ($method_id === null) {
             return;
         }
+
+        // a class that reaches the members it declares, from its body or from a trait, can't break their restriction
+        $is_own_method = $context->self !== null
+            && strtolower($method_id->fq_class_name) === strtolower($context->self);
 
         $storage = $codebase_methods->getStorage($method_id);
 
@@ -67,7 +74,7 @@ final class MethodCallProhibitionAnalyzer
 
         if (!$context->collect_initializations
         ) {
-            if (!NamespaceAnalyzer::isWithinAny($caller_identifier ?? "", $storage->internal)) {
+            if (!$is_own_method && !NamespaceAnalyzer::isWithinAny($caller_identifier ?? "", $storage->internal)) {
                 IssueBuffer::maybeAdd(
                     new InternalMethod(
                         'The method ' . $codebase_methods->getCasedMethodId($method_id)
@@ -80,6 +87,67 @@ final class MethodCallProhibitionAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Reports a call of a method `<forbiddenFunctions>` lists as `Class::method`
+     *
+     * @param  string[]     $suppressed_issues
+     */
+    public static function checkForbidden(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $config = $codebase->config;
+
+        if (!$config->forbidden_functions) {
+            return;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $forbidden_id = strtolower((string) $declaring_method_id);
+
+        if (!isset($config->forbidden_functions[$forbidden_id])) {
+            // the called class and its parents that inherit the same method
+            $forbidden_id = null;
+
+            if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
+                return;
+            }
+
+            $called_class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+            $class_names = [$called_class_storage->name, ...array_values($called_class_storage->parent_classes)];
+
+            foreach ($class_names as $class_name) {
+                $class_method_id = new MethodIdentifier($class_name, $method_id->method_name);
+                $candidate_id = strtolower((string) $class_method_id);
+
+                if (isset($config->forbidden_functions[$candidate_id])
+                    && (string) ($codebase->methods->getDeclaringMethodId($class_method_id) ?? $class_method_id)
+                        === (string) $declaring_method_id
+                ) {
+                    $forbidden_id = $candidate_id;
+                    break;
+                }
+            }
+
+            if ($forbidden_id === null) {
+                return;
+            }
+        }
+
+        IssueBuffer::maybeAdd(
+            new ForbiddenCode(
+                $config->forbidden_function_messages[$forbidden_id]
+                    ?? 'You have forbidden the use of ' . $forbidden_id,
+                $code_location,
+            ),
+            $suppressed_issues,
+        );
     }
 
     /**

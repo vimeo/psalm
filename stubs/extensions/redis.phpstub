@@ -16,7 +16,7 @@
  */
 class Redis {
 
-    public function __construct(array $options = null) {}
+    public function __construct(?array $options = null) {}
 
     public function _compress(string $value): string {}
 
@@ -38,15 +38,15 @@ class Redis {
      * @param string $args
      * @return mixed|Redis
      */
-    public function acl(string $subcmd, ...$args) {}
+    public function acl(string $subcmd, string ...$args) {}
 
     /**
      * @return false|int|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function append(string $key, string $value) {}
+    public function append(string $key, mixed $value) {}
 
-    /** @param array{string,string}|array{string}|string $credentials */
+    /** @param array{pass: string}|array{string, string}|array{string}|array{user: string, pass: string}|string $credentials */
     public function auth(mixed $credentials): bool {}
 
     public function bgSave(): bool {}
@@ -54,7 +54,7 @@ class Redis {
     public function bgrewriteaof(): bool {}
 
     /** @return false|int|Redis */
-    public function bitcount(string $key, int $start = 0, int $end = -1) {}
+    public function bitcount(string $key, int $start = 0, int $end = -1, bool $bybit = false) {}
 
     /**
      * @return false|int|Redis
@@ -62,22 +62,22 @@ class Redis {
     public function bitop(string $operation, string $deskey, string $srckey, string ...$other_keys): int {}
 
     /** @return false|int|Redis */
-    public function bitpos(string $key, int $bit, int $start = 0, int $end = -1) {}
+    public function bitpos(string $key, bool $bit, int $start = 0, int $end = -1, bool $bybit = false) {}
 
     /**
-     * @psalm-flow Redis::$data[$key] -> return
+     * @psalm-flow Redis::$data[$key_or_keys] -> return
      */
-    public function blPop(string|array $key, string|int $timeout_or_key, mixed ...$extra_args): array|null|false {}
+    public function blPop(string|array $key_or_keys, string|float|int $timeout_or_key, mixed ...$extra_args): array|null|false {}
 
     /**
-     * @psalm-flow Redis::$data[$key] -> return
+     * @psalm-flow Redis::$data[$key_or_keys] -> return
      */
-    public function brPop(string|array $key, string|int $timeout_or_key, mixed ...$extra_args): array|null|false {}
+    public function brPop(string|array $key_or_keys, string|float|int $timeout_or_key, mixed ...$extra_args): array|null|false {}
 
     /**
      * @psalm-flow Redis::$data[$src] -> return
      */
-    public function brpoplpush(string $src, string $dst, int $timeout): Redis|string|false {}
+    public function brpoplpush(string $src, string $dst, int|float $timeout): Redis|string|false {}
 
     public function bzPopMax(string|array $key, string|int $timeout_or_key, mixed ...$extra_args): array|false {}
 
@@ -85,17 +85,17 @@ class Redis {
 
     public function clearLastError(): bool {}
 
-    public function client(string $opt, string $arg = null): mixed {}
+    public function client(string $opt, mixed ...$args): mixed {}
 
     public function close(): bool {}
 
-    public function command(string $opt = null, string|array $arg): mixed {}
+    public function command(?string $opt = null, mixed ...$args): mixed {}
 
-    public function config(string $operation, string $key, mixed $value = null): mixed {}
+    public function config(string $operation, array|string|null $key_or_settings = null, ?string $value = null): mixed {}
 
-    public function connect(string $host, int $port = 6379, float $timeout = 0, string $persistent_id = null, int $retry_interval = 0, float $read_timeout = 0, array $context = null): bool {}
+    public function connect(string $host, int $port = 6379, float $timeout = 0, ?string $persistent_id = null, int $retry_interval = 0, float $read_timeout = 0, ?array $context = null): bool {}
 
-    public function copy(string $src, string $dst, array $options = null): bool {}
+    public function copy(string $src, string $dst, ?array $options = null): bool {}
 
     public function dbSize(): int {}
 
@@ -126,24 +126,24 @@ class Redis {
 	/** @return false|string|Redis */
     public function echo(string $str) {}
 
-    public function eval(string $script, array $keys = null, int $num_keys = 0): mixed {}
+    public function eval(string $script, array $args = [], int $num_keys = 0): mixed {}
 
-    public function evalsha(string $sha1, array $keys = null, int $num_keys = 0): mixed {}
+    public function evalsha(string $sha1, array $args = [], int $num_keys = 0): mixed {}
 
     public function exec(): Redis|array|false {}
 
 	/** @return int|Redis|bool */
     public function exists(mixed $key, mixed ...$other_keys) {}
 
-    public function expire(string $key, int $timeout): Redis|bool {}
+    public function expire(string $key, int $timeout, ?string $mode = null): Redis|bool {}
 
-    public function expireAt(string $key, int $timestamp): Redis|bool {}
+    public function expireAt(string $key, int $timestamp, ?string $mode = null): Redis|bool {}
 
-    public function flushAll(bool $async = false): bool {}
+    public function flushAll(?bool $sync = null): bool {}
 
-    public function flushDB(bool $async = false): bool {}
+    public function flushDB(?bool $sync = null): bool {}
 
-    public function geoadd(string $key, float $lng, float $lat, string $member, mixed ...$other_triples): int {}
+    public function geoadd(string $key, float $lng, float $lat, string $member, mixed ...$other_triples_and_options): int {}
 
     public function geodist(string $key, string $src, string $dst, ?string $unit = null): Redis|float|false {}
 
@@ -201,13 +201,13 @@ class Redis {
      * @psalm-flow ($value) -> Redis::$data[$key]
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function getset(string $key, string $value) {}
+    public function getset(string $key, mixed $value) {}
 
     public function getTimeout(): int {}
 
-    public function hDel(string $key, string $member, string ...$other_members): Redis|int|false {}
+    public function hDel(string $key, string $field, string ...$other_fields): Redis|int|false {}
 
-    public function hExists(string $key, string $member): Redis|bool {}
+    public function hExists(string $key, string $field): Redis|bool {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
@@ -219,9 +219,9 @@ class Redis {
      */
     public function hGetAll(string $key): Redis|array|false {}
 
-    public function hIncrBy(string $key, string $member, int $value): Redis|int|false {}
+    public function hIncrBy(string $key, string $field, int $value): Redis|int|false {}
 
-    public function hIncrByFloat(string $key, string $member, float $value): Redis|float|false {}
+    public function hIncrByFloat(string $key, string $field, float $value): Redis|float|false {}
 
     /** @return Redis|list<string>|false */
     public function hKeys(string $key): Redis|array|false {}
@@ -231,24 +231,24 @@ class Redis {
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function hMget(string $key, array $keys): Redis|array|false {}
+    public function hMget(string $key, array $fields): Redis|array|false {}
 
     /**
-     * @psalm-flow ($keyvals) -> Redis::$data[$key]
+     * @psalm-flow ($fieldvals) -> Redis::$data[$key]
      */
-    public function hMset(string $key, array $keyvals): Redis|bool|false {}
+    public function hMset(string $key, array $fieldvals): Redis|bool|false {}
 
     /**
-     * @psalm-flow ($member, $value) -> Redis::$data[$key]
+     * @psalm-flow ($fields_and_vals) -> Redis::$data[$key]
      */
-    public function hSet(string $key, string $member, string $value): Redis|int|false {}
+    public function hSet(string $key, mixed ...$fields_and_vals): Redis|int|false {}
 
     /**
-     * @psalm-flow ($member, $value) -> Redis::$data[$key]
+     * @psalm-flow ($field, $value) -> Redis::$data[$key]
      */
-    public function hSetNx(string $key, string $member, string $value): Redis|bool {}
+    public function hSetNx(string $key, string $field, mixed $value): Redis|bool {}
 
-    public function hStrLen(string $key, string $member): int {}
+    public function hStrLen(string $key, string $field): int {}
 
     /**
      * @return Redis|list<mixed>|false
@@ -259,7 +259,7 @@ class Redis {
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function hscan(string $key, ?int &$iterator, ?string $pattern = null, int $count = 0): bool|array {}
+    public function hscan(string $key, null|int|string &$iterator, ?string $pattern = null, int $count = 0): bool|array {}
 
 	/** @return false|int|Redis */
     public function incr(string $key, int $by = 1) {}
@@ -267,10 +267,10 @@ class Redis {
 	/** @return false|int|Redis */
     public function incrBy(string $key, int $value) {}
 
-	/** @return false|int|Redis */
+	/** @return false|float|Redis */
     public function incrByFloat(string $key, float $value) {}
 
-    public function info(string $opt = null): Redis|array|false {}
+    public function info(string ...$sections): Redis|array|false {}
 
     public function isConnected(): bool {}
 
@@ -289,41 +289,41 @@ class Redis {
     public function lMove(string $src, string $dst, string $wherefrom, string $whereto): string {}
 
     /**
-     * @return false|string|Redis
+     * @return ($count is 0 ? false|string|Redis : false|list<string>|Redis)
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function lPop(string $key) {}
+    public function lPop(string $key, int $count = 0) {}
 
     /**
      * @param mixed $elements
      * @return false|int|Redis
      * @psalm-flow ($elements) -> Redis::$data[$key]
      */
-    public function lPush(string $key, ...$elements) {}
+    public function lPush(string $key, mixed ...$elements) {}
 
     /**
      * @param mixed $elements
      * @return false|int|Redis
      * @psalm-flow ($elements) -> Redis::$data[$key]
      */
-    public function rPush(string $key, ...$elements) {}
+    public function rPush(string $key, mixed ...$elements) {}
 
     /**
      * @return false|int|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function lPushx(string $key, string $value) {}
+    public function lPushx(string $key, mixed $value) {}
 
     /**
      * @return false|int|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function rPushx(string $key, string $value) {}
+    public function rPushx(string $key, mixed $value) {}
 
     /**
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function lSet(string $key, int $index, string $value): Redis|bool {}
+    public function lSet(string $key, int $index, mixed $value): Redis|bool {}
 
     public function lastSave(): int {}
 
@@ -335,14 +335,14 @@ class Redis {
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function lrange(string $key, int $start , int $end): Redis|array|false {}
+    public function lrange(string $key, int $start, int $end): Redis|array|false {}
 
     /**
      * @return int|Redis|false
      */
-    public function lrem(string $key, string $value, int $count = 0) {}
+    public function lrem(string $key, mixed $value, int $count = 0) {}
 
-    public function ltrim(string $key, int $start , int $end): Redis|bool {}
+    public function ltrim(string $key, int $start, int $end): Redis|bool {}
 
     /**
      * @return false|list<false|string>|Redis
@@ -350,19 +350,19 @@ class Redis {
      */
     public function mget(array $keys) {}
 
-    public function migrate(string $host, int $port, string $key, string $dst, int $timeout, bool $copy = false, bool $replace = false): bool {}
+    public function migrate(string $host, int $port, string|array $key, int $dstdb, int $timeout, bool $copy = false, bool $replace = false, mixed $credentials = null): bool {}
 
     public function move(string $key, int $index): bool {}
 
     /**
      * @param array<int|string, string>
      */
-    public function mset($key_values): Redis|bool {}
+    public function mset(array $key_values): Redis|bool {}
 
     /**
      * @param array<int|string, string>
      */
-    public function msetnx($key_values): Redis|bool {}
+    public function msetnx(array $key_values): Redis|bool {}
 
     public function multi(int $value = Redis::MULTI): bool|Redis {}
 
@@ -372,24 +372,24 @@ class Redis {
      * @deprecated
      * @alias Redis::connect
      */
-    public function open(string $host, int $port = 6379, float $timeout = 0, string $persistent_id = NULL, int $retry_interval = 0, float $read_timeout = 0, array $context = NULL): bool {}
+    public function open(string $host, int $port = 6379, float $timeout = 0, ?string $persistent_id = null, int $retry_interval = 0, float $read_timeout = 0, ?array $context = null): bool {}
 
-    public function pconnect(string $host, int $port = 6379, float $timeout = 0, string $persistent_id = NULL, int $retry_interval = 0, float $read_timeout = 0, array $context = NULL): bool {}
+    public function pconnect(string $host, int $port = 6379, float $timeout = 0, ?string $persistent_id = null, int $retry_interval = 0, float $read_timeout = 0, ?array $context = null): bool {}
 
     public function persist(string $key): bool {}
 
-    public function pexpire(string $key, int $timeout): bool {}
+    public function pexpire(string $key, int $timeout, ?string $mode = null): bool {}
 
-    public function pexpireAt(string $key, int $timestamp): bool {}
+    public function pexpireAt(string $key, int $timestamp, ?string $mode = null): bool {}
 
     public function pfadd(string $key, array $elements): int {}
 
-    public function pfcount(string $key): int {}
+    public function pfcount(array|string $key_or_keys): int {}
 
-    public function pfmerge(string $dst, array $keys): bool {}
+    public function pfmerge(string $dst, array $srckeys): bool {}
 
 	/** @return false|string|Redis */
-    public function ping(string $key = NULL) {}
+    public function ping(?string $message = null) {}
 
     public function pipeline(): bool|Redis {}
 
@@ -397,13 +397,13 @@ class Redis {
      * @deprecated
      * @alias Redis::pconnect
      */
-    public function popen(string $host, int $port = 6379, float $timeout = 0, string $persistent_id = NULL, int $retry_interval = 0, float $read_timeout = 0, array $context = NULL): bool {}
+    public function popen(string $host, int $port = 6379, float $timeout = 0, ?string $persistent_id = null, int $retry_interval = 0, float $read_timeout = 0, ?array $context = null): bool {}
 
     /**
      * @return bool|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function psetex(string $key, int $expire, string $value) {}
+    public function psetex(string $key, int $expire, mixed $value) {}
 
     /**
      * @param list<string> $patterns
@@ -420,10 +420,10 @@ class Redis {
     public function punsubscribe(array $patterns): array|false {}
 
     /**
-     * @return false|string|Redis
+     * @return ($count is 0 ? false|string|Redis : false|list<string>|Redis)
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function rPop(string $key) {}
+    public function rPop(string $key, int $count = 0) {}
 
 	/** @return false|string|Redis */
     public function randomKey() {}
@@ -431,24 +431,24 @@ class Redis {
     public function rawcommand(string $command, mixed ...$args): mixed {}
 
 	/** @return bool|Redis */
-    public function rename(string $key_src, string $key_dst) {}
+    public function rename(string $old_name, string $new_name) {}
 
 	/** @return bool|Redis */
     public function renameNx(string $key_src, string $key_dst) {}
 
-    public function restore(string $key, int $timeout, string $value): bool {}
+    public function restore(string $key, int $ttl, string $value, ?array $options = null): bool {}
 
     public function role(): mixed {}
 
     /**
-     * @psalm-flow Redis::$data[$src] -> return
+     * @psalm-flow Redis::$data[$srckey] -> return
      */
-    public function rpoplpush(string $src, string $dst): Redis|string|false {}
+    public function rpoplpush(string $srckey, string $dstkey): Redis|string|false {}
 
     /**
      * @psalm-flow ($value, $other_values) -> Redis::$data[$key]
      */
-    public function sAdd(string $key, string $value, mixed ...$other_values): Redis|int|false {}
+    public function sAdd(string $key, mixed $value, mixed ...$other_values): Redis|int|false {}
 
     public function sAddArray(string $key, array $values): int {}
 
@@ -473,7 +473,7 @@ class Redis {
 
     public function sMisMember(string $key, string $member, string ...$other_members): array|false {}
 
-    public function sMove(string $src, string $dst, string $value): Redis|bool {}
+    public function sMove(string $src, string $dst, mixed $value): Redis|bool {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
@@ -494,7 +494,7 @@ class Redis {
 
     public function save(): bool {}
 
-    public function scan(?int &$iterator, ?string $pattern = null, int $count = 0, string $type = NULL): array|false {}
+    public function scan(null|int|string &$iterator, ?string $pattern = null, int $count = 0, ?string $type = null): array|false {}
 
     public function scard(string $key): Redis|int|false {}
 
@@ -506,13 +506,13 @@ class Redis {
      * @return bool|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function set(string $key, string $value, mixed $opt = NULL) {}
+    public function set(string $key, mixed $value, mixed $options = null) {}
 
 	/** @return false|int|Redis */
     public function setBit(string $key, int $idx, bool $value) {}
 
 	/** @return false|int|Redis */
-    public function setRange(string $key, int $start, string $value) {}
+    public function setRange(string $key, int $index, string $value) {}
 
 
     public function setOption(int $option, mixed $value): bool {}
@@ -521,21 +521,21 @@ class Redis {
      * @return bool|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function setex(string $key, int $expire, string $value) {}
+    public function setex(string $key, int $expire, mixed $value) {}
 
     /**
      * @return bool|array|Redis
      * @psalm-flow ($value) -> Redis::$data[$key]
      */
-    public function setnx(string $key, string $value) {}
+    public function setnx(string $key, mixed $value) {}
 
-    public function sismember(string $key, string $value): Redis|bool {}
+    public function sismember(string $key, mixed $value): Redis|bool {}
 
-    public function slaveof(string $host = null, int $port = 6379): bool {}
+    public function slaveof(?string $host = null, int $port = 6379): bool {}
 
-    public function slowlog(string $mode, int $option = 0): mixed {}
+    public function slowlog(string $operation, int $length = 0): mixed {}
 
-    public function sort(string $key, array $options = null): mixed {}
+    public function sort(string $key, ?array $options = null): mixed {}
 
     /**
      * @deprecated
@@ -557,12 +557,12 @@ class Redis {
      */
     public function sortDescAlpha(string $key, ?string $pattern = null, mixed $get = null, int $offset = -1, int $count = -1, ?string $store = null): array {}
 
-    public function srem(string $key, string $value, mixed ...$other_values): Redis|int|false {}
+    public function srem(string $key, mixed $value, mixed ...$other_values): Redis|int|false {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function sscan(string $key, int &$iterator, ?string $pattern = null, int $count = 0): array|false {}
+    public function sscan(string $key, null|int|string &$iterator, ?string $pattern = null, int $count = 0): array|false {}
 
 	/** @return false|int|Redis */
     public function strlen(string $key) {}
@@ -579,7 +579,7 @@ class Redis {
      */
     public function ssubscribe(array $channels, callable $cb): bool {}
 
-    public function swapdb(string $src, string $dst): bool {}
+    public function swapdb(int $src, int $dst): bool {}
 
     public function time(): array|false {}
 
@@ -593,7 +593,7 @@ class Redis {
      */
     public function unlink(array|string $key, string ...$other_keys) {}
 
-    public function unsubscribe(string $channel, string ...$other_channels): array|false {}
+    public function unsubscribe(array $channels): array|false {}
 
 	/** @return bool|Redis */
     public function unwatch() {}
@@ -603,26 +603,26 @@ class Redis {
      */
     public function watch(array|string $key, string ...$other_keys) {}
 
-    public function wait(int $count, int $timeout): int|false {}
+    public function wait(int $numreplicas, int $timeout): int|false {}
 
     public function xack(string $key, string $group, array $ids): int|false {}
 
     /**
      * @psalm-flow ($values) -> Redis::$data[$key]
      */
-    public function xadd(string $key, string $id, array $values, int $maxlen = 0, bool $approx = false): string|false {}
+    public function xadd(string $key, string $id, array $values, int $maxlen = 0, bool $approx = false, bool $nomkstream = false): string|false {}
 
     public function xclaim(string $key, string $group, string $consumer, int $min_idle, array $ids, array $options): string|array|false {}
 
     public function xdel(string $key, array $ids): Redis|int|false {}
 
-    public function xgroup(string $operation, string $key = null, string $arg1 = null, string $arg2 = null, bool $arg3 = false): mixed {}
+    public function xgroup(string $operation, ?string $key = null, ?string $group = null, ?string $id_or_consumer = null, bool $mkstream = false, int $entries_read = -2): mixed {}
 
     public function xinfo(string $operation, ?string $arg1 = null, ?string $arg2 = null, int $count = -1): mixed {}
 
     public function xlen(string $key): int {}
 
-    public function xpending(string $key, string $group, string $start = null, string $end = null, int $count = -1, string $consumer = null): Redis|array|false {}
+    public function xpending(string $key, string $group, ?string $start = null, ?string $end = null, int $count = -1, ?string $consumer = null): Redis|array|false {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
@@ -636,9 +636,9 @@ class Redis {
 
     public function xreadgroup(string $group, string $consumer, array $streams, int $count = 1, int $block = 1): bool|array {}
 
-    public function xrevrange(string $key, string $start, string $end, int $count = -1): bool|array {}
+    public function xrevrange(string $key, string $end, string $start, int $count = -1): bool|array {}
 
-    public function xtrim(string $key, int $maxlen, bool $approx = false): int {}
+    public function xtrim(string $key, string $threshold, bool $approx = false, bool $minid = false, int $limit = -1): int {}
 
     /**
      * @psalm-flow ($score_or_options, $more_scores_and_mems) -> Redis::$data[$key]
@@ -647,28 +647,28 @@ class Redis {
 
     public function zCard(string $key): Redis|int|false {}
 
-    public function zCount(string $key, string $start , string $end): Redis|int|false {}
+    public function zCount(string $key, int|string $start, int|string $end): Redis|int|false {}
 
     public function zIncrBy(string $key, float $value, mixed $member): Redis|float|false {}
 
     public function zLexCount(string $key, string $min, string $max): Redis|int|false {}
 
-    public function zMscore(string $key, string $member, string ...$other_members): array|false {}
+    public function zMscore(string $key, mixed $member, mixed ...$other_members): array|false {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function zPopMax(string $key, int $value = null): array|false {}
+    public function zPopMax(string $key, ?int $count = null): array|false {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function zPopMin(string $key, int $value = null): array|false {}
+    public function zPopMin(string $key, ?int $count = null): array|false {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function zRange(string $key, int $start, int $end, mixed $scores = null): Redis|array|false {}
+    public function zRange(string $key, string|int $start, string|int $end, array|bool|null $options = null): Redis|array|false {}
 
     public function zRangeByLex(string $key, string $min, string $max, int $offset = -1, int $count = -1): array|false {}
 
@@ -677,7 +677,7 @@ class Redis {
      */
     public function zRangeByScore(string $key, string $start, string $end, array $options = []): Redis|array|false {}
 
-    public function zRandMember(string $key, array $options = null): string|array|false {}
+    public function zRandMember(string $key, ?array $options = null): string|array|false {}
 
     public function zRank(string $key, mixed $member): Redis|int|false {}
 
@@ -694,20 +694,20 @@ class Redis {
      */
     public function zRevRange(string $key, int $start, int $end, mixed $scores = null): Redis|array|false {}
 
-    public function zRevRangeByLex(string $key, string $min, string $max, int $offset = -1, int $count = -1): array|false {}
+    public function zRevRangeByLex(string $key, string $max, string $min, int $offset = -1, int $count = -1): array|false {}
 
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function zRevRangeByScore(string $key, string $start, string $end, array $options = []): array|false {}
+    public function zRevRangeByScore(string $key, string $max, string $min, array|bool $options = []): array|false {}
 
     public function zRevRank(string $key, mixed $member): Redis|int|false {}
 
     public function zScore(string $key, mixed $member): Redis|float|false {}
 
-    public function zdiff(array $keys, array $options = null): array|false {}
+    public function zdiff(array $keys, ?array $options = null): array|false {}
 
-    public function zdiffstore(string $dst, array $keys, array $options = null): int {}
+    public function zdiffstore(string $dst, array $keys): int {}
 
     public function zinter(array $keys, ?array $weights = null, ?array $options = null): Redis|array|false {}
 
@@ -716,11 +716,11 @@ class Redis {
     /**
      * @psalm-flow Redis::$data[$key] -> return
      */
-    public function zscan(string $key, ?int &$iterator, ?string $pattern = null, int $count = 0): bool|array {}
+    public function zscan(string $key, null|int|string &$iterator, ?string $pattern = null, int $count = 0): bool|array {}
 
     public function zunion(array $keys, ?array $weights = null, ?array $options = null): Redis|array|false {}
 
-    public function zunionstore(string $dst, array $keys, ?array $weights = NULL, ?string $aggregate = NULL): Redis|int|false {}
+    public function zunionstore(string $dst, array $keys, ?array $weights = null, ?string $aggregate = null): Redis|int|false {}
 }
 
 /**
@@ -830,6 +830,7 @@ class RedisCluster {
     public const FAILOVER_DISTRIBUTE = 2;
     public const FAILOVER_DISTRIBUTE_SLAVES = 3;
 
+    /** @param array{pass: string}|array{string, string}|array{string}|array{user: string, pass: string}|string|null $auth */
     public function __construct(?string $name, ?array $seeds = null, int|float $timeout = 0, int|float $read_timeout = 0, bool $persistent = false, mixed $auth = null, ?array $context = null) {}
 
     public function _compress(string $value): string {}

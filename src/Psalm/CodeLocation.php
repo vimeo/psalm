@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm;
 
-use Exception;
 use LogicException;
 use PhpParser;
+use PhpParser\Comment\Doc;
 use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\CodeLocation\ParseErrorLocation;
 use Psalm\CodeLocation\Raw;
@@ -17,7 +17,7 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use ReflectionClass;
 use UnexpectedValueException;
 
-use function explode;
+use function count;
 use function max;
 use function mb_strcut;
 use function min;
@@ -25,13 +25,14 @@ use function ord;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function rtrim;
 use function str_replace;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strspn;
 use function substr;
 use function substr_count;
-use function trim;
 
 use const PREG_OFFSET_CAPTURE;
 
@@ -80,8 +81,6 @@ class CodeLocation
 
     public ?int $docblock_start = null;
 
-    private ?int $docblock_start_line_number = null;
-
     protected ?int $docblock_line_number = null;
 
     private ?int $regex_type = null;
@@ -118,10 +117,12 @@ class CodeLocation
         ?string $selected_text = null,
         ?int $comment_line = null,
     ) {
+        // read once: the node's getters each look the attributes up again, for every location made
         /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->file_start = (int)$stmt->getAttribute('startFilePos');
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->file_end = (int)$stmt->getAttribute('endFilePos');
+        $attributes = $stmt->getAttributes();
+
+        $this->file_start = (int) ($attributes['startFilePos'] ?? 0);
+        $this->file_end = (int) ($attributes['endFilePos'] ?? 0);
         $this->raw_file_start = $this->file_start;
         $this->raw_file_end = $this->file_end;
         $this->file_path = $file_source->getFilePath();
@@ -131,16 +132,19 @@ class CodeLocation
         $this->previous_location = $previous_location;
         $this->text = $selected_text;
 
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $doc_comment = $stmt->getDocComment();
-
-        $this->docblock_start = $doc_comment ? $doc_comment->getStartFilePos() : null;
-        $this->docblock_start_line_number = $doc_comment ? $doc_comment->getStartLine() : null;
+        // the last doc comment, as PhpParser\Node::getDocComment() finds it
+        /** @var list<PhpParser\Comment> $comments */
+        $comments = $attributes['comments'] ?? [];
+        for ($i = count($comments) - 1; $i >= 0; $i--) {
+            if ($comments[$i] instanceof Doc) {
+                $this->docblock_start = $comments[$i]->getStartFilePos();
+                break;
+            }
+        }
 
         $this->preview_start = $this->docblock_start ?: $this->file_start;
 
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->raw_line_number = $stmt->getStartLine();
+        $this->raw_line_number = (int) ($attributes['startLine'] ?? -1);
 
         $this->docblock_line_number = $comment_line;
     }
@@ -163,26 +167,55 @@ class CodeLocation
 
         $state = static::class === self::class ? [] : ['class' => static::class];
 
-        // get_object_vars() would leave this location a property table, which it keeps (php/php-src#10126)
-        /** @var array<string, scalar|null> $properties the previous location, the only object, is null */
-        $properties = (array) $this;
-
-        foreach ($properties as $key => $value) {
-            $name = $key[0] === "\0" ? substr($key, (int) strpos($key, "\0", 1) + 1) : $key;
-
-            $default = match ($name) {
-                'file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end' => $value,
-                'file_start', 'preview_start' => $this->raw_file_start,
-                'file_end' => $this->raw_file_end,
-                'single_line', 'have_recalculated' => false,
-                'snippet' => '',
-                'end_line_number', 'preview_end', 'selection_start', 'selection_end', 'column_from', 'column_to' => -1,
-                default => null,
-            };
-
-            if ($value !== $default) {
-                $state[$name] = $value;
-            }
+        // In the order of the declarations, leaving out the file, the raw offsets and line number and the previous
+        // location. Reading the properties one by one leaves this location no property table (php/php-src#10126).
+        if ($this->end_line_number !== -1) {
+            $state['end_line_number'] = $this->end_line_number;
+        }
+        if ($this->file_start !== $this->raw_file_start) {
+            $state['file_start'] = $this->file_start;
+        }
+        if ($this->file_end !== $this->raw_file_end) {
+            $state['file_end'] = $this->file_end;
+        }
+        if ($this->single_line) {
+            $state['single_line'] = true;
+        }
+        if ($this->preview_start !== $this->raw_file_start) {
+            $state['preview_start'] = $this->preview_start;
+        }
+        if ($this->preview_end !== -1) {
+            $state['preview_end'] = $this->preview_end;
+        }
+        if ($this->selection_start !== -1) {
+            $state['selection_start'] = $this->selection_start;
+        }
+        if ($this->selection_end !== -1) {
+            $state['selection_end'] = $this->selection_end;
+        }
+        if ($this->column_from !== -1) {
+            $state['column_from'] = $this->column_from;
+        }
+        if ($this->column_to !== -1) {
+            $state['column_to'] = $this->column_to;
+        }
+        if ($this->snippet !== '') {
+            $state['snippet'] = $this->snippet;
+        }
+        if ($this->text !== null) {
+            $state['text'] = $this->text;
+        }
+        if ($this->docblock_start !== null) {
+            $state['docblock_start'] = $this->docblock_start;
+        }
+        if ($this->docblock_line_number !== null) {
+            $state['docblock_line_number'] = $this->docblock_line_number;
+        }
+        if ($this->regex_type !== null) {
+            $state['regex_type'] = $this->regex_type;
+        }
+        if ($this->have_recalculated) {
+            $state['have_recalculated'] = true;
         }
 
         return $state;
@@ -283,39 +316,53 @@ class CodeLocation
 
         $this->preview_end = $preview_end;
 
-        if ($this->docblock_line_number &&
-            $this->docblock_start_line_number &&
-            $this->preview_start < $this->selection_start
-        ) {
-            $preview_lines = explode(
-                "\n",
-                self::cutAtCharBoundary(
-                    $file_contents,
-                    $this->preview_start,
-                    $this->selection_start - $this->preview_start - 1,
-                ),
+        if ($this->docblock_line_number) {
+            // Counted back from the node's line: the doc comment need not be the node's (a closure's is on its
+            // statement, and a class location is its name)
+            $newline_pos = $this->file_start > 0
+                ? strrpos($file_contents, "\n", $this->file_start - 1 - $file_length)
+                : false;
+            $line_start = $newline_pos === false ? 0 : $newline_pos + 1;
+
+            for ($line = $this->raw_line_number; $line > $this->docblock_line_number && $line_start > 0; --$line) {
+                $newline_pos = $line_start > 1
+                    ? strrpos($file_contents, "\n", $line_start - 2 - $file_length)
+                    : false;
+                $line_start = $newline_pos === false ? 0 : $newline_pos + 1;
+            }
+
+            $line_end = strpos($file_contents, "\n", $line_start);
+            $key_line = substr(
+                $file_contents,
+                $line_start,
+                min($line_end === false ? $file_length : $line_end, $this->file_start) - $line_start,
             );
 
-            $preview_offset = 0;
+            // On a line holding code too, the tag is in the last doc comment before the node, up to its end
+            $comment_start = (int) strrpos($key_line, '/**');
 
-            $comment_line_offset = $this->docblock_line_number - $this->docblock_start_line_number;
+            // The selection starts at the content, past the indentation and the comment's `/**` or `*`
+            preg_match('@\G\s*(?:/\*\*|\*(?!/))?\s*@', $key_line, $matches, 0, $comment_start);
+            $indentation = $comment_start + strlen($matches[0] ?? '');
 
-            for ($i = 0; $i < $comment_line_offset; ++$i) {
-                $preview_offset += strlen($preview_lines[$i]) + 1;
+            $comment_end = strpos($key_line, '*/', $indentation);
+            $content = $comment_end === false
+                ? rtrim(substr($key_line, $indentation))
+                // Without the extra stars of a `**/` end, but keeping a `STATUS_*` wildcard
+                : (string) preg_replace(
+                    '@\s+\*+$@',
+                    '',
+                    rtrim(substr($key_line, $indentation, $comment_end - $indentation)),
+                );
+
+            if ($content === '') {
+                // A line without content (a `/**` or `*/` alone): select the line itself
+                $indentation = strspn($key_line, " \t");
+                $content = rtrim(substr($key_line, $indentation));
             }
 
-            if (!isset($preview_lines[$i])) {
-                throw new Exception('Should have offset');
-            }
-
-            $key_line = $preview_lines[$i];
-
-            $indentation = (int)strpos($key_line, '@');
-
-            $key_line = trim((string) preg_replace('@\**/\s*@', '', mb_strcut($key_line, $indentation)));
-
-            $this->selection_start = $preview_offset + $indentation + $this->preview_start;
-            $this->selection_end = $this->selection_start + strlen($key_line);
+            $this->selection_start = $line_start + $indentation;
+            $this->selection_end = $this->selection_start + strlen($content);
         }
 
         if ($this->regex_type !== null) {

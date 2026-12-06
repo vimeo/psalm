@@ -14,6 +14,7 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Union;
 
@@ -37,7 +38,7 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
         $config = Config::getInstance();
         $method_name_lowercase = $event->getMethodNameLowercase();
 
-        if (!$config->php_extensions["pdo"]) {
+        if ($config->php_extensions["pdo"] === false) {
             return null;
         }
 
@@ -72,20 +73,14 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
             2 => new Union([
                 new TArray([
                     Type::getString(),
-                    new Union([
-                        new TScalar(),
-                        new TNull(),
-                    ]),
+                    self::getColumnValueType(),
                 ]),
                 new TFalse(),
             ]),
             4 => new Union([
                 new TArray([
                     Type::getArrayKey(),
-                    new Union([
-                        new TScalar(),
-                        new TNull(),
-                    ]),
+                    self::getColumnValueType(),
                 ]),
                 new TFalse(),
             ]),
@@ -93,6 +88,7 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
             7 => new Union([
                 new TScalar(),
                 new TNull(),
+                new TResource(),
                 new TFalse(),
             ]),
             8 => new Union([
@@ -109,11 +105,9 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
                     new Union([
                         new TScalar(),
                         new TNull(),
+                        new TResource(),
                         Type::getListAtomic(
-                            new Union([
-                                new TScalar(),
-                                new TNull(),
-                            ]),
+                            self::getColumnValueType(),
                         ),
                     ]),
                 ]),
@@ -122,18 +116,12 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
             12 => new Union([
                 new TArray([
                     Type::getArrayKey(),
-                    new Union([
-                        new TScalar(),
-                        new TNull(),
-                    ]),
+                    self::getColumnValueType(),
                 ]),
             ]),
             3 => new Union([
                 Type::getListAtomic(
-                    new Union([
-                        new TScalar(),
-                        new TNull(),
-                    ]),
+                    self::getColumnValueType(),
                 ),
                 new TFalse(),
             ]),
@@ -172,10 +160,7 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
                     new Union([
                         new TArray([
                             Type::getString(),
-                            new Union([
-                                new TScalar(),
-                                new TNull(),
-                            ]),
+                            self::getColumnValueType(),
                         ]),
                     ]),
                 ),
@@ -185,10 +170,7 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
                     new Union([
                         new TArray([
                             Type::getArrayKey(),
-                            new Union([
-                                new TScalar(),
-                                new TNull(),
-                            ]),
+                            self::getColumnValueType(),
                         ]),
                     ]),
                 ),
@@ -200,10 +182,7 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
             ]),
             7 => new Union([
                 Type::getListAtomic(
-                    new Union([
-                        new TScalar(),
-                        new TNull(),
-                    ]),
+                    self::getColumnValueType(),
                 ),
             ]),
             8 => new Union([
@@ -221,11 +200,9 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
                             new Union([
                                 new TScalar(),
                                 new TNull(),
+                                new TResource(),
                                 Type::getListAtomic(
-                                    new Union([
-                                        new TScalar(),
-                                        new TNull(),
-                                    ]),
+                                    self::getColumnValueType(),
                                 ),
                             ]),
                         ]),
@@ -235,20 +212,14 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
             12 => new Union([
                 new TArray([
                     Type::getArrayKey(),
-                    new Union([
-                        new TScalar(),
-                        new TNull(),
-                    ]),
+                    self::getColumnValueType(),
                 ]),
             ]),
             3 => new Union([
                 Type::getListAtomic(
                     new Union([
                         Type::getListAtomic(
-                            new Union([
-                                new TScalar(),
-                                new TNull(),
-                            ]),
+                            self::getColumnValueType(),
                         ),
                     ]),
                 ),
@@ -262,5 +233,19 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
             ]),
             default => null,
         };
+    }
+
+    /**
+     * LOB columns are fetched as stream resources by some drivers (pgsql, oci).
+     *
+     * @psalm-pure
+     */
+    private static function getColumnValueType(): Union
+    {
+        return new Union([
+            new TScalar(),
+            new TNull(),
+            new TResource(),
+        ]);
     }
 }

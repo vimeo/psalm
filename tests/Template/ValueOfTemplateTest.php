@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ValueOfTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -21,6 +23,228 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'looseEqualityOfAStringWithAnIntValueOfATemplateJugglesIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of array<int, string>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     * @param key-of<K> $k
+                     */
+                    function f($a, $v, $k, string $s): void {
+                        if ($v == $s) {
+                            /** @psalm-check-type-exact $s = numeric-string */;
+                        }
+                        if ($k == $s) {
+                            /** @psalm-check-type-exact $s = numeric-string */;
+                        }
+                    }',
+            ],
+            'assertionOfValueOfABackedEnumTemplateNarrowsAnIntOrString' => [
+                'code' => '<?php
+                    /** @template T of BackedEnum */
+                    final class EnumValue {
+                        /** @param class-string<T> $enum */
+                        public function __construct(private string $enum, private bool $stringBacked) {}
+
+                        /** @psalm-assert-if-true value-of<T> $value */
+                        public function matches(mixed $value): bool {
+                            return (is_string($value) || is_int($value)) && $this->enum::tryFrom($value) !== null;
+                        }
+
+                        /** @return value-of<T> */
+                        public function coerce(mixed $value): string|int {
+                            $case = $this->stringBacked ? (string) $value : (int) $value;
+                            if ($this->matches($case)) {
+                                return $case;
+                            }
+                            throw new RuntimeException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfValueOfAnArrayTemplateWithSeveralValueTypesNarrowsTheirUnion' => [
+                'code' => '<?php
+                    /** @template T of array<string, int|string> */
+                    final class Values {
+                        /** @param T $values */
+                        public function __construct(private array $values) {}
+
+                        /** @psalm-assert-if-true value-of<T> $value */
+                        public function matches(mixed $value): bool {
+                            return in_array($value, $this->values, true);
+                        }
+
+                        /** @return value-of<T> */
+                        public function coerce(int|string $value): int|string {
+                            if ($this->matches($value)) {
+                                return $value;
+                            }
+                            throw new RuntimeException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfTheCaseOfATemplateOfASpecificEnumIsValueOfTheTemplate' => [
+                'code' => '<?php
+                    enum EnumA: string {
+                        case FOO = "foo";
+                        case BAR = "bar";
+                    }
+
+                    /**
+                     * @template T of EnumA
+                     */
+                    final class C {
+                        /**
+                         * @var value-of<T>
+                         */
+                        private $data;
+
+                        /**
+                         * @param T $data
+                         */
+                        public function __construct($data) {
+                            $this->data = $data->value;
+                        }
+
+                        /**
+                         * @return value-of<T>
+                         */
+                        public function get() {
+                            return $this->data;
+                        }
+                    }
+
+                    $foo = (new C(EnumA::FOO))->get();',
+                'assertions' => [
+                    '$foo===' => '\'foo\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfATemplateOfBackedEnumKeysAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template TEnum of BackedEnum
+                     * @template TValue
+                     * @param class-string<TEnum> $enum
+                     * @param callable(TEnum): TValue $getValue
+                     * @return array<value-of<TEnum>, TValue>
+                     */
+                    function buildCasesArray(string $enum, callable $getValue): array {
+                        $cases = [];
+
+                        foreach ($enum::cases() as $case) {
+                            $cases[$case->value] = $getValue($case);
+                        }
+
+                        return $cases;
+                    }
+
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    $labels = buildCasesArray(Suit::class, fn(Suit $suit): string => $suit->name);',
+                'assertions' => [
+                    '$labels' => 'array<string, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'scalarCanBeIdenticalToAKeyOrAValueOfATemplateBoundedByArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function sameValue($a, $v, string $s): string {
+                        if ($v === $s) {
+                            return $s;
+                        }
+                        return "";
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param key-of<T> $k
+                     */
+                    function sameKey($a, $k, int $i): int {
+                        if ($k === $i) {
+                            return $i;
+                        }
+                        return 0;
+                    }',
+            ],
+            'narrowedByIdentityToAValueOrAKeyOfATemplateKeepsTheLinkToTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param value-of<T> $v
+                     * @return value-of<T>
+                     */
+                    function sameValue($a, $v, string $s) {
+                        if ($v === $s) {
+                            return $s;
+                        }
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param key-of<T> $k
+                     * @return key-of<T>
+                     */
+                    function sameKey($a, $k, int $i) {
+                        if ($k === $i) {
+                            return $i;
+                        }
+                        throw new RuntimeException();
+                    }',
+            ],
+            'itemOfATemplateArrayAtItsKeyIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $arr
+                     * @param key-of<T> $k
+                     * @return value-of<T>
+                     */
+                    function item(array $arr, $k) {
+                        return $arr[$k];
+                    }
+
+                    /**
+                     * @template T of array{a: int, b: string}
+                     * @param T $arr
+                     * @param key-of<T> $k
+                     * @return value-of<T>
+                     */
+                    function shapeItem(array $arr, $k) {
+                        return $arr[$k];
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param key-of<T> $k
+                     * @param value-of<T> $v
+                     * @return array<key-of<T>, value-of<T>>
+                     */
+                    function pair($k, $v): array {
+                        return [$k => $v];
+                    }',
+            ],
             'acceptsArrayValuesFn' => [
                 'code' => '<?php
                     /**
@@ -79,6 +303,35 @@ final class ValueOfTemplateTest extends TestCase
                         return 0;
                     }
                 ',
+            ],
+            'keyOfAndValueOfAFunctionTemplateBoundedByAShapeAreThoseOfTheBound' => [
+                'code' => '<?php
+                    /** @template TArr of array{foo: int, bar: string} */
+                    final class Holder {
+                        /** @return value-of<TArr> */
+                        public function value(): mixed {
+                            throw new Exception();
+                        }
+
+                        /** @return key-of<TArr> */
+                        public function key(): string {
+                            throw new Exception();
+                        }
+                    }
+
+                    function useScalar(int|string $s): void {}
+
+                    /**
+                     * @template A of array{foo: int, bar: string}
+                     * @param Holder<A> $h
+                     */
+                    function f(Holder $h): void {
+                        useScalar($h->value());
+                        echo $h->key() === "foo" ? 1 : 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'typeCheckAfterInArrayOnTemplate' => [
                 'code' => '<?php
@@ -597,6 +850,63 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'valueOfATemplateOfUnitEnumIsNoArrayKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TEnum of UnitEnum
+                     * @return array<value-of<TEnum>, int>
+                     */
+                    function cases(): array {
+                        return [];
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intCannotBeIdenticalToAValueOfATemplateBoundedByAStringArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, string>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function value($a, $v, int $i): void {
+                        if ($v === $i) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'writeUnderTheKeyOfATemplateBoundedByAShapeWidensTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int, b: string}
+                     * @param T $t
+                     * @param key-of<T> $k
+                     * @return T
+                     */
+                    function w(array $t, string $k): array {
+                        $t[$k] = 1;
+
+                        return $t;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . "somefile.php:11:32 - The type 'array{a: int, b: 1|string, ...<key-of<T:fn-w as ",
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'itemOfATemplateArrayAtTheKeyOfAnotherTemplateIsNotItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template U of array<string, int>
+                     * @param T $arr
+                     * @param key-of<U> $k
+                     * @return value-of<T>
+                     */
+                    function item(array $arr, $k) {
+                        return $arr[$k];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'valueOfTemplateIdenticalToImpossibleLiteral' => [
                 'code' => '<?php
                     /**

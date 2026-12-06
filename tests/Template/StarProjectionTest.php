@@ -570,8 +570,8 @@ final class StarProjectionTest extends TestCase
                     '$seconds===' => 'list<object>',
                     '$seconds_property===' => 'list<object>',
                     '$producer===' => 'Closure[impure]():object',
-                    '$box===' => 'Box<*>',
-                    '$counted_box===' => 'Countable&Box<*>',
+                    '$box===' => 'Box<covariant object>',
+                    '$counted_box===' => 'Countable&Box<covariant object>',
                     '$model===' => 'Model',
                     '$models===' => 'list<Model>',
                     '$last_key===' => 'array-key|null',
@@ -1309,7 +1309,7 @@ final class StarProjectionTest extends TestCase
                 'assertions' => [
                     '$same===' => 'Box<*>',
                     '$self===' => 'Box<*>',
-                    '$static===' => 'Box<*>&static',
+                    '$static===' => 'Box<*>',
                     '$other===' => 'Other<*>',
                     '$boxes===' => 'list<Box<*>>',
                     '$get===' => 'object',
@@ -1514,7 +1514,7 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'starProjectionReadHoldsTheBoundOfTheClassItIsReadInto' => [
+            'starProjectionReadIntoAnotherClassHoldsTheBoundOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
                     final class Free {
@@ -1546,11 +1546,11 @@ final class StarProjectionTest extends TestCase
                     $either = rand(0, 1) ? $b->free() : $b->prop;
                     $from_either = $either->get();',
                 'assertions' => [
-                    '$from_method===' => 'mixed',
-                    '$from_property===' => 'mixed',
-                    '$from_either===' => 'mixed',
+                    '$from_method===' => 'object',
+                    '$from_property===' => 'object',
+                    '$from_either===' => 'object',
                 ],
-                'ignored_issues' => ['MixedAssignment', 'MixedPropertyTypeCoercion'],
+                'ignored_issues' => ['MixedPropertyTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'starProjectionOfAConditionalAssertionIsIteratedWithItsBound' => [
@@ -1630,7 +1630,7 @@ final class StarProjectionTest extends TestCase
                 'assertions' => [
                     '$first===' => 'Model',
                     '$self===' => 'Builder<*>',
-                    '$boxed===' => 'Box<*>',
+                    '$boxed===' => 'Box<covariant Model>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1748,6 +1748,365 @@ final class StarProjectionTest extends TestCase
                         /** @psalm-check-type-exact $all = list<Box<*>> */
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIterationReadsTheBoundOfTheReceiver' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class Role extends Model {}
+
+                    /**
+                     * @template TValue
+                     * @implements IteratorAggregate<int, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    class ModelCollection extends Collection {}
+
+                    /**
+                     * @template TRole of Role
+                     * @extends ModelCollection<TRole>
+                     */
+                    final class RoleCollection extends ModelCollection {}
+
+                    /** @var ModelCollection<*> $star */
+                    $star = new ModelCollection();
+                    /** @var ModelCollection<Role> $roles */
+                    $roles = new ModelCollection();
+                    /** @var RoleCollection<*> $star_roles */
+                    $star_roles = new RoleCollection();
+                    /** @var ModelCollection<*>&Countable $counted */
+                    $counted = new ModelCollection();
+                    /** @var list<ModelCollection<*>> $nested */
+                    $nested = [];
+                    $key = null;
+                    $model = null;
+                    $role = null;
+                    $star_role = null;
+                    $counted_model = null;
+                    $nested_model = null;
+
+                    foreach ($star as $key => $model) {}
+
+                    foreach ($roles as $role) {}
+
+                    foreach ($star_roles as $star_role) {}
+
+                    foreach ($counted as $counted_model) {}
+
+                    foreach ($nested as $inner) {
+                        foreach ($inner as $nested_model) {}
+                    }
+
+                    $array = iterator_to_array($star);
+                    $iterator = $star->getIterator();',
+                'assertions' => [
+                    '$key===' => 'int|null',
+                    '$model===' => 'Model|null',
+                    '$role===' => 'Role|null',
+                    '$star_role===' => 'Role|null',
+                    '$counted_model===' => 'Model|null',
+                    '$nested_model===' => 'Model|null',
+                    '$array===' => 'array<int, Model>',
+                    '$iterator===' => 'ArrayIterator<int, covariant Model>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIterationReadsTheBoundOfACovariantParent' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template-covariant TValue
+                     * @implements IteratorAggregate<TKey, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /**
+                         * @return ArrayIterator<TKey, TValue>
+                         * @psalm-suppress InvalidTemplateParam
+                         */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TModel of Model
+                     * @extends Collection<TKey, TModel>
+                     */
+                    final class EloquentCollection extends Collection {}
+
+                    /**
+                     * @template TId of positive-int
+                     * @template TModel of Model
+                     * @extends Collection<TId, TModel>
+                     */
+                    final class ByIdCollection extends Collection {}
+
+                    /** @var EloquentCollection<*, *> $any */
+                    $any = new EloquentCollection();
+                    /** @var EloquentCollection<int, *> $listed */
+                    $listed = new EloquentCollection();
+                    /** @var ByIdCollection<*, *> $by_id */
+                    $by_id = new ByIdCollection();
+                    $any_key = null;
+                    $any_model = null;
+                    $listed_key = null;
+                    $listed_model = null;
+                    $id = null;
+
+                    foreach ($any as $any_key => $any_model) {}
+
+                    foreach ($listed as $listed_key => $listed_model) {}
+
+                    foreach ($by_id as $id => $_) {}',
+                'assertions' => [
+                    '$any_key===' => 'array-key|null',
+                    '$any_model===' => 'Model|null',
+                    '$listed_key===' => 'int|null',
+                    '$listed_model===' => 'Model|null',
+                    '$id===' => 'int<1, max>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIterationReadsTheBoundOfEachReceiver' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @template T of object */
+                    final class Box {}
+
+                    /**
+                     * @template TValue
+                     * @implements IteratorAggregate<int, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    final class ModelCollection extends Collection {}
+
+                    /**
+                     * @template TString of string
+                     * @extends Collection<TString>
+                     */
+                    final class StringCollection extends Collection {}
+
+                    /**
+                     * @template T of Model
+                     * @implements IteratorAggregate<array-key, T>
+                     */
+                    final class Listed implements IteratorAggregate {
+                        /** @return ArrayIterator<int, T> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @implements IteratorAggregate<int, Box<T>>
+                     */
+                    final class Boxes implements IteratorAggregate {
+                        /** @return ArrayIterator<int, Box<T>> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @var ModelCollection<*>|StringCollection<*> $either */
+                    $either = new ModelCollection();
+                    /** @var Listed<*> $listed */
+                    $listed = new Listed();
+                    /** @var Boxes<*> $boxes */
+                    $boxes = new Boxes();
+                    $value = null;
+                    $listed_key = null;
+                    $listed_model = null;
+                    $box = null;
+
+                    foreach ($either as $value) {}
+
+                    foreach ($listed as $listed_key => $listed_model) {}
+
+                    foreach ($boxes as $box) {}',
+                'assertions' => [
+                    '$value===' => 'Model|null|string',
+                    '$listed_key===' => 'int|null',
+                    '$listed_model===' => 'Model|null',
+                    '$box===' => 'Box<covariant Model>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIteratorOfAReceiverReadsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /**
+                     * @template TValue
+                     * @implements IteratorAggregate<int, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    final class ModelCollection extends Collection {}
+
+                    /** @var ModelCollection<*> $models */
+                    $models = new ModelCollection();
+                    $iterator = $models->getIterator();
+                    $model = null;
+
+                    foreach ($iterator as $model) {}
+
+                    $current = $iterator->current();',
+                'assertions' => [
+                    '$iterator===' => 'ArrayIterator<int, covariant Model>',
+                    '$model===' => 'Model|null',
+                    '$current===' => 'Model|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadOfAReceiverKeepsAStarThatHoldsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template K of array-key */
+                    final class Keyed {}
+
+                    /** @template TValue */
+                    class Collection {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+
+                        /** @return Box<Box<TValue>> */
+                        public function nested(): Box {
+                            throw new Exception();
+                        }
+
+                        /** @return Collection<TValue> */
+                        public function copy(): Collection {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    class ModelCollection extends Collection {
+                        /** @return ModelCollection<TModel> */
+                        public function same(): ModelCollection {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template TInt of int
+                     * @extends Collection<TInt>
+                     */
+                    final class IntCollection extends Collection {
+                        /** @return Keyed<TInt> */
+                        public function keyed(): Keyed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @var Collection<*> $any */
+                    $any = new Collection();
+                    /** @var ModelCollection<*> $models */
+                    $models = new ModelCollection();
+                    /** @var IntCollection<*> $ints */
+                    $ints = new IntCollection();
+
+                    $any_iterator = $any->getIterator();
+                    $same = $models->same();
+                    $copy = $models->copy();
+                    $nested = $models->nested();
+                    $nested_model = $nested->get()->get();
+                    $keyed = $ints->keyed();',
+                'assertions' => [
+                    '$any_iterator===' => 'ArrayIterator<int, *>',
+                    '$same===' => 'ModelCollection<*>',
+                    '$copy===' => 'Collection<covariant Model>',
+                    '$nested===' => 'Box<covariant Box<covariant Model>>',
+                    '$nested_model===' => 'Model',
+                    '$keyed===' => 'Keyed<covariant int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadOfAParentArgumentWrappingTheTemplateReadsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template TGet */
+                    abstract class Getter {
+                        /** @return ArrayIterator<int, TGet> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Getter<Box<TModel>>
+                     */
+                    final class BoxGetter extends Getter {}
+
+                    /** @var BoxGetter<*> $getter */
+                    $getter = new BoxGetter();
+                    $iterator = $getter->getIterator();
+                    $box = null;
+
+                    foreach ($iterator as $box) {}',
+                'assertions' => [
+                    '$iterator===' => 'ArrayIterator<int, covariant Box<covariant Model>>',
+                    '$box===' => 'Box<covariant Model>|null',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -2152,7 +2511,7 @@ final class StarProjectionTest extends TestCase
                     /** @param Composed<*> $composed */
                     function f(Composed $composed): void {
                         $value = $composed->value;
-                        /** @psalm-check-type-exact $value = Box<*> */
+                        /** @psalm-check-type-exact $value = Box<covariant object> */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2346,6 +2705,26 @@ final class StarProjectionTest extends TestCase
                         takesStdClassReader($r);
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:45 - Argument 1 of takesStdClassReader expects Reader<stdClass>, but parent type ObjectReader<*> provided',
+            ],
+            'starProjectionOfAWrappedUnboundedTemplateIsNotAMixedValue' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Reader {}
+
+                    /**
+                     * @template T
+                     * @implements Reader<list<T>>
+                     */
+                    final class ListReader implements Reader {}
+
+                    /** @param Reader<list<string>> $r */
+                    function takesStrings(Reader $r): void {}
+
+                    /** @param ListReader<*> $r */
+                    function f(ListReader $r): void {
+                        takesStrings($r);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:38 - Argument 1 of takesStrings expects Reader<list<string>>, but parent type ListReader<*> provided',
             ],
             'starProjectionDoesNotBindATemplateArgument' => [
                 'code' => '<?php
@@ -2797,7 +3176,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:42 - Argument 1 of explicitThenBare expects Box<object>, but parent type Box<*> provided',
             ],
-            'starProjectionNestedReadIsAStarAtTheOutermostArgument' => [
+            'starProjectionNestedReadIsCovariantAtTheOutermostArgument' => [
                 'code' => '<?php
                     /** @template T of object */
                     final class Box {
@@ -2814,7 +3193,7 @@ final class StarProjectionTest extends TestCase
                     function f(Box $any): void {
                         takesNestedDates($any->nested());
                     }',
-                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:42 - Argument 1 of takesNestedDates expects Box<Box<DateTime>>, but parent type Box<*> provided',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:42 - Argument 1 of takesNestedDates expects Box<Box<DateTime>>, but parent type Box<covariant Box<*>> provided',
             ],
             'starProjectionNestedInAnAssertedListIsStillAStar' => [
                 'code' => '<?php
@@ -3734,6 +4113,163 @@ final class StarProjectionTest extends TestCase
                         $shelf[0] = [];
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:37 - Argument 2 of Shelf::offsetSet expects never, but array<never, never> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIteratorOfAnIteratedReceiverTakesNoWrite' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class OtherModel extends Model {}
+
+                    /**
+                     * @template TValue
+                     * @implements IteratorAggregate<int, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    final class ModelCollection extends Collection {}
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        foreach ($star as $_) {}
+                        $star->getIterator()->offsetSet(0, new OtherModel());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:60 - Argument 2 of ArrayIterator::offsetSet expects never, but OtherModel provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionNestedReadOfAReceiverTakesNoWrite' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class OtherModel extends Model {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {}
+                    }
+
+                    /** @template TModel of Model */
+                    final class ModelCollection {
+                        /** @return Box<Box<TModel>> */
+                        public function nested(): Box {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        $star->nested()->get()->set(new OtherModel());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:53 - Argument 1 of Box::set expects never, but OtherModel provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionReadOfAReceiverKeepsAnArgumentWhoseBoundTakesAnotherArgument' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class OtherModel extends Model {}
+
+                    /**
+                     * @template A
+                     * @template B of Closure(A): void
+                     */
+                    final class Pair {
+                        /** @return B */
+                        public function second(): Closure {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template TModel of Model */
+                    final class ModelCollection {
+                        /** @return Pair<TModel, Closure(TModel): void> */
+                        public function pair(): Pair {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        $star->pair()->second()(new OtherModel());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:49 - Argument 1 expects never, but OtherModel provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIterationKeepsAnIteratorReadTheBoundDoesNotContain' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /**
+                     * @template X of array-key
+                     * @template Y of object
+                     */
+                    final class Pair {}
+
+                    /**
+                     * @template K of int
+                     * @implements IteratorAggregate<int, Pair<int, *>|string>
+                     */
+                    final class Bag implements IteratorAggregate {
+                        /** @return Generator<int, Pair<K, Model>|string> */
+                        public function getIterator(): Generator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Bag<*> $bag */
+                    function f(Bag $bag): void {
+                        foreach ($bag as $item) {
+                            strlen($item);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:36 - Argument 1 of strlen expects string, but possibly different type Pair<covariant int, Model>|string provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIterationReadsADocblockDefinedBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /**
+                     * @template TValue
+                     * @implements IteratorAggregate<int, TValue>
+                     */
+                    class Collection implements IteratorAggregate {
+                        /** @return ArrayIterator<int, TValue> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Collection<TModel>
+                     */
+                    final class ModelCollection extends Collection {}
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        foreach ($star as $model) {
+                            if ($model instanceof Model) {}
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

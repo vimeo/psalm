@@ -122,6 +122,32 @@ final class RedundantConditionTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testPropertyThatACallWritesWithoutRememberingPropertyAssignments(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Counter {
+                    public int $n = 1;
+                }
+
+                function write(object $o, string $name): bool {
+                    $o->{$name} = 0;
+                    return true;
+                }
+
+                function f(Counter $c): void {
+                    if ($c->n && write($c, "n") && $c->n) {
+                        echo "if";
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testMixedAssignmentOfALoopWhoseConditionsCallAMethodWritingAProperty(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -218,6 +244,65 @@ final class RedundantConditionTest extends TestCase
         );
     }
 
+    public function testMessagesOfAnIdentityWithALiteralNameTheLiteralAsAType(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                enum E { case A; }
+
+                function f(string $s): void {
+                    $empty = '';
+                    if ($empty === '') {}
+                    if ($s !== '') {
+                        return;
+                    }
+                    if ($s === 'abc') {}
+                    $five = 5;
+                    if ($five === 5) {}
+                    $half = 1.5;
+                    if ($half === 1.5) {}
+                    $case = E::A;
+                    if ($case === E::A) {}
+                    $ten = 10;
+                    if ($ten !== 10) {}
+                }
+
+                /** @param 5 $d */
+                function g(int $d): void {
+                    if ($d === 5) {}
+                    if ($d === 6) {}
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                "RedundantCondition: Type '' for \$empty is always ''",
+                "TypeDoesNotContainType: 'abc' cannot be identical to ''",
+                "TypeDoesNotContainType: Type '' for \$s is never 'abc'",
+                'RedundantCondition: Type 5 for $five is always 5',
+                'RedundantCondition: Type float(1.5) for $half is always float(1.5)',
+                'RedundantCondition: Type enum(E::A) for $case is always enum(E::A)',
+                'TypeDoesNotContainType: Type 10 for $ten is always 10, so its negation can never be true',
+                'RedundantConditionGivenDocblockType: Docblock-defined type 5 for $d is always 5',
+                'DocblockTypeContradiction: 6 does not contain 5',
+                'DocblockTypeContradiction: Docblock-defined type 5 for $d is never 6',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -225,6 +310,188 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'gettypeAndGetDebugTypeOfAnExpressionThatMayHoldAreNotReported' => [
+                'code' => '<?php
+                    function f(mixed $m, int|string $u): void {
+                        echo gettype($m) === "string" ? 1 : 2;
+                        echo gettype($u ?: 0) === "string" ? 1 : 2;
+                        echo gettype(rand(0, 1) ? 1 : "a") === "string" ? 1 : 2;
+                        echo get_debug_type(rand(0, 1) ? 1 : "a") === "string" ? 1 : 2;
+                        echo get_debug_type(new RuntimeException()) === RuntimeException::class ? 1 : 2;
+                        echo get_debug_type(new RuntimeException()) === Exception::class ? 1 : 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAnOffsetOfAShapeItemThatMayBeAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: int}|ArrayAccess<string, int>} $t */
+                    function f(array $t): void {
+                        if (isset($t["a"]["b"])) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAnOffsetUnderLiteralKeysOneOfWhichMayBeUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b?: int} $s
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $s, string $k): void {
+                        if (isset($s[$k])) {
+                            echo $s[$k];
+                        }
+                    }',
+            ],
+            'extensionLoadedAndFunctionOfTheExtension' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\extension_loaded("pcntl") && \function_exists("pcntl_signal")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'twoFunctionsOfOneExtension' => [
+                'code' => '<?php
+                    function f(string $e): void {
+                        if ("syslog" === $e && \function_exists("openlog") && \function_exists("syslog")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'twoClassesOfOneExtension' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\class_exists("Redis") && \class_exists("RedisCluster")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'twoFunctionsOfOnePhpVersion' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("array_is_list") && \function_exists("enum_exists")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'functionOfAnExtensionAndAnotherOneMissing' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("openlog") && !\function_exists("syslog")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'functionsOfTwoPhpVersions' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("array_is_list") && \function_exists("str_contains")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'functionOfAPhpVersionAndOneOfAnOlderVersionMissing' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("array_is_list") && !\function_exists("str_contains")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'missingFunctionOfAnExtensionSaysNothingOfAnotherOne' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ((\function_exists("openlog") || $b) && (\function_exists("syslog") || $b)) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'notIdenticalToAVariableOfSeveralLiteralsDoesNotExcludeThem' => [
+                'code' => '<?php
+                    /** @param 1|2|3|5 $old */
+                    function changeType(int $new, int $old): bool {
+                        if ($new === $old) {
+                            return true;
+                        }
+                        if (!in_array($new, [2, 3, 5], true)) {
+                            return false;
+                        }
+                        return true;
+                    }
+
+                    /** @param 1|2 $old */
+                    function same(int $new, int $old): int {
+                        if ($new !== $old) {
+                            return 0;
+                        }
+                        /** @psalm-check-type-exact $new = 1|2 */
+                        return $new;
+                    }',
+            ],
+            'assertionOfStaticOnAnInterfaceReceiverIsNotImplied' => [
+                'code' => '<?php
+                    interface Comparable {
+                        /** @psalm-assert-if-true static $object */
+                        public function equals(Comparable $object): bool;
+                    }
+
+                    function f(Comparable $left, Comparable $right): void {
+                        if ($left->equals($right)) {
+                            echo "yes";
+                        }
+                    }',
+            ],
+            'notIdenticalToABoolLiteralOfATemplateBoundedByMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function notTrue($u): int {
+                        if ($u !== true) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function notFalse($u): int {
+                        if ($u !== false) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    /**
+                     * @template U of scalar
+                     * @param U $u
+                     */
+                    function scalarBound($u): void {
+                        if ($u !== true) {
+                            echo 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $u
+                     */
+                    function boundOfAMixedTemplate($u): void {
+                        if ($u !== true) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'coalesceInAnElseIfAfterACountCondition' => [
                 'code' => '<?php
                     /** @param list<?int> $list */
@@ -1065,6 +1332,39 @@ final class RedundantConditionTest extends TestCase
                         if ($s === true ) {} elseif ($s === false) {}
                     }',
             ],
+            'longElseIfChainNarrowsToTheValuesLeft' => [
+                'code' => '<?php
+                    function foo(int $i) : string {
+                        $s = ["a", "b", "c", "d", "e", "f"][abs($i) % 6];
+                        if ($s === "a") {
+                            return "1";
+                        } elseif ($s === "b") {
+                            return "2";
+                        } elseif ($s === "c") {
+                            return "3";
+                        } elseif ($s === "d") {
+                            return "4";
+                        }
+                        /** @psalm-check-type-exact $s = "e"|"f" */
+                        return $s;
+                    }
+
+                    function bar(string $s) : string {
+                        if ($s === "a") {
+                            return "1";
+                        } elseif ($s === "b") {
+                            return "2";
+                        } elseif ($s === "c") {
+                            return "3";
+                        } elseif ($s === "d") {
+                            return "4";
+                        } elseif ($s !== "e") {
+                            return $s;
+                        }
+                        /** @psalm-check-type-exact $s = "e" */
+                        return $s;
+                    }',
+            ],
             'noRedundantConditionAfterCheckingMixedTwice' => [
                 'code' => '<?php
                     function foo($a) : void {
@@ -1579,6 +1879,58 @@ final class RedundantConditionTest extends TestCase
 
                     ofClass(new B(), D::class);',
             ],
+            'instanceofOfATemplateClassStringVariableIsNeverRedundant' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class TypedCollection
+                    {
+                        /** @var class-string<T> */
+                        private string $class;
+
+                        /** @param class-string<T> $class */
+                        public function __construct(string $class)
+                        {
+                            $this->class = $class;
+                        }
+
+                        /** @param T $item */
+                        public function add(object $item): void
+                        {
+                            if (!$item instanceof $this->class) {
+                                throw new InvalidArgumentException("Expected " . $this->class);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function checked(object $object, string $class): object
+                    {
+                        if ($object instanceof $class) {
+                            return $object;
+                        }
+
+                        throw new InvalidArgumentException("Expected " . $class . ", got " . get_class($object));
+                    }',
+            ],
+            'instanceofOfATemplateClassStringVariableKeepsTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     */
+                    function f(object $object, string $class): void {
+                        if (!$object instanceof $class) {
+                            $a = $object;
+                            return;
+                        }
+                    }',
+            ],
             'assignedArrayOffsetNarrowedByLongChain' => [
                 'code' => '<?php
                     /** @param array<int, string|int> $arr */
@@ -1638,6 +1990,122 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.1',
+            ],
+            'issetOfAnOffsetOfANullableShapeAfterAnotherOffsetIsAssigned' => [
+                'code' => '<?php
+                    /** @param array{y: int}|null $a */
+                    function f(?array $a): int {
+                        $a["x"] = 1;
+                        return $a["y"] ?? 0;
+                    }',
+            ],
+            'issetOfAnArrayOffsetThatMayBeUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param array<string, string> $map
+                     * @param array{a: string, b?: string} $shape
+                     * @param non-empty-list<string> $nonEmptyList
+                     * @param array{a: ?string} $nullable
+                     */
+                    function f(array $list, array $map, array $shape, array $nonEmptyList, array $nullable, string $str): void {
+                        $a = $list[0] ?? "";
+                        $b = $map["k"] ?? "";
+                        $c = $shape["b"] ?? "";
+                        $d = $nonEmptyList[1] ?? "";
+                        $e = $nullable["a"] ?? "";
+                        $f = $str[0] ?? "";
+                        $g = $shape["a"] === "x" ? $shape["b"] ?? "" : "";
+                        $h = isset($map["k"]) ? $map["k"] : "";
+                        $i = $_GET["x"] ?? "";
+                        $j = $_SERVER["REQUEST_METHOD"] ?? "";
+                    }
+
+                    /** @param list<non-empty-list<string>> $rows */
+                    function g(array $rows): string {
+                        return $rows[0][0] ?? "";
+                    }',
+            ],
+            'issetOfAnArrayOffsetOfSomethingThatMayNotBeAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array{k: string} $nullable
+                     * @param array{k: string}|false $falsable
+                     * @param array{k: string}|string $string
+                     */
+                    function f(?array $nullable, $falsable, $string): void {
+                        $a = $nullable["k"] ?? "";
+                        $b = $falsable["k"] ?? "";
+                        $c = $string["k"] ?? "";
+                        $d = isset($nullable["k"]) ? $nullable["k"] : "";
+                    }
+
+                    function g(): string {
+                        $error = error_get_last();
+
+                        return $error["message"] ?? "unknown error";
+                    }
+
+                    function h(): string {
+                        global $argv;
+
+                        return $argv[0] ?? "";
+                    }',
+            ],
+            'issetOfAnArrayOffsetAfterItWasRemovedOrReplaced' => [
+                'code' => '<?php
+                    function f(): void {
+                        $c = ["x" => 1];
+                        foreach ([1, 2] as $_) {
+                            echo $c["x"] ?? 0;
+                            unset($c["x"]);
+                        }
+
+                        $d = ["x" => 1];
+                        removeX($d);
+                        $e = $d["x"] ?? 0;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function removeX(array &$a): void {
+                        unset($a["x"]);
+                    }',
+            ],
+            'issetOfAnArrayOffsetThatWasReadBefore' => [
+                'code' => '<?php
+                    /** @param array<string, string> $map */
+                    function f(array $map): string {
+                        $a = $map["k"];
+
+                        return $a . ($map["k"] ?? "");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedStringArrayOffset'],
+            ],
+            'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        if (preg_match("/^(a)(b)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                            return "";
+                        }
+
+                        return $m[1];
+                    }
+
+                    function g(string $s): string {
+                        if (preg_match("/^(a)(b)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                            return $m[1];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'issetOfAnArrayOffsetOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, string> $o */
+                    function f(ArrayAccess $o): string {
+                        return $o["k"] ?? "";
+                    }',
             ],
             'pathBelowAVariablePassedToCountInAnAndChainIsNotRedundant' => [
                 'code' => '<?php
@@ -1788,6 +2256,909 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyThatAPrivateMethodOfTheMethodCalledWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function resetIndirect(): bool {
+                            $this->doReset();
+                            return true;
+                        }
+
+                        private function doReset(): void {
+                            $this->n = 0;
+                        }
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && $c->resetIndirect() && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyThatAPrivateMethodOfTheMethodCalledWritesHasItsDeclaredTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function resetIndirect(): void {
+                            $this->doReset();
+                        }
+
+                        private function doReset(): void {
+                            $this->n = 0;
+                        }
+                    }
+
+                    $c = new Counter();
+                    $c->n = 1;
+                    $c->resetIndirect();
+                    $n = $c->n;',
+                'assertions' => [
+                    '$n===' => 'int',
+                ],
+            ],
+            'propertyThatAMethodOfTheParentWritesThroughAChainOfCalls' => [
+                'code' => '<?php
+                    class Base {
+                        public int $n = 1;
+
+                        protected function viaChain(): void {
+                            $this->step();
+                        }
+
+                        private function step(): void {
+                            $this->doReset();
+                        }
+
+                        protected function doReset(): void {
+                            $this->n = 0;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public function viaParent(): bool {
+                            parent::doReset();
+                            return true;
+                        }
+
+                        public function viaSelf(): bool {
+                            self::viaChain();
+                            return true;
+                        }
+                    }
+
+                    function f(Child $c): void {
+                        if ($c->n && $c->viaParent() && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && $c->viaSelf() && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyThatMethodsCallingEachOtherWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function ping(): bool {
+                            return $this->pong();
+                        }
+
+                        public function pong(): bool {
+                            if ($this->m) {
+                                $this->m = 0;
+                                return $this->ping();
+                            }
+
+                            $this->n = 0;
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && $c->ping() && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentThatAFunctionWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetC(Counter $c): bool {
+                        $c->n = 0;
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && resetC($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n) {
+                            resetC($c);
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfAnObjectCastFromAnArrayThatACallWritesIsNotTheTypeItWasCreatedWith' => [
+                'code' => '<?php
+                    function write(stdClass $s): void {
+                        $s->r = "x";
+                    }
+
+                    function writeItem(stdClass $s): void {
+                        $s->items[] = "x";
+                    }
+
+                    $s = (object) ["r" => [], "items" => [], "m" => 0];
+                    write($s);
+                    writeItem($s);
+                    $r = $s->r;
+                    $items = $s->items;
+                    $m = $s->m;',
+                'assertions' => [
+                    '$r===' => 'mixed',
+                    '$items===' => 'mixed',
+                    '$m===' => '0',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAssignment'],
+            ],
+            'propertyOfAnObjectCastFromAnArrayHeldByAPropertyThatAPrivateMethodWrites' => [
+                'code' => '<?php
+                    final class Dumper {
+                        private stdClass $state;
+
+                        public function __construct() {
+                            $this->state = new stdClass();
+                        }
+
+                        public function dump(): string {
+                            $this->state = (object) ["regex" => []];
+                            $this->writeRegex();
+
+                            return $this->state->regex . "y";
+                        }
+
+                        private function writeRegex(): void {
+                            $this->state->regex = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
+            ],
+            'propertyOfADeclaredObjectShapeThatAFunctionWritesHasItsDeclaredType' => [
+                'code' => '<?php
+                    /** @param object{r: array} $s */
+                    function write(object $s): void {
+                        $s->r = [1];
+                    }
+
+                    /** @param object{r: array} $s */
+                    function f(object $s): array {
+                        write($s);
+
+                        return $s->r;
+                    }',
+            ],
+            'propertyOfAnArgumentThatAMethodOfAnotherObjectWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    final class Other {
+                        public function resetIt(Counter $c): bool {
+                            $c->n = 0;
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && (new Other)->resetIt($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentThatAStaticMethodOrAConstructorWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    final class Resetter {
+                        public function __construct(Counter $c) {
+                            $c->n = 0;
+                        }
+
+                        public static function reset(Counter $c): bool {
+                            $c->n = 0;
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && Resetter::reset($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n) {
+                            new Resetter($c);
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfANamedArgumentThatAFunctionWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetSecond(Counter $a, Counter $b): bool {
+                        $b->n = 0;
+                        return true;
+                    }
+
+                    function f(Counter $c, Counter $d): void {
+                        if ($c->n && resetSecond(b: $c, a: $d) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyOfAnArgumentThatAFunctionPassesToAWriter' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetC(Counter $c): bool {
+                        $c->n = 0;
+                        return true;
+                    }
+
+                    function outer(Counter $c): bool {
+                        resetC($c);
+                        return true;
+                    }
+
+                    function outerOuter(Counter $c): bool {
+                        return outer($c);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && outer($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && outerOuter($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentThatAMethodCalledOnItWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function resetSelf(): void {
+                            $this->n = 0;
+                        }
+
+                        public function resetIndirect(): void {
+                            $this->doReset();
+                        }
+
+                        private function doReset(): void {
+                            $this->n = 0;
+                        }
+                    }
+
+                    function viaMethod(Counter $c): bool {
+                        $c->resetSelf();
+                        return true;
+                    }
+
+                    function viaIndirectMethod(Counter $c): bool {
+                        $c->resetIndirect();
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && viaMethod($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && viaIndirectMethod($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentThatAStaticMethodCalledOnTheClassOfAParameterWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    final class Resetter {
+                        public static function reset(Counter $c): void {
+                            $c->n = 0;
+                        }
+                    }
+
+                    function viaStaticMethod(Resetter $r, Counter $c): bool {
+                        $r::reset($c);
+                        return true;
+                    }
+
+                    function f(Resetter $r, Counter $c): void {
+                        if ($c->n && viaStaticMethod($r, $c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentThatAMethodOfTheParentClassWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    class Grand {
+                        public function reset(Counter $c): bool {
+                            $c->n = 0;
+                            return true;
+                        }
+                    }
+
+                    class Base extends Grand {
+                        public function __construct(Counter $c) {
+                            $c->n = 0;
+                        }
+
+                        public static function staticReset(Counter $c): bool {
+                            $c->n = 0;
+                            return true;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public function __construct(Counter $c) {
+                            parent::__construct($c);
+                        }
+
+                        public function reset(Counter $c): bool {
+                            return parent::reset($c);
+                        }
+
+                        public static function staticReset(Counter $c): bool {
+                            return parent::staticReset($c);
+                        }
+
+                        public function viaNew(Counter $c): bool {
+                            new parent($c);
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c, Child $r): void {
+                        if ($c->n && $r->reset($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && Child::staticReset($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && $r->viaNew($c) && $c->n) {
+                            echo "if";
+                        }
+                    }
+
+                    function g(Counter $c): void {
+                        if ($c->n) {
+                            new Child($c);
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
+            'privatePropertyOfTheParentClassThatAnOverridingMethodWritesThroughTheParentMethod' => [
+                'code' => '<?php
+                    class Counter {
+                        private int $n = 1;
+
+                        public function reset(): bool {
+                            $this->n = 0;
+                            return true;
+                        }
+
+                        public static function f(SubCounter $c): int {
+                            if ($c->n && $c->reset() && $c->n) {
+                                echo "if";
+                            }
+
+                            $c->n = 1;
+                            $c->reset();
+
+                            return $c->n + 1;
+                        }
+                    }
+
+                    final class SubCounter extends Counter {
+                        public function reset(): bool {
+                            return parent::reset();
+                        }
+                    }
+
+                    trait Resets {
+                        private int $n = 1;
+
+                        public function reset(): bool {
+                            $this->n = 0;
+                            return true;
+                        }
+                    }
+
+                    class TraitCounter {
+                        use Resets;
+
+                        public static function f(SubTraitCounter|InheritingTraitCounter $c): int {
+                            if ($c->n && $c->reset() && $c->n) {
+                                echo "if";
+                            }
+
+                            $c->n = 1;
+                            $c->reset();
+
+                            return $c->n + 1;
+                        }
+                    }
+
+                    final class SubTraitCounter extends TraitCounter {
+                        public function reset(): bool {
+                            return parent::reset();
+                        }
+                    }
+
+                    final class InheritingTraitCounter extends TraitCounter {
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'propertyOfANamedArgumentAfterAnUnpackedOneThatAFunctionWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetC(int $a, Counter $c): bool {
+                        $c->n = $a;
+                        return true;
+                    }
+
+                    function outer(Counter $c): bool {
+                        return resetC(...[0], c: $c);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && resetC(...[0], c: $c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && outer($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAnArgumentThatAMethodPassesToItsOwnHelper' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    final class Resetter {
+                        public function __construct(Counter $c) {
+                            $c->n = 0;
+                        }
+                    }
+
+                    final class Other {
+                        public function go(Counter $c): bool {
+                            $this->help($c);
+                            return true;
+                        }
+
+                        public static function goStatic(Counter $c): bool {
+                            self::helpStatic($c);
+                            return true;
+                        }
+
+                        public function build(Counter $c): bool {
+                            new Resetter($c);
+                            return true;
+                        }
+
+                        private function help(Counter $c): void {
+                            $c->n = 0;
+                        }
+
+                        private static function helpStatic(Counter $c): void {
+                            $c->n = 0;
+                        }
+                    }
+
+                    function f(Counter $c, Other $o): void {
+                        if ($c->n && $o->go($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && Other::goStatic($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && $o->build($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentThatFunctionsCallingEachOtherWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetC(Counter $c): bool {
+                        $c->n = 0;
+                        return true;
+                    }
+
+                    function ping(Counter $c, int $i): bool {
+                        return $i > 0 ? pong($c, $i - 1) : resetC($c);
+                    }
+
+                    function pong(Counter $c, int $i): bool {
+                        return ping($c, $i);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && ping($c, 2) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'itemsOfAPropertyOfAnArgumentThatAFunctionWrites' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var list<int> */
+                        public array $items = [];
+                    }
+
+                    function addItem(C $c): bool {
+                        $c->items[] = 1;
+                        return true;
+                    }
+
+                    function f(C $c): void {
+                        if ($c->items === [] && addItem($c) && $c->items === []) {
+                            echo "if";
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function f(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "a"; // $other may be $this
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'concatenatingToThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function g(C $other): void {
+                            if ($this->p === "ab") {
+                                return;
+                            }
+
+                            $other->p .= "b";
+
+                            if ($this->p === "ab") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassedToACallbackFunctionWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        preg_replace_callback("#x#", static function (array $m) use ($o): string {
+                            $o->vars[] = "x";
+                            return "";
+                        }, "x");
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatACalledClosureWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            $o->vars = ["x"];
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunction' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        $state->vars = [];
+                        preg_replace_callback("#x#", $state->getVars, $s);
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunctionInALoop' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function f(array $items): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        foreach ($items as $item) {
+                            $state->vars = [];
+                            preg_replace_callback("#x#", $state->getVars, $item);
+                            if ($state->vars) {
+                                echo "written";
+                            }
+                        }
+                    }',
+            ],
+            'assigningANestedPropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public string $p = "";
+                    }
+
+                    final class Holder {
+                        public Leaf $c;
+
+                        public function __construct() {
+                            $this->c = new Leaf();
+                        }
+                    }
+
+                    final class C {
+                        public Holder $h;
+
+                        public function __construct() {
+                            $this->h = new Holder();
+                        }
+
+                        public function f(Leaf $other): void {
+                            if ($this->h->c->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "a"; // $other may be $this->h->c
+
+                            if ($this->h->c->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnUnrelatedObjectKeepsWhatTheClausesSayOfAnotherOne' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $p = null;
+                    }
+
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function f(A $a, B $b, bool $flag): void {
+                        if ($a->p === null && !$flag) {
+                            return;
+                        }
+
+                        $b->p = null; // a B is never an A
+
+                        if (!$flag) {
+                            echo strlen($a->p);
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        w($o);
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallInABranchWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(bool $b): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        if ($b) {
+                            w($o);
+                        }
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenCalled' => [
+                'code' => '<?php
+                    function f(): void {
+                        $state = (object) ["vars" => []];
+                        $state->write = static function () use ($state): void {
+                            $state->vars = ["x"];
+                        };
+                        $state->vars = [];
+                        ($state->write)();
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassedToAMethodWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    final class Runner {
+                        /** @param callable(): void $callback */
+                        public function run(callable $callback): void {
+                            $callback();
+                        }
+                    }
+
+                    function f(State $o, Runner $runner): void {
+                        $o->vars = [];
+                        $runner->run(static function () use ($o): void {
+                            $o->vars[] = "x";
+                        });
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAnArrowFunctionWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = fn(): array => $o->vars = ["x"];
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassesToAWriter' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function add(State $state): void {
+                        $state->vars[] = "x";
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            add($o);
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosureCallsAWritingMethodOn' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+
+                        public function add(string $var): void {
+                            $this->vars[] = $var;
+                        }
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            $o->add("x");
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -1859,6 +3230,113 @@ final class RedundantConditionTest extends TestCase
                         return ["id" => $i] === $shape;
                     }',
             ],
+            'typeCheckOfAnUnpackedArgument' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value): void {
+                        if (is_array(...[$value])) {}
+                        if (is_string(...[$value])) {}
+                    }',
+            ],
+            'arraysOfDisjointKeysCanBothBeEmpty' => [
+                'code' => '<?php
+                    /** @return array<string, string> */
+                    function getMap(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @param array<string, string> $map
+                     * @param list<int> $list
+                     */
+                    function f(array $map, array $list): bool {
+                        if (array_is_list(getMap())) {}
+                        if (!array_is_list(getMap())) {}
+
+                        return $map === $list;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectShapeCanBeAChildOfANonFinalClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /** @return object{foo: string} */
+                    function shape(): object {
+                        return new class extends Base {
+                            public string $foo = "";
+                        };
+                    }
+
+                    /** @param object{foo: string} $s */
+                    function f(object $s, Base $b): bool {
+                        if (shape() instanceof Base) {}
+
+                        return $s === $b;
+                    }',
+            ],
+            'isNullOfAVoidCall' => [
+                'code' => '<?php
+                    function v(): void {}
+
+                    if (is_null(v())) {
+                        echo "always";
+                    }',
+            ],
+            'typeChecksOfReturnValuesThatMayHold' => [
+                'code' => '<?php
+                    interface I {}
+                    class C {}
+
+                    function cb(): callable {
+                        return "strlen";
+                    }
+
+                    function it(): iterable {
+                        return [];
+                    }
+
+                    function c(): C {
+                        return new C();
+                    }
+
+                    function o(): object {
+                        return new C();
+                    }
+
+                    function intOrString(): int|string {
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function id($t) {
+                        return $t;
+                    }
+
+                    /** @param mixed $m */
+                    function f($m): void {
+                        if (is_string(cb())) {}
+                        if (is_array(cb())) {}
+                        if (is_object(cb())) {}
+                        if (is_array(it())) {}
+                        if (is_object(it())) {}
+                        if (it() instanceof Traversable) {}
+                        if (c() instanceof I) {}
+                        if (o() instanceof I) {}
+                        if (is_iterable(o())) {}
+                        if (is_numeric(intOrString())) {}
+                        if (is_string(id($m))) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -1869,12 +3347,119 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'comparisonOfAClassConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
+                'code' => '<?php
+                    final class C {
+                        public const A = "a";
+                        public const B = "b";
+
+                        /** @param self::*|null $s */
+                        public function f(?string $s): void {
+                            if (null !== $s) {
+                                if ($s === "c") {}
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'functionCallOnAClassConstantDocblockTypeAfterANullCheckIsRedundantGivenTheDocblock' => [
+                'code' => '<?php
+                    final class C {
+                        public const A = "a";
+                        public const B = "b";
+
+                        /** @param self::A|self::B|null $s */
+                        public function f(?string $s): void {
+                            if (null !== $s) {
+                                echo strtolower($s);
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantFunctionCallGivenDocblockType',
+            ],
+            'comparisonOfAGlobalConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
+                'code' => '<?php
+                    const G_A = "a";
+                    const G_B = "b";
+
+                    /** @param G_*|null $s */
+                    function f(?string $s): void {
+                        if (null !== $s) {
+                            if ($s === "c") {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'comparisonOfAnIntMaskOfClassConstantsDocblockTypeAfterANullCheckIsADocblockContradiction' => [
+                'code' => '<?php
+                    final class C {
+                        public const FLAG_A = 1;
+                        public const FLAG_B = 2;
+
+                        /** @param int-mask-of<self::FLAG_*>|null $f */
+                        public function f(?int $f): void {
+                            if (null !== $f) {
+                                if ($f === 8) {}
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['IntMaskComparison'],
+            ],
+            'comparisonOfAValueOfAClassConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
+                'code' => '<?php
+                    final class C {
+                        public const MAP = ["x" => "a"];
+
+                        /** @param value-of<self::MAP>|null $s */
+                        public function f(?string $s): void {
+                            if (null !== $s) {
+                                if ($s === "c") {}
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'assigningThePropertyOfAnotherObjectKeepsWhatHoldsForTheOldAndTheNewValue' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function f(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "b";
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+            ],
+            'notIdenticalToTrueOfATemplateBoundedByInt' => [
+                'code' => '<?php
+                    /**
+                     * @template U of int
+                     * @param U $u
+                     */
+                    function notTrue($u): int {
+                        if ($u !== true) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
             'ternaryReportsTheNegationOfItsOwnCondition' => [
                 'code' => '<?php
                     function f(int $i): int {
                         return $i !== 1 ? 1 : ($i === 1 ? 2 : 3);
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:63 - Type 1 for $i is always =int(1), so its negation can never be true',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:63 - Type 1 for $i is always 1, so its negation can never be true',
                 'error_levels' => ['RedundantCondition'],
             ],
             'redundantNegatedAssertionOnATemplateIsReportedAsRedundant' => [
@@ -1918,6 +3503,62 @@ final class RedundantConditionTest extends TestCase
                         assert(!!$p);
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'propertyOfACapturedObjectThatAClosureOnlyReadsStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $read = static function () use ($o): int {
+                            return count($o->vars);
+                        };
+                        $read();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyOfAnObjectShadowedByAnArrowFunctionParameterStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = fn(State $o): array => $o->vars = ["x"];
+                        $write(new State());
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyOfAnObjectThatAClosureDoesNotCaptureStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function (): void {
+                            $o = new State();
+                            $o->vars = ["x"];
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'redundantCoalesceOnCallNamesTheLeftOperand' => [
                 'code' => '<?php
@@ -2120,6 +3761,25 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
+            'docblockInstanceofOrNegatedAssignmentIsRedundant' => [
+                'code' => '<?php
+                    interface Tag {}
+                    final class InvalidTag implements Tag {}
+                    final class VarTag implements Tag {
+                        public function getType(): ?object {
+                            return null;
+                        }
+                    }
+
+                    function f(Tag $t): ?object {
+                        /** @var VarTag $t */
+                        if ($t instanceof InvalidTag || !$type = $t->getType()) {
+                            return null;
+                        }
+                        return $type;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
             'typeResolutionRepeatingConditionWithSingleVar' => [
                 'code' => '<?php
                     $a = rand(0, 10) > 5;
@@ -2258,6 +3918,60 @@ final class RedundantConditionTest extends TestCase
                         } elseif (is_int($x)) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6',
+            ],
+            'paradoxicalElseIfRepeatingAValueOfALongChain' => [
+                'code' => '<?php
+                    function foo(string $s) : int {
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b") {
+                            return 2;
+                        } elseif ($s === "c") {
+                            return 3;
+                        } elseif ($s === "d") {
+                            return 4;
+                        } elseif ($s === "b") {
+                            return 5;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+            ],
+            'redundantLastElseIfOfALongChain' => [
+                'code' => '<?php
+                    function foo(int $i) : int {
+                        $s = ["a", "b", "c", "d", "e"][abs($i) % 5];
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b") {
+                            return 2;
+                        } elseif ($s === "c") {
+                            return 3;
+                        } elseif ($s === "d") {
+                            return 4;
+                        } elseif ($s === "e") {
+                            return 5;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+            ],
+            'impossibleElseIfAfterAllValuesOfALongChain' => [
+                'code' => '<?php
+                    function foo(int $i) : int {
+                        $s = ["a", "b", "c", "d"][abs($i) % 4];
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b") {
+                            return 2;
+                        } elseif ($s === "c") {
+                            return 3;
+                        } elseif ($s === "e") {
+                            return 5;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
             ],
             'redundantEmptyArray' => [
                 'code' => '<?php
@@ -2748,19 +4462,25 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
-            'assertionOfAnInterfaceAlreadyImplied' => [
+            'assertionOfAFinalClassAlreadyImplied' => [
                 'code' => '<?php
                     interface Comparable {
                         /** @psalm-assert-if-true static $object */
                         public function equals(Comparable $object): bool;
                     }
 
-                    function f(Comparable $left, Comparable $right): void {
+                    final class Money implements Comparable {
+                        public function equals(Comparable $object): bool {
+                            return $object instanceof self;
+                        }
+                    }
+
+                    function f(Money $left, Money $right): void {
                         if ($left->equals($right)) {
                             echo "yes";
                         }
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Type Comparable for $right is always Comparable',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Type Money for $right is always Money',
             ],
             'assignedArrayOffsetCheckedTwice' => [
                 'code' => '<?php
@@ -2774,6 +4494,54 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'coalesceOfAListOffsetThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(string $q): string {
+                        $a = explode(",", $q);
+
+                        return $a[0] ?? "";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Docblock-defined type string for $a[0] is always isset',
+            ],
+            'coalesceOfAnArrayShapeKeyThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = ["k" => "v"];
+
+                        return $a["k"] ?? "x";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type \'v\' for $a[\'k\'] is always isset',
+            ],
+            'issetOfAnArrayShapeKeyThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = ["k" => "v"];
+
+                        return isset($a["k"]) ? $a["k"] : "x";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type \'v\' for $a[\'k\'] is always isset',
+            ],
+            'negatedIssetOfAnArrayShapeKeyThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = ["k" => "v"];
+
+                        if (!isset($a["k"])) {
+                            return "x";
+                        }
+
+                        return $a["k"];
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type \'v\' for $a[\'k\'] is always isset, so its negation can never be true',
+            ],
+            'issetOfAnArrayShapeKeyThatAlwaysExistsFromADocblock' => [
+                'code' => '<?php
+                    /** @param array{k: int} $a */
+                    function f(array $a): int {
+                        return $a["k"] ?? 0;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'repeatedPathBelowAnAssignedVariableInAnAndChainIsStillRedundant' => [
                 'code' => '<?php
@@ -2866,6 +4634,31 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
             ],
+            'propertyAssertedAgainNextToAnOrOfAndsTooLargeToNegate' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function reset(): bool {
+                            $this->m = 0;
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c, int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, int $x4, int $y4, int $x5, int $y5, int $x6, int $y6): void {
+                        if ($c->n && $c->reset() && $c->n && ($x1 > 1 && $y1 > 1
+                            || $x2 > 1 && $y2 > 1
+                            || $x3 > 1 && $y3 > 1
+                            || $x4 > 1 && $y4 > 1
+                            || $x5 > 1 && $y5 > 1
+                            || $x6 > 1 && $y6 > 1)
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
             'propertyThatAMethodCalledBeforeTheConditionDoesNotWrite' => [
                 'code' => '<?php
                     final class Counter {
@@ -2907,12 +4700,364 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->items[0] is isset has already been asserted',
             ],
+            'propertyThatAPrivateMethodOfTheMethodCalledDoesNotWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function resetIndirect(): bool {
+                            $this->doReset();
+                            return true;
+                        }
+
+                        private function doReset(): void {
+                            $this->m = 0;
+                        }
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && $c->resetIndirect() && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnArgumentThatAFunctionDoesNotWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+                    }
+
+                    function resetM(Counter $c): bool {
+                        $c->m = 0;
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && resetM($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnotherArgumentThatAFunctionWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetSecond(Counter $a, Counter $b): bool {
+                        $b->n = 0;
+                        return true;
+                    }
+
+                    function f(Counter $c, Counter $d): void {
+                        if ($c->n && resetSecond($c, $d) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnArgumentPassedToAFunctionWritingAnotherProperty' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+                    }
+
+                    function resetM(Counter $c): bool {
+                        $c->m = 0;
+                        return true;
+                    }
+
+                    function outer(Counter $c): bool {
+                        return resetM($c);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && outer($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnArgumentAFirstClassCallableIsMadeOfAMethodOf' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function resetSelf(): void {
+                            $this->n = 0;
+                        }
+                    }
+
+                    function make(Counter $c): bool {
+                        $reset = $c->resetSelf(...);
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && make($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $c->n has already been asserted',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAnArgumentPassedOnAsAnotherArgument' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetC(Counter $c): bool {
+                        $c->n = 0;
+                        return true;
+                    }
+
+                    function resetSecond(Counter $a, Counter $b): bool {
+                        return resetC($b);
+                    }
+
+                    function f(Counter $c, Counter $d): void {
+                        if ($c->n && resetSecond($c, $d) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnObjectCastFromAnArrayReassignedBeforeACallWritesIt' => [
+                'code' => '<?php
+                    function write(stdClass $s): void {
+                        $s->r = "x";
+                    }
+
+                    function f(): string {
+                        $s = (object) ["r" => [], "m" => 0];
+                        $s->r = "a";
+                        write($s);
+                        return $s->r . "b";
+                    }',
+                'error_message' => 'MixedOperand',
+            ],
+            'issetOfAPropertyThatTheConstructorAssignsThroughAPrivateMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public int $p;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->p = 1;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        if (isset($a->p)) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - Type int for $a->p is always isset',
+            ],
             'identicalComparisonOfAShapeWithAShorterOneIsImpossible' => [
                 'code' => '<?php
                     function f(): bool {
                         return [1, 2] === [3];
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - list{3} cannot be identical to list{1, 2',
+            ],
+            'isStringOfALiteralIsImpossible' => [
+                'code' => '<?php
+                    if (is_string(123)) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 123 does not contain string',
+            ],
+            'isStringOfAReturnValueIsImpossible' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (is_string(ret())) {
+                        echo "never";
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 does not contain string',
+            ],
+            'negatedIsStringOfALiteralIsRedundant' => [
+                'code' => '<?php
+                    if (!is_string(123)) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - 123 can never contain string',
+            ],
+            'negatedIsStringOfAReturnValueIsRedundant' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (!is_string(ret())) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26 - Docblock type 123 can never contain string',
+            ],
+            'gettypeOfALiteralIsImpossible' => [
+                'code' => '<?php
+                    if (gettype(123) === "string") {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 123 does not contain string',
+            ],
+            'gettypeOfAReturnValueIsImpossible' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (gettype(ret()) === "string") {
+                        echo "never";
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 does not contain string',
+            ],
+            'negatedGettypeOfAReturnValueIsRedundant' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (gettype(ret()) !== "string") {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 can never contain string',
+            ],
+            'gettypeOfALiteralThatHoldsIsRedundant' => [
+                'code' => '<?php
+                    if (gettype(123) === "integer") {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 123 always contains int',
+            ],
+            'getDebugTypeOfAReturnValueIsImpossible' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (get_debug_type(ret()) === "string") {
+                        echo "never";
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 does not contain string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeOfALiteralThatHoldsIsRedundant' => [
+                'code' => '<?php
+                    if (get_debug_type(123) === "int") {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 123 always contains int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'isFloatOfAnIntLiteralIsImpossible' => [
+                'code' => '<?php
+                    if (is_float(1)) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 1 does not contain float',
+            ],
+            'instanceofOfAReturnValueOfAnotherFinalClassIsImpossible' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (a() instanceof B) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - A does not contain B',
+            ],
+            'instanceofOfANullableReturnValueOfAnotherFinalClassIsImpossible' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(): ?A {
+                        return null;
+                    }
+
+                    if (a() instanceof B) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - A|null does not contain B',
+            ],
+            'negatedInstanceofOfAReturnValueOfAnotherFinalClassIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (!(a() instanceof B)) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:27 - A can never contain B',
+            ],
+            'instanceofOfAReturnValueOfItsClassIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (a() instanceof A) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A always contains A',
+            ],
+            'arrayIsListOfANonEmptyArrayOfStringKeysIsImpossible' => [
+                'code' => '<?php
+                    /** @return non-empty-array<string, string> */
+                    function getMap(): array {
+                        return ["a" => "b"];
+                    }
+
+                    if (array_is_list(getMap())) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - non-empty-array<string, string> does not contain list<mixed',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedInstanceofOfAReturnValueOfItsClassIsImpossible' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (!(a() instanceof A)) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:27 - !A does not contain A',
             ],
         ];
     }

@@ -14,6 +14,10 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -77,6 +81,19 @@ final class TypeExpanderTest extends TestCase
         }
     }
 
+    public function testCombinesUnionOfValueTypesAndClassesWithNothingToExpand(): void
+    {
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php class A {} class B extends A {}');
+        $this->analyzeFile($file_path, new Context());
+
+        foreach (['B|null|A' => 'A|null', 'A|string|B' => 'A|string'] as $type_string => $expected) {
+            $expanded = TypeExpander::expandUnion($this->codebase, Type::parseString($type_string), null, null, null);
+
+            $this->assertSame($expected, $expanded->getId());
+        }
+    }
+
     public function testRebuildsTypeHoldingATypeVariableWithNewBounds(): void
     {
         $bounds = new TypeVariableBounds([new TemplateBound(Type::getInt())]);
@@ -90,6 +107,28 @@ final class TypeExpanderTest extends TestCase
         $expanded = TypeExpander::expandUnion($this->codebase, $type, null, null, null);
 
         $this->assertSame('array<int, $T:int|string>', $expanded->getId());
+    }
+
+    public function testKeepsANeverBoundTypeVariableNextToAnUnchangedPart(): void
+    {
+        $variable = new TTypeVariable('$T', new TypeVariableBounds([new TemplateBound(Type::getNever())]));
+        $type = new Union([$variable, new TNull()]);
+
+        $expanded = TypeExpander::expandUnion($this->codebase, $type, null, null, null);
+
+        $this->assertTrue($expanded->hasType($variable->getKey()));
+        $this->assertTrue($expanded->isNullable());
+    }
+
+    public function testKeepsANeverBoundTypeVariableNextToAnExpandedPart(): void
+    {
+        $variable = new TTypeVariable('$T', new TypeVariableBounds([new TemplateBound(Type::getNever())]));
+        $type = new Union([$variable, new TNamedObject('self')]);
+
+        $expanded = TypeExpander::expandUnion($this->codebase, $type, 'Exception', null, null);
+
+        $this->assertTrue($expanded->hasType($variable->getKey()));
+        $this->assertTrue($expanded->hasType('Exception'));
     }
 
     public function testResetsFlagsOfKeptTypeLikeARebuiltType(): void
@@ -111,5 +150,17 @@ final class TypeExpanderTest extends TestCase
         $this->assertFalse($expanded->failed_reconciliation);
         $this->assertFalse($expanded->ignore_isset);
         $this->assertFalse($expanded->different);
+    }
+
+    public function testUnrepresentableDocblockIntersectionBecomesADocblockMixedNotSetByALoop(): void
+    {
+        $intersection = new TIntersection([Type::parseString('literal-string'), Type::parseString('non-falsy-string')], true);
+
+        $expanded = TypeExpander::expandUnion($this->codebase, new Union([$intersection]), null, null, null);
+
+        $mixed = $expanded->getSingleAtomic();
+        $this->assertInstanceOf(TMixed::class, $mixed);
+        $this->assertFalse($mixed->from_loop_isset);
+        $this->assertTrue($mixed->from_docblock);
     }
 }

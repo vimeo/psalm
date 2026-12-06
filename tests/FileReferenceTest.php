@@ -656,6 +656,21 @@ final class FileReferenceTest extends TestCase
                 'A::foo',
                 ['9:36:foo', '13:29:foo'],
             ],
+            'getStaticMethodLocationOncePerCall' => [
+                '<?php
+                    class A {
+                        public static function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    A::foo();
+                    echo B::foo();',
+                'A::foo',
+                ['10:24:foo', '11:29:foo'],
+            ],
             'getInterfaceMethodLocationWithUsedReturnValue' => [
                 '<?php
                     interface I {

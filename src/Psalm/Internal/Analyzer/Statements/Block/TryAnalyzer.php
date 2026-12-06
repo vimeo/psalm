@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -24,10 +25,12 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_values;
 use function in_array;
 use function is_string;
 use function strpos;
@@ -131,7 +134,6 @@ final class TryAnalyzer
             [],
         );
 
-        /** @var array<string, int> */
         $newly_assigned_var_ids = $context->assigned_var_ids;
 
         $context->assigned_var_ids = array_merge(
@@ -173,13 +175,24 @@ final class TryAnalyzer
             && $context->loop_scope->final_actions
             && !in_array(ScopeAnalyzer::ACTION_NONE, $context->loop_scope->final_actions, true);
 
+        // a variable the body assigns only right before a return, which can't throw, is never seen so by a catch
+        $assigned_before_a_return = self::getVarsOnlyAssignedBeforeAReturn($stmt->stmts);
+        $newly_assigned_var_ids = array_diff_key($newly_assigned_var_ids, $assigned_before_a_return);
+
         if (!$all_catches_leave) {
+            // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
+            // enters: the clauses of the body hold only where it ended normally
+            $context->clauses = $old_context->clauses;
+
             foreach ($newly_assigned_var_ids as $assigned_var_id => $_) {
                 $context->removeVarFromConflictingClauses($assigned_var_id);
             }
 
             // a branch of the body keeps the clauses that hold at its end, not where an exception may leave it
-            $context->removeClausesOfVarsChangedSince($old_context->parent_remove_vars);
+            $context->removeClausesOfVarsChangedSince(
+                array_intersect_key($context->parent_remove_vars, $assigned_before_a_return)
+                    + $old_context->parent_remove_vars,
+            );
         } else {
             foreach ($newly_assigned_var_ids as $assigned_var_id => $_) {
                 $try_context->removeVarFromConflictingClauses($assigned_var_id);
@@ -351,6 +364,9 @@ final class TryAnalyzer
             if ($catch->var && is_string($catch->var->name)) {
                 $catch_var_id = '$' . $catch->var->name;
 
+                // a closure binds the variable it captured by reference
+                AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $catch_context, $catch->var);
+
                 $catch_context->vars_in_scope[$catch_var_id] = new Union(
                     array_map(
                         static fn(string $fq_catch_class): TNamedObject => new TNamedObject(
@@ -515,6 +531,9 @@ final class TryAnalyzer
                     $catch_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,
                 );
+
+                // what a catch that goes on assigns is possibly assigned after the try
+                $context->possibly_assigned_var_ids += $catch_context->possibly_assigned_var_ids;
             } else {
                 if ($stmt->finally) {
                     $context->vars_possibly_in_scope = array_merge(
@@ -571,7 +590,36 @@ final class TryAnalyzer
                     }
                 }
 
+                // the state the code after the try starts from: the end of the try or of a catch that goes on
+                $post_try_context = clone $context;
+                $post_try_context->inside_finally = true;
+                $post_try_context->assigned_var_ids = [];
+                $post_try_context->possibly_assigned_var_ids = [];
+
                 $statements_analyzer->analyze($stmt->finally->stmts, $finally_context);
+
+                // a variable the finally block assigns on some paths only holds, after the try, what the block leaves
+                // when it runs from that state: the type it ends with has the state before the try in it too
+                $partially_assigned_var_ids = [];
+
+                foreach ($finally_context->possibly_assigned_var_ids as $var_id => $_) {
+                    if (!isset($finally_context->assigned_var_ids[$var_id])) {
+                        $partially_assigned_var_ids[$var_id] = true;
+                    }
+                }
+
+                if ($partially_assigned_var_ids !== []) {
+                    $statements_analyzer->node_data->startTrial();
+                    IssueBuffer::startRecording();
+
+                    try {
+                        $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
+                    } finally {
+                        IssueBuffer::clearRecordingLevel();
+                        IssueBuffer::stopRecording();
+                        $statements_analyzer->node_data->rollbackTrial();
+                    }
+                }
 
                 // the code after the try runs after the finally
                 $context->intersectNullArrayOffsets($finally_context);
@@ -585,20 +633,39 @@ final class TryAnalyzer
 
                 $finally_has_returned = $finally_context->has_returned;
 
-                /** @var string $var_id */
-                foreach ($finally_context->assigned_var_ids as $var_id => $_) {
+                // a variable assigned on some paths of the finally block only (in a condition, a loop, a nested try)
+                // takes what it holds after the block too
+                $finally_assigned_var_ids = $finally_context->assigned_var_ids
+                    + $finally_context->possibly_assigned_var_ids;
+
+                foreach ($finally_assigned_var_ids as $var_id => $_) {
                     if (isset($context->vars_in_scope[$var_id])
                         && isset($finally_context->vars_in_scope[$var_id])
                     ) {
-                        $possibly_undefined = $context->vars_in_scope[$var_id]->possibly_undefined
-                            && $context->vars_in_scope[$var_id]->possibly_undefined_from_try;
+                        $type_after_try = $context->vars_in_scope[$var_id];
+
+                        if (isset($partially_assigned_var_ids[$var_id])
+                            && isset($post_try_context->vars_in_scope[$var_id])
+                        ) {
+                            $context->vars_in_scope[$var_id] = $post_try_context->vars_in_scope[$var_id];
+                            continue;
+                        }
 
                         // the finally block started from every state the try and the catches can end in
                         $context->vars_in_scope[$var_id] = $finally_context->vars_in_scope[$var_id];
 
-                        if ($possibly_undefined) {
-                            $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
-                                ->setPossiblyUndefined(false, false);
+                        if (isset($finally_context->assigned_var_ids[$var_id])) {
+                            // assigned on every path of the finally block: set whatever the try left
+                            if ($type_after_try->possibly_undefined && $type_after_try->possibly_undefined_from_try) {
+                                $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                                    ->setPossiblyUndefined(false, false);
+                            }
+                        } elseif ($type_after_try->possibly_undefined) {
+                            // a path of the finally block that does not assign it leaves it as the try left it
+                            $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->setPossiblyUndefined(
+                                true,
+                                $type_after_try->possibly_undefined_from_try,
+                            );
                         }
                     } elseif (isset($finally_context->vars_in_scope[$var_id])) {
                         $context->vars_in_scope[$var_id] = $finally_context->vars_in_scope[$var_id];
@@ -629,5 +696,106 @@ final class TryAnalyzer
         $context->has_returned = ($body_has_returned && $all_catches_leave) || $finally_has_returned;
 
         return null;
+    }
+
+    /**
+     * The variables the statements use only in an assignment followed by a `return` that can't throw
+     * (`if ($c) { $x = null; return; }`), looking into the branches of an `if`
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return array<string, true>
+     */
+    private static function getVarsOnlyAssignedBeforeAReturn(array $stmts): array
+    {
+        $assigned_var_ids = [];
+        $other_nodes = [];
+
+        self::collectAssignmentsBeforeAReturn($stmts, $assigned_var_ids, $other_nodes);
+
+        if ($assigned_var_ids === []) {
+            return [];
+        }
+
+        $vars = (new PhpParser\NodeFinder())->findInstanceOf($other_nodes, PhpParser\Node\Expr\Variable::class);
+
+        foreach ($vars as $var) {
+            if (is_string($var->name)) {
+                unset($assigned_var_ids['$' . $var->name]);
+            }
+        }
+
+        return $assigned_var_ids;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<string, true> $assigned_var_ids
+     * @param list<PhpParser\Node> $other_nodes the nodes of the statements outside of those assignments
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function collectAssignmentsBeforeAReturn(
+        array $stmts,
+        array &$assigned_var_ids,
+        array &$other_nodes,
+    ): void {
+        $stmts = array_values($stmts);
+
+        foreach ($stmts as $i => $stmt) {
+            $next_stmt = $stmts[$i + 1] ?? null;
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression
+                && $stmt->expr instanceof PhpParser\Node\Expr\Assign
+                && $stmt->expr->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->expr->var->name)
+                && $next_stmt instanceof PhpParser\Node\Stmt\Return_
+                && self::cannotThrow($next_stmt->expr)
+            ) {
+                $assigned_var_ids['$' . $stmt->expr->var->name] = true;
+                $other_nodes[] = $stmt->expr->expr;
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\If_) {
+                $other_nodes[] = $stmt->cond;
+                self::collectAssignmentsBeforeAReturn($stmt->stmts, $assigned_var_ids, $other_nodes);
+
+                foreach ($stmt->elseifs as $elseif) {
+                    $other_nodes[] = $elseif->cond;
+                    self::collectAssignmentsBeforeAReturn($elseif->stmts, $assigned_var_ids, $other_nodes);
+                }
+
+                if ($stmt->else) {
+                    self::collectAssignmentsBeforeAReturn($stmt->else->stmts, $assigned_var_ids, $other_nodes);
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Block) {
+                self::collectAssignmentsBeforeAReturn($stmt->stmts, $assigned_var_ids, $other_nodes);
+            } else {
+                $other_nodes[] = $stmt;
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function cannotThrow(?PhpParser\Node\Expr $expr): bool
+    {
+        if ($expr === null
+            || $expr instanceof PhpParser\Node\Scalar
+            || $expr instanceof PhpParser\Node\Expr\Variable
+            || ($expr instanceof PhpParser\Node\Expr\ConstFetch
+                && in_array(strtolower($expr->name->toString()), ['true', 'false', 'null'], true))
+        ) {
+            return true;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if (!self::cannotThrow($item->key) || !self::cannotThrow($item->value) || $item->unpack) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 }

@@ -5,28 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use AssertionError;
-use Psalm\Config;
 use Psalm\Exception\UnsupportedIssueToFixException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
-use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Preloader;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ProjectCacheProvider;
-use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
-use Psalm\Progress\DebugProgress;
-use Psalm\Progress\DefaultProgress;
-use Psalm\Progress\LongProgress;
-use Psalm\Progress\VoidProgress;
 use Psalm\Report;
-use Psalm\Report\ReportOptions;
 
 use function array_filter;
 use function array_key_exists;
@@ -44,7 +31,6 @@ use function filter_var;
 use function fwrite;
 use function gc_collect_cycles;
 use function gc_disable;
-use function getcwd;
 use function implode;
 use function in_array;
 use function is_array;
@@ -93,6 +79,7 @@ final class Psalter
         'no-cache',
         'no-progress',
         'memory-limit:',
+        'use-ini-defaults',
     ];
 
     /** @param array<int,string> $argv */
@@ -115,7 +102,13 @@ final class Psalter
 
         CliUtils::setMemoryLimit($options);
 
-        self::syncShortOptions($options);
+        CliUtils::syncShortOptions($options, [
+            'help' => 'h',
+            'monochrome' => 'm',
+            'config' => 'c',
+            'root' => 'r',
+            'file' => 'f',
+        ]);
 
         if (isset($options['c']) && is_array($options['c'])) {
             fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
@@ -140,8 +133,11 @@ final class Psalter
                 -c, --config=psalm.xml
                     Path to a psalm.xml configuration file. Run psalm --init to create one.
 
+                --use-ini-defaults
+                    Use PHP-provided ini defaults for memory and error display
+
                 --memory-limit=LIMIT
-                    Use a specific memory limit.
+                    Use a specific memory limit. Cannot be combined with --use-ini-defaults
 
                 -m, --monochrome
                     Enable monochrome output.
@@ -223,21 +219,7 @@ final class Psalter
             exit(1);
         }
 
-        $current_dir = (string) getcwd();
-
-        if (isset($options['r']) && is_string($options['r'])) {
-            $root_path = realpath($options['r']);
-
-            if ($root_path === false) {
-                fwrite(
-                    STDERR,
-                    'Could not locate root directory ' . $current_dir . DIRECTORY_SEPARATOR . $options['r'] . PHP_EOL,
-                );
-                exit(1);
-            }
-
-            $current_dir = $root_path;
-        }
+        $current_dir = CliUtils::getCurrentDir($options);
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
@@ -245,25 +227,15 @@ final class Psalter
         IssueBuffer::captureServer($_SERVER);
 
         $include_collector = new IncludeCollector();
-        $autoloaders = $include_collector->runAndCollect(
-            // we ignore the FQN because of a hack in scoper.inc that needs full path
-            // phpcs:ignore SlevomatCodingStandard.Namespaces.ReferenceUsedNamesOnly.ReferenceViaFullyQualifiedName
-            /** @return list<ClassLoader> */
-            static fn(): array =>
-                CliUtils::requireAutoloaders($current_dir, isset($options['r']), $vendor_dir),
+        $autoloaders = CliUtils::loadAutoloaders(
+            $include_collector,
+            $current_dir,
+            isset($options['r']),
+            $vendor_dir,
         );
-        $ini_handler = new PsalmRestarter('PSALTER');
-        $ini_handler->disableExtensions([
-            'grpc',
-            'uopz',
-            'pcov',
-            'blackfire',
-            // Issues w/ parallel forking
-            'uv',
-        ]);
 
         // If Xdebug is enabled, restart without it
-        $ini_handler->check();
+        CliUtils::createRestarter('PSALTER')->check();
 
         Preloader::preload();
 
@@ -289,68 +261,33 @@ final class Psalter
             chdir($current_dir);
         }
         
-        $in_ci = CliUtils::runningInCI();
+        $plugins = [];
 
-        $threads = Psalm::getThreads($options, $config, false);
-        $scanThreads = Psalm::getThreads($options, $config, true);
+        if (isset($options['plugin'])) {
+            $plugins = $options['plugin'];
 
-        if ($config->cache_directory === null) {
-            $providers = new Providers(
-                new FileProvider(),
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider(),
-                null,
-                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                null,
-                new ProjectCacheProvider(),
-            );
+            if (!is_array($plugins)) {
+                $plugins = [$plugins];
+            }
         }
 
-        $debug = array_key_exists('debug', $options) || array_key_exists('debug-by-line', $options);
-        // CI takes precedence over AI detection: persistent CI logs still want
-        // per-phase breadcrumbs for humans reviewing the build.
-        $no_progress = isset($options['no-progress'])
-            || (!$in_ci && CliUtils::runningUnderAiAgent());
-        if ($debug) {
-            $progress = new DebugProgress();
-        } elseif ($no_progress) {
-            $progress = new VoidProgress();
-        } elseif ($in_ci || !CliUtils::streamIsInteractive(STDERR)) {
-            // Same rationale as in Psalm.php: a `\r`-based progress bar on a
-            // piped stderr just floods the log with every intermediate update.
-            $progress = new LongProgress(true, false, true);
-        } else {
-            $progress = new DefaultProgress();
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
         }
 
-        $stdout_report_options = new ReportOptions();
-        $stdout_report_options->use_color = CliUtils::useColor($options, true);
-        $stdout_report_options->in_ci = $in_ci;
-
-        $project_analyzer = new ProjectAnalyzer(
+        $project_analyzer = CliUtils::createAlterProjectAnalyzer(
             $config,
-            $providers,
-            $stdout_report_options,
-            [],
-            $threads,
-            $scanThreads,
-            $progress,
+            $options,
+            $current_dir,
+            CliUtils::runningInCI(),
         );
+        $file_provider = $project_analyzer->getCodebase()->file_provider;
 
         if (array_key_exists('list-supported-issues', $options)) {
             echo implode(',', $project_analyzer->getAllIssuesToFix()) . PHP_EOL;
             exit();
-        }
-
-        if (array_key_exists('debug-by-line', $options)) {
-            $project_analyzer->debug_lines = true;
-        }
-
-        if (array_key_exists('debug-emitted-issues', $options)) {
-            $config->debug_emitted_issues = true;
         }
 
         if (array_key_exists('issues', $options)) {
@@ -370,10 +307,8 @@ final class Psalter
             $keyed_issues = [];
         }
 
-        CliUtils::initPhpVersion($options, $config, $project_analyzer);
-
         if (isset($options['codeowner'])) {
-            $codeowner_files = self::loadCodeowners($providers, $current_dir);
+            $codeowner_files = self::loadCodeowners($file_provider, $current_dir);
 
             $desired_codeowners = is_array($options['codeowner']) ? $options['codeowner'] : [$options['codeowner']];
 
@@ -418,21 +353,6 @@ final class Psalter
             }
 
             ParsedDocblock::addNewLineBetweenAnnotations($doc_block_add_new_line_before_return);
-        }
-
-        $plugins = [];
-
-        if (isset($options['plugin'])) {
-            $plugins = $options['plugin'];
-
-            if (!is_array($plugins)) {
-                $plugins = [$plugins];
-            }
-        }
-
-        /** @var string $plugin_path */
-        foreach ($plugins as $plugin_path) {
-            Config::getInstance()->addPluginPath($plugin_path);
         }
 
         $find_unused_code = array_key_exists('find-unused-code', $options);
@@ -480,7 +400,7 @@ final class Psalter
                     if (!is_dir($path_to_check)) {
                         $files_to_update[] = (string) realpath($path_to_check);
                     } else {
-                        foreach ($providers->file_provider->getFilesInDir($path_to_check, ['php']) as $php_file_path) {
+                        foreach ($file_provider->getFilesInDir($path_to_check, ['php']) as $php_file_path) {
                             $files_to_update[] = $php_file_path;
                         }
                     }
@@ -491,48 +411,14 @@ final class Psalter
 
             $project_analyzer->check($current_dir);
         } elseif ($paths_to_check) {
-            foreach ($paths_to_check as $path_to_check) {
-                if (is_dir($path_to_check)) {
-                    $project_analyzer->checkDir($path_to_check);
-                } else {
-                    $project_analyzer->checkFile($path_to_check);
-                }
-            }
+            $project_analyzer->checkPaths($paths_to_check);
         }
 
         IssueBuffer::finish($project_analyzer, false, $start_time);
     }
 
-    /**
-     * @param array<string, false|list<mixed>|string> $options
-     * @param-out array<string, false|list<mixed>|string> $options
-     * @psalm-capabilities write-refs|read-props
-     */
-    private static function syncShortOptions(array &$options): void
-    {
-        if (array_key_exists('help', $options)) {
-            $options['h'] = false;
-        }
-
-        if (array_key_exists('monochrome', $options)) {
-            $options['m'] = false;
-        }
-
-        if (isset($options['config'])) {
-            $options['c'] = $options['config'];
-        }
-
-        if (isset($options['root'])) {
-            $options['r'] = $options['root'];
-        }
-
-        if (isset($options['file'])) {
-            $options['f'] = $options['file'];
-        }
-    }
-
     /** @return array<string, array<int, string>> */
-    private static function loadCodeowners(Providers $providers, string $root_dir): array
+    private static function loadCodeowners(FileProvider $file_provider, string $root_dir): array
     {
         if (file_exists($root_dir . '/CODEOWNERS')) {
             $codeowners_file_path = (string) realpath($root_dir . '/CODEOWNERS');
@@ -588,7 +474,7 @@ final class Psalter
                     $codeowner_files[$path] = $owners;
                 }
             } else {
-                foreach ($providers->file_provider->getFilesInDir($path, ['php']) as $php_file_path) {
+                foreach ($file_provider->getFilesInDir($path, ['php']) as $php_file_path) {
                     $codeowner_files[$php_file_path] = $owners;
                 }
             }

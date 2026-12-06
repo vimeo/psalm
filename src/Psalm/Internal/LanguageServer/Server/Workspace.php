@@ -16,6 +16,8 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use function array_filter;
 use function array_map;
 use function in_array;
+use function is_array;
+use function is_object;
 use function realpath;
 
 /**
@@ -71,6 +73,9 @@ final class Workspace
             return;
         }
 
+        // the open files may use what the changed files declare
+        $reanalyze = false;
+        $changed_files = [];
         foreach ($changes as $change) {
             $file_path = $this->server->uriToPath($change->uri);
 
@@ -78,8 +83,16 @@ final class Workspace
                 continue;
             }
 
+            $this->codebase->file_provider->forgetContents($file_path);
+
+            if ($this->server->reloadBaselineIfItIs($file_path)) {
+                $reanalyze = true;
+                continue;
+            }
+
             if ($change->type === FileChangeType::DELETED) {
                 $this->codebase->invalidateInformationForFile($file_path);
+                $reanalyze = true;
                 continue;
             }
 
@@ -92,25 +105,36 @@ final class Workspace
             }
 
             //If the file is currently open then dont analyze it because its tracked in didChange
-            if (!$this->codebase->file_provider->isOpen($file_path)) {
-                $this->server->queueClosedFileAnalysis($file_path, $change->uri);
+            if (!isset($this->codebase->file_provider->getOpenFilesPath()[$file_path])) {
+                $changed_files[$file_path] = $change->uri;
+                $reanalyze = true;
             }
+        }
+
+        if ($reanalyze) {
+            $this->server->queueFileAnalysisWithOpenedFiles($changed_files);
         }
     }
 
-    // @codingStandardsIgnoreStart
     /**
-     * A notification sent from the client to the server to signal the change of configuration settings.
+     * A notification sent from the client to the server to signal the change of configuration settings. Clients that
+     * push settings send their psalm section along, the others are asked for it.
      *
-     * @psalm-suppress PossiblyUnusedMethod, UnusedParam, MissingParamType
+     * @psalm-suppress PossiblyUnusedMethod
      */
-    public function didChangeConfiguration($settings): void
+    public function didChangeConfiguration(mixed $settings = null): void
     {
-        // @codingStandardsIgnoreEnd
         $this->server->logDebug(
             'workspace/didChangeConfiguration',
         );
-        $this->server->client->refreshConfiguration();
+
+        if (is_object($settings) && isset($settings->psalm)) {
+            $this->server->client->applySettings($settings->psalm);
+        } elseif (is_array($settings) && isset($settings['psalm'])) {
+            $this->server->client->applySettings($settings['psalm']);
+        } else {
+            $this->server->client->refreshConfiguration();
+        }
     }
 
     // @codingStandardsIgnoreStart
@@ -136,18 +160,7 @@ final class Workspace
                 /** @var array{uri: string} */
                 $arguments = (array) $arguments;
                 $file = $this->server->uriToPath($arguments['uri']);
-                $this->codebase->reloadFiles(
-                    $this->project_analyzer,
-                    [$file],
-                    true,
-                );
-
-                $this->codebase->analyzer->addFilesToAnalyze(
-                    [$file => $file],
-                );
-                $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
-
-                $this->server->emitVersionedIssues([$file => $arguments['uri']]);
+                $this->server->analyzeAgain($file, $arguments['uri']);
                 break;
         }
     }

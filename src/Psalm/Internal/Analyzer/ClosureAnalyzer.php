@@ -282,6 +282,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             foreach ($closure->byref_uses as $use_name => $_) {
                 $var_id = '$' . $use_name;
 
+                // a closure analysed here records the variables it writes through the references (see
+                // FunctionLikeAnalyzer): one it only reads is left as it is by the call
+                if (isset($closure->byref_use_scopes[$use_name])
+                    && !isset($closure->byref_use_types[$use_name])
+                    && !isset($context->references_to_external_scope[$var_id])
+                ) {
+                    continue;
+                }
+
                 if (!isset($closure->byref_use_scopes[$use_name])
                     || in_array($scope_id, $closure->byref_use_scopes[$use_name], true)
                     || isset($context->references_to_external_scope[$var_id])
@@ -294,6 +303,70 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $statements_analyzer->node_data->setVarIdsWrittenByCall($callable, $var_ids);
 
         return $var_ids;
+    }
+
+    /**
+     * After a call of the callable, the variables of analyzeVarIdsWrittenByCall() may hold what a closure leaves in
+     * them, whatever this scope assigned to them since the closure was made
+     *
+     * @param array<string, true> $var_ids
+     */
+    public static function addTypesWrittenByCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+        array $var_ids,
+    ): void {
+        if (!$var_ids) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $types_at_call = $context->vars_in_scope;
+
+        foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if (!$closure instanceof TClosure) {
+                continue;
+            }
+
+            $holds_creation_types = self::holdsCreationTypes($types_at_call, $closure);
+
+            foreach ($closure->byref_use_types as $use_name => $written_type) {
+                $var_id = '$' . $use_name;
+
+                if (isset($var_ids[$var_id], $context->vars_in_scope[$var_id])) {
+                    // from these very types, with their literals, the closure leaves what it left where it was created
+                    if ($holds_creation_types) {
+                        $written_type = $closure->byref_use_creation_types[$use_name]
+                            ->setByRef($written_type->by_ref)
+                            ->setParentNodes($written_type->parent_nodes);
+                    }
+
+                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $context->vars_in_scope[$var_id],
+                        $written_type,
+                        $codebase,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether every variable the closure captured by reference still has the type it had once the closure was created
+     *
+     * @param array<string, Union> $types
+     * @psalm-pure
+     */
+    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    {
+        foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
+            if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
+                return false;
+            }
+        }
+
+        return $closure->byref_use_creation_types !== [];
     }
 
     /**
@@ -314,7 +387,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         if ($stmt->static
             || !$bound_this_type instanceof Union
-            || !$bound_this_type->isSingle()
+            || !$bound_this_type->isSingleAtomic()
         ) {
             return null;
         }
@@ -396,7 +469,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $widened[$atomic->getKey()] = $atomic;
         }
 
-        return $changed ? $type->setTypes($widened) : $type;
+        if (!$changed) {
+            return $type;
+        }
+
+        $widened_type = $type->setTypes($widened);
+
+        return $type->isFromTypeVariable() ? $widened_type->setFromTypeVariable(true) : $widened_type;
     }
 
     /**
@@ -475,7 +554,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         } elseif (!$statements_analyzer->isStatic() && !$closure_analyzer->isStatic()) {
             if ($context->self) {
                 $outer_this_atomic = isset($context->vars_in_scope['$this'])
-                    && $context->vars_in_scope['$this']->isSingle()
+                    && $context->vars_in_scope['$this']->isSingleAtomic()
                     ? $context->vars_in_scope['$this']->getSingleAtomic()
                     : null;
 
@@ -647,6 +726,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
+        // and with the extensions it checked
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if (str_starts_with($var_id, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+                $use_context->vars_in_scope[$var_id] = $type;
+            }
+        }
+
         $use_context->calling_method_id = $context->calling_method_id;
         $use_context->calling_function_id = $context->calling_function_id;
         $use_context->phantom_classes = $context->phantom_classes;
@@ -659,8 +745,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             // was a reference already
             $context->vars_in_scope[$key] = $value->setByRef($was_by_ref[$key] ?? false);
 
-            // the closure may change it whenever it is called
-            $context->removeVarFromConflictingClauses($key, $context->vars_in_scope[$key], $statements_analyzer);
+            // the closure may change it whenever it is called, if it writes it
+            if (isset($closure_analyzer->captured_by_ref_writes[$key])) {
+                $context->removeVarFromConflictingClauses($key, $context->vars_in_scope[$key], $statements_analyzer);
+            }
         }
 
         // the closure writes variables it shares with this scope: when such a variable is
@@ -680,6 +768,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             if ($enclosing_closure !== null) {
                 $enclosing_closure->signalling_by_ref_capture = true;
+                $enclosing_closure->captured_by_ref_writes[$var_id] = true;
             }
 
             $statements_analyzer->signalMutation(

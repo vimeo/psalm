@@ -1,0 +1,4 @@
+{
+    "name": "psalm/suicidal-autoloader-fixture",
+    "description": "Empty project: keeps Psalm from walking up to the composer.json of the Psalm repository"
+}

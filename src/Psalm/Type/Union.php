@@ -7,6 +7,7 @@ namespace Psalm\Type;
 use Override;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
+use Psalm\Internal\TypeVisitor\FromTypeVariableMarker;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic\TClassString;
@@ -23,6 +24,7 @@ use Psalm\Type\Atomic\TLiteralString;
  *      from_property?: bool,
  *      from_static_property?: bool,
  *      from_global_state?: bool,
+ *      possibly_filled_by_include?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -96,6 +98,12 @@ final class Union implements TypeNode
      * from such a value. Mutating it needs the write-globals capability.
      */
     public bool $from_global_state = false;
+
+    /**
+     * Whether an included file Psalm doesn't analyze may have written into this empty array, so that reading an item of
+     * it gives a value Psalm doesn't know rather than none
+     */
+    public bool $possibly_filled_by_include = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
@@ -227,11 +235,23 @@ final class Union implements TypeNode
                 if ($obj === null) {
                     $obj = clone $this;
                 }
-                /** @psalm-suppress ImpurePropertyAssignment We just cloned this object */
                 $obj->{$key} = $value;
             }
         }
         return $obj ?? $this;
+    }
+
+    /**
+     * Sets Atomic::$from_type_variable of all the types, however deeply nested
+     *
+     * @internal
+     * @psalm-suppress ImpureMethodCall FromTypeVariableMarker clones what it changes
+     */
+    public function setFromTypeVariable(bool $from_type_variable, bool $marks_numbers = true): self
+    {
+        $type = $this;
+        (new FromTypeVariableMarker($from_type_variable, $marks_numbers))->traverse($type);
+        return $type;
     }
 
     /**

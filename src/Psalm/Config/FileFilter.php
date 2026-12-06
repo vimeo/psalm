@@ -16,32 +16,39 @@ use function array_filter;
 use function array_map;
 use function array_merge;
 use function array_shift;
+use function array_slice;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
 use function glob;
+use function implode;
 use function in_array;
 use function is_dir;
 use function is_iterable;
 use function is_string;
+use function max;
+use function min;
 use function preg_match;
 use function preg_replace;
 use function preg_split;
-use function readlink;
 use function realpath;
 use function restore_error_handler;
 use function rtrim;
 use function set_error_handler;
 use function str_contains;
 use function str_replace;
-use function str_starts_with;
 use function stripos;
+use function strlen;
+use function strpos;
 use function strtolower;
+use function substr;
 
 use const DIRECTORY_SEPARATOR;
 use const E_WARNING;
 use const GLOB_NOSORT;
 use const GLOB_ONLYDIR;
+use const PHP_INT_MAX;
 
 /**
  * @psalm-consistent-constructor
@@ -50,11 +57,15 @@ use const GLOB_ONLYDIR;
 class FileFilter
 {
     /**
+     * Add to it with addDirectory(): allows() reads an index that method maintains
+     *
      * @var array<string>
      */
     protected array $directories = [];
 
     /**
+     * Add to it with addFile(): allows() reads an index that method maintains
+     *
      * @var array<string>
      */
     protected array $files = [];
@@ -68,6 +79,13 @@ class FileFilter
      * @var array<non-empty-string>
      */
     protected array $fq_classlike_patterns = [];
+
+    /**
+     * The wildcard class names of $fq_classlike_patterns, lowercased
+     *
+     * @var array<string>
+     */
+    protected array $fq_classlike_pattern_names = [];
 
     /**
      * @var array<non-empty-string>
@@ -103,6 +121,35 @@ class FileFilter
      * @var array<string, bool>
      */
     protected array $declare_strict_types = [];
+
+    /**
+     * Whether allowMissingFiles dropped a path that doesn't exist
+     */
+    protected bool $has_missing_paths = false;
+
+    /**
+     * @var array<string, true>
+     */
+    private array $file_set = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $file_set_lowercase = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $directory_set = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $directory_set_lowercase = [];
+
+    private int $min_directory_length = PHP_INT_MAX;
+
+    private int $max_directory_length = 0;
 
     /**
      * @psalm-mutation-free
@@ -152,6 +199,8 @@ class FileFilter
 
                     if (empty($globs)) {
                         if ($allow_missing_files) {
+                            $filter->has_missing_paths = true;
+
                             continue;
                         }
 
@@ -161,9 +210,13 @@ class FileFilter
                         );
                     }
 
+                    $directory_paths = [];
+
                     foreach ($globs as $glob_index => $glob_directory_path) {
                         if (!$glob_directory_path) {
                             if ($allow_missing_files) {
+                                $filter->has_missing_paths = true;
+
                                 continue;
                             }
 
@@ -173,77 +226,62 @@ class FileFilter
                             );
                         }
 
-                        if ($ignore_type_stats && $filter instanceof ProjectFileFilter) {
-                            $filter->ignore_type_stats[$glob_directory_path] = true;
+                        $directory_paths[] = $glob_directory_path;
+                    }
+                } else {
+                    $directory_path = realpath($prospective_directory_path);
+
+                    if (!$directory_path) {
+                        if ($allow_missing_files) {
+                            $filter->has_missing_paths = true;
+
+                            continue;
                         }
 
-                        if ($declare_strict_types && $filter instanceof ProjectFileFilter) {
-                            $filter->declare_strict_types[$glob_directory_path] = true;
-                        }
-
-                        $filter->addDirectory($glob_directory_path);
-                    }
-                    continue;
-                }
-
-                $directory_path = realpath($prospective_directory_path);
-
-                if (!$directory_path) {
-                    if ($allow_missing_files) {
-                        continue;
+                        throw new ConfigException(
+                            'Could not resolve config path to ' . $prospective_directory_path,
+                        );
                     }
 
-                    throw new ConfigException(
-                        'Could not resolve config path to ' . $prospective_directory_path,
-                    );
+                    if (!is_dir($directory_path)) {
+                        throw new ConfigException($directory_path . ' is not a directory');
+                    }
+
+                    $directory_paths = [$directory_path];
                 }
 
-                if (!is_dir($directory_path)) {
-                    throw new ConfigException(
-                        $base_dir . DIRECTORY_SEPARATOR . $directory_path
-                        . ' is not a directory',
-                    );
-                }
+                foreach ($directory_paths as $directory_path) {
+                    if ($resolve_symlinks) {
+                        /** @var RecursiveDirectoryIterator */
+                        $iterator = new RecursiveIteratorIterator(
+                            new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
+                            RecursiveIteratorIterator::LEAVES_ONLY,
+                            RecursiveIteratorIterator::CATCH_GET_CHILD,
+                        );
+                        $iterator->rewind();
 
-                if ($resolve_symlinks) {
-                    /** @var RecursiveDirectoryIterator */
-                    $iterator = new RecursiveIteratorIterator(
-                        new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
-                    );
-                    $iterator->rewind();
+                        while ($iterator->valid()) {
+                            if ($iterator->isLink()) {
+                                $linked_path = realpath($iterator->getPathname());
 
-                    while ($iterator->valid()) {
-                        if ($iterator->isLink()) {
-                            $linked_path = (string) readlink($iterator->getPathname());
-
-                            if (stripos($linked_path, $directory_path) !== 0) {
-                                if ($ignore_type_stats && $filter instanceof ProjectFileFilter) {
-                                    $filter->ignore_type_stats[$directory_path] = true;
-                                }
-
-                                if ($declare_strict_types && $filter instanceof ProjectFileFilter) {
-                                    $filter->declare_strict_types[$directory_path] = true;
-                                }
-
-                                if (is_dir($linked_path)) {
-                                    $filter->addDirectory($linked_path);
+                                if ($linked_path !== false
+                                    && stripos(self::slashify($linked_path), self::slashify($directory_path)) !== 0
+                                    && is_dir($linked_path)
+                                ) {
+                                    $filter->addConfiguredDirectory(
+                                        $linked_path,
+                                        $ignore_type_stats,
+                                        $declare_strict_types,
+                                    );
                                 }
                             }
+
+                            $iterator->next();
                         }
-
-                        $iterator->next();
                     }
-                }
 
-                if ($ignore_type_stats && $filter instanceof ProjectFileFilter) {
-                    $filter->ignore_type_stats[$directory_path] = true;
+                    $filter->addConfiguredDirectory($directory_path, $ignore_type_stats, $declare_strict_types);
                 }
-
-                if ($declare_strict_types && $filter instanceof ProjectFileFilter) {
-                    $filter->declare_strict_types[$directory_path] = true;
-                }
-
-                $filter->addDirectory($directory_path);
             }
         }
 
@@ -267,6 +305,8 @@ class FileFilter
 
                     if (empty($globs)) {
                         if ($allow_missing_files) {
+                            $filter->has_missing_paths = true;
+
                             continue;
                         }
 
@@ -279,6 +319,8 @@ class FileFilter
                     foreach ($globs as $glob_index => $glob_file_path) {
                         if (!$glob_file_path) {
                             if ($allow_missing_files) {
+                                $filter->has_missing_paths = true;
+
                                 continue;
                             }
 
@@ -296,6 +338,8 @@ class FileFilter
 
                 if (!$file_path) {
                     if ($allow_missing_files) {
+                        $filter->has_missing_paths = true;
+
                         continue;
                     }
 
@@ -316,6 +360,7 @@ class FileFilter
                 if (str_contains($class_name, '*')) {
                     $regex = '/' . str_replace('*', '.*', str_replace('\\', '\\\\', $class_name)) . '/i';
                     $filter->fq_classlike_patterns[] = $regex;
+                    $filter->fq_classlike_pattern_names[] = $class_name;
                 } else {
                     $filter->fq_classlike_names[] = $class_name;
                 }
@@ -478,11 +523,11 @@ class FileFilter
     }
 
     /**
-     * @mutation-free
      * @param non-empty-list<non-empty-string> $parts
+     * @param array<string, true> $visited the real directories already searched for the rest of the pattern
      * @return array<string|false>
      */
-    private static function recursiveGlob(array $parts, bool $only_dir): array
+    private static function recursiveGlob(array $parts, bool $only_dir, array &$visited = []): array
     {
         if (count($parts) < 2) {
             if ($only_dir) {
@@ -498,6 +543,19 @@ class FileFilter
         }
 
         $first_dir = self::slashify($parts[0]);
+
+        // a directory reached again through a symlink (a cycle) is not searched again
+        $real_dir = realpath($first_dir);
+        if ($real_dir !== false) {
+            $visited_key = $real_dir . "\0" . implode("\0", array_slice($parts, 1));
+
+            if (isset($visited[$visited_key])) {
+                return [];
+            }
+
+            $visited[$visited_key] = true;
+        }
+
         $paths = glob($first_dir . '*', GLOB_ONLYDIR | GLOB_NOSORT);
         assert($paths !== false);
 
@@ -513,12 +571,12 @@ class FileFilter
         $result = [];
         foreach ($paths as $path) {
             $parts[0] = $path;
-            $result = array_merge($result, self::recursiveGlob($parts, $only_dir));
+            $result = array_merge($result, self::recursiveGlob($parts, $only_dir, $visited));
         }
         array_shift($parts);
         $parts[0] =  $first_dir . $parts[0];
 
-        return array_merge($result, self::recursiveGlob($parts, $only_dir));
+        return array_merge($result, self::recursiveGlob($parts, $only_dir, $visited));
     }
 
     /**
@@ -534,56 +592,69 @@ class FileFilter
      */
     public function allows(string $file_name, bool $case_sensitive = false): bool
     {
-        if ($this->inclusive) {
-            foreach ($this->directories as $include_dir) {
-                if ($case_sensitive) {
-                    if (str_starts_with($file_name, $include_dir)) {
-                        return true;
-                    }
-                } else {
-                    if (stripos($file_name, $include_dir) === 0) {
-                        return true;
-                    }
-                }
-            }
-
-            if ($case_sensitive) {
-                if (in_array($file_name, $this->files, true)) {
-                    return true;
-                }
-            } else {
-                if (in_array(strtolower($file_name), $this->files_lowercase, true)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        // exclusive
-        foreach ($this->directories as $exclude_dir) {
-            if ($case_sensitive) {
-                if (str_starts_with($file_name, $exclude_dir)) {
-                    return false;
-                }
-            } else {
-                if (stripos($file_name, $exclude_dir) === 0) {
-                    return false;
-                }
-            }
+        if (!$this->file_set && !$this->directory_set) {
+            return !$this->inclusive;
         }
 
         if ($case_sensitive) {
-            if (in_array($file_name, $this->files, true)) {
+            $listed = isset($this->file_set[$file_name])
+                || self::isInDirectories(
+                    $file_name,
+                    $this->directory_set,
+                    $this->min_directory_length,
+                    $this->max_directory_length,
+                    false,
+                );
+        } else {
+            $listed = ($this->file_set_lowercase && isset($this->file_set_lowercase[strtolower($file_name)]))
+                || self::isInDirectories(
+                    $file_name,
+                    $this->directory_set_lowercase,
+                    $this->min_directory_length,
+                    $this->max_directory_length,
+                    true,
+                );
+        }
+
+        return $listed === $this->inclusive;
+    }
+
+    /**
+     * Directories end with a separator, so only the prefixes of the path that end with one, and are as long as
+     * some directory, can match.
+     *
+     * @param array<string, true> $directories
+     * @psalm-pure
+     */
+    private static function isInDirectories(
+        string $file_name,
+        array $directories,
+        int $min_length,
+        int $max_length,
+        bool $lowercase,
+    ): bool {
+        if (!$directories) {
+            return false;
+        }
+
+        $last_offset = min($max_length, strlen($file_name)) - 1;
+        $offset = $min_length - 1;
+
+        while ($offset <= $last_offset) {
+            $offset = strpos($file_name, DIRECTORY_SEPARATOR, $offset);
+
+            if ($offset === false || $offset > $last_offset) {
                 return false;
             }
-        } else {
-            if (in_array(strtolower($file_name), $this->files_lowercase, true)) {
-                return false;
+
+            $prefix = substr($file_name, 0, ++$offset);
+
+            if (isset($directories[$lowercase ? strtolower($prefix) : $prefix])) {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /**
@@ -675,12 +746,46 @@ class FileFilter
     }
 
     /**
+     * What the filter selects by: the resolved files and directories, and the lowercased names of the classes,
+     * methods, properties, class constants and variables
+     *
+     * @return array<string>
+     * @psalm-mutation-free
+     */
+    public function getSelectors(): array
+    {
+        return array_values(array_filter(
+            [
+                ...$this->files,
+                ...$this->directories,
+                ...$this->fq_classlike_names,
+                ...$this->fq_classlike_pattern_names,
+                ...$this->method_ids,
+                ...$this->property_ids,
+                ...$this->class_constant_ids,
+                ...$this->var_names,
+            ],
+            static fn(string $selector): bool => $selector !== '',
+        ));
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function hasMissingPaths(): bool
+    {
+        return $this->has_missing_paths;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addFile(string $file_name): void
     {
         $this->files[] = $file_name;
         $this->files_lowercase[] = strtolower($file_name);
+        $this->file_set[$file_name] = true;
+        $this->file_set_lowercase[strtolower($file_name)] = true;
     }
 
     /**
@@ -688,6 +793,34 @@ class FileFilter
      */
     public function addDirectory(string $dir_name): void
     {
-        $this->directories[] = self::slashify($dir_name);
+        $dir_name = self::slashify($dir_name);
+        $this->directories[] = $dir_name;
+        $this->directory_set[$dir_name] = true;
+        $this->directory_set_lowercase[strtolower($dir_name)] = true;
+        $this->min_directory_length = min($this->min_directory_length, strlen($dir_name));
+        $this->max_directory_length = max($this->max_directory_length, strlen($dir_name));
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function addConfiguredDirectory(
+        string $dir_name,
+        bool $ignore_type_stats,
+        bool $declare_strict_types,
+    ): void {
+        $dir_name = self::slashify($dir_name);
+
+        if ($this instanceof ProjectFileFilter) {
+            if ($ignore_type_stats) {
+                $this->ignore_type_stats[$dir_name] = true;
+            }
+
+            if ($declare_strict_types) {
+                $this->declare_strict_types[$dir_name] = true;
+            }
+        }
+
+        $this->addDirectory($dir_name);
     }
 }

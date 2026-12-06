@@ -413,7 +413,8 @@ final class FileReferenceProvider
             }
         }
 
-        if ($this->cache) {
+        // The language server reads these from memory, and its cache directory is removed when the next one starts
+        if ($this->cache && !$codebase->server_mode) {
             $this->cache->setCachedFileReferences(self::$file_references);
             $this->cache->setCachedMethodDependencies(self::$method_dependencies);
             $this->cache->setCachedMixedMemberNameReferences(self::$references_to_mixed_member_names);
