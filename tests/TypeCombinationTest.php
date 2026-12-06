@@ -1458,6 +1458,27 @@ final class TypeCombinationTest extends TestCase
                     'Traversable<mixed, mixed>&Iterator',
                 ],
             ],
+            'traversableIntersectionsWithDifferentTypesAreKept' => [
+                'Traversable&ArrayAccess|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable&ArrayAccess',
+                ],
+            ],
+            'traversableIntersectionAndPlainTraversableAreKept' => [
+                'Traversable|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable',
+                ],
+            ],
+            'generatorIntersectionAndPlainGeneratorAreKept' => [
+                'Generator|Generator&Countable',
+                [
+                    'Generator&Countable',
+                    'Generator',
+                ],
+            ],
             'iterableIsNotIntersectedWithWhatOnlyAnotherIterableIs' => [
                 'iterable<mixed, mixed>',
                 [
