@@ -3843,99 +3843,14 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                $assigned_condition = $assign_value instanceof PhpParser\Node\Expr\BooleanNot
-                    ? $assign_value->expr
-                    : $assign_value;
-
-                if ($assign_value_type->isBool()
-                    && $assign_value !== null
-                    && ($assigned_condition instanceof PhpParser\Node\Expr\BinaryOp
-                        || $assigned_condition instanceof PhpParser\Node\Expr\Instanceof_
-                        || $assigned_condition instanceof PhpParser\Node\Expr\FuncCall
-                        || $assigned_condition instanceof PhpParser\Node\Expr\MethodCall
-                        || $assigned_condition instanceof PhpParser\Node\Expr\StaticCall
-                        || $assigned_condition instanceof PhpParser\Node\Expr\Isset_
-                        || $assigned_condition instanceof PhpParser\Node\Expr\Empty_)
-                ) {
-                    $var_object_id = spl_object_id($assign_var);
-                    $cond_object_id = spl_object_id($assign_value);
-
-                    // whether each mixed variable may be unset
-                    $mixed_vars = [];
-
-                    foreach ($context->vars_in_scope as $context_var_id => $context_type) {
-                        if ($context_type->isMixed()) {
-                            $mixed_vars[$context_var_id] = $context_type->possibly_undefined
-                                || $context_type->possibly_undefined_from_try;
-                        }
-                    }
-
-                    try {
-                        $cond_clauses = FormulaGenerator::getFormula(
-                            $cond_object_id,
-                            $cond_object_id,
-                            $assign_value,
-                            $context->self,
-                            $statements_analyzer,
-                            $codebase,
-                        );
-
-                        $right_clauses = Context::filterClauses(
-                            $var_id,
-                            self::forgetItemsOfMixedVars($cond_clauses, $mixed_vars, $cond_object_id),
-                        );
-
-                        $assignment_clauses = Algebra::combineOredClauses(
-                            [new Clause([$var_id => ['falsy' => new Falsy()]], $var_object_id, $var_object_id)],
-                            $right_clauses,
-                            $cond_object_id,
-                        );
-                    } catch (ComplicatedExpressionException) {
-                        $cond_clauses = [];
-                        $assignment_clauses = [];
-                    }
-
-                    // the variable is the result of the condition: where it is falsy, the condition is false
-                    if ($cond_clauses !== []) {
-                        try {
-                            $negated_clauses = Context::filterClauses(
-                                $var_id,
-                                self::forgetItemsOfMixedVars(
-                                    FormulaGenerator::getNegatedFormula(
-                                        $cond_clauses,
-                                        $assign_value,
-                                        $cond_object_id,
-                                        $context->self,
-                                        $statements_analyzer,
-                                        $codebase,
-                                    ),
-                                    $mixed_vars,
-                                    $cond_object_id,
-                                ),
-                            );
-
-                            if ($negated_clauses !== []) {
-                                $truthy = new Truthy();
-
-                                $assignment_clauses = [
-                                    ...$assignment_clauses,
-                                    ...Algebra::combineOredClauses(
-                                        [new Clause(
-                                            [$var_id => [(string) $truthy => $truthy]],
-                                            $var_object_id,
-                                            $var_object_id,
-                                        )],
-                                        $negated_clauses,
-                                        $cond_object_id,
-                                    ),
-                                ];
-                            }
-                        } catch (ComplicatedExpressionException) {
-                            // too complicated to negate: only its truthy side is known
-                        }
-                    }
-
-                    $context->clauses = [...$context->clauses, ...$assignment_clauses];
+                if ($assign_value_type->isBool() && $assign_value !== null) {
+                    self::addClausesOfBoolCondition(
+                        $statements_analyzer,
+                        $context,
+                        $var_id,
+                        spl_object_id($assign_var),
+                        $assign_value,
+                    );
                 }
             }
         } else {
@@ -3964,6 +3879,112 @@ final class AssignmentAnalyzer
 
             // `$$name = ...` may write any variable
             self::markAllCapturedByRefWritten($statements_analyzer, $context);
+        }
+    }
+
+    /**
+     * Ties a variable holding the result of a condition to the condition: where it is truthy the condition holds,
+     * where it is falsy it does not
+     */
+    public static function addClausesOfBoolCondition(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        int $var_object_id,
+        PhpParser\Node\Expr $assign_value,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $assigned_condition = $assign_value instanceof PhpParser\Node\Expr\BooleanNot
+            ? $assign_value->expr
+            : $assign_value;
+
+        if ($assigned_condition instanceof PhpParser\Node\Expr\BinaryOp
+                || $assigned_condition instanceof PhpParser\Node\Expr\Instanceof_
+                || $assigned_condition instanceof PhpParser\Node\Expr\FuncCall
+                || $assigned_condition instanceof PhpParser\Node\Expr\MethodCall
+                || $assigned_condition instanceof PhpParser\Node\Expr\StaticCall
+                || $assigned_condition instanceof PhpParser\Node\Expr\Isset_
+                || $assigned_condition instanceof PhpParser\Node\Expr\Empty_
+        ) {
+            $cond_object_id = spl_object_id($assign_value);
+
+            // whether each mixed variable may be unset
+            $mixed_vars = [];
+
+            foreach ($context->vars_in_scope as $context_var_id => $context_type) {
+                if ($context_type->isMixed()) {
+                    $mixed_vars[$context_var_id] = $context_type->possibly_undefined
+                        || $context_type->possibly_undefined_from_try;
+                }
+            }
+
+            try {
+                $cond_clauses = FormulaGenerator::getFormula(
+                    $cond_object_id,
+                    $cond_object_id,
+                    $assign_value,
+                    $context->self,
+                    $statements_analyzer,
+                    $codebase,
+                );
+
+                $right_clauses = Context::filterClauses(
+                    $var_id,
+                    self::forgetItemsOfMixedVars($cond_clauses, $mixed_vars, $cond_object_id),
+                );
+
+                $assignment_clauses = Algebra::combineOredClauses(
+                    [new Clause([$var_id => ['falsy' => new Falsy()]], $var_object_id, $var_object_id)],
+                    $right_clauses,
+                    $cond_object_id,
+                );
+            } catch (ComplicatedExpressionException) {
+                $cond_clauses = [];
+                $assignment_clauses = [];
+            }
+
+            // the variable is the result of the condition: where it is falsy, the condition is false
+            if ($cond_clauses !== []) {
+                try {
+                    $negated_clauses = Context::filterClauses(
+                        $var_id,
+                        self::forgetItemsOfMixedVars(
+                            FormulaGenerator::getNegatedFormula(
+                                $cond_clauses,
+                                $assign_value,
+                                $cond_object_id,
+                                $context->self,
+                                $statements_analyzer,
+                                $codebase,
+                            ),
+                            $mixed_vars,
+                            $cond_object_id,
+                        ),
+                    );
+
+                    if ($negated_clauses !== []) {
+                        $truthy = new Truthy();
+
+                        $assignment_clauses = [
+                            ...$assignment_clauses,
+                            ...Algebra::combineOredClauses(
+                                [new Clause(
+                                    [$var_id => [(string) $truthy => $truthy]],
+                                    $var_object_id,
+                                    $var_object_id,
+                                )],
+                                $negated_clauses,
+                                $cond_object_id,
+                            ),
+                        ];
+                    }
+                } catch (ComplicatedExpressionException) {
+                    // too complicated to negate: only its truthy side is known
+                }
+            }
+
+            $context->clauses = [...$context->clauses, ...$assignment_clauses];
         }
     }
 
