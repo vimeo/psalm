@@ -39,14 +39,6 @@ final class SwitchScope
     public ?array $redefined_vars = null;
 
     /**
-     * The properties and offsets known before the switch that a way out of it no longer knows (their object or array
-     * was assigned): they aren't known after it either
-     *
-     * @var array<string, true>
-     */
-    public array $forgotten_items = [];
-
-    /**
      * @var array<string, Union>|null
      */
     public ?array $possibly_redefined_vars = null;

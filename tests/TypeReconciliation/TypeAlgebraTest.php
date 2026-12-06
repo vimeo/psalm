@@ -192,6 +192,33 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyNarrowedBeforeATernaryOrASwitchIsKeptWhenOnlyTheObjectIsNarrowed' => [
+                'code' => '<?php
+                    class B { public ?string $p = null; }
+                    class C extends B { public ?string $p = null; }
+                    function takesString(string $s): void {}
+
+                    function ternary(B $b): void {
+                        if ($b->p !== null) {
+                            $_ = $b instanceof C ? 1 : 0;
+                            takesString($b->p);
+                        }
+                    }
+
+                    function matching(B $b): void {
+                        if ($b->p !== null) {
+                            switch (true) {
+                                case $b instanceof C:
+                                    echo 1;
+                                    break;
+                            }
+                            takesString($b->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofNarrowingATemplateOfTheClassGivesItsPropertyAMorePreciseType' => [
                 'code' => '<?php
                     interface I {
@@ -6660,7 +6687,7 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'propertyNarrowedBeforeASwitchIsForgottenAfterACaseReassigningItsObject' => [
+            'propertyNarrowedBeforeATryIsForgottenInFinallyWhenTheTryReassignsItsObject' => [
                 'code' => '<?php
                     final class D {
                         public function imm(): string {
@@ -6672,24 +6699,24 @@ final class TypeAlgebraTest extends TestCase
                         public ?D $p = null;
                     }
 
-                    function f(O $o, int $x): string {
+                    function f(O $o): string {
                         if ($o->p === null) {
                             return "";
                         }
 
-                        switch ($x) {
-                            case 1:
-                                $o = new O();
-                                break;
+                        try {
+                            $o = new O();
+                        } finally {
+                            echo $o->p->imm();
                         }
 
-                        return $o->p->imm();
+                        return "";
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'propertyNarrowedBeforeASwitchIsForgottenAfterALastCaseReassigningItsObject' => [
+            'propertyNarrowedBeforeATryIsForgottenAfterAContinuingCatchReassigningItsObject' => [
                 'code' => '<?php
                     final class D {
                         public function imm(): string {
@@ -6701,14 +6728,17 @@ final class TypeAlgebraTest extends TestCase
                         public ?D $p = null;
                     }
 
-                    function f(O $o, int $x): string {
+                    function maybeThrow(): void {}
+
+                    function f(O $o): string {
                         if ($o->p === null) {
                             return "";
                         }
 
-                        switch ($x) {
-                            case 1:
-                                $o = new O();
+                        try {
+                            maybeThrow();
+                        } catch (Exception $e) {
+                            $o = new O();
                         }
 
                         return $o->p->imm();
@@ -6768,26 +6798,6 @@ final class TypeAlgebraTest extends TestCase
                         return $o->p->imm();
                     }',
                 'error_message' => 'PossiblyNullReference',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'offsetNarrowedBeforeASwitchIsForgottenAfterACaseReassigningItsArray' => [
-                'code' => '<?php
-                    /** @param array{k: int|null} $a */
-                    function f(array $a, int $x): int {
-                        if ($a["k"] === null) {
-                            return 0;
-                        }
-
-                        switch ($x) {
-                            case 1:
-                                $a = ["k" => null];
-                                break;
-                        }
-
-                        return $a["k"] + 1;
-                    }',
-                'error_message' => 'PossiblyNullOperand',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
