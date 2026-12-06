@@ -8963,6 +8963,19 @@ final class ConditionalTest extends TestCase
 
                     function intVsObject(int $i, object $o): void {
                         if ($i != $o) {}
+                    }
+
+                    function objectVsString(object $o, string $s): void {
+                        if ($o != $s) {}
+                    }
+
+                    class WithToString { public function __toString(): string { return "a"; } }
+
+                    function toStringVsLiteral(WithToString|string $x): void {
+                        if ($x === "b") {
+                            return;
+                        }
+                        if ($x != "a") {}
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -9108,6 +9121,35 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'looseInequalityOfAnArrayWithAStringIsRedundant' => [
+                'code' => '<?php
+                    function f(array $a, string $s): void {
+                        if ($a != $s) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfNullWithAnObjectIsRedundant' => [
+                'code' => '<?php
+                    function f(null $n, object $o): void {
+                        if ($n != $o) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfAFinalClassWithoutToStringWithAStringIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    function f(Foo $o, string $s): void {
+                        if ($o != $s) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'ctypeDigitDoesNotMakeAnIntAString' => [
                 'code' => '<?php

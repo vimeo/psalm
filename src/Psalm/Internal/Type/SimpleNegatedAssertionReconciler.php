@@ -394,6 +394,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $is_equality,
+                $codebase,
             );
         }
 
@@ -1181,7 +1182,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                 $redundant = false;
             } elseif (!$type->isObjectType()) {
-                // an object with `__toString()` can be loosely equal to a string
+                // a scalar can be loosely equal to an object (`1 == $object`, `true == $object`)
                 if ($assertion instanceof IsNotLooselyEqual && $type instanceof Scalar) {
                     $redundant = false;
                 }
@@ -1450,6 +1451,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
         bool $is_equality,
+        ?Codebase $codebase = null,
     ): Union {
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
@@ -1497,7 +1499,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             } elseif (!$type instanceof TString) {
                 // `5 == "5"`, `null == ""`, and an object with `__toString()` is compared as a string
                 if ($assertion instanceof IsNotLooselyEqual
-                    && ($type instanceof Scalar || $type instanceof TNull || $type->isObjectType())
+                    && ($type instanceof Scalar
+                        || $type instanceof TNull
+                        || ($type->isObjectType()
+                            && ($codebase === null
+                                || SimpleAssertionReconciler::canBeStringableObject($codebase, $type))))
                 ) {
                     $redundant = false;
                 }
