@@ -972,16 +972,19 @@ final class AtomicTypeComparator
         // an object `is_callable()` found callable, of a class or interface not declaring __invoke() itself
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TNamedObject
-            && isset($input_type_part->extra_types['callable-object'])
+            && $input_type_part->extra_types
+            && CallableTypeComparator::getInvokeMember($codebase, $input_type_part) === null
         ) {
-            return self::isContainedBy(
-                $codebase,
-                $input_type_part->extra_types['callable-object'],
-                $container_type_part,
-                $allow_interface_equality,
-                $allow_float_int_equality,
-                $atomic_comparison_result,
-            );
+            foreach ($input_type_part->extra_types as $extra_type) {
+                if ($extra_type instanceof TCallableObject) {
+                    return CallableTypeComparator::isContainedBy(
+                        $codebase,
+                        $extra_type->callable ?? new TCallable(),
+                        $container_type_part,
+                        $atomic_comparison_result,
+                    );
+                }
+            }
         }
 
         if ($container_type_part instanceof TCallable &&
