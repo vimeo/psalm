@@ -20,3 +20,12 @@ ignores:
   - rule: excessive-permissions
     file: .github/workflows/perf-comment.yml
     reason: needs pull-requests write to post the sticky perf comment
+  - rule: concurrency-limits
+    file: .github/workflows/assign-author.yml
+    reason: runs once per opened or reopened pull request and finishes in seconds
+  - rule: dangerous-triggers
+    file: .github/workflows/assign-author.yml
+    reason: never checks out or runs PR code; only edits the assignee of the pull request
+  - rule: excessive-permissions
+    file: .github/workflows/assign-author.yml
+    reason: needs pull-requests write to assign the author
