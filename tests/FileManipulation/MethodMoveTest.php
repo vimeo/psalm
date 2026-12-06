@@ -422,6 +422,40 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::Foo' => 'Ns\B::Fedcba',
                 ],
             ],
+            'moveMethodOutOfAClassDeclaredOnOneLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { public static function foo() : int { return 1; } }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodOutOfAClassWithOtherMembersOnTheSameLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const C = 1; public static function foo() : int { return 1; } public $p = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A { const C = 1;  public $p = 2; }
+                    final class B {
+public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
             'moveStaticMethodOnly' => [
                 'input' => '<?php
                     namespace Ns;

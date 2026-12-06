@@ -132,6 +132,40 @@ final class ClassConstantMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::FOO' => 'Ns\B::FOO_BAR',
                 ],
             ],
+            'moveClassConstantOutOfAClassDeclaredOnOneLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const FOO = 15; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantWithModifiersOutOfAClassWithOtherMembersOnTheSameLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const X = 1; final public const FOO = 15; const Y = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A { const X = 1;  const Y = 2; }
+                    final class B {
+final public const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
             'moveClassConstantFetchedOnACallResultLeavesTheCall' => [
                 'input' => '<?php
                     namespace Ns;
