@@ -13,7 +13,13 @@ Domain skills (load them before touching the area):
 - `psalm-repro`: scratch-project repros, comparing against master/old releases, timing and memory
 - `merge-6x-into-master`: the 6.x → master merge procedure
 - `pr-description`: the PR description format, and reformatting existing descriptions
+- `bugbot-review`: requesting Cursor Bugbot reviews and handling their findings
 - `plugin-api-bc`: a failing BC check, the roave XML, and the psalm-plugin-api PR
+- `non-blocking-io`: sockets, pipes, processes and event loops (language server, MCP server, worker pool)
+
+`skills/psalm` is the skill Psalm ships to its users. A PR that changes a CLI option, an issue
+type or its docs page, or what a `psalm.xml` attribute does updates that skill too.
+`tests/AgentSkillTest.php` only checks that the names it mentions still exist.
 
 ## Fixing bugs and writing features
 
@@ -46,13 +52,14 @@ These come first, before every other rule here:
 
   `@caseName` matches the data-set name exactly; don't append `$` (it then matches
   nothing). "No tests executed!" means a wrong filter, or a stale `vendor/` (PHPUnit
-  must be ≥ 10.5: check `vendor/bin/phpunit --version`, and run `composer install` if
+  must be ≥ 11.5: check `vendor/bin/phpunit --version`, and run `composer install` if
   it's older).
 - Also fine locally: targeted `./psalm --no-cache` repros on a scratch project (skill
   `psalm-repro`), single-file self-analysis, and one full self-analysis.
 - When briefing a subagent, spell all of this out ("single test cases only, no test files
   or suites, no sweeps, `timeout 300` on self-analysis"); a vague "don't run phpunit"
-  was not enough.
+  was not enough. Tell a subagent that opens or updates a PR to run the Bugbot loop too
+  (skill `bugbot-review`).
 
 ## Pull requests
 
@@ -61,6 +68,9 @@ These come first, before every other rule here:
   `release:docs`, …) or the `label` check fails.
 - Then poll `gh pr checks <n>`. For `gh run list`, `--commit <sha>` is reliable;
   `--branch` sometimes returns stale runs.
+- **Bugbot:** after every push, comment `bugbot review` on the PR, wait for its findings,
+  fix or answer each one, and request it again until it finds nothing new on the head
+  commit (skill `bugbot-review`). A PR isn't done, or ready to merge, before that.
 - Prefer a PR even when asked to fix something on master. A direct push to master was
   once reverted and redone as a PR.
 - **Description:** follow skill `pr-description` (one-line bug + Before/After code blocks
@@ -75,6 +85,8 @@ These come first, before every other rule here:
 
 ## Merging and releasing (maintainers with merge rights)
 
+- Before merging a vimeo/psalm PR, run the Bugbot loop on its head commit (skill
+  `bugbot-review`) in addition to your own review, also for PRs by other people.
 - In any repo of github.com/psalm (plugins, codeception-psalm-module, psalm-plugin-api,
   …), review the diff yourself, wait for green CI, merge, and **tag a release** of every
   plugin you changed (fixture/CI/dependency-only changes too), following each repo's
@@ -170,6 +182,12 @@ workaround explicitly in the report.
     `php_version`/missing extension making the code path not run;
   - harness differences: e.g. TaintTest provider cases don't initialize plugins (skill
     `taint-analysis`).
+- Add a new provider case right after the existing case closest to it (same function,
+  sink or feature), never at the start or end of the provider. Git reports a conflict
+  when two branches insert at the same spot, and the start and end are the spots every
+  PR would pick (`providerValidCodeParse` and `providerInvalidCodeParse` in
+  `tests/TaintTest.php` especially).
+- Revert each `src/` hunk of a change on its own: some test must fail without it.
 - Data-provider entries are passed **by position**; string keys are ignored. To pin a PHP
   version write `'assertions' => [], 'ignored_issues' => [], 'php_version' => '8.1'`
   (valid) or `'error_levels' => [], 'php_version' => ...` (invalid). `'php_version'`
@@ -192,7 +210,11 @@ workaround explicitly in the report.
   can drop an entry's `error_message` or duplicate a `],`, and `php -l` still passes.
   Afterwards, check with a script that every 12-space-indented `'name' => [ ... ]` entry
   of both parents appears verbatim in the result, unless the other side changed it on
-  purpose (compare with the merge base).
+  purpose (compare with the merge base). Check the rest of the file too: with the entries
+  removed, every line each side added or removed since the merge base must be added or
+  removed in the result. Rebuilding the file from one side plus the other side's new
+  entries drops the other side's edits to test methods and to entries indented
+  differently (`providerRequestFunctions`), and only CI notices.
 
 ## Code style
 
@@ -207,6 +229,11 @@ workaround explicitly in the report.
   Show behaviour with a code example whose lines end in their result (`// TaintedNosql`,
   `// safe`, `// no issue`), cases that stay reported included, and keep the prose around
   it to a sentence. Check each line's result on the branch before writing it.
+- Write plain, direct sentences in docs, comments and PR text: subject, verb, then the condition. Say what Psalm
+  does and when ("For a `Location` header, `header()` reports `redirect` instead of `header`"), not a noun-heavy
+  inversion that hides the actor ("After a start fixing the server, only the URL syntax a value can inject is
+  reported"). Name the function or check the user writes ("check the host `parse_url()` extracts"), and prefer
+  "if"/"when" clauses to stacked relative clauses.
 - Hot loops (`TaintFlowGraph::connectSinksAndSources()`, `TaintFlowResolution`): keep the
   branch structure inline and call `getChildNodes()` directly in each branch. Don't
   collect nodes into intermediate arrays (allocation per iteration), and avoid new
