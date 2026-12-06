@@ -1162,6 +1162,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\ContainsStaticVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor::class,
+        \Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor::class,
         \Psalm\Internal\TypeVisitor\DeferredIntersectionCollector::class,
         \Psalm\Internal\TypeVisitor\DisjointShapeCollapser::class,
         \Psalm\Internal\TypeVisitor\FreshnessForgetter::class,
