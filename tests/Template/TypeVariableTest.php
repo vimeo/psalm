@@ -179,6 +179,30 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'typedParamBoundsTheTemplateAnUntypedParamOfTheSameClosureSharesIt' => [
+            'code' => '<?php
+            /** @template T */
+            final class Pairs {
+                /** @param list<T> $items */
+                public function __construct(private array $items) {}
+
+                /** @param T $item */
+                public function add($item): void { $this->items[] = $item; }
+
+                /** @param callable(T, T): void $f */
+                public function pair(callable $f): void {}
+            }
+
+            function f(): void {
+                $c = new Pairs([1]);
+                $c->pair(function ($x, int $y): void {});
+                $c->add("x");
+            }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 17:25: Type \'x\' should be a subtype of 1',
+            ],
+        ];
+
         yield 'callbackTakingNoConstructionSiteValue' => [
             'code' => $coll . '
                 function f(): void {

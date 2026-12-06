@@ -671,7 +671,8 @@ final class TemplateStandinTypeReplacer
     /**
      * The type inferred for an untyped closure param is what the templates of the expected param were bound to: it
      * bounds them no further, so their upper bounds are put back after the callable is replaced. A template bound to
-     * mixed (or not bound) still takes the param's type as its upper bound.
+     * mixed (or not bound) still takes the param's type as its upper bound, and so does one that a typed param of the
+     * same closure takes too.
      *
      * @return array<string, array<string, ?TemplateBound>>
      * @psalm-mutation-free
@@ -690,25 +691,37 @@ final class TemplateStandinTypeReplacer
         }
 
         $upper_bounds = [];
+        $bound_by_typed_params = [];
+        $untyped_params_templates = [];
 
         foreach ($atomic_type->params as $offset => $param) {
             $input_param = $input_type->params[$offset] ?? null;
 
-            if ($param->type === null
-                || $input_param === null
-                || !$input_param->type_inferred
-                || $input_param->signature_type !== null
-            ) {
+            if ($param->type === null || $input_param === null) {
                 continue;
             }
 
             $template_types = $param->type->getTemplateTypes();
 
-            if ($template_types === []) {
+            if ($input_param->type_inferred && $input_param->signature_type === null) {
+                if ($template_types !== []) {
+                    $untyped_params_templates[] = $template_types;
+                }
+
                 continue;
             }
 
             foreach ($template_types as $template_type) {
+                $bound_by_typed_params[$template_type->param_name][$template_type->defining_class] = true;
+            }
+        }
+
+        foreach ($untyped_params_templates as $template_types) {
+            foreach ($template_types as $template_type) {
+                if (isset($bound_by_typed_params[$template_type->param_name][$template_type->defining_class])) {
+                    continue 2;
+                }
+
                 $lower_bounds = $template_result->lower_bounds
                     [$template_type->param_name][$template_type->defining_class] ?? [];
 
