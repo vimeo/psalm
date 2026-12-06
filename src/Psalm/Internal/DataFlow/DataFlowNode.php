@@ -31,9 +31,9 @@ use function substr_compare;
  * A node in the data-flow / taint graph.
  *
  * INVARIANT: a node's {@see self::$code_location} MUST be a pure function of its {@see self::$id}
- * -- every node created with a given id anywhere, in any (forked) analysis process, must carry the
- * same location. The forked-worker graphs are merged in a non-deterministic order, so if two
- * workers gave the same id two different locations the surviving one -- and therefore the location
+ * -- the locations known to nodes with a given id must agree across analysis processes. The worker
+ * graphs are merged in a non-deterministic order, so if two workers gave the same id different
+ * locations the surviving one -- and therefore the location
  * a taint issue is reported at -- would depend on scheduling, and findings would differ between
  * otherwise identical runs.
  *
@@ -42,9 +42,10 @@ use function substr_compare;
  * identity -- from the entity's {@see FunctionLikeStorage} (methods/functions), from a location
  * that is itself encoded into the id (assignments, taint sinks, specialized callables), or not at
  * all (null). Nodes produced while resolving the graph ({@see self::withSpecialization()},
- * {@see self::withFlow()}) copy the location from an existing node and can never introduce a new
- * one. There is therefore no code path -- internal or in a plugin -- that can attach a location a
- * caller chose independently of the id. Keep it that way: never add a factory that accepts a raw
+ * {@see self::withFlow()}) copy the location from an existing node, and merging workers can only
+ * fill it in from a node of the same id ({@see self::withKnownLocationFrom()}). No code path, internal
+ * or in a plugin, can attach a location a caller chose independently of the id.
+ * Keep it that way: never add a factory that accepts a raw
  * CodeLocation which is not also folded into the id.
  *
  * @psalm-consistent-constructor
@@ -976,6 +977,30 @@ final class DataFlowNode implements Stringable
             $this->label,
             $this->code_location,
             $taints,
+            $this->taintSource,
+            $this->path_types,
+            $this->context,
+        );
+    }
+
+    /**
+     * Fill in the location from another record of the same node.
+     *
+     * @psalm-mutation-free
+     */
+    public function withKnownLocationFrom(self $other): self
+    {
+        if ($this->id !== $other->id || $this->code_location !== null || $other->code_location === null) {
+            return $this;
+        }
+
+        return new self(
+            $this->id,
+            $this->unspecialized_id,
+            $this->specialization_key,
+            $this->label,
+            $other->code_location,
+            $this->taints,
             $this->taintSource,
             $this->path_types,
             $this->context,
