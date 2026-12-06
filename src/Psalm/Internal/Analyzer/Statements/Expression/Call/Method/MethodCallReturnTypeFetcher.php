@@ -1633,7 +1633,7 @@ final class MethodCallReturnTypeFetcher
         return [
             $template_type->defining_class => [
                 new TemplateBound(
-                    $static_call_class_storage?->template_extended_params
+                    $static_call_class_storage->template_extended_params
                         [$template_type->defining_class][$template_type->param_name]
                     ?? Type::getNever(),
                 ),
