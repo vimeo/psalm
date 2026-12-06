@@ -1,0 +1,77 @@
+# Finding out why Psalm is slow
+
+`--debug-performance` (short name: `--profile`) is Psalm's built-in self-profiling. It prints where a run spent its time and memory: stages, workers, the slowest files, the slowest statements and functions, and the time spent in plugin and provider handlers.
+
+```bash
+./vendor/bin/psalm --no-cache --debug-performance
+```
+
+`--debug-performance=PATH` also writes everything it measured to a JSON file, the performance profile:
+
+```bash
+./vendor/bin/psalm --no-cache --profile=psalm-perf.json
+```
+
+To see it as charts and tables, open the performance report at https://psalm.dev/profile/ and drop the profile on the page; the page reads it in your browser and sends it nowhere.
+
+Use `--no-cache` to measure a cold run, and leave out `--debug`, which distorts the timings. Times per file are most reliable with `--threads=1`.
+
+Measuring costs some CPU itself, from 0 to about 10 %; the upper end is reached with plugins. Without the option Psalm measures nothing and runs as fast as before.
+
+## The profile
+
+Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`).
+
+|Key|Content|
+|---|---|
+|`env`|Psalm, PHP and OS versions, whether this is the process Psalm restarted (`restarted`; the restart itself happens before it and is not in the profile), extensions, thread counts, cache mode, the process id (`pid`), the names of the options given, and `traceparent` when the `TRACEPARENT` environment variable holds a valid W3C trace context|
+|`totals`|Wall and CPU time, peak memory, file and issue counts|
+|`stages`|The main process, stage by stage|
+|`steps`|Finer parts of some stages, in the main process|
+|`pools`|The pools of forked processes, with their workers: tasks, busy time, CPU time, memory growth, and for analysis pools the size of the results|
+|`files`|One record per file scanned or analysed, with its time and how much it raised the memory peak|
+|`hot`|The slowest statements and function-likes (`limit` of each, none under `min_us`), per place: the number of `passes` (a constructor is analysed twice), the own time (`self_us`) and the total with the functions analysed meanwhile (`wall_us`)|
+|`hooks`|Time per handler of a plugin or of Psalm, and per hook|
+|`plugins`|The time each plugin took to initialise|
+|`counts`|Class-likes, functions, methods and files in memory|
+|`parser`|Files parsed and parser cache hits, in all processes|
+|`taint`|Size of the taint graph|
+|`caps`|How many times each threshold that bounds the cost of an analysis was reached, in all processes, with the files where it was reached most (see below)|
+
+`schema` changes when a key is removed or changes its meaning.
+
+The names of stages and steps and the keys `taint`, `parser`, `caps`, `peak_growth_bytes` and `storage` may change between releases.
+
+### Caps
+
+When an analysis would cost too much, Psalm cuts it short and knows less. Each `caps` entry is one such threshold:
+
+|Name|Reached when|
+|---|---|
+|`algebra.simplify_cnf.too_many_clauses`|a formula has more than 20,000 clauses: it is dropped|
+|`algebra.simplify_cnf.unknown_clauses`|a formula of more than 256 clauses has only clauses on unknown expressions: it is not simplified|
+|`algebra.simplify_cnf.no_resolution_pass`|a formula has more than 256 clauses: `(A ∨ X) ∧ (¬A ∨ Y) ∧ (X ∨ Y)` is not simplified|
+|`algebra.group_impossibilities.upper_bound`, `.complexity`|negating a formula would make more than 20,000 clauses: it is not negated|
+|`algebra.combine_ored_clauses`|the two sides of an `\|\|` would make more than 20,000 pairs of clauses: it says nothing|
+|`if.too_many_clauses`|the condition of an `if` has more than 256 clauses: it says nothing|
+|`elseif.too_many_clauses`|the conditions of an `if`/`elseif` chain exceed 20,000 clauses: what holds after it is forgotten|
+|`switch.too_many_negated_clauses`, `switch.too_many_case_clauses`|a `case` follows cases of 50 clauses or more, or adds its own to reach 50: they are not combined|
+|`literals.combine.int`, `.string`, `.float`|a union reaches 512 literals of one kind: they become a non-literal type|
+|`literals.bitwise`|a bitwise operation on literals has more than 512 results|
+|`literals.cast_int_range`|a cast of a bounded int range of 128 values or more gives a non-literal type|
+|`concat.literal_combinations`, `pow.combinations`|a concatenation or `**` of literals would give more than 64 results|
+|`concat.nesting`|a concatenation is nested more than 100 deep: it is a `string`|
+|`literal_string.length`|a literal string reaches `maxStringLength`|
+|`shaped_array.size`, `match.chain`|an array or a `match` has more items than `maxShapedArraySize`|
+|`shapes.disjoint`|a union has more than 8 array shapes that are kept apart|
+|`int_mask.literal_pairs`, `int_mask.literal_bits`|a bitwise operation has more than 256 pairs of literals, or a mask more than 9 bits|
+|`array_assignment.key_values`, `property_names.literals`|an assignment has more than 8 possible keys, or a fetch more than 8 property names|
+|`variable_use_graph.depth`|a variable's uses are more than 200 assignments away|
+|`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`)|
+|`diff.too_many_files`, `parser.partial_reparse_size`, `parser.partial_reparse_changes`|`--diff` sees more than 200 changed files, or a changed file is reparsed whole|
+
+## Privacy
+
+Psalm sends nothing; the profile is a local file. It holds file paths as Psalm prints them in issues, class and method names, line numbers and versions, but no source code and no issue messages. Review it before you attach it to a public issue.
+
+A run that does not finish writes no profile. `psalter`, `psalm-refactor` and the language server don't support the option.

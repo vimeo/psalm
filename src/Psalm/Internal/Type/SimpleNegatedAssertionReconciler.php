@@ -71,7 +71,11 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_push;
 use function assert;
+use function count;
+use function is_numeric;
+use function max;
 use function str_contains;
 use function strpbrk;
 use function strtolower;
@@ -102,10 +106,12 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof IsNotIsset) {
             if ($existing_var_type->possibly_undefined) {
                 // a variable that is not set reads as null (and may still be undefined), an offset or a property
-                // that is not set has no value
+                // that is not set has no value unless it can hold an explicit null
                 return $key !== null && $key[0] === '$' && strpbrk($key, '[-:') === false
                     ? Type::getNull()->setPossiblyUndefined(true)
-                    : Type::getNever();
+                    : ($existing_var_type->hasNull()
+                        ? Type::getNull()->setPossiblyUndefined(true)
+                        : Type::getNever());
             }
 
             if (!$existing_var_type->isNullable()
@@ -194,15 +200,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof NotInArray) {
-            $new_var_type = $assertion->type;
-
-            $intersection = Type::intersectUnionTypes(
-                $new_var_type,
-                $existing_var_type,
-                $codebase,
-            );
-
-            if ($intersection === null) {
+            if (SimpleAssertionReconciler::getTypeInArray($codebase, $existing_var_type, $assertion->type) === null) {
                 if ($key && $code_location) {
                     self::triggerIssueForImpossible(
                         $existing_var_type,
@@ -238,6 +236,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof NotNonEmptyCountable) {
             return self::reconcileNotNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -251,6 +250,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof DoesNotHaveAtLeastCount) {
             return self::reconcileNotNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -394,6 +394,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $is_equality,
+                $codebase,
             );
         }
 
@@ -488,6 +489,31 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
     }
 
     /**
+     * The parts of a scalar of the given kinds, keeping what an empty-scalar or a non-empty-scalar says of their
+     * emptiness
+     *
+     * @param list<class-string<TInt>|class-string<TFloat>|class-string<TString>|class-string<TBool>> $kinds
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getScalarPartsOfKinds(TScalar $type, array $kinds, bool $non_numeric = false): array
+    {
+        $parts = [];
+
+        foreach ($kinds as $kind) {
+            foreach (AtomicParts::getScalarPartsOfKind($type, $kind) as $part) {
+                if ($non_numeric && $part instanceof TLiteralString && is_numeric($part->value)) {
+                    continue;
+                }
+
+                $parts[] = $part;
+            }
+        }
+
+        return $parts;
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -528,9 +554,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             ) {
                 if ($type instanceof TScalar) {
                     $redundant = false;
-                    $non_bool_types[] = new TString();
-                    $non_bool_types[] = new TInt();
-                    $non_bool_types[] = new TFloat();
+                    array_push(
+                        $non_bool_types,
+                        ...self::getScalarPartsOfKinds($type, [TString::class, TInt::class, TFloat::class]),
+                    );
                 } else {
                     $non_bool_types[] = $type;
                 }
@@ -559,6 +586,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
      */
     private static function reconcileNotNonEmptyCountable(
         Assertion $assertion,
+        Codebase $codebase,
         Union $existing_var_type,
         ?string $key,
         bool $negated,
@@ -600,7 +628,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                         // Possible
                     } else {
-                        if ($array_atomic_type->is_list && $array_atomic_type->fallback_params) {
+                        // past the shape size limit, the list keeps its fallback instead of an optional key per item
+                        if ($array_atomic_type->is_list
+                            && $array_atomic_type->fallback_params
+                            && $count - 1 <= max(
+                                count($array_atomic_type->properties),
+                                $codebase->config->max_shaped_array_size,
+                            )
+                        ) {
                             $properties = [];
                             for ($x = 0; $x < ($count-1); $x++) {
                                 $properties []= $array_atomic_type->properties[$x]
@@ -764,27 +799,43 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             unset($types[$literal_key]);
         }
 
-        foreach ($types as &$type) {
+        foreach ($types as $k => $type) {
             if ($type instanceof TTemplateParam) {
-                $new = $type->replaceAs(self::reconcileBoolLiteral(
-                    $value,
+                $type = self::reconcileTemplateBound(
+                    $type,
+                    static fn(
+                        Assertion $assertion,
+                        Union $as,
+                        ?string $key,
+                        bool $negated,
+                        ?CodeLocation $code_location,
+                        array $suppressed_issues,
+                        int &$failed_reconciliation,
+                        bool $is_equality,
+                    ): Union => self::reconcileBoolLiteral(
+                        $value,
+                        $assertion,
+                        $as,
+                        $key,
+                        $negated,
+                        $code_location,
+                        $suppressed_issues,
+                        $failed_reconciliation,
+                        $is_equality,
+                    ),
                     $assertion,
-                    $type->as,
-                    null,
-                    false,
-                    null,
                     $suppressed_issues,
-                    $failed_reconciliation,
                     $is_equality,
-                ));
+                    $redundant,
+                );
 
-                if ($new !== $type) {
-                    $redundant = false;
+                if ($type === null) {
+                    unset($types[$k]);
+                } else {
+                    $types[$k] = $type;
                 }
-                $type = $new;
             }
         }
-        unset($type);
 
         return self::finishReconciliation(
             $types ? $existing_var_type->setTypes($types) : null,
@@ -1036,7 +1087,25 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 if ($type !== null) {
                     $non_scalar_types[] = $type;
                 }
+            } elseif ($type instanceof TCallable) {
+                $redundant = false;
+
+                if ($is_equality) {
+                    $non_scalar_types[] = $type;
+                } else {
+                    // a callable-string is a scalar, the other callables are not
+                    $non_scalar_types[] = TKeyedArray::makeCallable([
+                        new Union([new TClassString, new TObject]),
+                        Type::getNonEmptyString(),
+                    ]);
+                    $non_scalar_types[] = new TCallableObject($type->from_docblock, $type);
+                }
             } elseif (!($type instanceof Scalar)) {
+                // an object, an array or null can be loosely equal to a scalar (`new Foo == true`, `null == 0`)
+                if ($assertion instanceof IsNotLooselyEqual) {
+                    $redundant = false;
+                }
+
                 $non_scalar_types[] = $type;
             } else {
                 $redundant = false;
@@ -1079,7 +1148,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         $non_object_types = [];
-        $redundant = true;
+        // `true == $object`
+        $redundant = !($assertion instanceof IsNotLooselyEqual && $existing_var_type->hasBool());
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {
@@ -1112,6 +1182,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                 $redundant = false;
             } elseif (!$type->isObjectType()) {
+                // a scalar can be loosely equal to an object (`1 == $object`, `true == $object`)
+                if ($assertion instanceof IsNotLooselyEqual && $type instanceof Scalar) {
+                    $redundant = false;
+                }
+
                 $non_object_types[] = $type;
             } else {
                 $redundant = false;
@@ -1179,8 +1254,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $non_numeric_types[] = new TString();
             } elseif ($type instanceof TScalar) {
                 $redundant = false;
-                $non_numeric_types[] = new TString();
-                $non_numeric_types[] = new TBool();
+                array_push(
+                    $non_numeric_types,
+                    ...self::getScalarPartsOfKinds($type, [TString::class, TBool::class], true),
+                );
             } elseif (!$type->isNumericType()) {
                 $non_numeric_types[] = $type;
             } else {
@@ -1250,9 +1327,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $non_int_types[] = new TString();
             } elseif ($type instanceof TScalar) {
                 $redundant = false;
-                $non_int_types[] = new TString();
-                $non_int_types[] = new TFloat();
-                $non_int_types[] = new TBool();
+                array_push(
+                    $non_int_types,
+                    ...self::getScalarPartsOfKinds($type, [TString::class, TFloat::class, TBool::class]),
+                );
             } elseif ($type instanceof TInt) {
                 $redundant = false;
 
@@ -1302,7 +1380,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         $non_float_types = [];
-        $redundant = true;
+        // An integer calculation may have overflowed to a float.
+        $redundant = $is_equality
+            || !$existing_var_type->from_calculation
+            || !$existing_var_type->hasInt();
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {
@@ -1323,9 +1404,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $non_float_types[] = $type;
             } elseif ($type instanceof TScalar) {
                 $redundant = false;
-                $non_float_types[] = new TString();
-                $non_float_types[] = new TInt();
-                $non_float_types[] = new TBool();
+                array_push(
+                    $non_float_types,
+                    ...self::getScalarPartsOfKinds($type, [TString::class, TInt::class, TBool::class]),
+                );
             } elseif ($type instanceof TFloat) {
                 $redundant = false;
 
@@ -1369,6 +1451,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
         bool $is_equality,
+        ?Codebase $codebase = null,
     ): Union {
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
@@ -1409,10 +1492,22 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $redundant = false;
             } elseif ($type instanceof TScalar) {
                 $redundant = false;
-                $non_string_types[] = new TFloat();
-                $non_string_types[] = new TInt();
-                $non_string_types[] = new TBool();
+                array_push(
+                    $non_string_types,
+                    ...self::getScalarPartsOfKinds($type, [TFloat::class, TInt::class, TBool::class]),
+                );
             } elseif (!$type instanceof TString) {
+                // `5 == "5"`, `null == ""`, and an object with `__toString()` is compared as a string
+                if ($assertion instanceof IsNotLooselyEqual
+                    && ($type instanceof Scalar
+                        || $type instanceof TNull
+                        || ($type->isObjectType()
+                            && ($codebase === null
+                                || SimpleAssertionReconciler::canBeStringableObject($codebase, $type))))
+                ) {
+                    $redundant = false;
+                }
+
                 $non_string_types[] = $type;
             } else {
                 $redundant = false;
@@ -1455,7 +1550,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         $non_array_types = [];
-        $redundant = !$existing_var_type->hasScalar();
+        // `false == []` and `null == []`
+        $redundant = !$existing_var_type->hasScalar()
+            && !($assertion instanceof IsNotLooselyEqual
+                && ($existing_var_type->hasBool() || $existing_var_type->isNullable()));
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {
@@ -1623,6 +1721,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
     /**
      * @param list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineRemainingTypes(array $types, Union $existing_var_type): ?Union
     {

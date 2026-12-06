@@ -22,6 +22,8 @@ use function preg_match;
 use function preg_replace;
 use function str_contains;
 use function str_split;
+use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -33,6 +35,9 @@ use function substr;
  */
 final class TypeTokenizer
 {
+    private const SINGLE_BYTE_DELIMITERS = ' <>|?,{}[]()&=';
+    private const NAME_DELIMITERS = self::SINGLE_BYTE_DELIMITERS . ":.\"'";
+
     /**
      * @var array<string, bool>
      */
@@ -242,21 +247,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($char === '<'
-                || $char === '>'
-                || $char === '|'
-                || $char === '?'
-                || $char === ','
-                || $char === '{'
-                || $char === '}'
-                || $char === '['
-                || $char === ']'
-                || $char === '('
-                || $char === ')'
-                || $char === ' '
-                || $char === '&'
-                || $char === '='
-            ) {
+            if (str_contains(self::SINGLE_BYTE_DELIMITERS, $char)) {
                 if ($char === '('
                     && $type_tokens[$rtc][0] === 'func_num_args'
                     && isset($chars[$i + 1])
@@ -321,7 +312,7 @@ final class TypeTokenizer
                     continue;
                 }
 
-                if ($i + 2 > $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
+                if ($i + 2 >= $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
                     throw new TypeParseTreeException('Unexpected token ' . $char);
                 }
 
@@ -343,7 +334,10 @@ final class TypeTokenizer
                 self::assertNoSpaceInName($type_tokens, $char);
             }
 
-            $type_tokens[$rtc][0] .= $char;
+            // Stop at the next byte that needs its own token or changes lexer state.
+            $name_length = 1 + strcspn($string_type, self::NAME_DELIMITERS, $i + 1);
+            $type_tokens[$rtc][0] .= substr($string_type, $i, $name_length);
+            $i += $name_length - 1;
             $was_char = false;
             $was_space = false;
         }
@@ -454,14 +448,14 @@ final class TypeTokenizer
     ): array {
         $type_tokens = self::tokenize($string_type);
 
-        // for each open `<`, whether it starts the arguments of an `int-mask`
+        // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
 
         for ($i = 0, $l = count($type_tokens); $i < $l; ++$i) {
             $string_type_token = $type_tokens[$i];
 
             if ($string_type_token[0] === '<') {
-                $opens_int_mask[] = $i > 0 && $type_tokens[$i - 1][0] === 'int-mask';
+                $opens_int_mask[] = $i > 0 && self::isIntMaskKeyword($type_tokens[$i - 1][0]);
             } elseif ($string_type_token[0] === '>') {
                 array_pop($opens_int_mask);
             }
@@ -473,7 +467,7 @@ final class TypeTokenizer
                     'is not', 'covariant', 'contravariant',
                 ],
                 true,
-            )) {
+            ) || ($string_type_token[0] === 'of' && self::isTemplateBoundOf($type_tokens, $i))) {
                 continue;
             }
 
@@ -487,14 +481,14 @@ final class TypeTokenizer
                 throw new TypeParseTreeException("Backslash \"\\\" has to be part of class name.");
             }
 
-            if ($string_type_token[0][0] === '"'
-                || $string_type_token[0][0] === '\''
-                || preg_match('/[0-9]/', $string_type_token[0][0])
+            $first_byte = $string_type_token[0][0];
+            if ($first_byte === '"' || $first_byte === '\''
+                || ($first_byte >= '0' && $first_byte <= '9')
             ) {
                 continue;
             }
 
-            if ($string_type_token[0][0] === '-' && is_numeric($string_type_token[0])) {
+            if ($first_byte === '-' && is_numeric($string_type_token[0])) {
                 continue;
             }
 
@@ -522,8 +516,14 @@ final class TypeTokenizer
                 ? self::fixScalarTerms($string_type_token[0])
                 : $string_type_token[0];
 
-            $type_tokens[$i][0] = $fixed_token;
-            $string_type_token[0] = $fixed_token;
+            // A write copies the memoized token and the list holding it.
+            if ($fixed_token !== $type_tokens[$i][0]) {
+                $type_tokens[$i][0] = $fixed_token;
+            }
+
+            if ($fixed_token !== $string_type_token[0]) {
+                $string_type_token[0] = $fixed_token;
+            }
 
             if ($string_type_token[0] === 'self' && $self_fqcln) {
                 $type_tokens[$i][0] = $self_fqcln;
@@ -594,10 +594,10 @@ final class TypeTokenizer
             }
 
             // a constant of an `int-mask` imported with `use const` is the imported one, as if written fully
-            // qualified (no fallback to a global constant)
+            // qualified (no fallback to a global constant); `Foo::BAR` class constants are left alone
             if (end($opens_int_mask) === true
                 && isset($aliases->constants[$string_type_token[0]])
-                && (!isset($type_tokens[$i + 1]) || $type_tokens[$i + 1][0] !== '::')
+                && self::isBareConstantName($type_tokens, $i)
             ) {
                 $type_tokens[$i][0] = $aliases->constants[$string_type_token[0]];
                 $type_tokens[$i][2] = '\\' . $aliases->constants[$string_type_token[0]];
@@ -632,6 +632,95 @@ final class TypeTokenizer
 
         /** @var list<array{0: string, 1: int, 2?: string}> */
         return $type_tokens;
+    }
+
+    /**
+     * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), where ParseTreeCreator
+     * reads it as a keyword; elsewhere it is a class name
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    private static function isTemplateBoundOf(array $type_tokens, int $i): bool
+    {
+        return $type_tokens[$i][0] === 'of'
+            && $i > 1
+            && ($type_tokens[$i - 2][0] === '<' || $type_tokens[$i - 2][0] === ',')
+            && preg_match('/^[a-zA-Z_\\\\]/', $type_tokens[$i - 1][0]) === 1;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isIntMaskKeyword(string $token): bool
+    {
+        return $token === 'int-mask' || $token === 'int-mask-of';
+    }
+
+    /**
+     * Whether the token at `$i` stands on its own, rather than being the class or the constant name of `Foo::BAR`
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    private static function isBareConstantName(array $type_tokens, int $i): bool
+    {
+        return ($type_tokens[$i + 1][0] ?? null) !== '::'
+            && ($i === 0 || $type_tokens[$i - 1][0] !== '::');
+    }
+
+    /**
+     * Whether `$name` has a hyphen that no class name can have: only the `OCI-*` classes of oci8 are hyphenated
+     *
+     * @psalm-pure
+     */
+    public static function hasInvalidHyphen(string $name): bool
+    {
+        return str_contains($name, '-') && !str_starts_with($name, 'OCI-');
+    }
+
+    /**
+     * Whether one of `$operators` appears in `$type_string` outside brackets and quoted strings, such as the `|` of
+     * `A|B` but not of `array<A|B>` or `array{'a|b': int}`
+     *
+     * @psalm-pure
+     */
+    public static function hasTopLevelOperator(string $type_string, string $operators): bool
+    {
+        $depth = 0;
+
+        for ($i = 0, $length = strlen($type_string); $i < $length; $i++) {
+            $char = $type_string[$i];
+
+            switch ($char) {
+                case '\'':
+                case '"':
+                    for ($i++; $i < $length && $type_string[$i] !== $char; $i++) {
+                        if ($type_string[$i] === '\\') {
+                            $i++;
+                        }
+                    }
+                    break;
+                case '(':
+                case '<':
+                case '{':
+                case '[':
+                    $depth++;
+                    break;
+                case ')':
+                case '>':
+                case '}':
+                case ']':
+                    $depth--;
+                    break;
+                default:
+                    if ($depth === 0 && str_contains($operators, $char)) {
+                        return true;
+                    }
+            }
+        }
+
+        return false;
     }
 
     /**
