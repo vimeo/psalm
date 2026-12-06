@@ -5057,10 +5057,55 @@ final class AssertionFinder
         ?string $this_class_name,
         FileSource $source,
     ): ?array {
-        if (!$conditional instanceof BinaryOp || !$source instanceof StatementsAnalyzer) {
+        if (!$source instanceof StatementsAnalyzer) {
             return null;
         }
 
+        // `strlen($s)` as a condition is `strlen($s) != 0`
+        $length_argument = self::getStringLengthArgument($conditional, $source);
+
+        if ($length_argument !== null) {
+            $operator = '!=';
+            $compared_length = 0;
+        } elseif ($conditional instanceof BinaryOp) {
+            $comparison = self::getBinaryStringLengthComparison($conditional, $source);
+
+            if ($comparison === null) {
+                return null;
+            }
+
+            [$length_argument, $operator, $compared_length] = $comparison;
+        } else {
+            return null;
+        }
+
+        $var_name = ExpressionIdentifier::getExtendedVarId(
+            $length_argument,
+            $this_class_name,
+            $source,
+        );
+
+        if ($var_name === null) {
+            return null;
+        }
+
+        // in the non-strict mode the length of null and false is 0 too: only a string is empty exactly when it is
+        $argument_type = $source->node_data->getType($length_argument);
+
+        if ($argument_type === null || !$argument_type->isString(true)) {
+            return null;
+        }
+
+        return [$var_name, $operator, $compared_length, $argument_type];
+    }
+
+    /**
+     * @return array{PhpParser\Node\Expr, '=='|'!='|'>'|'>='|'<'|'<=', int}|null
+     */
+    private static function getBinaryStringLengthComparison(
+        BinaryOp $conditional,
+        StatementsAnalyzer $source,
+    ): ?array {
         $operator = match (true) {
             $conditional instanceof BinaryOp\Identical, $conditional instanceof BinaryOp\Equal => '==',
             $conditional instanceof BinaryOp\NotIdentical, $conditional instanceof BinaryOp\NotEqual => '!=',
@@ -5097,24 +5142,7 @@ final class AssertionFinder
             return null;
         }
 
-        $var_name = ExpressionIdentifier::getExtendedVarId(
-            $length_argument,
-            $this_class_name,
-            $source,
-        );
-
-        if ($var_name === null) {
-            return null;
-        }
-
-        // in the non-strict mode the length of null and false is 0 too: only a string is empty exactly when it is
-        $argument_type = $source->node_data->getType($length_argument);
-
-        if ($argument_type === null || !$argument_type->isString(true)) {
-            return null;
-        }
-
-        return [$var_name, $operator, $compared_length, $argument_type];
+        return [$length_argument, $operator, $compared_length];
     }
 
     private static function getStringLengthArgument(

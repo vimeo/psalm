@@ -894,6 +894,70 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'strlenAsACondition' => [
+                'code' => '<?php
+                    final class Lengths {
+                        public static function truthy(string $s): void {
+                            if (strlen($s)) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            } else {
+                                /** @psalm-check-type-exact $s = \'\' */
+                            }
+                        }
+
+                        public static function negated(string $s): void {
+                            if (!strlen($s)) {
+                                /** @psalm-check-type-exact $s = \'\' */
+                                return;
+                            }
+
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                        }
+
+                        public static function multibyte(string $s): void {
+                            if (mb_strlen($s)) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function ternary(string $s): string {
+                            return strlen($s) ? $s : "default";
+                        }
+
+                        public static function inAConjunction(string $s, bool $b): void {
+                            if ($b && strlen($s)) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function inADisjunction(string $s, bool $b): void {
+                            if ($b || strlen($s)) {
+                                /** @psalm-check-type-exact $s = string */
+                            } else {
+                                /** @psalm-check-type-exact $s = \'\' */
+                            }
+                        }
+
+                        public static function nullable(?string $s): void {
+                            // strlen(null) is 0: a null isn\'t told apart from an empty string
+                            if (strlen($s ?? "")) {
+                                /** @psalm-check-type-exact $s = string|null */
+                            }
+                        }
+
+                        /** @param non-empty-string $s */
+                        public static function arguments(string $s): void {}
+
+                        public static function call(string $s): void {
+                            if (strlen($s)) {
+                                self::arguments($s);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'instanceofParentNarrowsToTheParentClass' => [
                 'code' => '<?php
                     interface Shape {}
