@@ -72,7 +72,6 @@ use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
-use function array_map;
 use function array_merge;
 use function array_values;
 use function assert;
@@ -187,17 +186,8 @@ final class TypeCombiner
 
         $from_docblock = false;
 
-        // whether every array combined is a shape or a list only a docblock gives over a native `array`
-        $arrays_refine_native_array = null;
-
         foreach ($types as $type) {
             $from_docblock = $from_docblock || $type->from_docblock;
-
-            if ($type instanceof TArray || $type instanceof TKeyedArray) {
-                $arrays_refine_native_array = ($arrays_refine_native_array ?? true)
-                    && $type instanceof TKeyedArray
-                    && $type->refines_native_array;
-            }
 
             // the shapes of an array that may be empty are combined with the empty array, as the arrays it is made of;
             // the empty array overwritten is that of a new array, never one this array may be
@@ -460,15 +450,6 @@ final class TypeCombiner
         [$new_types, $has_never] = self::addValueTypes($combination, $new_types, $from_docblock);
 
         $new_types = self::setIterablePurity($new_types, $combination);
-
-        if ($arrays_refine_native_array === true) {
-            $new_types = array_map(
-                static fn(Atomic $type): Atomic => $type instanceof TKeyedArray
-                    ? $type->setRefinesNativeArray(true)
-                    : $type,
-                $new_types,
-            );
-        }
 
         if (!$new_types) {
             if (!$has_never) {
@@ -915,6 +896,12 @@ final class TypeCombiner
         bool $allow_mixed_union,
         int $literal_limit,
     ): ?Union {
+        if ($type->refined_by_docblock
+            && ($type instanceof TArray || $type instanceof TKeyedArray || $type instanceof TClassStringMap)
+        ) {
+            $combination->array_refined_by_docblock = true;
+        }
+
         if ($type instanceof TMixed) {
             if ($type->from_loop_isset) {
                 if ($combination->mixed_from_loop_isset === null) {
@@ -2961,7 +2948,7 @@ final class TypeCombiner
                     $objectlike = $objectlike->setNonEmpty();
                 }
 
-                $new_types[] = $objectlike;
+                $new_types[] = $objectlike->setRefinedByDocblock($combination->array_refined_by_docblock);
             } else {
                 $key_type = $combination->objectlike_key_type ?? Type::getArrayKey();
                 $value_type = $combination->objectlike_value_type ?? Type::getMixed();
@@ -2971,7 +2958,9 @@ final class TypeCombiner
                     $array_type = new TArray([$key_type, $value_type]);
                 }
 
-                $new_types[] = $array_type->setFromDocblock($from_docblock);
+                $new_types[] = $array_type
+                    ->setFromDocblock($from_docblock)
+                    ->setRefinedByDocblock($combination->array_refined_by_docblock);
             }
 
             // if we're merging an empty array with an object-like, clobber empty array
@@ -3137,6 +3126,8 @@ final class TypeCombiner
             }
         }
 
-        return $array_type->setFromDocblock($from_docblock);
+        return $array_type
+            ->setFromDocblock($from_docblock)
+            ->setRefinedByDocblock($combination->array_refined_by_docblock);
     }
 }

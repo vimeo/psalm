@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\DocblockRefinement;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
@@ -1333,8 +1334,7 @@ final class FunctionLikeDocblockScanner
 
             foreach ($new_param_type->getAtomicTypes() as $key => $type) {
                 if (isset($storage_param_atomic_types[$key])) {
-                    /** @psalm-suppress InaccessibleProperty We just created this type */
-                    $type->from_docblock = false;
+                    DocblockRefinement::markGuaranteedBy($type, $storage_param_atomic_types[$key]);
 
                     if ($storage_param_atomic_types[$key] instanceof TArray
                         && $type instanceof TArray
@@ -1351,16 +1351,6 @@ final class FunctionLikeDocblockScanner
             if ($all_typehint_types_match) {
                 /** @psalm-suppress InaccessibleProperty We just created this type */
                 $new_param_type->from_docblock = false;
-            }
-
-            // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
-            if (isset($storage_param_atomic_types['array'])
-                && $storage_param_atomic_types['array'] instanceof TArray
-                && ($docblock_array = $new_param_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
-            ) {
-                $new_param_type = $new_param_type->getBuilder()
-                    ->addType($docblock_array->setRefinesNativeArray(true))
-                    ->freeze();
             }
 
             if ($existing_param_type_nullable && !$new_param_type->isNullable()) {
@@ -1463,8 +1453,7 @@ final class FunctionLikeDocblockScanner
 
                 foreach ($storage->return_type->getAtomicTypes() as $key => $type) {
                     if (isset($signature_return_atomic_types[$key])) {
-                        /** @psalm-suppress InaccessibleProperty We just created this atomic type */
-                        $type->from_docblock = false;
+                        DocblockRefinement::markGuaranteedBy($type, $signature_return_atomic_types[$key]);
                     } else {
                         $all_typehint_types_match = false;
                     }

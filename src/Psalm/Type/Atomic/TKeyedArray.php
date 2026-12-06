@@ -100,23 +100,30 @@ final class TKeyedArray extends Atomic
     public bool $is_non_empty = false;
 
     /**
-     * Whether only a docblock says what the shape or list adds to the native `array` of a signature: an assertion on
-     * that (`array_is_list()`) contradicts the docblock, not the signature
-     *
-     * @internal
+     * The shapes kept apart are refined as the array is: narrowing one of them narrows the array
      */
-    public bool $refines_native_array = false;
-
-    /**
-     * @internal
-     */
-    public function setRefinesNativeArray(bool $refines_native_array): self
+    #[Override]
+    public function setRefinedByDocblock(bool $refined_by_docblock): self
     {
-        if ($refines_native_array === $this->refines_native_array) {
-            return $this;
+        $shapes = $this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty;
+
+        if ($shapes === null) {
+            return parent::setRefinedByDocblock($refined_by_docblock);
         }
+
         $cloned = clone $this;
-        $cloned->refines_native_array = $refines_native_array;
+        $cloned->refined_by_docblock = $refined_by_docblock;
+        $shapes = array_map(
+            static fn(TKeyedArray $shape): TKeyedArray => $shape->setRefinedByDocblock($refined_by_docblock),
+            $shapes,
+        );
+
+        if ($this->disjoint_shapes !== null) {
+            $cloned->disjoint_shapes = $shapes;
+        } else {
+            $cloned->disjoint_shapes_beside_empty = $shapes;
+        }
+
         return $cloned;
     }
 

@@ -120,6 +120,12 @@ abstract class Atomic implements TypeNode, Stringable
     public ?string $text = null;
 
     /**
+     * Whether a native declaration guarantees only the kind of this docblock type, as `array` does for `list<int>`,
+     * and not its refinements
+     */
+    public bool $refined_by_docblock = false;
+
+    /**
      * Whether the type is only what is known to have reached a type variable of a constructed object (see
      * TTypeVariable), or comes from such a type: what else its constraint allows may reach it where that can't be seen,
      * such as in a function the object is passed to
@@ -163,6 +169,19 @@ abstract class Atomic implements TypeNode, Stringable
         }
         $cloned = clone $this;
         $cloned->from_docblock = $from_docblock;
+        return $cloned;
+    }
+
+    /**
+     * @return static
+     */
+    public function setRefinedByDocblock(bool $refined_by_docblock): self
+    {
+        if ($refined_by_docblock === $this->refined_by_docblock) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->refined_by_docblock = $refined_by_docblock;
         return $cloned;
     }
 
