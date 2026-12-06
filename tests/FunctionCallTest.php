@@ -3244,6 +3244,58 @@ final class FunctionCallTest extends TestCase
                     '$e===' => 'false|int',
                 ],
             ],
+            'dateCreateLiteral' => [
+                'code' => '<?php
+                    $a = date_create("2020-01-01");
+                    $b = date_create_immutable("-6 month");
+                    $c = date_create();
+                    $d = date_create("not a date at all");
+                    $e = date_create_immutable("not a date at all");
+                    /** @var string $s */
+                    $f = date_create($s);
+                    $g = date_create_immutable($s);
+                    /** @var "now"|"garbage xx" $u */
+                    $h = date_create($u);
+                    /** @var DateTimeZone $tz */
+                    $i = date_create("2020-01-01", $tz);
+                    $k = \DATE_CREATE_IMMUTABLE("2020-01-01");
+                    /** @var array{string} $args */
+                    $l = date_create(...$args);
+                    /** @var array{DateTimeZone} $rest */
+                    $m = date_create("2020-01-01", ...$rest);
+                    $n = date_create("not a date at all", ...$rest);',
+                'assertions' => [
+                    '$a===' => 'DateTime',
+                    '$b===' => 'DateTimeImmutable',
+                    '$c===' => 'DateTime',
+                    '$d===' => 'DateTime|false',
+                    '$e===' => 'DateTimeImmutable|false',
+                    '$f===' => 'DateTime|false',
+                    '$g===' => 'DateTimeImmutable|false',
+                    '$h===' => 'DateTime|false',
+                    '$i===' => 'DateTime',
+                    '$k===' => 'DateTimeImmutable',
+                    '$l===' => 'DateTime|false',
+                    '$m===' => 'DateTime',
+                    '$n===' => 'DateTime|false',
+                ],
+            ],
+            'dateCreateNamedArguments' => [
+                'code' => '<?php
+                    /** @var DateTimeZone $tz */
+                    $a = date_create(timezone: $tz, datetime: "2020-01-01");
+                    $b = date_create(timezone: $tz);
+                    $c = date_create(timezone: $tz, datetime: "not a date at all");
+                    $d = date_create_immutable(datetime: "garbage xx");',
+                'assertions' => [
+                    '$a===' => 'DateTime',
+                    '$b===' => 'DateTime',
+                    '$c===' => 'DateTime|false',
+                    '$d===' => 'DateTimeImmutable|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'hrtime' => [
                 'code' => '<?php
                     $a = hrtime(true);
