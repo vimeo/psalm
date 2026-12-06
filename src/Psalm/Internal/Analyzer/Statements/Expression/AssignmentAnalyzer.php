@@ -2871,10 +2871,12 @@ final class AssignmentAnalyzer
 
         // a numeric string selects an int key too
         foreach ($array->properties as $key => $property) {
+            $string_key_type = Type::getString((string) $key);
             $int_key_type = is_int($key) ? Type::getInt(false, $key) : null;
 
-            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getString((string) $key), $key_type)
-                || ($int_key_type && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $int_key_type, $key_type))
+            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $string_key_type, $key_type)
+                || ($int_key_type
+                    && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $int_key_type, $key_type))
             ) {
                 $item_type = Type::combineUnionTypes($property->setPossiblyUndefined(false), $item_type);
             }
