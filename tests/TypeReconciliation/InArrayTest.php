@@ -69,13 +69,13 @@ final class InArrayTest extends TestCase
 
         $messages = [];
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            if ($issue->type === 'TypeDoesNotContainType') {
+            if ($issue->type === 'DocblockTypeContradiction') {
                 $messages[] = $issue->message;
             }
         }
 
         $this->assertContains(
-            'Type non-empty-array<array-key, FA> for $fa is never in-array-non-empty-array<array-key, FB>',
+            'Docblock-defined type non-empty-array<array-key, FA> for $fa is never in-array-non-empty-array<array-key, FB>',
             $messages,
         );
     }
@@ -775,7 +775,7 @@ final class InArrayTest extends TestCase
                             echo "never";
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'typeNotChangedAfterNegatedAssertionAgainstUnsealedArrayOfMixed' => [
                 'code' => '<?php

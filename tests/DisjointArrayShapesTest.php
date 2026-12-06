@@ -2311,7 +2311,7 @@ final class DisjointArrayShapesTest extends TestCase
                             echo "filled";
                         }
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'optionalKeyOfACountedShapeIsStillPossiblyUndefined' => [
                 'code' => '<?php

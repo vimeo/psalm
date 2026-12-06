@@ -5486,7 +5486,7 @@ final class RedundantConditionTest extends TestCase
                     if (array_is_list(getMap())) {
                         echo "never";
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - non-empty-array<string, string> does not contain list<mixed',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type non-empty-array<string, string> does not contain list<mixed',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

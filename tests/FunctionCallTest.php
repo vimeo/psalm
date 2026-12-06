@@ -5640,7 +5640,7 @@ final class FunctionCallTest extends TestCase
                     function f(array $x): void {
                         if (!isA($x)) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5651,7 +5651,7 @@ final class FunctionCallTest extends TestCase
 
                     /** @param array<string, int> $x */
                     function g(array $x): void { notMap($x); }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -8022,7 +8022,7 @@ final class FunctionCallTest extends TestCase
                         if (array_is_list($a)) {}
                     }
                     PHP,
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9 - Type array{0?: string, 2: int} for $a is never list',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9 - Docblock-defined type array{0?: string, 2: int} for $a is never list',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -8034,7 +8034,7 @@ final class FunctionCallTest extends TestCase
                         if (array_is_list($a)) {}
                     }
                     PHP,
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

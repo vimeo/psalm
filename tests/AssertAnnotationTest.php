@@ -7115,7 +7115,7 @@ final class AssertAnnotationTest extends TestCase
                     function f(array $a): void {
                         if (isIntList($a)) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'assertIfFalseOfANullsafeMethodCallDoesNotHoldWhereItIsFalsy' => [
                 'code' => '<?php

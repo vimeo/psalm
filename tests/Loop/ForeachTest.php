@@ -4911,7 +4911,7 @@ final class ForeachTest extends TestCase
                             echo 1;
                         }
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'foreachBreakBeforeDefinitionInAFunction' => [
                 'code' => <<<'PHP'
