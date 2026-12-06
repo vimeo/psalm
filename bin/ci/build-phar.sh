@@ -72,6 +72,9 @@ foreach ([...$namespaces, ...$classes] as $name) {
         $shipped[] = strtolower(rtrim(substr($name, strlen('PsalmPhar\\')), '\\'));
     }
 }
+// Names Psalm only compares with the analysed code's (never loads), so they must stay the project's: the phar ships
+// psr/http-message for league/uri-interfaces, and ServerVariableTaints looks for the project's PSR-7 request
+$analysed = ['psr\\http\\message\\serverrequestinterface'];
 $found = [];
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($phar . '/src/Psalm', FilesystemIterator::SKIP_DOTS)) as $file) {
     foreach (token_get_all(file_get_contents($file->getPathname())) as $token) {
@@ -79,6 +82,9 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($phar . '/
             continue;
         }
         $string = strtolower(ltrim(str_replace('\\\\', '\\', trim($token[1], '\'"')), '\\'));
+        if (in_array($string, $analysed, true)) {
+            continue;
+        }
         foreach ($shipped as $name) {
             if ($string === $name || str_starts_with($string, $name . '\\')) {
                 $found[] = substr($file->getPathname(), strlen($phar) + 1) . ': ' . $token[1];

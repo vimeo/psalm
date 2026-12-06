@@ -194,6 +194,8 @@ return [
         'class_uses_recursive',
         'now',
         'today',
+        // symfony/console's Tester names it as a string callable, when the project's symfony/var-dumper may define it:
+        'dump',
     ],
     'exclude-constants' => [
         'PSALM_VERSION',
