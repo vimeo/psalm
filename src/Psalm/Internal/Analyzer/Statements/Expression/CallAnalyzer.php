@@ -92,6 +92,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_count_values;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -1589,6 +1590,31 @@ abstract class CallAnalyzer
         }
 
         return $return_type_candidate;
+    }
+
+    /**
+     * The variables after a call with several possible targets, each of them analysed from the context the call
+     * starts in: what any target that can run leaves in a variable they all have
+     *
+     * @param non-empty-list<array<string, Union>> $targets_vars
+     * @return array<string, Union>
+     * @psalm-external-mutation-free
+     */
+    public static function combineTargetVars(array $targets_vars, Codebase $codebase): array
+    {
+        $vars = [];
+
+        foreach (array_intersect_key(...$targets_vars) as $var_id => $type) {
+            foreach ($targets_vars as $target_vars) {
+                if ($target_vars[$var_id] !== $type) {
+                    $type = Type::combineUnionTypes($type, $target_vars[$var_id], $codebase, false, false);
+                }
+            }
+
+            $vars[$var_id] = $type;
+        }
+
+        return $vars;
     }
 
     /**

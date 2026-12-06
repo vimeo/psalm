@@ -294,6 +294,108 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertionOfOnlySomeTargetsOfACallDoesNotNarrow' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function check(mixed $_x): void {}
+                        public static function checkStatic(mixed $_x): void {}
+                    }
+
+                    final class AssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        /** @psalm-assert int $x */
+                        public static function checkStatic(mixed $x): void {}
+                    }
+
+                    final class AssertsString {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class AlsoAssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        public function other(mixed $_x): void {}
+                    }
+
+                    function getMixed(): mixed {
+                        return 1;
+                    }
+
+                    /** @var Plain|AssertsInt $receiver */
+                    $receiver = new Plain();
+                    $fromMethod = getMixed();
+                    $receiver->check($fromMethod);
+
+                    /** @var class-string<Plain>|class-string<AssertsInt> $class */
+                    $class = Plain::class;
+                    $fromStatic = getMixed();
+                    $class::checkStatic($fromStatic);
+
+                    /** @var "check"|"other" $name */
+                    $name = "check";
+                    $fromName = getMixed();
+                    (new AlsoAssertsInt())->$name($fromName);',
+                'assertions' => [
+                    '$fromMethod===' => 'mixed',
+                    '$fromStatic===' => 'mixed',
+                    '$fromName===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfEveryTargetOfACallNarrowToWhatAnyOfThemAsserts' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function check(mixed $_x): void {}
+                        public static function checkStatic(mixed $_x): void {}
+                    }
+
+                    final class AssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        /** @psalm-assert int $x */
+                        public static function checkStatic(mixed $x): void {}
+                    }
+
+                    final class AssertsString {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class AlsoAssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        public function other(mixed $_x): void {}
+                    }
+
+                    function getMixed(): mixed {
+                        return 1;
+                    }
+
+                    /** @var AssertsInt|AssertsString $either */
+                    $either = new AssertsInt();
+                    $intOrString = getMixed();
+                    $either->check($intOrString);
+
+                    /** @var AssertsInt|AlsoAssertsInt $both */
+                    $both = new AssertsInt();
+                    $int = getMixed();
+                    $both->check($int);
+
+                    /** @var AssertsInt|null $nullable */
+                    $nullable = new AssertsInt();
+                    $fromNullable = getMixed();
+                    $nullable->check($fromNullable);',
+                'assertions' => [
+                    '$intOrString===' => 'int|string',
+                    '$int===' => 'int',
+                    '$fromNullable===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
             'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
                 'code' => '<?php
                     /** @template T of object */

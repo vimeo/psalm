@@ -586,6 +586,139 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentsOfACallWithSeveralTargetsAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    final class B {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                        public function m(int $_x): void {}
+                    }
+
+                    $items = [1];
+                    (random_int(0, 1) ? A::class : B::class)::f(array_pop($items));
+
+                    $other_items = [1];
+                    (random_int(0, 1) ? new A() : new B())->g(array_pop($other_items));
+
+                    $box = random_int(0, 1) ? new Box(1) : new Box("a");
+                    $i = 0;
+                    $box->m(++$i);',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfACallOnAnIntersectionAreEvaluatedOnce' => [ // #13024
+                'code' => '<?php
+                    final class D {}
+
+                    class A {
+                        public function foo(?D $d, int $i = 0): void {}
+                    }
+
+                    interface B {
+                        public function bar(?D $d): void;
+                    }
+
+                    interface C {
+                        public function foo(?D $d, int $i = 0): void;
+                    }
+
+                    /** @psalm-no-seal-methods */
+                    class M {
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheFirstMemberHasIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheSecondMemberHasIt(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&C $o */
+                    function bothHaveIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param M&B $o */
+                    function magicAndDeclared(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    function narrowedByIsCallable(M $o, ?D $d): void {
+                        if (is_callable([$o, "x"])) {
+                            $o->x($d ?? throw new LogicException());
+                        }
+                    }
+
+                    /** @var A&C $o */
+                    $o = new A();
+                    $i = 0;
+                    $o->foo(null, ++$i);
+                    $o->foo($assigned = null);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$assigned===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefArgumentOfATargetThatNeverReturnsDoesNotWidenTheOthers' => [
+                'code' => '<?php
+                    final class Writes {
+                        /** @param-out int $x */
+                        public function f(mixed &$x): void {
+                            $x = 1;
+                        }
+
+                        /** @param-out int $x */
+                        public static function s(mixed &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class Fails {
+                        /** @param-out string $x */
+                        public function f(mixed &$x): never {
+                            throw new LogicException();
+                        }
+
+                        /** @param-out string $x */
+                        public static function s(mixed &$x): never {
+                            throw new LogicException();
+                        }
+                    }
+
+                    $o = random_int(0, 1) ? new Writes() : new Fails();
+                    $o->f($v);
+
+                    $class = random_int(0, 1) ? Writes::class : Fails::class;
+                    $class::s($w);',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
                 'code' => '<?php
                     /** @template T */

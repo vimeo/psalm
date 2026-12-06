@@ -214,7 +214,7 @@ final class UnionReceiverAssertions
                     continue 2;
                 }
 
-                $type = Type::combineUnionTypes($type, $receiver_type, $codebase);
+                $type = Type::combineUnionTypes($type, $receiver_type, $codebase, false, false);
             }
 
             if ($type !== null) {
