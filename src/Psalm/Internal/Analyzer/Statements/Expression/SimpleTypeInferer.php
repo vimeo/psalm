@@ -22,10 +22,10 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -37,7 +37,6 @@ use ReflectionProperty;
 
 use function assert;
 use function count;
-use function is_int;
 use function is_string;
 use function strtolower;
 
@@ -492,22 +491,22 @@ final class SimpleTypeInferer
             }
 
             $new_types = [];
+            $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                if ($type_part instanceof TLiteralInt
+                if (($type_part instanceof TInt || $type_part instanceof TFloat)
                     && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
                 ) {
-                    /** @var int|float $negated */
-                    $negated = -$type_part->value;
-                    $new_types []= is_int($negated) ? new TLiteralInt($negated) : new TLiteralFloat($negated);
-                } elseif ($type_part instanceof TLiteralFloat
-                    && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
-                ) {
-                    $new_types []= new TLiteralFloat(-$type_part->value);
+                    $new_types []= UnaryPlusMinusAnalyzer::negate($type_part, $may_overflow);
                 } else {
                     $new_types []= $type_part;
                 }
             }
-            return new Union($new_types);
+
+            // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
+            return new Union(
+                $new_types,
+                ['from_calculation' => $type_to_invert->from_calculation || $may_overflow],
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {

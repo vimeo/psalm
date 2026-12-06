@@ -2159,7 +2159,8 @@ final class ClassLikes
             return null;
         }
 
-        return new Union($types);
+        // a constant that may be a float from an overflow stays one where it is fetched
+        return new Union($types, ['from_calculation' => $constant_types?->from_calculation ?? false]);
     }
 
     /**
@@ -3220,6 +3221,7 @@ final class ClassLikes
         }
 
         $new_atomic_types = [];
+        $from_calculation = false;
 
         foreach ($filtered_constants_by_visibility as $filtered_constant_name => $constant_storage) {
             if (!isset($class_like_storage->constants[$filtered_constant_name])) {
@@ -3227,13 +3229,20 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union([ConstantTypeResolver::resolve(
+                $resolved_from_calculation = false;
+                $resolved_atomic = ConstantTypeResolver::resolve(
                     $this,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                )]);
+                    $resolved_from_calculation,
+                );
+
+                /** @psalm-suppress InaccessibleProperty Lazy resolution */
+                $constant_storage->inferred_type = new Union(
+                    [$resolved_atomic],
+                    ['from_calculation' => $resolved_from_calculation],
+                );
 
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
                     /** @psalm-suppress InaccessibleProperty Lazy resolution */
@@ -3253,13 +3262,14 @@ final class ClassLikes
             }
 
             $new_atomic_types[] = $constant_type->getAtomicTypes();
+            $from_calculation = $from_calculation || $constant_type->from_calculation;
         }
 
         if ($new_atomic_types === []) {
             return null;
         }
 
-        return new Union(array_merge([], ...$new_atomic_types));
+        return new Union(array_merge([], ...$new_atomic_types), ['from_calculation' => $from_calculation]);
     }
 
     /**

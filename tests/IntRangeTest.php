@@ -813,6 +813,100 @@ final class IntRangeTest extends TestCase
                         return -$i;
                     }',
             ],
+            'powOfPositiveIntsMayOverflowToFloat' => [
+                'code' => '<?php
+                    /**
+                     * @param positive-int $base
+                     * @param positive-int $exponent
+                     */
+                    function variables(int $base, int $exponent): int {
+                        $p = $base ** $exponent;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }
+
+                    /** @param positive-int $exponent */
+                    function literalBase(int $exponent): int {
+                        $p = 2 ** $exponent;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }
+
+                    /** @param positive-int $base */
+                    function literalExponent(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }
+
+                    /** @param positive-int $base */
+                    function assignment(int $base): int {
+                        $base **= 2;
+                        if (is_float($base)) {
+                            return 0;
+                        }
+                        return $base;
+                    }',
+            ],
+            'oddPowOfANegativeIntMayOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param negative-int $base */
+                    function f(int $base): int {
+                        $p = $base ** 3;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+            ],
+            'evenPowOfANegativeIntMayOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param negative-int $base */
+                    function f(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+            ],
+            'evenPowOfAnIntRangeOfBothSignsMayOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-5, max> $base */
+                    function noUpperBound(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }
+
+                    /** @param int<-3037000500, 5> $base */
+                    function lowerBoundOverflows(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+            ],
+            'powOfABoundOverflowingMayOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<1, 3037000500> $base */
+                    function f(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+            ],
             'negatedFloatCheckNarrowsPossiblyOverflowingAddition' => [
                 'code' => '<?php
                     /** @return positive-int */
@@ -1971,6 +2065,81 @@ final class IntRangeTest extends TestCase
                             return 0;
                         }
                         return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'powOfBoundedIntRangesCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /**
+                     * @param int<1, 3> $base
+                     * @param int<1, 2> $exponent
+                     */
+                    function f(int $base, int $exponent): int {
+                        $p = $base ** $exponent;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'powOfABoundNotOverflowingCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<1, 3037000499> $base */
+                    function f(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'oddPowOfABoundedNegativeIntRangeCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-3, -1> $base */
+                    function f(int $base): int {
+                        $p = $base ** 3;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'evenPowOfABoundedIntRangeOfBothSignsCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-3, 3> $base */
+                    function f(int $base): int {
+                        $p = $base ** 2;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'powWithAnExponentOfOneCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param positive-int $base */
+                    function f(int $base): int {
+                        $p = $base ** 1;
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'powFunctionWithAnExponentOfOneCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param positive-int $base */
+                    function f(int $base): int {
+                        $p = pow($base, 1);
+                        if (is_float($p)) {
+                            return 0;
+                        }
+                        return $p;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],

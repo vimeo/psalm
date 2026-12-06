@@ -1841,6 +1841,26 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * Whether a power of ints in these ranges may leave the int range and be a float
+     *
+     * @psalm-pure
+     */
+    public static function powOfIntRangesMayOverflow(TIntRange $base, TIntRange $exponent): bool
+    {
+        // a positive power is the furthest from zero at a bound of the base, for the highest exponent; an unbounded
+        // operand side is at most PHP_INT_MAX or at least PHP_INT_MIN
+        $max_exponent = $exponent->max_bound ?? PHP_INT_MAX;
+        if ($max_exponent <= 0) {
+            return false;
+        }
+
+        $min_bound_power = ($base->min_bound ?? PHP_INT_MIN) ** $max_exponent;
+        $max_bound_power = ($base->max_bound ?? PHP_INT_MAX) ** $max_exponent;
+
+        return !is_int($min_bound_power) || !is_int($max_bound_power);
+    }
+
+    /**
      * Multiplies two range bounds, a null bound being the infinity of the given sign.
      * Returns INF or -INF for an infinite or overflowing product.
      *
@@ -1880,9 +1900,12 @@ final class ArithmeticOpAnalyzer
     ): void {
         //If Pow first operand is negative, the result could be positive or negative, else it will be positive
         //If Pow second operand is negative, the result will be float, if it's 0, it will be 1, else positive
+
+        $may_overflow = self::powOfIntRangesMayOverflow($left_type_part, $right_type_part);
+
         if ($left_type_part->isPositive()) {
             if ($right_type_part->isPositive()) {
-                $new_result_type = Type::getIntRange(1, null);
+                $new_result_type = self::getCalculatedIntRange(1, null, $may_overflow);
             } elseif ($right_type_part->isNegative()) {
                 $new_result_type = Type::getFloat();
             } elseif ($right_type_part->min_bound === 0 && $right_type_part->max_bound === 0) {
@@ -1895,9 +1918,9 @@ final class ArithmeticOpAnalyzer
             if ($right_type_part->isPositive()) {
                 if ($right_type_part->min_bound === $right_type_part->max_bound) {
                     if ($right_type_part->max_bound % 2 === 0) {
-                        $new_result_type = Type::getIntRange(1, null);
+                        $new_result_type = self::getCalculatedIntRange(1, null, $may_overflow);
                     } else {
-                        $new_result_type = Type::getIntRange(null, -1);
+                        $new_result_type = self::getCalculatedIntRange(null, -1, $may_overflow);
                     }
                 } else {
                     $new_result_type = Type::getInt(true);
@@ -1930,7 +1953,7 @@ final class ArithmeticOpAnalyzer
                     && $right_type_part->max_bound % 2 === 0
                 ) {
                     // an even power is never negative, and is 0 when the left operand is
-                    $new_result_type = Type::getIntRange(0, null);
+                    $new_result_type = self::getCalculatedIntRange(0, null, $may_overflow);
                 } else {
                     $new_result_type = Type::getInt(true);
                 }
