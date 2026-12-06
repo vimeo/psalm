@@ -3238,6 +3238,134 @@ final class ConditionalReturnTypeTest extends TestCase
                     PHP,
                 'assertions' => ['$value===' => "'no'"],
             ],
+            'conditionalOnAnUnrelatedInterfaceKeepsBothBranchesForAnObjectThatMayBeOfBoth' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface A {}
+                    interface B {}
+                    class Open {}
+                    final class Closed {}
+                    final class OnlyA implements A {}
+                    final class ClosedA implements A {}
+                    enum E { case X; }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is B ? "B" : "O")
+                     */
+                    function isB(mixed $x): string { throw new Exception(); }
+
+                    /**
+                     * @template T of array
+                     * @param T $x
+                     * @return (T is array<B> ? "B" : "O")
+                     */
+                    function isBs(array $x): string { throw new Exception(); }
+
+                    /**
+                     * @template T of array
+                     * @param T $x
+                     * @return (T is array{b: B} ? "B" : "O")
+                     */
+                    function isShapeB(array $x): string { throw new Exception(); }
+
+                    /**
+                     * @template T of array
+                     * @param T $x
+                     * @return (T is array<string, B> ? "B" : "O")
+                     */
+                    function isStringKeyedBs(array $x): string { throw new Exception(); }
+
+                    function a(): A { throw new Exception(); }
+                    function intersected(): A&ClosedA { throw new Exception(); }
+                    /** @return array{a: A} */
+                    function shapeWithOtherKey(): array { throw new Exception(); }
+                    /** @return array{b: A} */
+                    function shapeWithTheKey(): array { throw new Exception(); }
+                    /** @return non-empty-list<A> */
+                    function listOfAs(): array { throw new Exception(); }
+                    /** @return array<string, A> */
+                    function stringKeyedAs(): array { throw new Exception(); }
+                    /** @return array<A> */
+                    function someAs(): array { return []; }
+                    /** @return array<Closed> */
+                    function closeds(): array { return []; }
+
+                    $interface = isB(a());
+                    $open = isB(new Open());
+                    $closed = isB(new Closed());
+                    $only_a = isB(new OnlyA());
+                    $enum = isB(E::X);
+                    $interfaces = isBs(someAs());
+                    $closed_ones = isBs(closeds());
+                    $intersection = isB(intersected());
+                    $other_key = isShapeB(shapeWithOtherKey());
+                    $same_key = isShapeB(shapeWithTheKey());
+                    $list_of_as = isStringKeyedBs(listOfAs());
+                    $string_keyed_as = isStringKeyedBs(stringKeyedAs());
+                    PHP,
+                'assertions' => [
+                    '$interface===' => "'B'|'O'",
+                    '$open===' => "'B'|'O'",
+                    '$closed===' => "'O'",
+                    '$only_a===' => "'O'",
+                    '$enum===' => "'O'",
+                    '$interfaces===' => "'B'|'O'",
+                    '$closed_ones===' => "'O'",
+                    '$intersection===' => "'O'",
+                    '$other_key===' => "'O'",
+                    '$same_key===' => "'B'|'O'",
+                    '$list_of_as===' => "'O'",
+                    '$string_keyed_as===' => "'B'|'O'",
+                ],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnARelatedInterfaceWithOtherTypeArgumentsKeepsOneBranch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    interface I {}
+                    /**
+                     * @template T
+                     * @extends I<T>
+                     */
+                    interface SubI extends I {}
+                    /** @template T */
+                    interface J {}
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is I<int> ? "I" : "O")
+                     */
+                    function isIOfInt(mixed $x): string { throw new Exception(); }
+
+                    /** @return I<string> */
+                    function iOfString(): I { throw new Exception(); }
+                    /** @return SubI<string> */
+                    function subIOfString(): SubI { throw new Exception(); }
+                    /** @return J<string> */
+                    function jOfString(): J { throw new Exception(); }
+
+                    /** @implements I<string> */
+                    class ImplementsI implements I {}
+
+                    $same = isIOfInt(iOfString());
+                    $sub = isIOfInt(subIOfString());
+                    $implementing = isIOfInt(new ImplementsI());
+                    $unrelated = isIOfInt(jOfString());
+                    PHP,
+                'assertions' => [
+                    '$same===' => "'O'",
+                    '$sub===' => "'O'",
+                    '$implementing===' => "'O'",
+                    '$unrelated===' => "'I'|'O'",
+                ],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'iterableArgumentResolvesThroughTheArrayAndTraversableBranches' => [
                 'code' => <<<'PHP'
                     <?php

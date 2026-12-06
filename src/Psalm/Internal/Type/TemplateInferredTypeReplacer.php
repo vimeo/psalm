@@ -45,6 +45,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_values;
@@ -1030,12 +1031,142 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
+        foreach ($overlapping_atomic_types as $conditional_atomic_type) {
+            if (self::mayHoldACommonObject($codebase, $candidate, $conditional_atomic_type)) {
+                return false;
+            }
+        }
+
         return !UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
             new Union([$candidate]),
             new Union($overlapping_atomic_types),
             false,
         );
+    }
+
+    /**
+     * Whether an object can be of two unrelated class-likes (a class implementing two interfaces, or extending a
+     * class and implementing an interface), or an array of the one can be of the other through such objects
+     */
+    private static function mayHoldACommonObject(Codebase $codebase, Atomic $candidate, Atomic $conditional): bool
+    {
+        if ($candidate instanceof TNamedObject && $conditional instanceof TNamedObject) {
+            // an object of `A&ClosedA` is a `ClosedA`: a part that can't be of the class-like rules the object out
+            foreach ($candidate->getIntersectionTypes() as $intersection_type) {
+                if ($intersection_type instanceof TNamedObject
+                    && self::classLikesMayShareAnObject($codebase, $intersection_type->value, $conditional->value)
+                        === false
+                ) {
+                    return false;
+                }
+            }
+
+            return self::classLikesMayShareAnObject($codebase, $candidate->value, $conditional->value) === true;
+        }
+
+        $candidate_value_type = self::getArrayValueType($candidate);
+        $conditional_value_type = self::getArrayValueType($conditional);
+
+        if ($candidate_value_type === null || $conditional_value_type === null) {
+            return false;
+        }
+
+        foreach ($candidate_value_type->getAtomicTypes() as $candidate_value) {
+            foreach ($conditional_value_type->getAtomicTypes() as $conditional_value) {
+                if (self::mayHoldACommonObject($codebase, $candidate_value, $conditional_value)) {
+                    // the values may be one object, but the arrays also need keys and a shape that fit
+                    return UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        new Union([self::withMixedValues($candidate)]),
+                        new Union([self::withMixedValues($conditional)]),
+                        false,
+                    );
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether two class-likes that don't extend or implement each other can have a common object: true for two
+     * interfaces, or an interface and a class that isn't final, false for those that can't, null for related ones,
+     * whose type arguments the caller compares (`Traversable<int, int>` and `Traversable<string, string>` share no
+     * object)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function classLikesMayShareAnObject(Codebase $codebase, string $a, string $b): ?bool
+    {
+        if (!$codebase->classlike_storage_provider->has($a) || !$codebase->classlike_storage_provider->has($b)) {
+            return null;
+        }
+
+        $a_storage = $codebase->classlike_storage_provider->get($a);
+        $b_storage = $codebase->classlike_storage_provider->get($b);
+
+        if ($a_storage->name === $b_storage->name
+            || isset($a_storage->class_implements[strtolower($b_storage->name)])
+            || isset($a_storage->parent_interfaces[strtolower($b_storage->name)])
+            || isset($b_storage->class_implements[strtolower($a_storage->name)])
+            || isset($b_storage->parent_interfaces[strtolower($a_storage->name)])
+        ) {
+            return null;
+        }
+
+        if ($a_storage->is_enum || $b_storage->is_enum) {
+            return false;
+        }
+
+        if ($a_storage->is_interface) {
+            return $b_storage->is_interface || (!$b_storage->final && !$b_storage->is_trait);
+        }
+
+        return $b_storage->is_interface && !$a_storage->final && !$a_storage->is_trait;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getArrayValueType(Atomic $type): ?Union
+    {
+        if ($type instanceof TArray) {
+            return $type->type_params[1];
+        }
+
+        if ($type instanceof TKeyedArray) {
+            return $type->getGenericValueType();
+        }
+
+        return null;
+    }
+
+    /**
+     * The array with the value of each of its items replaced by mixed, to compare what its keys allow
+     *
+     * @psalm-pure
+     */
+    private static function withMixedValues(Atomic $array): Atomic
+    {
+        if ($array instanceof TArray) {
+            return $array->setTypeParams([$array->type_params[0], Type::getMixed()]);
+        }
+
+        if ($array instanceof TKeyedArray) {
+            return TKeyedArray::make(
+                array_map(
+                    static fn(Union $property): Union => Type::getMixed()
+                        ->setPossiblyUndefined($property->possibly_undefined),
+                    $array->properties,
+                ),
+                $array->class_strings,
+                $array->fallback_params !== null ? [$array->fallback_params[0], Type::getMixed()] : null,
+                $array->is_list,
+            );
+        }
+
+        return $array;
     }
 
     /**
