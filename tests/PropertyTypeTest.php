@@ -1208,6 +1208,18 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticPropertyFetchOnAPossiblyNullObjectHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
+            ],
             'propertyAMethodSetsReadInAnArgumentOfALaterCall' => [
                 'code' => '<?php
                     final class A {
@@ -6440,6 +6452,71 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'issetOfAStaticPropertyOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'staticPropertyFetchOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on possibly null variable $x of type K|null',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnNullNamesTheExpression' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(null $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'NullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on null variable $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnMixedNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(mixed $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on mixed var $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnAnIntNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(int $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on non-object $x of type int',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
             'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
                 'code' => '<?php
                     final class A {
