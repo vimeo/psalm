@@ -1656,7 +1656,11 @@ final class TemplateStandinTypeReplacer
         int $depth,
         bool $was_single,
     ): array {
-        if ($atomic_type->defining_class === $calling_class) {
+        // as for a template param: the templates of the class being analysed are those of the object the code runs
+        // for, unless the result is for another object
+        if ($atomic_type->defining_class === $calling_class
+            && !$template_result->isForAnotherObject($calling_class)
+        ) {
             return [$atomic_type];
         }
 
@@ -1803,6 +1807,17 @@ final class TemplateStandinTypeReplacer
                     );
                 } elseif ($template_atomic_type instanceof TObject) {
                     $atomic_types[] = new TClassString();
+                } elseif ($template_atomic_type instanceof TTemplateParam) {
+                    // bound to a template (`T` on `$this`, the caller's `T` on a `Factory<T>`): the class-string of
+                    // that template, as TemplateInferredTypeReplacer gives it
+                    $first_atomic_type = $template_atomic_type->as->getSingleAtomic();
+
+                    $atomic_types[] = new TTemplateParamClass(
+                        $template_atomic_type->param_name,
+                        $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
+                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                        $template_atomic_type->defining_class,
+                    );
                 }
             }
         }
