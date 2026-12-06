@@ -876,6 +876,24 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Unexpected token . in docblock for f', $result['STDOUT']);
     }
 
+    public function testCachedRunReportsTheIssuesOfTheAnalysedPhpVersion(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/src/T.php', "<?php\ntrait T { public const int C = 1; }\n");
+        file_put_contents(
+            self::$tmpDir . '/src/M.php',
+            "<?php\nfunction m(int \$i): int { return match (\$i) { default => 2 }; }\n",
+        );
+
+        // the runs share the cache; the last one goes back to the version of the first
+        foreach ([['8.2', 0], ['7.4', 1], ['8.2', 0]] as $run => [$php_version, $expected]) {
+            $result = $this->runPsalm(['--no-progress', '--php-version=' . $php_version], self::$tmpDir, true);
+
+            $this->assertSame($expected, substr_count($result['STDOUT'], 'ConstantDeclarationInTrait'), "run $run");
+            $this->assertSame($expected, substr_count($result['STDOUT'], 'unexpected T_DEFAULT'), "run $run");
+        }
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);

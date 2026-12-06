@@ -98,6 +98,9 @@ final class StatementsProvider
 
     private static ?Parser $parser = null;
 
+    /** The analysed PHP version that $parser parses for */
+    private static int $parser_php_version_id = 0;
+
     /**
      * @psalm-mutation-free
      */
@@ -451,11 +454,14 @@ final class StatementsProvider
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
     ): array {
-        if (!self::$parser) {
+        $parser = self::$parser;
+        if ($parser === null || self::$parser_php_version_id !== $analysis_php_version_id) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
             $minor_version = Codebase::transformPhpVersionId($analysis_php_version_id % 10_000, 100);
             $php_version = PhpVersion::fromComponents($major_version, $minor_version);
-            self::$parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+            $parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+            self::$parser = $parser;
+            self::$parser_php_version_id = $analysis_php_version_id;
         }
 
         $used_cached_statements = false;
@@ -465,7 +471,7 @@ final class StatementsProvider
         if ($existing_statements && $file_changes && $existing_file_contents) {
             $clashing_traverser = new CustomTraverser;
             $offset_analyzer = new PartialParserVisitor(
-                self::$parser,
+                $parser,
                 $error_handler,
                 $file_changes,
                 $existing_file_contents,
@@ -480,7 +486,7 @@ final class StatementsProvider
             } else {
                 try {
                     /** @var list<Stmt> */
-                    $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                    $stmts = $parser->parse($file_contents, $error_handler) ?? [];
                 } catch (Throwable) {
                     $stmts = [];
 
@@ -490,7 +496,7 @@ final class StatementsProvider
         } else {
             try {
                 /** @var list<Stmt> */
-                $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                $stmts = $parser->parse($file_contents, $error_handler) ?? [];
             } catch (Throwable) {
                 $stmts = [];
 

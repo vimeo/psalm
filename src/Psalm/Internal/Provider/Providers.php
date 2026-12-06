@@ -47,6 +47,15 @@ final class Providers
         $this->file_reference_provider = new FileReferenceProvider($file_provider, $file_reference_cache_provider);
     }
 
+    /** Makes the caches read and write the entries of the PHP version the code is analysed for, which they depend on */
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+        $this->parser_cache_provider?->setAnalysisPhpVersion($analysis_php_version_id);
+        $this->file_storage_provider->cache?->setAnalysisPhpVersion($analysis_php_version_id);
+        $this->classlike_storage_provider->cache?->setAnalysisPhpVersion($analysis_php_version_id);
+        $this->file_reference_provider->cache?->setAnalysisPhpVersion($analysis_php_version_id);
+    }
+
     public static function safeFileGetContents(string $path): string
     {
         // no readable validation as that must be done in the caller

@@ -59,6 +59,11 @@ final class FileStorageCacheProvider
     {
         $this->cache->consolidate();
     }
+
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+        $this->cache->setAnalysisPhpVersion($analysis_php_version_id);
+    }
     
     public function writeToCache(FileStorage $storage, string $file_contents): void
     {
@@ -67,8 +72,6 @@ final class FileStorageCacheProvider
 
     /**
      * Makes the next writeToCache() of the file store its storage, even if the contents are the same.
-     *
-     * @psalm-capabilities read-props|write-props|write-refs
      */
     public function forget(string $file_path): void
     {

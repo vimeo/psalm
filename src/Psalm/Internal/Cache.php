@@ -20,6 +20,7 @@ use function assert;
 use function basename;
 use function bin2hex;
 use function count;
+use function ctype_digit;
 use function ctype_xdigit;
 use function error_clear_last;
 use function error_get_last;
@@ -61,6 +62,7 @@ use const DIRECTORY_SEPARATOR;
 use const LOCK_EX;
 use const LOCK_SH;
 use const LOCK_UN;
+use const PHP_VERSION_ID;
 
 /**
  * A key/value store with one file per entry (or, after consolidate(), one data file for all of them).
@@ -82,8 +84,8 @@ use const LOCK_UN;
  */
 final class Cache
 {
-    /** Changing the format of the records or the consolidated files requires changing this. */
-    private const LAYOUT_VERSION = '3';
+    /** Changing the format of the records, of the consolidated files or of the directories requires changing this. */
+    private const LAYOUT_VERSION = '4';
     private const RECORD_PREFIX_LENGTH = 28;
     private const CONSOLIDATED_INDEX = 'consolidated';
     private const TEMP_SUFFIX = '.tmp';
@@ -92,12 +94,25 @@ final class Cache
     /** The dictionary is built again when the records are this many times what it was built for */
     private const DICTIONARY_REBUILD_FACTOR = 4;
 
-    /** @psalm-suppress PropertyNotSetInConstructor intentional */
-    private readonly string $dir;
+    /** <subdir>/<identity>/, which has a directory for each analysed PHP version; null in memory */
+    private readonly ?string $versions_dir;
+
+    /** The directory of the analysed PHP version's entries; null until open() makes it */
+    private ?string $dir = null;
+
+    private int $analysis_php_version_id = PHP_VERSION_ID;
+
     private readonly Serializer $serializer;
 
     /** @var array<string, list{string, T}> */
     private array $cache = [];
+
+    /**
+     * The in-memory entries of the analysed PHP versions that are not in use
+     *
+     * @var array<int, array<string, list{string, T}>>
+     */
+    private array $cache_by_version = [];
 
     /**
      * Records of the consolidated data file in file order: key => [hash, offset, length]. A numeric key is an int.
@@ -134,10 +149,9 @@ final class Cache
         $this->persistent = $mode !== CacheMode::Memory;
         $this->read_only = $mode === CacheMode::ReadOnly;
         if (!$this->persistent) {
+            $this->versions_dir = null;
             return;
         }
-
-        $dir = $mode->getDirectory($config) . DIRECTORY_SEPARATOR . $subdir;
 
         $hash = hash_init('xxh128');
         foreach ($dependencies as $dep) {
@@ -150,37 +164,78 @@ final class Cache
         hash_update($hash, "\0");
         hash_update($hash, self::LAYOUT_VERSION);
 
-        $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
+        $this->versions_dir = $mode->getDirectory($config) . DIRECTORY_SEPARATOR . $subdir . DIRECTORY_SEPARATOR
+            . hash_final($hash) . DIRECTORY_SEPARATOR;
+    }
 
-        $this->dir = $dir.DIRECTORY_SEPARATOR;
+    /**
+     * Makes the cache read and write the entries of another analysed PHP version. The statements, storages and
+     * references of a file depend on the version, so each version has its own directory.
+     */
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+        if ($analysis_php_version_id === $this->analysis_php_version_id) {
+            return;
+        }
+
+        $this->cache_by_version[$this->analysis_php_version_id] = $this->cache;
+        $this->cache = $this->cache_by_version[$analysis_php_version_id] ?? [];
+        unset($this->cache_by_version[$analysis_php_version_id]);
+        $this->analysis_php_version_id = $analysis_php_version_id;
+
+        if ($this->lock !== null) {
+            $lock = $this->lock;
+            $this->lock = null;
+            fclose($lock);
+        }
+        $this->dir = null;
+        $this->consolidated = [];
+        $this->consolidated_path = null;
+        $this->consolidated_serializer = $this->serializer;
+        $this->dictionary = null;
+    }
+
+    /**
+     * Opens the directory of the analysed PHP version on first use, and returns it. A writable cache creates the
+     * directory. The caches are opened late because they exist before the analysis knows its PHP version.
+     */
+    private function open(): string
+    {
+        if ($this->dir !== null) {
+            return $this->dir;
+        }
+
+        assert($this->versions_dir !== null);
+        $dir = $this->versions_dir . $this->analysis_php_version_id . DIRECTORY_SEPARATOR;
         if ($this->read_only) {
             // the lock of a cache that exists keeps consolidate() from replacing the data file under the reader;
             // --clear-cache can delete it after is_file()
-            $lock = is_file($this->dir . 'lock') ? self::quietly(fn() => fopen($this->dir . 'lock', 'r')) : false;
+            $lock = is_file($dir . 'lock') ? self::quietly(static fn() => fopen($dir . 'lock', 'r')) : false;
             if ($lock !== false) {
                 flock($lock, LOCK_SH);
                 $this->lock = $lock;
             }
         } else {
-            if (!is_dir($this->dir)) {
+            if (!is_dir($dir)) {
                 error_clear_last();
                 // Another process may create the directory between the check and mkdir() (#4483)
-                if (!@mkdir($this->dir, 0777, true) && !is_dir($this->dir)) {
+                if (!@mkdir($dir, 0777, true) && !is_dir($dir)) {
                     $reason = error_get_last()['message'] ?? null;
                     throw new RuntimeException(
-                        'Failed to create ' . $this->dir . ' cache directory' . ($reason !== null ? ": $reason" : ''),
+                        'Failed to create ' . $dir . ' cache directory' . ($reason !== null ? ": $reason" : ''),
                     );
                 }
             }
 
-            $lock = fopen($this->dir.'lock', 'c');
+            $lock = fopen($dir . 'lock', 'c');
             assert($lock !== false);
             flock($lock, LOCK_SH);
             $this->lock = $lock;
         }
+        $this->dir = $dir;
 
-        $index = file_exists($this->dir . self::CONSOLIDATED_INDEX)
-            ? @file_get_contents($this->dir . self::CONSOLIDATED_INDEX)
+        $index = file_exists($dir . self::CONSOLIDATED_INDEX)
+            ? @file_get_contents($dir . self::CONSOLIDATED_INDEX)
             : false;
         if ($index !== false) {
             /**
@@ -192,7 +247,7 @@ final class Cache
              */
             $index = $this->serializer->unserialize($index);
             [$data_file, $entries, $dictionary] = $index;
-            $this->consolidated_path = $this->dir . $data_file;
+            $this->consolidated_path = $dir . $data_file;
             // Records compressed with a dictionary that is not the one they were made with are not readable:
             // they are absent, until consolidate() replaces the data file
             if ($dictionary === null || hash('xxh128', $dictionary[0]) === $dictionary[1]) {
@@ -203,16 +258,70 @@ final class Cache
                 }
             }
         }
+
+        return $dir;
     }
 
     /**
      * Moves every entry into a single data file, so that the cache is a handful of files rather than
      * one per entry, and so that a process only reads the entries it asks for. With zstd the records of the data
-     * file are compressed with a dictionary, which the index holds.
+     * file are compressed with a dictionary, which the index holds. It consolidates every analysed PHP version of
+     * the cache, whichever version this process analyses for. A version that got no entry since its last
+     * consolidation is left as it is.
      */
     public function consolidate(): void
     {
-        if ($this->lock === null || $this->read_only) {
+        if (!$this->persistent || $this->read_only) {
+            return;
+        }
+
+        assert($this->versions_dir !== null);
+        if (!is_dir($this->versions_dir)) {
+            return;
+        }
+
+        // not glob(), which would read wildcards in the path of the cache directory
+        $version_ids = [];
+        foreach (new DirectoryIterator($this->versions_dir) as $f) {
+            $name = $f->getFilename();
+            if ($f->isDir() && ctype_digit($name) && self::hasNewFiles($f->getPathname())) {
+                $version_ids[] = (int) $name;
+            }
+        }
+
+        $analysis_php_version_id = $this->analysis_php_version_id;
+        try {
+            foreach ($version_ids as $version_id) {
+                $this->setAnalysisPhpVersion($version_id);
+                $this->consolidateVersion();
+            }
+        } finally {
+            $this->setAnalysisPhpVersion($analysis_php_version_id);
+        }
+    }
+
+    /**
+     * Whether a run wrote to the directory since it was last consolidated: it has a loose record, or the temporary
+     * file of a writer that died
+     */
+    private static function hasNewFiles(string $dir): bool
+    {
+        foreach (new DirectoryIterator($dir) as $f) {
+            $name = $f->getFilename();
+            if ($f->isFile()
+                && (str_ends_with($name, self::TEMP_SUFFIX) || (strlen($name) === 32 && ctype_xdigit($name)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function consolidateVersion(): void
+    {
+        $dir = $this->open();
+        if ($this->lock === null) {
             return;
         }
 
@@ -220,7 +329,7 @@ final class Cache
         flock($this->lock, LOCK_EX);
 
         $data_file = 'consolidated-' . bin2hex(random_bytes(8)) . '.data';
-        $out = fopen($this->dir . $data_file, 'wb');
+        $out = fopen($dir . $data_file, 'wb');
         Assert::notFalse($out);
 
         /** @var array<array-key, array{string, int, int}> $entries */
@@ -306,7 +415,7 @@ final class Cache
         }
         fclose($out);
 
-        $index_path = $this->dir . self::CONSOLIDATED_INDEX;
+        $index_path = $dir . self::CONSOLIDATED_INDEX;
         Assert::notFalse(file_put_contents(
             $index_path . '.new',
             $this->serializer->serialize([$data_file, $entries, $dictionary]),
@@ -318,7 +427,7 @@ final class Cache
         }
         $this->consolidated = $entries;
         $this->dictionary = $dictionary;
-        $this->consolidated_path = $this->dir . $data_file;
+        $this->consolidated_path = $dir . $data_file;
         $this->consolidated_serializer = $consolidated_zstd ?? $this->serializer;
 
         flock($this->lock, LOCK_UN);
@@ -330,7 +439,7 @@ final class Cache
      */
     private function looseRecordFiles(): Generator
     {
-        foreach (new DirectoryIterator($this->dir) as $f) {
+        foreach (new DirectoryIterator($this->open()) as $f) {
             $name = $f->getFilename();
             if (!$f->isFile()) {
                 continue;
@@ -415,7 +524,7 @@ final class Cache
             return null;
         }
 
-        $path = $this->dir . hash('xxh128', $key);
+        $path = $this->open() . hash('xxh128', $key);
         $f = self::quietly(static fn(): mixed => fopen($path, 'rb'));
         if ($f !== false) {
             $stat = fstat($f);
@@ -443,20 +552,28 @@ final class Cache
     }
 
     /**
-     * Whether nothing was ever written for these dependencies, this config and this version of Psalm: a read-only
-     * cache then computes every item and keeps it in memory
+     * Whether nothing was ever written for these dependencies, this config, this version of Psalm and the analysed PHP
+     * version: a read-only cache then computes every item and keeps it in memory
      */
     public function isCold(): bool
     {
-        return $this->persistent && !is_dir($this->dir);
+        return $this->versions_dir !== null && !is_dir($this->versions_dir . $this->analysis_php_version_id);
     }
 
     /** Whether contents are stored for the key, even if they are unusable */
     public function hasItem(string $key): bool
     {
-        return isset($this->cache[$key])
-            || isset($this->consolidated[$key])
-            || ($this->persistent && file_exists($this->dir . hash('xxh128', $key)));
+        if (isset($this->cache[$key])) {
+            return true;
+        }
+
+        if (!$this->persistent) {
+            return false;
+        }
+
+        $dir = $this->open();
+
+        return isset($this->consolidated[$key]) || file_exists($dir . hash('xxh128', $key));
     }
 
     /** @return T|null */
@@ -473,6 +590,7 @@ final class Cache
             return null;
         }
 
+        $dir = $this->open();
         $entry = null;
         $from_consolidated = false;
         // A loose record is newer than the consolidated one, so unless the caller knows what it wants,
@@ -482,7 +600,7 @@ final class Cache
             $from_consolidated = $entry !== null;
         }
         if ($entry === null) {
-            $entry = self::readRecord($this->dir . hash('xxh128', $key), 0, null, $key, $hash);
+            $entry = self::readRecord($dir . hash('xxh128', $key), 0, null, $key, $hash);
         }
         if ($entry === null && $hash === null && isset($this->consolidated[$key])) {
             $entry = $this->readConsolidated($key, null);
@@ -504,12 +622,13 @@ final class Cache
 
     /**
      * Drops the item from memory, the consolidated copy included, so that the next saveItem() with the same hash
-     * isn't skipped as a duplicate.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * isn't skipped as a duplicate. The cache is opened first, as opening it reads the consolidated copies.
      */
     public function forgetItem(string $key): void
     {
+        if ($this->persistent) {
+            $this->open();
+        }
         unset($this->cache[$key], $this->consolidated[$key]);
     }
 
@@ -527,6 +646,7 @@ final class Cache
     /** @param T $item */
     public function saveItem(string $key, array|object|string $item, ?string $hash = null): void
     {
+        $dir = $this->persistent ? $this->open() : null;
         // Assume all threads will store the same contents.
         // If the assumption is wrong, it will get fixed on the next run.
         if ($hash === null) {
@@ -536,10 +656,10 @@ final class Cache
         ) {
             return;
         }
-        if ($this->persistent && !$this->read_only) {
+        if ($dir !== null && !$this->read_only) {
             $payload = $this->serializer->serialize($item);
             self::writeEntry(
-                $this->dir . hash('xxh128', $key),
+                $dir . hash('xxh128', $key),
                 self::buildHeader($hash, $key, $payload),
                 $payload,
             );

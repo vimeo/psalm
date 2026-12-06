@@ -59,6 +59,11 @@ final class ClassLikeStorageCacheProvider
         $this->cache->consolidate();
     }
 
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+        $this->cache->setAnalysisPhpVersion($analysis_php_version_id);
+    }
+
     public function writeToCache(ClassLikeStorage $storage, string $file_path, string $file_contents): void
     {
         $fq_classlike_name_lc = strtolower($storage->name);
