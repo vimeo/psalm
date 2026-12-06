@@ -499,6 +499,86 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return bar($s);
                     }',
             ],
+            'classStringOutsideTheBoundTakenByStringInConditionalReturn' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+
+                    interface Container {
+                        /**
+                         * @template T of I
+                         * @param class-string<T>|string $id
+                         * @return ($id is class-string<T> ? T : I)
+                         */
+                        public function get(string $id): mixed;
+                    }
+
+                    final class Other {}
+
+                    function container(): Container {
+                        throw new RuntimeException();
+                    }
+
+                    $outside = container()->get(Other::class);
+                    $inside = container()->get(Impl::class);
+                    $name = container()->get("foo");',
+                'assertions' => [
+                    '$outside===' => 'I',
+                    '$inside===' => 'Impl',
+                    '$name===' => 'I',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOutsideTheBoundTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    /** @var class-string $class_string */
+                    $class_string = Impl::class;
+
+                    $outside = f(Other::class);
+                    $any_class = f($class_string);
+                    $either = f(rand(0, 1) ? Impl::class : Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                    '$any_class===' => 'list<I>',
+                    '$either===' => 'list<Impl>',
+                ],
+            ],
+            'classStringOutsideTheBoundTakenByStringBindsNoClassTemplate' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @psalm-immutable
+                     */
+                    final class Box {
+                        /** @param class-string<T>|string $id */
+                        public function __construct(string $id) {}
+                    }
+
+                    $outside = new Box(Other::class);
+                    $inside = new Box(Impl::class);',
+                'assertions' => [
+                    '$outside===' => 'Box<I>',
+                    '$inside===' => 'Box<Impl>',
+                ],
+            ],
 
             'allowTemplatedIntersectionFirst' => [
                 'code' => '<?php
@@ -1033,6 +1113,23 @@ final class FunctionClassStringTemplateTest extends TestCase
                     }
 
                     f(C::class);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'classStringOutsideTheBoundNotTakenByAnotherAtom' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param class-string<T>|null $id
+                     * @return list<T>
+                     */
+                    function f(?string $id): array {
+                        return [];
+                    }
+
+                    f(Other::class);',
                 'error_message' => 'InvalidArgument',
             ],
             'bindToClassString' => [

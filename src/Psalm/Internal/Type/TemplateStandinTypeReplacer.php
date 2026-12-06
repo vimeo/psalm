@@ -230,6 +230,30 @@ final class TemplateStandinTypeReplacer
                 );
             }
 
+            // a class string outside the bound of `class-string<T>` is not one of its values when another atom of
+            // the union takes it (`Foo::class` for `class-string<T>|string`, `T of Bar`), so it binds nothing
+            if ($atomic_input_type
+                && $atomic_type instanceof TTemplateParamClass
+                && count($original_atomic_types) > 1
+            ) {
+                $bounded_class_string = new TClassString($atomic_type->as, $atomic_type->as_type);
+                $other_atomic_types = array_values(array_filter(
+                    $original_atomic_types,
+                    static fn(Atomic $other_atomic_type): bool => $other_atomic_type !== $atomic_type,
+                ));
+                $bounded_input_type = $atomic_input_type->getBuilder();
+
+                foreach ($atomic_input_type->getAtomicTypes() as $input_key => $input_atomic_type) {
+                    if (!AtomicTypeComparator::isContainedBy($codebase, $input_atomic_type, $bounded_class_string)
+                        && self::isContainedByAny($codebase, $input_atomic_type, $other_atomic_types)
+                    ) {
+                        $bounded_input_type->removeType($input_key);
+                    }
+                }
+
+                $atomic_input_type = $bounded_input_type->isUnionEmpty() ? null : $bounded_input_type->freeze();
+            }
+
             // nothing is left to infer the other atoms from, so keep them as they are
             if ($input_type && !$atomic_input_type) {
                 $atomic_types[] = $atomic_type;
