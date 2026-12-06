@@ -3221,7 +3221,7 @@ class Reconciler
 
         if (!$base_type
             || !$base_atomic_type instanceof TKeyedArray
-            || $base_atomic_type->disjoint_shapes === null
+            || !$base_atomic_type->hasDisjointMembers()
         ) {
             return false;
         }
@@ -3239,15 +3239,15 @@ class Reconciler
         }
 
         $shapes = [];
-        foreach ($base_atomic_type->disjoint_shapes as $shape) {
-            $property = $shape->properties[$offset] ?? null;
-
-            if ($property === null) {
+        foreach ($base_atomic_type->getDisjointMembers() as $shape) {
+            if (!$shape instanceof TKeyedArray || !isset($shape->properties[$offset])) {
                 if ($not_set || $key_does_not_exist || $may_be_unset || $result_type->possibly_undefined) {
                     $shapes[] = $shape;
                 }
                 continue;
             }
+
+            $property = $shape->properties[$offset];
 
             // the offset may be unset or null here, and so is not narrowed by the other alternatives
             if ($may_be_unset && !$not_set && !$key_does_not_exist

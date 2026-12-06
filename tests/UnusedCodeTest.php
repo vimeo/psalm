@@ -19,6 +19,7 @@ use Psalm\Storage\Capabilities;
 use function array_column;
 use function array_map;
 use function getcwd;
+use function ksort;
 use function preg_quote;
 use function sort;
 use function strpos;
@@ -342,6 +343,72 @@ final class UnusedCodeTest extends TestCase
         $issue = IssueBuffer::getIssuesDataForFile($file_path)[0];
         $this->assertSame('UnnecessaryVarAnnotation', $issue->type);
         $this->assertTrue($issue->is_fixable);
+    }
+
+    public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $public_property = 0;
+                    private int $private_property = 0;
+
+                    public function publicMethod(): void {}
+                    private function privateMethod(): void {}
+                }
+
+                final class C {
+                    public int $used = 0; public int $same_line = 0;
+
+                    public function __construct(public int $promoted = 0) {}
+
+                    public function getUsed(): int { return $this->used; } private function sameLineMethod(): void {}
+                }
+
+                final class D { public int $one_line = 0; }
+
+                final class B {
+                    public int $fetched_property = 0;
+                }
+
+                /** @return mixed */
+                function f(B $b, string $name) {
+                    return $b->$name;
+                }
+
+                new A();
+                echo (new C())->used, (new C())->getUsed();
+                new D();
+            ',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->selected_text] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'PossiblyUnusedMethod publicMethod' => true,
+                'PossiblyUnusedProperty $fetched_property' => false,
+                'PossiblyUnusedProperty $one_line' => false,
+                'PossiblyUnusedProperty $promoted' => false,
+                'PossiblyUnusedProperty $public_property' => true,
+                'PossiblyUnusedProperty $same_line' => false,
+                'UnusedMethod privateMethod' => true,
+                'UnusedMethod sameLineMethod' => false,
+                'UnusedProperty $private_property' => true,
+            ],
+            $fixable,
+        );
     }
 
     public function testAFixableIssueOfTheBodyOfALoopOverNeverStaysFixable(): void

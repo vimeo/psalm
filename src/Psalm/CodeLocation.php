@@ -167,26 +167,55 @@ class CodeLocation
 
         $state = static::class === self::class ? [] : ['class' => static::class];
 
-        // get_object_vars() would leave this location a property table, which it keeps (php/php-src#10126)
-        /** @var array<string, scalar|null> $properties the previous location, the only object, is null */
-        $properties = (array) $this;
-
-        foreach ($properties as $key => $value) {
-            $name = $key[0] === "\0" ? substr($key, (int) strpos($key, "\0", 1) + 1) : $key;
-
-            $default = match ($name) {
-                'file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end' => $value,
-                'file_start', 'preview_start' => $this->raw_file_start,
-                'file_end' => $this->raw_file_end,
-                'single_line', 'have_recalculated' => false,
-                'snippet' => '',
-                'end_line_number', 'preview_end', 'selection_start', 'selection_end', 'column_from', 'column_to' => -1,
-                default => null,
-            };
-
-            if ($value !== $default) {
-                $state[$name] = $value;
-            }
+        // In the order of the declarations, leaving out the file, the raw offsets and line number and the previous
+        // location. Reading the properties one by one leaves this location no property table (php/php-src#10126).
+        if ($this->end_line_number !== -1) {
+            $state['end_line_number'] = $this->end_line_number;
+        }
+        if ($this->file_start !== $this->raw_file_start) {
+            $state['file_start'] = $this->file_start;
+        }
+        if ($this->file_end !== $this->raw_file_end) {
+            $state['file_end'] = $this->file_end;
+        }
+        if ($this->single_line) {
+            $state['single_line'] = true;
+        }
+        if ($this->preview_start !== $this->raw_file_start) {
+            $state['preview_start'] = $this->preview_start;
+        }
+        if ($this->preview_end !== -1) {
+            $state['preview_end'] = $this->preview_end;
+        }
+        if ($this->selection_start !== -1) {
+            $state['selection_start'] = $this->selection_start;
+        }
+        if ($this->selection_end !== -1) {
+            $state['selection_end'] = $this->selection_end;
+        }
+        if ($this->column_from !== -1) {
+            $state['column_from'] = $this->column_from;
+        }
+        if ($this->column_to !== -1) {
+            $state['column_to'] = $this->column_to;
+        }
+        if ($this->snippet !== '') {
+            $state['snippet'] = $this->snippet;
+        }
+        if ($this->text !== null) {
+            $state['text'] = $this->text;
+        }
+        if ($this->docblock_start !== null) {
+            $state['docblock_start'] = $this->docblock_start;
+        }
+        if ($this->docblock_line_number !== null) {
+            $state['docblock_line_number'] = $this->docblock_line_number;
+        }
+        if ($this->regex_type !== null) {
+            $state['regex_type'] = $this->regex_type;
+        }
+        if ($this->have_recalculated) {
+            $state['have_recalculated'] = true;
         }
 
         return $state;

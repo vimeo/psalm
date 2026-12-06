@@ -6,10 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Context;
-use Psalm\Exception\DocblockParseException;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -19,11 +16,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DeprecatedSyntax;
-use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\UnnecessaryVarAnnotation;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
@@ -46,94 +40,39 @@ final class YieldAnalyzer
 
         $doc_comment = $stmt->getDocComment();
 
-        $var_comments = [];
         $var_comment_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
 
         if ($doc_comment) {
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $codebase,
-                    $doc_comment,
-                    $statements_analyzer,
-                    $statements_analyzer->getAliases(),
-                    $statements_analyzer->getTemplateTypeMap(),
-                    $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
-                );
-            } catch (DocblockParseException $e) {
-                IssueBuffer::maybeAdd(
-                    new InvalidDocblock(
-                        $e->getMessage(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
 
             foreach ($var_comments as $var_comment) {
                 if (!$var_comment->type) {
                     continue;
                 }
 
-                $comment_type = TypeExpander::expandUnion(
-                    $codebase,
+                [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
+                    $statements_analyzer,
+                    $var_comment,
                     $var_comment->type,
-                    $context->self,
-                    $context->self ? new TNamedObject($context->self) : null,
-                    $statements_analyzer->getParentFQCLN(),
+                    $context,
                 );
-
-                $type_location = null;
-
-                if ($var_comment->type_start
-                    && $var_comment->type_end
-                    && $var_comment->line_number
-                ) {
-                    $type_location = new DocblockTypeLocation(
-                        $statements_analyzer,
-                        $var_comment->type_start,
-                        $var_comment->type_end,
-                        $var_comment->line_number,
-                    );
-                }
 
                 if (!$var_comment->var_id) {
                     $var_comment_type = $comment_type;
                     continue;
                 }
 
-                if ($codebase->find_unused_variables
-                    && $type_location
-                    && !$var_comment->from_phpstan
-                    && isset($context->vars_in_scope[$var_comment->var_id])
-                    && $context->vars_in_scope[$var_comment->var_id]->getId() === $comment_type->getId()
-                ) {
-                    $project_analyzer = $statements_analyzer->getProjectAnalyzer();
-
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['UnnecessaryVarAnnotation'])
-                    ) {
-                        FileManipulationBuffer::addVarAnnotationToRemove($type_location);
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            new UnnecessaryVarAnnotation(
-                                'The @var annotation for ' . $var_comment->var_id . ' is unnecessary',
-                                $type_location,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                            true,
-                        );
-                    }
-                }
-
-                if (isset($context->vars_in_scope[$var_comment->var_id])) {
-                    $comment_type = $comment_type->setParentNodes(
-                        $context->vars_in_scope[$var_comment->var_id]->parent_nodes,
-                    );
-                }
-
-                $context->vars_in_scope[$var_comment->var_id] = $comment_type;
+                AssignmentAnalyzer::setVarTypeFromDocblock(
+                    $statements_analyzer,
+                    $var_comment,
+                    $var_comment->var_id,
+                    $comment_type,
+                    $type_location,
+                    $context,
+                    true,
+                );
             }
         }
 
