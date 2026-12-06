@@ -1687,6 +1687,32 @@ final class TemporaryUpdateTest extends TestCase
                 ],
                 'error_positions' => [[], [381], []],
             ],
+            'addPartialMethodWithBracketsLeftOpenInSignatureAndBody' => [
+                [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class A {
+                                public function baz(array $a = [1, 2) : {
+                                    return;
+                                }
+
+                                public function bar(): void {}
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            class A {
+                                public function baz(array $a = [1, 2) : {
+                                    $b = [
+                                    return;
+                                }
+
+                                public function bar(): void {}
+                            }',
+                    ],
+                ],
+                'error_positions' => [[112, 92], [112, 197, 92]],
+            ],
             'reformat' => [
                 [
                     [

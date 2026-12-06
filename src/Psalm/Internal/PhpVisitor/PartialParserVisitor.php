@@ -8,20 +8,19 @@ use Override;
 use PhpParser;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Parser;
+use Psalm\Internal\Provider\BracketRepairer;
 
 use function assert;
 use function count;
 use function preg_match_all;
 use function preg_replace;
 use function reset;
-use function str_repeat;
 use function strlen;
 use function strpos;
 use function strrpos;
 use function substr;
 use function substr_count;
 use function substr_replace;
-use function token_get_all;
 
 use const PREG_OFFSET_CAPTURE;
 use const PREG_SET_ORDER;
@@ -192,17 +191,12 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                             $extra_characters[] = $match[2][1];
                         }
 
-                        $replacement_stmts = $this->parser->parse(
-                            $fake_class,
-                            $error_handler,
-                        ) ?: [];
+                        $replacement_stmts = BracketRepairer::parse($this->parser, $fake_class, $error_handler);
 
                         if (!$replacement_stmts
                             || !$replacement_stmts[0] instanceof PhpParser\Node\Stmt\ClassLike
                             || count($replacement_stmts[0]->stmts) !== 1
                         ) {
-                            $hacky_class_fix = self::balanceBrackets($fake_class);
-
                             if ($replacement_stmts
                                 && $replacement_stmts[0] instanceof PhpParser\Node\Stmt\ClassLike
                                 && count($replacement_stmts[0]->stmts) !== 1
@@ -216,14 +210,15 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                             $hacky_class_fix = (string) preg_replace(
                                 '/(\)[\s]*):([\s]*\{)/',
                                 '$1 $2',
-                                $hacky_class_fix,
+                                $fake_class,
                             );
 
                             if ($hacky_class_fix !== $fake_class) {
-                                $replacement_stmts = $this->parser->parse(
+                                $replacement_stmts = BracketRepairer::parse(
+                                    $this->parser,
                                     $hacky_class_fix,
                                     $error_handler,
-                                ) ?: [];
+                                );
                             }
 
                             if (!$replacement_stmts
@@ -374,29 +369,5 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
     public function mustRescan(): bool
     {
         return $this->must_rescan || $this->non_method_changes;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function balanceBrackets(string $fake_class): string
-    {
-        $tokens = token_get_all($fake_class);
-
-        $brace_count = 0;
-
-        foreach ($tokens as $token) {
-            if ($token === '{') {
-                ++$brace_count;
-            } elseif ($token === '}') {
-                --$brace_count;
-            }
-        }
-
-        if ($brace_count > 0) {
-            $fake_class .= str_repeat('}', $brace_count);
-        }
-
-        return $fake_class;
     }
 }
