@@ -3255,7 +3255,12 @@ final class FunctionCallTest extends TestCase
                     $f = date_create($s);
                     $g = date_create_immutable($s);
                     /** @var "now"|"garbage xx" $u */
-                    $h = date_create($u);',
+                    $h = date_create($u);
+                    /** @var DateTimeZone $tz */
+                    $i = date_create("2020-01-01", $tz);
+                    $k = \DATE_CREATE_IMMUTABLE("2020-01-01");
+                    /** @var array{string} $args */
+                    $l = date_create(...$args);',
                 'assertions' => [
                     '$a===' => 'DateTime',
                     '$b===' => 'DateTimeImmutable',
@@ -3265,7 +3270,26 @@ final class FunctionCallTest extends TestCase
                     '$f===' => 'DateTime|false',
                     '$g===' => 'DateTimeImmutable|false',
                     '$h===' => 'DateTime|false',
+                    '$i===' => 'DateTime',
+                    '$k===' => 'DateTimeImmutable',
+                    '$l===' => 'DateTime|false',
                 ],
+            ],
+            'dateCreateNamedArguments' => [
+                'code' => '<?php
+                    /** @var DateTimeZone $tz */
+                    $a = date_create(timezone: $tz, datetime: "2020-01-01");
+                    $b = date_create(timezone: $tz);
+                    $c = date_create(timezone: $tz, datetime: "not a date at all");
+                    $d = date_create_immutable(datetime: "garbage xx");',
+                'assertions' => [
+                    '$a===' => 'DateTime',
+                    '$b===' => 'DateTime',
+                    '$c===' => 'DateTime|false',
+                    '$d===' => 'DateTimeImmutable|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'hrtime' => [
                 'code' => '<?php

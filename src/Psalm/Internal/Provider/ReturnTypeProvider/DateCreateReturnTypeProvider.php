@@ -43,8 +43,19 @@ final class DateCreateReturnTypeProvider implements FunctionReturnTypeProviderIn
             return null;
         }
 
-        if (isset($call_args[0])) {
-            $type = $source->node_data->getType($call_args[0]->value);
+        $datetime_arg = null;
+        foreach ($call_args as $i => $call_arg) {
+            if ($call_arg->unpack) {
+                return null;
+            }
+
+            if ($call_arg->name !== null ? $call_arg->name->name === 'datetime' : $i === 0) {
+                $datetime_arg = $call_arg;
+            }
+        }
+
+        if ($datetime_arg !== null) {
+            $type = $source->node_data->getType($datetime_arg->value);
             if ($type === null
                 || !$type->isSingleStringLiteral()
                 || date_create($type->getSingleStringLiteral()->value) === false
