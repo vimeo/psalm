@@ -243,6 +243,62 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayMapOfSeveralArraysKeepsTheNullOfANullableCallbackParam' => [ // #14263
+                'code' => '<?php
+                    final class Mode {}
+
+                    /**
+                     * @param list<string> $names
+                     * @param array<int, Mode> $modes
+                     * @return list<string>
+                     */
+                    function describeAll(array $names, array $modes): array
+                    {
+                        return array_map(
+                            static fn(string $name, ?Mode $mode = null): string => $mode === null ? $name : $name . "!",
+                            $names,
+                            $modes,
+                        );
+                    }
+
+                    /**
+                     * @param list<string> $names
+                     * @param array<int, Mode> $modes
+                     */
+                    function traced(array $names, array $modes): void
+                    {
+                        array_map(
+                            /** @param ?Mode $documented */
+                            static function (?string $name, $documented) {
+                                /** @psalm-check-type-exact $name = null|string */;
+                                /** @psalm-check-type-exact $documented = Mode|null */;
+                            },
+                            $names,
+                            $modes,
+                        );
+
+                        // what the callback leaves open is the element, as before
+                        array_map(
+                            static function ($name, $mode) {
+                                /** @psalm-check-type-exact $name = string */;
+                                /** @psalm-check-type-exact $mode = Mode */;
+                            },
+                            $names,
+                            $modes,
+                        );
+
+                        // a single array is never padded
+                        array_map(
+                            static function (?string $name) {
+                                /** @psalm-check-type-exact $name = string */;
+                            },
+                            $names,
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
+            ],
             'arrayDiffKeyWithASealedShapeRemovesItsKeysFromTheShape' => [
                 'code' => '<?php
                     /**

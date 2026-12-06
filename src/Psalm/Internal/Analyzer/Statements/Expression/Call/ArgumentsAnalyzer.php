@@ -1057,6 +1057,20 @@ final class ArgumentsAnalyzer
                                 continue;
                             }
 
+                            // with several arrays, array_map() gives null for the elements a shorter array lacks:
+                            // a param declared nullable is not narrowed to the elements
+                            if ($method_id === 'array_map'
+                                && count($args) > 2
+                                && ($param_storage->signature_type
+                                    ?? ($param_type_inferred ? null : $param_storage->type))?->isNullable()
+                                && !$replaced_param_type->isNullable()
+                                && !$replaced_param_type->hasMixed()
+                            ) {
+                                $replaced_param_type = $replaced_param_type->getBuilder()
+                                    ->addType(new TNull())
+                                    ->freeze();
+                            }
+
                             $newly_inferred_type = Type::combineUnionTypes(
                                 $newly_inferred_type,
                                 $replaced_param_type,
