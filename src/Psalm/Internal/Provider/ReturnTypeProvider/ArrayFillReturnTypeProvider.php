@@ -51,6 +51,7 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
         if ($first_arg_type && $second_arg_type && $third_arg_type
             && $first_arg_type->isSingleIntLiteral()
             && $second_arg_type->isSingleIntLiteral()
+            && $second_arg_type->getSingleIntLiteral()->value <= $codebase->config->max_shaped_array_size
         ) {
             $first_arg_type = $first_arg_type->getSingleIntLiteral()->value;
             $second_arg_type = $second_arg_type->getSingleIntLiteral()->value;
@@ -109,7 +110,8 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
                     new TNonEmptyArray([
                         Type::getIntRange(
                             $first_arg_type->getSingleIntLiteral()->value,
-                            $second_arg_type->getSingleIntLiteral()->value,
+                            $first_arg_type->getSingleIntLiteral()->value
+                                + $second_arg_type->getSingleIntLiteral()->value - 1,
                         ),
                         $value_type_from_third_arg,
                     ]),
