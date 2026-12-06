@@ -81,7 +81,9 @@ use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
+use function preg_match;
 use function range;
+use function strlen;
 use function strtolower;
 
 /**
@@ -1346,6 +1348,20 @@ final class CastAnalyzer
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
         $file_manipulation = null;
+        $cast_start = (int) $stmt->getAttribute('startFilePos');
+        $cast_end = $cast_start;
+        if ($codebase->alter_code
+            && preg_match(
+                '/\G\(\s*\w+\s*\)\s*/',
+                $codebase->getFileContents($statements_analyzer->getFilePath()),
+                $cast_token,
+                0,
+                $cast_start,
+            )
+        ) {
+            $cast_end += strlen($cast_token[0]);
+        }
+
         if ($maybe_type->from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
@@ -1356,8 +1372,8 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }
@@ -1371,8 +1387,8 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }
