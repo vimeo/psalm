@@ -19,8 +19,12 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_count_values;
 use function array_map;
 use function dirname;
+use function getcwd;
+use function spl_autoload_register;
+use function spl_autoload_unregister;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -29,6 +33,53 @@ final class MethodSignatureTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * A class a stub declares is not internal, and the check of a parameter against the builtin one doesn't run the
+     * autoloader to find that out: both parents are loaded alike, whether or not the child overrides a method
+     */
+    public function testNativeParamTypeOfAStubbedClassDoesNotRunTheAutoloader(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $autoloaded = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $autoloader = static function (string $class_name) use (&$autoloaded): void {
+            $autoloaded[] = $class_name;
+        };
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stubbed.phpstub',
+            '<?php
+                class StubbedParentOfAnOverride { public function m(object $o): void {} }
+                class StubbedParentOfNoOverride { public function m(object $o): void {} }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class ChildOverriding extends StubbedParentOfAnOverride {
+                    public function m(object $o): void {}
+                }
+
+                final class ChildNotOverriding extends StubbedParentOfNoOverride {}',
+        );
+
+        spl_autoload_register($autoloader);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $loaded = array_count_values($autoloaded);
+
+        self::assertSame($loaded['StubbedParentOfNoOverride'] ?? 0, $loaded['StubbedParentOfAnOverride'] ?? 0);
+    }
 
     public function testStubNativeReturnWithoutGeneratedMetadata(): void
     {
@@ -771,6 +822,35 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'builtinMethodParamKeptOrWidenedByAnOverride' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet($offset): mixed { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class H extends SplObjectStorage {
+                        public function attach(object $object, mixed $info = null): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class W extends SplObjectStorage {
+                        public function attach(mixed $object, mixed $info = null): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'overrideWithAConditionalReturnOnAParameterKeepsItsTemplateBoundedByTheInheritedType' => [
                 'code' => '<?php
                     interface LocatorInterface {
@@ -2632,6 +2712,32 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayAccessOffsetGetNarrowedFromMixed' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(int $offset): mixed { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:55 - Argument 1 of A::offsetGet has wrong type \'int\', expecting \'mixed\' as defined by ArrayAccess::offsetGet',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'splObjectStorageAttachNarrowedFromObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class E extends SplObjectStorage {
+                        public function attach(stdClass $object, mixed $info = null): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:57 - Argument 1 of E::attach has wrong type \'stdClass\', expecting \'object\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
                 'code' => '<?php
                     interface LocatorInterface {
