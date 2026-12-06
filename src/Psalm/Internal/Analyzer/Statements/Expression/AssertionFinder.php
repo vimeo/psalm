@@ -4991,21 +4991,17 @@ final class AssertionFinder
             return [];
         }
 
-        [$var_name, $operator, $compared_length] = $comparison;
+        [$var_name, $operator, $compared_length, , $is_multibyte] = $comparison;
+
+        // a multibyte length of 0 doesn't mean an empty string for every encoding (ISO-2022-JP escape sequences)
+        if ($is_multibyte) {
+            return [];
+        }
 
         // only a condition that holds exactly when the string is (non-)empty, as its negation holds otherwise
-        $is_non_empty = match ($operator) {
-            '>', '!=' => $compared_length === 0,
-            '>=' => $compared_length === 1,
-            default => false,
-        };
-        $is_empty = match ($operator) {
-            '<' => $compared_length === 1,
-            '<=', '==' => $compared_length === 0,
-            default => false,
-        };
+        $is_non_empty = self::isNonEmptyStringLengthComparison($operator, $compared_length);
 
-        if (!$is_non_empty && !$is_empty) {
+        if ($is_non_empty === null) {
             return [];
         }
 
@@ -5015,8 +5011,26 @@ final class AssertionFinder
     }
 
     /**
+     * @param '=='|'!='|'>'|'>='|'<'|'<=' $operator
+     * @return bool|null whether the comparison holds exactly when the string isn't empty (true) or is (false)
+     */
+    private static function isNonEmptyStringLengthComparison(string $operator, int $compared_length): ?bool
+    {
+        return match (true) {
+            $operator === '>' && $compared_length === 0,
+            $operator === '!=' && $compared_length === 0,
+            $operator === '>=' && $compared_length === 1 => true,
+            $operator === '<' && $compared_length === 1,
+            $operator === '<=' && $compared_length === 0,
+            $operator === '==' && $compared_length === 0 => false,
+            default => null,
+        };
+    }
+
+    /**
      * A comparison of strlen() that implies the string isn't empty in only one of its branches, like
-     * `strlen($s) === 3` when true or `strlen($s) < 3` when false
+     * `strlen($s) === 3` when true or `strlen($s) < 3` when false. A multibyte length of 0 doesn't imply an empty
+     * string, so `mb_strlen($s) > 0` implies it only when true and `mb_strlen($s) === 0` only when false.
      *
      * @return array{string, bool}|null the string, and whether it's non-empty when the comparison is true
      */
@@ -5031,11 +5045,17 @@ final class AssertionFinder
             return null;
         }
 
-        [$var_name, $operator, $compared_length, $argument_type] = $comparison;
+        [$var_name, $operator, $compared_length, $argument_type, $is_multibyte] = $comparison;
 
         // the comparison would only be reported as redundant for a string that can't be empty anyway
         if ($argument_type->isNonEmptyString(true)) {
             return null;
+        }
+
+        $is_non_empty = $is_multibyte ? self::isNonEmptyStringLengthComparison($operator, $compared_length) : null;
+
+        if ($is_non_empty !== null) {
+            return [$var_name, $is_non_empty];
         }
 
         return match (true) {
@@ -5052,7 +5072,7 @@ final class AssertionFinder
     /**
      * A strlen() as a condition is compared with 0 as `!=`
      *
-     * @return array{string, '=='|'!='|'>'|'>='|'<'|'<=', int, Union}|null
+     * @return array{string, '=='|'!='|'>'|'>='|'<'|'<=', int, Union, bool}|null the last is whether it's mb_strlen()
      */
     private static function getStringLengthComparison(
         PhpParser\Node\Expr $conditional,
@@ -5064,9 +5084,9 @@ final class AssertionFinder
         }
 
         // `strlen($s)` as a condition is `strlen($s) != 0`
-        $length_argument = self::getStringLengthArgument($conditional, $source);
+        $length_call = self::getStringLengthCall($conditional, $source);
 
-        if ($length_argument !== null) {
+        if ($length_call !== null) {
             $operator = '!=';
             $compared_length = 0;
         } elseif ($conditional instanceof BinaryOp) {
@@ -5076,10 +5096,12 @@ final class AssertionFinder
                 return null;
             }
 
-            [$length_argument, $operator, $compared_length] = $comparison;
+            [$length_call, $operator, $compared_length] = $comparison;
         } else {
             return null;
         }
+
+        $length_argument = $length_call->getArgs()[0]->value;
 
         $var_name = ExpressionIdentifier::getExtendedVarId(
             $length_argument,
@@ -5098,11 +5120,17 @@ final class AssertionFinder
             return null;
         }
 
-        return [$var_name, $operator, $compared_length, $argument_type];
+        return [
+            $var_name,
+            $operator,
+            $compared_length,
+            $argument_type,
+            self::getCalledFunctionId($length_call, $source) === 'mb_strlen',
+        ];
     }
 
     /**
-     * @return array{PhpParser\Node\Expr, '=='|'!='|'>'|'>='|'<'|'<=', int}|null
+     * @return array{PhpParser\Node\Expr\FuncCall, '=='|'!='|'>'|'>='|'<'|'<=', int}|null
      */
     private static function getBinaryStringLengthComparison(
         BinaryOp $conditional,
@@ -5122,16 +5150,16 @@ final class AssertionFinder
             return null;
         }
 
-        $left_argument = self::getStringLengthArgument($conditional->left, $source);
-        $right_argument = self::getStringLengthArgument($conditional->right, $source);
-        $right_value = $left_argument ? self::getIntLiteralValue($source, $conditional->right) : null;
-        $left_value = $right_argument ? self::getIntLiteralValue($source, $conditional->left) : null;
+        $left_call = self::getStringLengthCall($conditional->left, $source);
+        $right_call = self::getStringLengthCall($conditional->right, $source);
+        $right_value = $left_call ? self::getIntLiteralValue($source, $conditional->right) : null;
+        $left_value = $right_call ? self::getIntLiteralValue($source, $conditional->left) : null;
 
-        if ($left_argument && $right_value !== null) {
-            $length_argument = $left_argument;
+        if ($left_call && $right_value !== null) {
+            $length_call = $left_call;
             $compared_length = $right_value;
-        } elseif ($right_argument && $left_value !== null) {
-            $length_argument = $right_argument;
+        } elseif ($right_call && $left_value !== null) {
+            $length_call = $right_call;
             $compared_length = $left_value;
             $operator = match ($operator) {
                 '>' => '<',
@@ -5144,13 +5172,13 @@ final class AssertionFinder
             return null;
         }
 
-        return [$length_argument, $operator, $compared_length];
+        return [$length_call, $operator, $compared_length];
     }
 
-    private static function getStringLengthArgument(
+    private static function getStringLengthCall(
         PhpParser\Node\Expr $expr,
         StatementsAnalyzer $source,
-    ): ?PhpParser\Node\Expr {
+    ): ?PhpParser\Node\Expr\FuncCall {
         if (!$expr instanceof PhpParser\Node\Expr\FuncCall
             || $expr->isFirstClassCallable()
             || !in_array(self::getCalledFunctionId($expr, $source), ['strlen', 'mb_strlen'], true)
@@ -5160,9 +5188,7 @@ final class AssertionFinder
 
         $first_argument = $expr->getArgs()[0] ?? null;
 
-        return $first_argument && !$first_argument->unpack && !$first_argument->name
-            ? $first_argument->value
-            : null;
+        return $first_argument && !$first_argument->unpack && !$first_argument->name ? $expr : null;
     }
 
     /**

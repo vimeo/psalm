@@ -958,6 +958,45 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'multibyteLengthOfZeroIsNotAnEmptyString' => [
+                'code' => '<?php
+                    final class Lengths {
+                        public static function falsy(string $s): void {
+                            if (!mb_strlen($s, "ISO-2022-JP")) {
+                                /** @psalm-check-type-exact $s = string */
+                            } else {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function equalToZero(string $s): void {
+                            if (mb_strlen($s, "ISO-2022-JP") === 0) {
+                                /** @psalm-check-type-exact $s = string */
+                            } else {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function greaterThanZero(string $s): void {
+                            if (mb_strlen($s, "ISO-2022-JP") > 0) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            } else {
+                                /** @psalm-check-type-exact $s = string */
+                            }
+                        }
+
+                        public static function singleByte(string $s): void {
+                            if (!strlen($s)) {
+                                /** @psalm-check-type-exact $s = "" */
+                            } else {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'instanceofParentNarrowsToTheParentClass' => [
                 'code' => '<?php
                     interface Shape {}
@@ -8399,7 +8438,7 @@ final class ConditionalTest extends TestCase
                         if (1 <= mb_strlen($s)) {
                             /** @psalm-check-type-exact $s = non-empty-string */
                         } else {
-                            /** @psalm-check-type-exact $s = "" */
+                            /** @psalm-check-type-exact $s = string */
                         }
                         if (strlen($s) < 1) {
                             /** @psalm-check-type-exact $s = "" */
@@ -8407,7 +8446,7 @@ final class ConditionalTest extends TestCase
                             /** @psalm-check-type-exact $s = non-empty-string */
                         }
                         if (mb_strlen($s) <= 0) {
-                            /** @psalm-check-type-exact $s = "" */
+                            /** @psalm-check-type-exact $s = string */
                         } else {
                             /** @psalm-check-type-exact $s = non-empty-string */
                         }
