@@ -74,6 +74,43 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'renameClassWhoseConstantIsFetchedOnAnExpression' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const C = 1;
+                    }
+
+                    class Repo {
+                        public function get(): A {
+                            return new A();
+                        }
+                    }
+
+                    function f(Repo $r): int {
+                        return $r->get()::C + (new A())::C;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        const C = 1;
+                    }
+
+                    class Repo {
+                        public function get(): B {
+                            return new B();
+                        }
+                    }
+
+                    function f(Repo $r): int {
+                        return $r->get()::C + (new B())::C;
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockOfTypedProperty' => [
                 'input' => '<?php
                     namespace Ns;
@@ -92,6 +129,122 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     class C {
                         /** @var list<B> */
                         public array $items = [];
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheConditionalReturnTypeOnAParameter' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @return ($flag is true ? A : string)
+                     */
+                    function foo(bool $flag) {
+                        return $flag ? new A() : "a";
+                    }
+
+                    class C {
+                        /**
+                         * @param int|null $count
+                         * @return ($count is null ? A : ($other is true ? list<A> : string))
+                         */
+                        public function bar(?int $count, bool $other) {
+                            return $count === null ? new A() : ($other ? [new A()] : "a");
+                        }
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $own
+                     * @return (T is true ? A : string)
+                     */
+                    function baz(bool $own) {
+                        return $own ? new A() : "a";
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @return ($flag is true ? B : string)
+                     */
+                    function foo(bool $flag) {
+                        return $flag ? new B() : "a";
+                    }
+
+                    class C {
+                        /**
+                         * @param int|null $count
+                         * @return ($count is null ? B : ($other is true ? list<B> : string))
+                         */
+                        public function bar(?int $count, bool $other) {
+                            return $count === null ? new B() : ($other ? [new B()] : "a");
+                        }
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $own
+                     * @return (T is true ? B : string)
+                     */
+                    function baz(bool $own) {
+                        return $own ? new B() : "a";
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @param A|null $a
+                     * @return ($a is null ? string : A)
+                     */
+                    function f($a) {
+                        return $a === null ? "" : $a;
+                    }
+
+                    class C {
+                        /**
+                         * @param list<A> $list
+                         * @param A|null $a
+                         * @return ($a is null ? string : list<A>)
+                         */
+                        public function g(array $list, $a) {
+                            return $a === null ? "" : $list;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @param B|null $a
+                     * @return ($a is null ? string : B)
+                     */
+                    function f($a) {
+                        return $a === null ? "" : $a;
+                    }
+
+                    class C {
+                        /**
+                         * @param list<B> $list
+                         * @param B|null $a
+                         * @return ($a is null ? string : list<B>)
+                         */
+                        public function g(array $list, $a) {
+                            return $a === null ? "" : $list;
+                        }
                     }',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',

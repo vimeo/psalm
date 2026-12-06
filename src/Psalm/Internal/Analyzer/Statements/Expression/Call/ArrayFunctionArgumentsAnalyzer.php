@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
@@ -25,6 +26,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\CallableByReferenceMismatch;
 use Psalm\Issue\InvalidArgument;
@@ -37,16 +39,26 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_filter;
 use function array_pop;
 use function array_shift;
@@ -56,16 +68,170 @@ use function assert;
 use function count;
 use function explode;
 use function in_array;
+use function is_int;
 use function is_numeric;
 use function str_contains;
 use function strtolower;
 use function substr;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
  */
 final class ArrayFunctionArgumentsAnalyzer
 {
+    public static function getArrayWalkOutType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Union $array_type,
+        Union $callback_type,
+        bool $recursive,
+    ): ?Union {
+        if (!$array_type->isArray()) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $out_type = null;
+
+        foreach ($callback_type->getAtomicTypes() as $callback_atomic) {
+            $callable = self::getArrayWalkCallable($statements_analyzer, $context, $callback_atomic);
+
+            // Any alternative that cannot be analysed makes the whole result unknown: skipping it
+            // would claim a narrower type than the callback can leave behind. Returning null makes
+            // the caller keep the default by-reference output type.
+            if ($callable === null || $callable->params === null) {
+                return null;
+            }
+
+            $value_param = $callable->params[0] ?? null;
+            $walked_type = $array_type;
+
+            if ($value_param?->by_ref) {
+                $value_out_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $value_param->out_type ?? $value_param->type ?? Type::getMixed(),
+                    null,
+                    null,
+                    null,
+                );
+                $unresolved_static = new ContainsStaticVisitor(true);
+                $unresolved_static->traverse($value_out_type);
+
+                if ($value_param->is_variadic || $value_out_type->getTemplateTypes() || $unresolved_static->matches()) {
+                    return null;
+                }
+
+                $walked_type = self::getArrayWalkType($array_type, $value_out_type, $codebase, $recursive);
+
+                if ($walked_type === null) {
+                    return null;
+                }
+            }
+
+            $out_type = Type::combineUnionTypes($out_type, $walked_type, $codebase);
+        }
+
+        return $out_type;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private static function getArrayWalkType(
+        Union $type,
+        Union $value_out_type,
+        Codebase $codebase,
+        bool $recursive,
+        bool $is_value = false,
+    ): ?Union {
+        if ($type->isNever()) {
+            return $type;
+        }
+
+        if ($is_value && !$recursive) {
+            return $value_out_type->setPossiblyUndefined($type->possibly_undefined);
+        }
+
+        $types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TArray) {
+                $value_type = self::getArrayWalkType(
+                    $atomic->type_params[1],
+                    $value_out_type,
+                    $codebase,
+                    $recursive,
+                    true,
+                );
+
+                if ($value_type === null) {
+                    return null;
+                }
+
+                $types[] = $atomic->setTypeParams([$atomic->type_params[0], $value_type]);
+            } elseif ($atomic instanceof TKeyedArray) {
+                $properties = [];
+
+                foreach ($atomic->properties as $key => $property_type) {
+                    $property_type = self::getArrayWalkType(
+                        $property_type,
+                        $value_out_type,
+                        $codebase,
+                        $recursive,
+                        true,
+                    );
+
+                    if ($property_type === null) {
+                        return null;
+                    }
+
+                    $properties[$key] = $property_type;
+                }
+
+                $fallback_params = $atomic->fallback_params;
+
+                if ($fallback_params !== null) {
+                    $fallback_value_type = self::getArrayWalkType(
+                        $fallback_params[1],
+                        $value_out_type,
+                        $codebase,
+                        $recursive,
+                        true,
+                    );
+
+                    if ($fallback_value_type === null) {
+                        return null;
+                    }
+
+                    $fallback_params[1] = $fallback_value_type;
+                }
+
+                $types[] = TKeyedArray::make(
+                    $properties,
+                    $atomic->class_strings,
+                    $fallback_params,
+                    $atomic->is_list,
+                    $atomic->from_docblock,
+                );
+            } elseif ($atomic instanceof Scalar
+                || $atomic instanceof TObject
+                || $atomic instanceof TNamedObject
+                || $atomic instanceof TNull
+                || $atomic instanceof TResource
+                || $atomic instanceof TClosedResource
+            ) {
+                $types = [...$types, ...array_values($value_out_type->getAtomicTypes())];
+            } else {
+                // An unresolved value may contain arrays that the recursive walk would descend into.
+                return null;
+            }
+        }
+
+        return $type->setTypes(array_values(TypeCombiner::combine($types, $codebase)->getAtomicTypes()));
+    }
+
     /**
      * @param   array<int, PhpParser\Node\Arg> $args
      */
@@ -79,9 +245,18 @@ final class ArrayFunctionArgumentsAnalyzer
         $closure_index = $method_id === 'array_map' ? 0 : 1;
 
         $array_arg_types = [];
+        $unpacked_arg_count = 0;
 
         foreach ($args as $i => $arg) {
             if ($i === 0 && $method_id === 'array_map') {
+                continue;
+            }
+
+            // any number of arrays, the values of the unpacked one
+            if ($arg->unpack && $method_id === 'array_map') {
+                $unpacked_arg_count++;
+                $array_arg_types[] = null;
+
                 continue;
             }
 
@@ -113,7 +288,8 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if ($closure_arg && $closure_arg_type) {
-            $min_closure_param_count = $max_closure_param_count = count($array_arg_types);
+            $max_closure_param_count = $unpacked_arg_count > 0 ? PHP_INT_MAX : count($array_arg_types);
+            $min_closure_param_count = count($array_arg_types) - $unpacked_arg_count;
 
             if ($method_id === 'array_filter') {
                 $max_closure_param_count = count($args) > 2 ? 2 : 1;
@@ -186,10 +362,6 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     $context->inside_assignment = $was_inside_assignment;
 
-                    $old_node_data = $statements_analyzer->node_data;
-
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     ArrayAssignmentAnalyzer::analyze(
                         $statements_analyzer,
                         new VirtualArrayDimFetch(
@@ -201,8 +373,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         $args[$i]->value,
                         $statements_analyzer->node_data->getType($args[$i]->value) ?? Type::getMixed(),
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
 
                     if ($i === 1 && $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                         $evaluated_operands = ArrayAssignmentAnalyzer::getOperands($array_arg);
@@ -436,36 +606,18 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if (!isset($args[2])) {
-            if ($offset_arg_is_zero) {
-                $array_type = Type::getEmptyArray();
-                AssignmentAnalyzer::assignByRefParam(
-                    $statements_analyzer,
-                    $array_arg,
-                    $array_type,
-                    $array_type,
-                    $context,
-                    false,
-                );
-            } elseif ($array_type) {
-                AssignmentAnalyzer::assignByRefParam(
-                    $statements_analyzer,
-                    $array_arg,
-                    new Union([$array_type]),
-                    new Union([$array_type]),
-                    $context,
-                    false,
-                );
-            } else {
-                $default_array_type = Type::getArray();
-                AssignmentAnalyzer::assignByRefParam(
-                    $statements_analyzer,
-                    $array_arg,
-                    $default_array_type,
-                    $default_array_type,
-                    $context,
-                    false,
-                );
-            }
+            $spliced_type = $offset_arg_is_zero
+                ? Type::getEmptyArray()
+                : ($array_type ? new Union([$array_type]) : Type::getArray());
+
+            AssignmentAnalyzer::assignByRefParam(
+                $statements_analyzer,
+                $array_arg,
+                $spliced_type,
+                $spliced_type,
+                $context,
+                false,
+            );
 
             return null;
         }
@@ -498,7 +650,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         ...$length_arg_type->getLiteralFloats(),
                     ] as $literal) {
                         if ($literal->isNumericType()
-                            && ($literal_val = LiteralCast::toInt($literal->value) ?? 0)
+                            && ($literal_val = LiteralCast::toInt($literal->value)) !== null
                             && ((isset($length_min) && $length_min> $literal_val) || !isset($length_min))) {
                             $length_min = $literal_val;
                         }
@@ -511,36 +663,18 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if (!isset($args[3])) {
-            if ($cover_whole_arr) {
-                $array_type = Type::getEmptyArray();
-                AssignmentAnalyzer::assignByRefParam(
-                    $statements_analyzer,
-                    $array_arg,
-                    $array_type,
-                    $array_type,
-                    $context,
-                    false,
-                );
-            } elseif ($array_type) {
-                AssignmentAnalyzer::assignByRefParam(
-                    $statements_analyzer,
-                    $array_arg,
-                    new Union([$array_type]),
-                    new Union([$array_type]),
-                    $context,
-                    false,
-                );
-            } else {
-                $default_array_type = Type::getArray();
-                AssignmentAnalyzer::assignByRefParam(
-                    $statements_analyzer,
-                    $array_arg,
-                    $default_array_type,
-                    $default_array_type,
-                    $context,
-                    false,
-                );
-            }
+            $spliced_type = $cover_whole_arr
+                ? Type::getEmptyArray()
+                : ($array_type ? new Union([$array_type]) : Type::getArray());
+
+            AssignmentAnalyzer::assignByRefParam(
+                $statements_analyzer,
+                $array_arg,
+                $spliced_type,
+                $spliced_type,
+                $context,
+                false,
+            );
 
             return null;
         }
@@ -560,9 +694,11 @@ final class ArrayFunctionArgumentsAnalyzer
         $replacement_arg_type = $statements_analyzer->node_data->getType($replacement_arg);
 
         if ($replacement_arg_type
-            && !$replacement_arg_type->hasArray()
             && $replacement_arg_type->hasString()
-            && $replacement_arg_type->isSingle()
+            && array_all(
+                $replacement_arg_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TString,
+            )
         ) {
             $replacement_arg_type = new Union([
                 new TArray([Type::getInt(), $replacement_arg_type]),
@@ -676,6 +812,7 @@ final class ArrayFunctionArgumentsAnalyzer
         );
 
         if ($var_id) {
+            $context->releaseKeysBoundToList($var_id);
             $context->removeVarFromConflictingClauses($var_id, null, $statements_analyzer);
 
             if (isset($context->vars_in_scope[$var_id])) {
@@ -1000,6 +1137,25 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
+                // array_map() has no callable type the callback is compared with: a callable type and an invokable
+                // object are checked as a closure is (a function name or a method array is called with the elements)
+                if ($closure_type instanceof TCallable || $closure_type instanceof TNamedObject) {
+                    $callable = self::getArrayWalkCallable($statements_analyzer, $context, $closure_type);
+
+                    if ($callable !== null && $callable->params !== null) {
+                        self::checkClosureTypeArgs(
+                            $statements_analyzer,
+                            $context,
+                            $method_id,
+                            $callable,
+                            $closure_arg,
+                            $min_closure_param_count,
+                            $max_closure_param_count,
+                            $array_arg_types,
+                        );
+                    }
+                }
+
                 return;
             }
 
@@ -1298,90 +1454,307 @@ final class ArrayFunctionArgumentsAnalyzer
                 );
             }
 
-            $closure_param_type = TypeExpander::expandUnion(
-                $codebase,
+            self::checkClosureParamType(
+                $statements_analyzer,
+                $context,
+                $method_id,
+                $closure_arg,
+                $i,
+                $input_type,
                 $closure_param_type,
-                $context->self,
-                null,
-                $statements_analyzer->getParentFQCLN(),
             );
+        }
+    }
 
-            $union_comparison_results = new TypeComparisonResult();
+    /**
+     * Checks the parameters of the callback of array_walk() and array_walk_recursive() against the value, the key and
+     * the extra argument it is called with
+     */
+    public static function checkArrayWalkCallback(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $method_id,
+        Union $array_type,
+        PhpParser\Node\Arg $callback_arg,
+        Union $callback_type,
+        ?Union $extra_arg_type,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
 
-            $type_match_found = UnionTypeComparator::isContainedBy(
+        $element_types = self::getArrayWalkElementTypes(
+            $array_type,
+            $codebase,
+            $method_id === 'array_walk_recursive',
+        );
+
+        if ($element_types === null) {
+            return;
+        }
+
+        $input_types = [$element_types[1], $element_types[0]];
+
+        if ($extra_arg_type !== null) {
+            $input_types[] = $extra_arg_type;
+        }
+
+        foreach ($callback_type->getAtomicTypes() as $callback_atomic) {
+            $callable = self::getArrayWalkCallable($statements_analyzer, $context, $callback_atomic);
+
+            if ($callable === null || $callable->params === null) {
+                continue;
+            }
+
+            $params = $callable->params;
+            $last_param = $params ? $params[count($params) - 1] : null;
+
+            foreach ($input_types as $i => $input_type) {
+                $param = $params[$i] ?? ($last_param !== null && $last_param->is_variadic ? $last_param : null);
+
+                if ($param === null
+                    || $param->type === null
+                    || $param->type->hasTemplate()
+                    || $input_type->hasMixed()
+                ) {
+                    continue;
+                }
+
+                self::checkClosureParamType(
+                    $statements_analyzer,
+                    $context,
+                    $method_id,
+                    $callback_arg,
+                    $i,
+                    $input_type,
+                    $param->type,
+                );
+            }
+        }
+    }
+
+    /**
+     * The key and value types array_walk() passes to its callback, or, for array_walk_recursive(), the keys and the
+     * values of the entries that are not arrays, at any depth. Null when the callback is never called, or when some
+     * value may hold arrays that can't be resolved.
+     *
+     * @return array{Union, Union}|null
+     */
+    public static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
+    {
+        $element_types = self::collectArrayWalkElementTypes($array_type, $recursive);
+
+        if ($element_types === null || $element_types[0] === [] || $element_types[1] === []) {
+            return null;
+        }
+
+        return [
+            TypeCombiner::combine($element_types[0], $codebase),
+            TypeCombiner::combine($element_types[1], $codebase),
+        ];
+    }
+
+    /**
+     * @return array{list<Atomic>, list<Atomic>}|null
+     */
+    private static function collectArrayWalkElementTypes(Union $array_type, bool $recursive): ?array
+    {
+        $key_types = [];
+        $value_types = [];
+
+        foreach ($array_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray && !$recursive) {
+                $atomic = $atomic->getGenericArrayType();
+            }
+
+            if ($atomic instanceof TArray) {
+                $entries = [[$atomic->type_params[0], $atomic->type_params[1]]];
+            } elseif ($atomic instanceof TKeyedArray) {
+                // each entry separately, as only the entries that aren't arrays pass their key to the callback
+                $entries = [];
+
+                foreach ($atomic->properties as $key => $property_type) {
+                    if (is_int($key)) {
+                        $key_type = new TLiteralInt($key);
+                    } elseif (isset($atomic->class_strings[$key])) {
+                        $key_type = new TLiteralClassString($key);
+                    } else {
+                        $key_type = Type::getAtomicStringFromLiteral($key);
+                    }
+
+                    $entries[] = [new Union([$key_type]), $property_type];
+                }
+
+                if ($atomic->fallback_params !== null) {
+                    $entries[] = [$atomic->fallback_params[0], $atomic->fallback_params[1]];
+                }
+            } else {
+                return null;
+            }
+
+            foreach ($entries as [$entry_key_type, $entry_value_type]) {
+                $passes_key = !$recursive;
+
+                foreach ($entry_value_type->getAtomicTypes() as $value_atomic) {
+                    if (!$recursive) {
+                        $value_types[] = $value_atomic;
+                    } elseif ($value_atomic instanceof TNever) {
+                        continue;
+                    } elseif ($value_atomic instanceof TArray || $value_atomic instanceof TKeyedArray) {
+                        $nested_types = self::collectArrayWalkElementTypes(new Union([$value_atomic]), true);
+
+                        if ($nested_types === null) {
+                            return null;
+                        }
+
+                        $key_types = [...$key_types, ...$nested_types[0]];
+                        $value_types = [...$value_types, ...$nested_types[1]];
+                    } elseif ($value_atomic instanceof Scalar
+                        || $value_atomic instanceof TObject
+                        || $value_atomic instanceof TNamedObject
+                        || $value_atomic instanceof TNull
+                        || $value_atomic instanceof TResource
+                        || $value_atomic instanceof TClosedResource
+                    ) {
+                        $value_types[] = $value_atomic;
+                        $passes_key = true;
+                    } else {
+                        return null;
+                    }
+                }
+
+                if ($passes_key) {
+                    $key_types = [...$key_types, ...array_values($entry_key_type->getAtomicTypes())];
+                }
+            }
+        }
+
+        return [$key_types, $value_types];
+    }
+
+    private static function getArrayWalkCallable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Atomic $callback_atomic,
+    ): TClosure|TCallable|null {
+        // The method-callable path also resolves self/static in output parameter types.
+        if ($callback_atomic instanceof TNamedObject
+            && !$callback_atomic instanceof TClosure
+            && $callback_atomic->value !== 'Closure'
+        ) {
+            $callback_atomic = TKeyedArray::make([
+                new Union([$callback_atomic]),
+                Type::getString('__invoke'),
+            ]);
+        }
+
+        return CallableTypeComparator::getCallableFromAtomic(
+            $statements_analyzer->getCodebase(),
+            $callback_atomic,
+            null,
+            $statements_analyzer,
+            $context,
+            true,
+        );
+    }
+
+    private static function checkClosureParamType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $method_id,
+        PhpParser\Node\Arg $closure_arg,
+        int $param_offset,
+        Union $input_type,
+        Union $closure_param_type,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $closure_param_type = TypeExpander::expandUnion(
+            $codebase,
+            $closure_param_type,
+            $context->self,
+            null,
+            $statements_analyzer->getParentFQCLN(),
+        );
+
+        $union_comparison_results = new TypeComparisonResult();
+
+        $type_match_found = UnionTypeComparator::isContainedBy(
+            $codebase,
+            $input_type,
+            $closure_param_type,
+            $input_type->ignore_nullable_issues,
+            $input_type->ignore_falsable_issues,
+            $union_comparison_results,
+        );
+
+        if ($union_comparison_results->type_coerced) {
+            if ($union_comparison_results->type_coerced_from_mixed) {
+                IssueBuffer::maybeAdd(
+                    new MixedArgumentTypeCoercion(
+                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+                            . ' expects ' . $closure_param_type->getId()
+                            . ', but parent type ' . $input_type->getId() . ' provided',
+                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                        $method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                IssueBuffer::maybeAdd(
+                    new ArgumentTypeCoercion(
+                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+                            . ' expects ' . $closure_param_type->getId()
+                            . ', but parent type ' . $input_type->getId() . ' provided',
+                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                        $method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
+        if (!$union_comparison_results->type_coerced && !$type_match_found) {
+            $can_fit = UnionTypeComparator::canBeContainedBy(
                 $codebase,
                 $input_type,
                 $closure_param_type,
-                $input_type->ignore_nullable_issues,
-                $input_type->ignore_falsable_issues,
-                $union_comparison_results,
+                true,
+                true,
+                coerced_parts_match: true,
             );
 
-            if ($union_comparison_results->type_coerced) {
-                if ($union_comparison_results->type_coerced_from_mixed) {
-                    IssueBuffer::maybeAdd(
-                        new MixedArgumentTypeCoercion(
-                            'Parameter ' . ($i + 1) . ' of closure passed to function ' . $method_id . ' expects ' .
-                                $closure_param_type->getId() .
-                                ', but parent type ' . $input_type->getId() . ' provided',
-                            new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                            $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new ArgumentTypeCoercion(
-                            'Parameter ' . ($i + 1) . ' of closure passed to function ' . $method_id . ' expects ' .
-                                $closure_param_type->getId() .
-                                ', but parent type ' . $input_type->getId() . ' provided',
-                            new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                            $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            }
-
-            if (!$union_comparison_results->type_coerced && !$type_match_found) {
-                $types_can_be_identical = UnionTypeComparator::canExpressionTypesBeIdentical(
-                    $codebase,
-                    $input_type,
-                    $closure_param_type,
+            if ($union_comparison_results->scalar_type_match_found) {
+                IssueBuffer::maybeAdd(
+                    new InvalidScalarArgument(
+                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+                            . ' expects ' . $closure_param_type->getId() . ', but ' . $input_type->getId()
+                            . ' provided',
+                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                        $method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
                 );
-
-                if ($union_comparison_results->scalar_type_match_found) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidScalarArgument(
-                            'Parameter ' . ($i + 1) . ' of closure passed to function ' . $method_id . ' expects ' .
-                                $closure_param_type->getId() . ', but ' . $input_type->getId() . ' provided',
-                            new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                            $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } elseif ($types_can_be_identical) {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyInvalidArgument(
-                            'Parameter ' . ($i + 1) . ' of closure passed to function ' . $method_id . ' expects '
-                                . $closure_param_type->getId() . ', but possibly different type '
-                                . $input_type->getId() . ' provided',
-                            new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                            $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArgument(
-                            'Parameter ' . ($i + 1) . ' of closure passed to function ' . $method_id . ' expects ' .
-                            $closure_param_type->getId() . ', but ' . $input_type->getId() . ' provided',
-                            new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                            $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+            } elseif ($can_fit) {
+                IssueBuffer::maybeAdd(
+                    new PossiblyInvalidArgument(
+                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+                            . ' expects ' . $closure_param_type->getId() . ', but possibly different type '
+                            . $input_type->getId() . ' provided',
+                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                        $method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                IssueBuffer::maybeAdd(
+                    new InvalidArgument(
+                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+                            . ' expects ' . $closure_param_type->getId() . ', but ' . $input_type->getId()
+                            . ' provided',
+                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
+                        $method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
     }

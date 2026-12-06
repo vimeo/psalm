@@ -59,7 +59,7 @@ final class ClosedInheritanceToUnion
             return $input;
         }
 
-        return $new_types ? $input->setTypes($new_types) : $input;
+        return $input->setTypes($new_types);
     }
 
     /**
@@ -81,8 +81,8 @@ final class ClosedInheritanceToUnion
         $offset = 0;
 
         foreach ($storage->template_types as $template_name => $templates) {
-            foreach ($templates as $defining_class => $_) {
-                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++];
+            foreach ($templates as $defining_class => $as_type) {
+                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++] ?? $as_type;
             }
         }
 

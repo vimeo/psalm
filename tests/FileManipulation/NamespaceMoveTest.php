@@ -6,13 +6,17 @@ namespace Psalm\Tests\FileManipulation;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\RefactorException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
+use function dirname;
 use function strpos;
+
+use const DIRECTORY_SEPARATOR;
 
 final class NamespaceMoveTest extends DeferredAnalyzerTestCase
 {
@@ -66,6 +70,48 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
         $this->assertSame($output, $codebase->getFileContents($file_path));
     }
 
+
+    public function testAClassOutsideTheProjectIsNotMovedWithItsNamespace(): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $dependency_path = dirname(self::$src_dir_path) . DIRECTORY_SEPARATOR . 'dependency.php';
+        $this->addFile($dependency_path, '<?php namespace Ns1; class Dependency {}');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php namespace Ns1; class A {} function f(Dependency $_): void {}');
+        $this->project_analyzer->refactorCodeAfterCompletion(['Ns1\*' => 'Ns2\*']);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(['ns1\a' => 'Ns2\A'], $this->project_analyzer->getCodebase()->classes_to_move);
+    }
+
+    public function testAClassOfAFileWithSeveralNamespacesIsNotMovedIntoTheGlobalNamespace(): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php namespace First; class B {} namespace Ns; class A {}');
+        $this->project_analyzer->refactorCodeAfterCompletion(['Ns\A' => 'Foo']);
+
+        $this->expectException(RefactorException::class);
+        $this->expectExceptionMessage('Cannot rename Ns\A into the global namespace: its file declares several namespaces');
+
+        $this->analyzeFile($file_path, new Context());
+    }
 
     /**
      * @return array<string,array{input:string,output:string,migrations:array<string, string>}>
@@ -149,6 +195,49 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Foo\*' => 'Bar\Baz\*',
+                ],
+            ],
+            'moveClassIntoGlobalNamespace' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public static function foo(): void {}
+                    }',
+                'output' => '<?php
+                    
+
+                    class Foo {
+                        public static function foo(): void {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Foo',
+                ],
+            ],
+            'moveClassIntoGlobalNamespaceWithACommentBeforeTheSemicolon' => [
+                'input' => '<?php
+                    namespace Ns /* namespace */;
+
+                    class A {}',
+                'output' => '<?php
+                    
+
+                    class Foo {}',
+                'migrations' => [
+                    'Ns\A' => 'Foo',
+                ],
+            ],
+            'moveClassIntoGlobalNamespaceFromBracedNamespace' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {}
+                    }',
+                'output' => '<?php
+                    namespace  {
+                        class Foo {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Foo',
                 ],
             ],
         ];
