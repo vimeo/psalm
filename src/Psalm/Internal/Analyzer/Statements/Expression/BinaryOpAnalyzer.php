@@ -321,25 +321,25 @@ final class BinaryOpAnalyzer
                 if ($string_length > 0) {
                     foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
                         if ($atomic_right_type instanceof TLiteralString) {
-                            if (strlen($atomic_right_type->value) !== $string_length) {
+                            if (strlen($atomic_right_type->value) > $string_length) {
                                 if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
                                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
                                 ) {
                                     if ($atomic_right_type->from_docblock) {
                                         IssueBuffer::maybeAdd(
                                             new DocblockTypeContradiction(
-                                                $atomic_right_type . ' string length is not ' . $string_length,
+                                                $atomic_right_type . ' string is longer than ' . $string_length,
                                                 new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
+                                                "strlen($atomic_right_type) > $string_length",
                                             ),
                                             $statements_analyzer->getSuppressedIssues(),
                                         );
                                     } else {
                                         IssueBuffer::maybeAdd(
                                             new TypeDoesNotContainType(
-                                                $atomic_right_type . ' string length is not ' . $string_length,
+                                                $atomic_right_type . ' string is longer than ' . $string_length,
                                                 new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
+                                                "strlen($atomic_right_type) > $string_length",
                                             ),
                                             $statements_analyzer->getSuppressedIssues(),
                                         );
@@ -348,18 +348,18 @@ final class BinaryOpAnalyzer
                                     if ($atomic_right_type->from_docblock) {
                                         IssueBuffer::maybeAdd(
                                             new RedundantConditionGivenDocblockType(
-                                                $atomic_right_type . ' string length is never ' . $string_length,
+                                                $atomic_right_type . ' string is always longer than ' . $string_length,
                                                 new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
+                                                "strlen($atomic_right_type) > $string_length",
                                             ),
                                             $statements_analyzer->getSuppressedIssues(),
                                         );
                                     } else {
                                         IssueBuffer::maybeAdd(
                                             new RedundantCondition(
-                                                $atomic_right_type . ' string length is never ' . $string_length,
+                                                $atomic_right_type . ' string is always longer than ' . $string_length,
                                                 new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) !== $string_length",
+                                                "strlen($atomic_right_type) > $string_length",
                                             ),
                                             $statements_analyzer->getSuppressedIssues(),
                                         );
