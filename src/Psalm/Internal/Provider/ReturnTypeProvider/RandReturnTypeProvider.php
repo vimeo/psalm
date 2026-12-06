@@ -33,10 +33,6 @@ final class RandReturnTypeProvider implements FunctionReturnTypeProviderInterfac
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $call_args = $event->getCallArgs();
-        if (count($call_args) === 0) {
-            return Type::getInt();
-        }
-
         if (count($call_args) !== 2) {
             return null;
         }

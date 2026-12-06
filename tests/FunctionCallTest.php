@@ -4470,6 +4470,44 @@ final class FunctionCallTest extends TestCase
                     '$a===' => 'int<min, 10>',
                 ],
             ],
+            'randWithoutArgumentsIsInt' => [
+                'code' => '<?php
+                    $a = rand();
+                    $b = mt_rand();
+                ',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                ],
+            ],
+            'getClassMethodsIsAListOfNonFalsyStrings' => [
+                'code' => '<?php
+                    class A {}
+
+                    $a = get_class_methods(new A);
+                    $b = get_class_methods(A::class);
+                    /** @var class-string $s */
+                    $c = get_class_methods($s);
+                ',
+                'assertions' => [
+                    '$a===' => 'list<non-falsy-string>',
+                    '$b===' => 'list<non-falsy-string>',
+                    '$c===' => 'list<non-falsy-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cryptIsAString' => [
+                'code' => '<?php
+                    /** @var string $s */
+                    $a = crypt($s, "salt");
+                    $b = crypt("a", "salt");
+                ',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'string',
+                ],
+            ],
             'dirnameIsALiteralOnlyWhenTheLevelIsKnown' => [
                 'code' => '<?php
                     /** @return positive-int */
