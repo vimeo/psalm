@@ -3048,7 +3048,32 @@ final class BinaryOperationTest extends TestCase
                     '$x' => 'int<min, 0>',
                 ],
             ],
-            'plusAssignOfZeroInALoopKeepsAnInt' => [
+            'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @param list<bool> $flags
+                     * @return int<0, max>
+                     */
+                    function f(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count += $flag ? 1 : 0;
+                        }
+                        return $count;
+                    }
+
+                    /**
+                     * @param list<bool> $flags
+                     * @return int<min, 0>
+                     */
+                    function g(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count -= $flag ? 1 : 0;
+                        }
+                        return $count;
+                    }',
+            ],            'plusAssignOfZeroInALoopKeepsAnInt' => [
                 'code' => '<?php
                     function f(): void {
                         $x = 0;

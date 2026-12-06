@@ -1118,6 +1118,8 @@ final class ArithmeticOpAnalyzer
                             } else {
                                 $new_type = new TIntRange(null, $bound);
                             }
+                        } elseif ($left_type_part instanceof TLiteralInt && $step === 0) {
+                            $new_type = $left_type_part;
                         } else {
                             $new_type = new TInt();
                         }
