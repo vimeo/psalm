@@ -5265,6 +5265,36 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam'],
             ],
+            'negatedInstanceofClosedInheritanceTooFewTemplateParamsUsesAsType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @psalm-inheritors A<T, U> | B<T, U>
+                     */
+                    interface I {}
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @implements I<T, U>
+                     */
+                    final class A implements I {}
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @implements I<T, U>
+                     */
+                    final class B implements I {}
+
+                    /** @param I<int> $x */
+                    function f(I $x): void {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B<int, string> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
+            ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
                     /**
