@@ -2736,8 +2736,17 @@ final class ArrayFunctionCallTest extends TestCase
                     $sum = array_sum([null, false, true, "42.5", 1, 2.5]);
                     $product = array_product([null, false, true, "42.5", 1, 2.5]);
                     array_sum([gmp_init(42)]);
-                    array_product([gmp_init(42)]);',
-                'assertions' => [],
+                    array_product([gmp_init(42)]);
+                    array_sum([new SimpleXMLElement("<n>42</n>"), 2]);
+                    /** @var list<int|bool|null> $ints */
+                    $int_sum = array_sum($ints);
+                    $int_product = array_product($ints);',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                    '$int_sum===' => 'int',
+                    '$int_product===' => 'int',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -7012,11 +7021,6 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     implode(",", [new stdClass]);
                 ',
-                'error_message' => 'InvalidArgument',
-            ],
-            'arraySumOfAnObjectPhpCannotAdd' => [
-                'code' => '<?php
-                    array_sum([new stdClass]);',
                 'error_message' => 'InvalidArgument',
             ],
             'arrayProductOfAnArray' => [
