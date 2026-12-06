@@ -243,6 +243,29 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeUnderTheFirstOrLastKeyOfAListGivenInlineKeepsAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $list
+                     * @return non-empty-list<int>
+                     */
+                    function last(array $list): array {
+                        $list[array_key_last($list)] = 4;
+                        return $list;
+                    }
+
+                    /**
+                     * @param non-empty-list<int> $list
+                     * @return non-empty-list<int>
+                     */
+                    function first(array $list): array {
+                        $list[array_key_first($list)] = 4;
+                        return $list;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'arrayDiffKeyWithASealedShapeRemovesItsKeysFromTheShape' => [
                 'code' => '<?php
                     /**
@@ -6257,6 +6280,21 @@ final class ArrayFunctionCallTest extends TestCase
                         $b[$k] = 1;
 
                         return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'writeUnderAnInlineKeyOfAnotherListIsNoListAnyMore' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param non-empty-list<int> $b
+                     * @return non-empty-list<int>
+                     */
+                    function other(array $a, array $b): array {
+                        $a[array_key_last($b)] = 4;
+                        return $a;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],
