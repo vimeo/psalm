@@ -404,13 +404,14 @@ final class FunctionCallReturnTypeFetcher
 
         if ($function_storage->proxy_calls !== null) {
             foreach ($function_storage->proxy_calls as $proxy_call) {
-                $fake_call_arguments = [];
-                foreach ($proxy_call['params'] as $i) {
-                    foreach (self::callableArgIndices($function_storage->params, $stmt->getArgs(), $i) as $arg_index) {
-                        $fake_call_argument = clone $stmt->getArgs()[$arg_index];
-                        $fake_call_argument->name = null;
-                        $fake_call_arguments[] = $fake_call_argument;
-                    }
+                $fake_call_arguments = self::proxyCallArguments(
+                    $function_storage->params,
+                    $stmt->getArgs(),
+                    $proxy_call['params'],
+                );
+
+                if ($fake_call_arguments === null) {
+                    continue;
                 }
 
                 $fake_call_factory = new BuilderFactory();
@@ -1420,6 +1421,42 @@ final class FunctionCallReturnTypeFetcher
         } catch (UnexpectedValueException) {
             return null;
         }
+    }
+
+    /**
+     * The arguments of the call to a `@psalm-flow proxy` target: the one the call gives to each proxied parameter,
+     * without its name. Null if a proxied parameter is omitted while a later one is given, as the target would read
+     * the later argument at the position of the omitted one.
+     *
+     * @param array<int, FunctionLikeParameter> $params
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int> $proxied_offsets
+     * @return list<PhpParser\Node\Arg>|null
+     * @psalm-mutation-free
+     */
+    private static function proxyCallArguments(array $params, array $args, array $proxied_offsets): ?array
+    {
+        $fake_call_arguments = [];
+        $omitted = false;
+
+        foreach ($proxied_offsets as $offset) {
+            $arg_index = self::callableArgIndices($params, $args, $offset)[0] ?? null;
+
+            if ($arg_index === null) {
+                $omitted = true;
+                continue;
+            }
+
+            if ($omitted) {
+                return null;
+            }
+
+            $fake_call_argument = clone $args[$arg_index];
+            $fake_call_argument->name = null;
+            $fake_call_arguments[] = $fake_call_argument;
+        }
+
+        return $fake_call_arguments;
     }
 
     /**
