@@ -103,7 +103,7 @@ final class TypeTest extends TestCase
                      */
                     function check(array $int_or_string, array $int_or_bool): void {
                         if ($int_or_string === $int_or_bool) {
-                            /** @psalm-check-type-exact $int_or_string = array{x?: int|string} */;
+                            /** @psalm-check-type-exact $int_or_string = array{x?: int} */;
                         }
                     }',
                 'assertions' => [],
@@ -1307,6 +1307,42 @@ final class TypeTest extends TestCase
                     function foo(array $a, array $b): void {
                         if ($a === $b) {
                             /** @psalm-check-type-exact $a = list{0?: int, 1?: int} */
+                        }
+                    }',
+            ],
+            'identicalOpenShapesWithDisjointOptionalKeyKeepTheirRequiredKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, a?: int, ...<string, int|string>} $a
+                     * @param array{id: int|string, a?: string, ...<string, int|string>} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{a?: int, id: int, ...<string, int|string>} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOptionalArraysOfOtherValuesKeepThemEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{items?: array<int>, tag?: bool} $a
+                     * @param array{items?: array<string>, tag?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{items?: array<never, never>, tag?: bool} */
+                        }
+                    }',
+            ],
+            'identicalListsWithDisjointOptionalElementKeepTheNextOnes' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, 1?: string, 2?: bool} $a
+                     * @param list{0?: int, 1?: float, 2?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list{0?: int, 1?: string, 2?: bool} */
                         }
                     }',
             ],

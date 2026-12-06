@@ -1674,12 +1674,19 @@ final class AssertionReconciler extends Reconciler
             $refined_type = ($is_identity ? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic) : null)
                 ?? self::getShapedObject($codebase, $type_1_atomic, $type_2_atomic)
                 ?? ($is_identity
-                    ? self::intersectArraysThatCanBeEmpty(
-                        $codebase,
-                        $type_1_atomic,
-                        $type_2_atomic,
-                        $any_scalar_type_match_found,
-                    )
+                    ? ($type_1_atomic instanceof TKeyedArray && $type_2_atomic instanceof TKeyedArray
+                        ? self::intersectOverlappingKeyedArrays(
+                            $codebase,
+                            $type_1_atomic,
+                            $type_2_atomic,
+                            $any_scalar_type_match_found,
+                        )
+                        : null) ?? self::intersectArraysThatCanBeEmpty(
+                            $codebase,
+                            $type_1_atomic,
+                            $type_2_atomic,
+                            $any_scalar_type_match_found,
+                        )
                     : null)
                 ?? self::refineWithIntersectionParts(
                     $type_1_atomic,
@@ -1822,9 +1829,7 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * Two shapes overlap on the arrays that fit both: a key stays optional when both shapes allow it to be missing,
-     * and a key a sealed shape lacks must be missing from the other,
-     * e.g. list<string> and non-empty-list<non-empty-string>
+     * Two arrays of the same keys overlap when every pair of their items does, e.g. list{int, true} and list{0, bool}
      */
     private static function intersectKeyedArrays(
         Codebase $codebase,
@@ -1832,40 +1837,52 @@ final class AssertionReconciler extends Reconciler
         TKeyedArray $array_2,
         bool &$any_scalar_type_match_found,
     ): ?Atomic {
+        if ($array_1->fallback_params !== null
+            || $array_2->fallback_params !== null
+            || count($array_1->properties) !== count($array_2->properties)
+            || array_diff_key($array_1->properties, $array_2->properties) !== []
+        ) {
+            return null;
+        }
+
         $properties = [];
-        $dropped_key = false;
 
-        foreach ($array_1->properties + $array_2->properties as $key => $_) {
-            $property_1 = self::getKeyedArrayProperty($codebase, $array_1, $key);
-            $property_2 = self::getKeyedArrayProperty($codebase, $array_2, $key);
+        foreach ($array_1->properties as $key => $property_1) {
+            $property_2 = $array_2->properties[$key];
 
-            if ($property_1 === null || $property_2 === null) {
-                if (($property_1 ?? $property_2)?->possibly_undefined === false) {
-                    return null;
-                }
-
-                $dropped_key = true;
-
-                continue;
+            if ($property_1->possibly_undefined || $property_2->possibly_undefined) {
+                return null;
             }
 
             $property = self::filterTypeWithAnother($codebase, $property_1, $property_2, $any_scalar_type_match_found);
 
             if ($property === null) {
-                if (!$property_1->possibly_undefined || !$property_2->possibly_undefined) {
-                    return null;
-                }
-
-                $dropped_key = true;
-
-                continue;
+                return null;
             }
 
-            $properties[$key] = $property->setPossiblyUndefined(
-                $property_1->possibly_undefined && $property_2->possibly_undefined,
-            );
+            $properties[$key] = $property;
         }
 
+        return TKeyedArray::make(
+            $properties,
+            $array_1->class_strings,
+            null,
+            $array_1->is_list && $array_2->is_list,
+            $array_1->from_docblock && $array_2->from_docblock,
+        );
+    }
+
+    /**
+     * Two shapes overlap on the arrays that fit both: a key stays optional when both shapes allow it to be missing,
+     * and a key a sealed shape lacks must be missing from the other,
+     * e.g. list<string> and non-empty-list<non-empty-string>
+     */
+    private static function intersectOverlappingKeyedArrays(
+        Codebase $codebase,
+        TKeyedArray $array_1,
+        TKeyedArray $array_2,
+        bool &$any_scalar_type_match_found,
+    ): ?Atomic {
         $is_list = $array_1->is_list && $array_2->is_list;
         $fallback_params = null;
 
@@ -1873,17 +1890,54 @@ final class AssertionReconciler extends Reconciler
             [$key_1, $value_1] = $array_1->fallback_params;
             [$key_2, $value_2] = $array_2->fallback_params;
 
-            $fallback_key = self::filterTypeWithAnother($codebase, $key_1, $key_2, $any_scalar_type_match_found);
-            $fallback_value = self::filterTypeWithAnother($codebase, $value_1, $value_2, $any_scalar_type_match_found);
+            $fallback_key = self::filterTypeWithAnother($codebase, $key_1, $key_2, $any_scalar_type_match_found, true);
+            $fallback_value = self::filterTypeWithAnother(
+                $codebase,
+                $value_1,
+                $value_2,
+                $any_scalar_type_match_found,
+                true,
+            );
 
             if ($fallback_key !== null && $fallback_value !== null) {
                 $fallback_params = [$fallback_key, $fallback_value];
             }
         }
 
-        // A fallback or a list would allow again the keys dropped above
-        if ($dropped_key && ($fallback_params !== null || $array_1->is_list || $array_2->is_list)) {
-            return null;
+        // A fallback or a list allows again a key no value has in both shapes, so the first shape keeps it
+        $keep_excluded_keys = $fallback_params !== null || $array_1->is_list;
+        $properties = [];
+
+        foreach ($array_1->properties + $array_2->properties as $key => $_) {
+            $property_1 = self::getKeyedArrayProperty($codebase, $array_1, $key);
+            $property_2 = self::getKeyedArrayProperty($codebase, $array_2, $key);
+            $property = null;
+
+            if ($property_1 === null || $property_2 === null) {
+                if (($property_1 ?? $property_2)?->possibly_undefined === false) {
+                    return null;
+                }
+            } else {
+                $property = self::filterTypeWithAnother(
+                    $codebase,
+                    $property_1,
+                    $property_2,
+                    $any_scalar_type_match_found,
+                    true,
+                );
+
+                if ($property === null && (!$property_1->possibly_undefined || !$property_2->possibly_undefined)) {
+                    return null;
+                }
+            }
+
+            if ($property !== null && $property_1 !== null && $property_2 !== null) {
+                $properties[$key] = $property->setPossiblyUndefined(
+                    $property_1->possibly_undefined && $property_2->possibly_undefined,
+                );
+            } elseif ($keep_excluded_keys && isset($array_1->properties[$key])) {
+                $properties[$key] = $array_1->properties[$key];
+            }
         }
 
         if ($properties === []) {
@@ -1900,7 +1954,7 @@ final class AssertionReconciler extends Reconciler
             $properties,
             $array_1->class_strings,
             $fallback_params,
-            $is_list,
+            $is_list || ($array_1->is_list && $fallback_params === null),
             $array_1->from_docblock && $array_2->from_docblock,
         );
     }
