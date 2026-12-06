@@ -158,6 +158,22 @@ final class ClosureTest extends TestCase
                         }
                     }',
             ],
+            'byRefClosureParamReassignedInTheBodyHasItsDeclaredTypeOnEveryCall' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): int {
+                        $count = 0;
+                        $c = function (int $x) use (&$count): void {
+                            takesInt($x);
+                            $x = "done";
+                            echo $x;
+                            $count++;
+                        };
+                        $c(1);
+                        return $count;
+                    }',
+            ],
             'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
                 'code' => '<?php
                     interface Item {}
@@ -3945,6 +3961,35 @@ final class ClosureTest extends TestCase
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'byRefClosureReportsAnIssueOfItsParamOnceWithItsDeclaredType' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function ($x) use (&$o): void {
+                            takesInt($x);
+                            $x = 5;
+                            $o++;
+                        };
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt cannot be mixed, expecting int',
+                'error_levels' => ['MissingClosureParamType'],
+            ],
+            'byRefClosureStillReportsWhatAPreviousCallLeftInTheCapturedVariable' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            takesInt($o);
+                            $o = "a";
+                        };
+                        $c();
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt expects int, but \'a\'|int provided',
             ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php

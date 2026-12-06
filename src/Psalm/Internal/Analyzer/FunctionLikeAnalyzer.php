@@ -654,10 +654,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
             $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, true);
 
+            // This pass only finds what the body can leave in the variables it captures by reference. Its
+            // params and locals carry over between iterations, which no call does, so its issues are dropped:
+            // the analysis of the body below starts from the captured types this pass found, and reports them.
+            IssueBuffer::startRecording();
             $statements_analyzer->analyze(
                 [$virtual_while],
                 $ref_context,
             );
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
 
             foreach ($byref_uses as $var_id => $_) {
                 // unsetting the variable only drops the closure's own reference to it: what the
