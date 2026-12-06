@@ -1527,6 +1527,53 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * `use (&$x)`: a closure writing the variable it captured by reference, or handing it out by reference, may change
+     * it for the enclosing scope (see ClosureAnalyzer::analyzeExpression())
+     */
+    public static function markCapturedByRefWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof ClosureAnalyzer) {
+            return;
+        }
+
+        while ($expr instanceof ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Variable) {
+            return;
+        }
+
+        if (!is_string($expr->name)) {
+            self::markAllCapturedByRefWritten($statements_analyzer, $context);
+        } elseif (isset($context->captured_by_ref['$' . $expr->name])) {
+            $closure->captured_by_ref_writes['$' . $expr->name] = true;
+        }
+    }
+
+    /**
+     * A write the closure can't tie to a variable (`$$name = ...`, `extract()`) may change each variable it captured
+     * by reference
+     */
+    public static function markAllCapturedByRefWritten(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof ClosureAnalyzer) {
+            return;
+        }
+
+        foreach ($context->captured_by_ref as $var_id => $_) {
+            $closure->captured_by_ref_writes[$var_id] = true;
+        }
+    }
+
+    /**
      * Analyzes a static property that is written, by a regular assignment or by binding a reference to it.
      */
     private static function analyzeStaticPropertyTarget(
@@ -1587,6 +1634,8 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Stmt $from_stmt,
     ): bool {
         self::checkConstantObjectWrite($statements_analyzer, $stmt->expr);
+        self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->var);
+        self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->expr);
 
         // Usage through a reference held by a property or array item can't be tracked, so the referenced
         // variable counts as used, like the value of a regular assignment to one.
@@ -2320,6 +2369,7 @@ final class AssignmentAnalyzer
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
+        self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
@@ -3849,6 +3899,9 @@ final class AssignmentAnalyzer
                     );
                 }
             }
+
+            // `$$name = ...` may write any variable
+            self::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
     }
 
