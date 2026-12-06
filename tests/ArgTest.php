@@ -73,6 +73,28 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
+                'code' => '<?php
+                    function collect(int ...$named): int {
+                        return count($named);
+                    }
+
+                    final class Collector {
+                        public function collect(int ...$named): int {
+                            return count($named);
+                        }
+                    }
+
+                    function f(array $a, array $b): array {
+                        echo collect(foo: 1, bar: 2) + (new Collector())->collect(x: 1);
+                        echo count(array_map(callback: static fn(int $i): int => $i, array: [1]));
+
+                        return array_intersect($a, $b);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unsealedShapeWhoseFallbackFitsASealedShapeParam' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */
@@ -1182,6 +1204,42 @@ final class ArgTest extends TestCase
 
                     write("Hello, %s!", message: "Hi", args: "X");',
                 'error_message' => 'InvalidNamedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'namedArgumentNamingTheVariadicParamOfANativeFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect(array: $a, arrays: $b);
+                    }',
+                'error_message' => 'Parameter $arrays does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unknownNamedArgumentAfterAPositionalOneOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect($a, hello: $b);
+                    }',
+                'error_message' => 'Parameter $hello does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unknownNamedArgumentOfANativeFunctionWithOnlyAVariadicParam' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        printf("%s", values: "a");
+                    }',
+                'error_message' => 'Parameter $values does not exist on function printf',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedStringKeyOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_merge($a, ...["key" => $b]);
+                    }',
+                'error_message' => 'Parameter $key does not exist on function array_merge',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

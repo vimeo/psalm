@@ -1784,6 +1784,11 @@ final class ArgumentsAnalyzer
                             $param_found = false;
 
                             foreach ($function_params as $candidate_param) {
+                                // the variadic parameter of a native function collects no named arguments
+                                if ($candidate_param->is_variadic && $in_call_map) {
+                                    continue;
+                                }
+
                                 if ($candidate_param->name === $key_type->value || $candidate_param->is_variadic) {
                                     if ($candidate_param->name === $key_type->value) {
                                         if (($candidate_param->is_variadic
@@ -1831,6 +1836,11 @@ final class ArgumentsAnalyzer
                 $named_args_was_used = true;
 
                 foreach ($function_params as $candidate_offset => $candidate_param) {
+                    // the variadic parameter of a native function collects no named arguments
+                    if ($candidate_param->is_variadic && $in_call_map) {
+                        continue;
+                    }
+
                     if ($candidate_param->name === $arg->name->name || $candidate_param->is_variadic) {
                         if ($candidate_param->name === $arg->name->name) {
                             if (($candidate_param->is_variadic
