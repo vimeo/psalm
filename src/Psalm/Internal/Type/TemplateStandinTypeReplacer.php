@@ -31,6 +31,9 @@ use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -606,6 +609,14 @@ final class TemplateStandinTypeReplacer
         bool $was_single,
         bool &$had_template,
     ): array {
+        // a literal has no template, and only the same literal matches it
+        if ($atomic_type instanceof TLiteralInt
+            || $atomic_type instanceof TLiteralFloat
+            || $atomic_type instanceof TLiteralString
+        ) {
+            return [$atomic_type];
+        }
+
         $matching_atomic_types = [];
 
         if ($input_type && !$input_type->hasMixed()) {
@@ -1992,23 +2003,36 @@ final class TemplateStandinTypeReplacer
         $current_depth = null;
         $current_type = null;
         $had_invariant = false;
-        $last_arg_offset = -1;
+        // an argument is bound by its deepest bounds (`1` rather than `list{1}` for `T|list<T>`), unless they are
+        // never; the arguments together by the union of theirs
+        $argument_depths = [];
+        $argument_types = [];
 
         foreach ($lower_bounds as $template_bound) {
-            if ($current_depth === null) {
-                $current_depth = $template_bound->appearance_depth;
-            } elseif ($current_depth !== $template_bound->appearance_depth && $current_type) {
-                if (!$current_type->isNever()
-                    && ($had_invariant || $last_arg_offset === $template_bound->arg_offset)
-                ) {
-                    // escape switches when matching on invariant generic params
-                    // and when matching
-                    break;
-                }
+            $depth = $template_bound->appearance_depth;
 
-                $current_depth = $template_bound->appearance_depth;
+            // a bound of an invariant generic param pins the template: shallower bounds are not taken
+            if ($had_invariant && $depth !== $current_depth && $current_type && !$current_type->isNever()) {
+                break;
             }
 
+            $argument = $template_bound->arg_offset ?? -1;
+
+            if (isset($argument_depths[$argument])
+                && $argument_depths[$argument] !== $depth
+                && !$argument_types[$argument]->isNever()
+            ) {
+                continue;
+            }
+
+            $argument_depths[$argument] = $depth;
+            $argument_types[$argument] = Type::combineUnionTypes(
+                $argument_types[$argument] ?? null,
+                $template_bound->type,
+                $codebase,
+            );
+
+            $current_depth = $depth;
             $had_invariant = $had_invariant ?: $template_bound->equality_bound_classlike !== null;
 
             $current_type = Type::combineUnionTypes(
@@ -2016,8 +2040,6 @@ final class TemplateStandinTypeReplacer
                 $template_bound->type,
                 $codebase,
             );
-
-            $last_arg_offset = $template_bound->arg_offset;
         }
 
         return $current_type ?? Type::getMixed();

@@ -24,16 +24,20 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Symfony\Component\Filesystem\Path;
 
 use function array_any;
+use function array_filter;
+use function array_values;
 use function assert;
 use function defined;
 use function dirname;
 use function explode;
 use function in_array;
+use function is_string;
 use function str_contains;
 use function strlen;
 use function strtolower;
@@ -56,8 +60,14 @@ final class ExpressionScanner
         ?int $skip_if_descendants,
     ): void {
         if ($functionlike_storage) {
-            self::scanGlobalWrites($node, $aliases, $functionlike_storage);
+            self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
+
+            if ($functionlike_storage->params
+                || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
+            ) {
+                self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
+            }
         }
 
         if ($node instanceof PhpParser\Node\Expr\Include_ && !$skip_if_descendants) {
@@ -179,6 +189,7 @@ final class ExpressionScanner
      * calls by name, which may write some (see GlobalAnalyzer::getGlobalsWrittenBy())
      */
     private static function scanGlobalWrites(
+        Codebase $codebase,
         PhpParser\Node\Expr $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
@@ -203,28 +214,57 @@ final class ExpressionScanner
             ) {
                 $storage->global_variables['$' . $var->dim->value] = true;
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
-            foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
-                // a builtin function writes no global
-                if (!InternalCallMapHandler::inCallMap($function_id)) {
-                    $storage->called_function_like_ids[$function_id] = true;
-                }
+        } elseif (!$node instanceof PhpParser\Node\Expr\New_) {
+            foreach (self::getCalleeIds($codebase, $node, $aliases, $storage) as $callee_id) {
+                $storage->called_function_like_ids[$callee_id] = true;
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\StaticCall
+        }
+    }
+
+    /**
+     * The ids of the function-likes a call names: a function, a static method or the constructor of a class, or a
+     * method of `$this`. Builtin functions are left out: they write no global and no property of their arguments.
+     *
+     * @return list<lowercase-string>
+     */
+    private static function getCalleeIds(
+        Codebase $codebase,
+        PhpParser\Node\Expr $node,
+        Aliases $aliases,
+        FunctionLikeStorage $storage,
+    ): array {
+        if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
+            return array_values(array_filter(
+                self::getFunctionIds($node->name, $aliases),
+                static fn(string $id): bool => !InternalCallMapHandler::inCallMap($id),
+            ));
+        }
+
+        if (($node instanceof PhpParser\Node\Expr\StaticCall || $node instanceof PhpParser\Node\Expr\New_)
             && $node->class instanceof PhpParser\Node\Name
-            && $node->name instanceof PhpParser\Node\Identifier
         ) {
+            if ($node instanceof PhpParser\Node\Expr\New_) {
+                $method_name = '__construct';
+            } elseif ($node->name instanceof PhpParser\Node\Identifier) {
+                $method_name = $node->name->name;
+            } else {
+                return [];
+            }
+
             $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases);
             $fq_class_name = match (strtolower($fq_class_name)) {
                 'self', 'static' => $storage instanceof MethodStorage ? $storage->defining_fqcln : null,
-                'parent' => null,
+                'parent' => $storage instanceof MethodStorage ? self::getParentClass($codebase, $storage) : null,
                 default => $fq_class_name,
             };
 
-            if ($fq_class_name !== null && $fq_class_name !== '') {
-                $storage->called_function_like_ids[strtolower($fq_class_name . '::' . $node->name->name)] = true;
-            }
-        } elseif ($node instanceof PhpParser\Node\Expr\MethodCall
+            return $fq_class_name === null || $fq_class_name === ''
+                ? []
+                : [strtolower($fq_class_name . '::' . $method_name)];
+        }
+
+        if (($node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
             && $node->var instanceof PhpParser\Node\Expr\Variable
             && $node->var->name === 'this'
             && $node->name instanceof PhpParser\Node\Identifier
@@ -232,8 +272,114 @@ final class ExpressionScanner
             && $storage->defining_fqcln !== null
             && $storage->defining_fqcln !== ''
         ) {
-            $storage->called_function_like_ids[strtolower($storage->defining_fqcln . '::' . $node->name->name)] = true;
+            return [strtolower($storage->defining_fqcln . '::' . $node->name->name)];
         }
+
+        return [];
+    }
+
+    /**
+     * The parent class of the class declaring the method of $storage, as its scan recorded it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getParentClass(Codebase $codebase, MethodStorage $storage): ?string
+    {
+        if ($storage->defining_fqcln === null
+            || $storage->defining_fqcln === ''
+            || !$codebase->classlike_storage_provider->has($storage->defining_fqcln)
+        ) {
+            return null;
+        }
+
+        return $codebase->classlike_storage_provider->get($storage->defining_fqcln)->parent_class;
+    }
+
+    /**
+     * Records the calls the function-like of $storage passes its parameters and captured variables to, or calls
+     * methods of them with (see FunctionLikeStorage::$param_calls)
+     */
+    private static function scanParamCalls(
+        Codebase $codebase,
+        PhpParser\Node\Expr $node,
+        Aliases $aliases,
+        FunctionLikeStorage $storage,
+    ): void {
+        // `$param->method(...)` only makes a callable
+        if (!$node instanceof PhpParser\Node\Expr\CallLike || $node->isFirstClassCallable()) {
+            return;
+        }
+
+        if (($node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+            && $node->var instanceof PhpParser\Node\Expr\Variable
+            && is_string($node->var->name)
+            && $node->var->name !== 'this'
+            && $node->name instanceof PhpParser\Node\Identifier
+        ) {
+            if (!self::isParamOrCapture($storage, $node->var->name)) {
+                return;
+            }
+
+            $callee_ids = [strtolower('$' . $node->var->name . '::' . $node->name->name)];
+            $storage->param_calls[] = [$node->var->name, $callee_ids[0], null];
+        } elseif ($node instanceof PhpParser\Node\Expr\StaticCall
+            && $node->class instanceof PhpParser\Node\Expr\Variable
+            && is_string($node->class->name)
+            && $node->name instanceof PhpParser\Node\Identifier
+        ) {
+            // a static method of the class of a parameter has no `$this`: only its arguments may be written
+            if (!self::isParamOrCapture($storage, $node->class->name)) {
+                return;
+            }
+
+            $callee_ids = [strtolower('$' . $node->class->name . '::' . $node->name->name)];
+        } else {
+            $callee_ids = self::getCalleeIds($codebase, $node, $aliases, $storage);
+
+            if ($callee_ids === []) {
+                return;
+            }
+        }
+
+        foreach ($node->getArgs() as $offset => $arg) {
+            // only named arguments can follow an unpacked one
+            if ($arg->unpack) {
+                continue;
+            }
+
+            if (!$arg->value instanceof PhpParser\Node\Expr\Variable
+                || !is_string($arg->value->name)
+                || !self::isParamOrCapture($storage, $arg->value->name)
+            ) {
+                continue;
+            }
+
+            foreach ($callee_ids as $callee_id) {
+                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name?->name ?? $offset];
+            }
+        }
+    }
+
+    /**
+     * Whether $name is a parameter of the function-like, other than a variadic one, or a variable it captures as a
+     * closure
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isParamOrCapture(FunctionLikeStorage $storage, string $name): bool
+    {
+        if ($storage instanceof FunctionStorage && isset($storage->captured_vars[$name])) {
+            return true;
+        }
+
+        foreach ($storage->params as $param) {
+            if ($param->name === $name && !$param->is_variadic) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -370,16 +516,20 @@ final class ExpressionScanner
                         $const_type,
                     );
 
-                    if ($functionlike_storage && !$config->hoist_constants) {
-                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
-                    } else {
+                    $defined_in_file = !$functionlike_storage || $config->hoist_constants;
+
+                    if ($defined_in_file) {
                         $file_storage->constants[$const_name] = $stored_const_type;
                         $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
+                    } else {
+                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
 
+                    // the constants of a namespace are known in every file, like its classes
                     if (($codebase->register_stub_files
                         || $codebase->register_autoload_files
                         || $codebase->all_constants_global
+                        || ($defined_in_file && str_contains($const_name, '\\'))
                         ) && (!defined($const_name) || !$const_type->isMixed())
                     ) {
                         $codebase->addGlobalConstantType($const_name, $stored_const_type);
