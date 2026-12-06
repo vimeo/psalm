@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Cli;
 
-use Composer\Autoload\ClassLoader;
 use LanguageServerProtocol\MessageType;
 use Psalm\Config;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
-use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\LanguageServer as LanguageServerLanguageServer;
@@ -22,17 +20,14 @@ use function chdir;
 use function explode;
 use function fwrite;
 use function gc_disable;
-use function getcwd;
 use function is_array;
 use function is_numeric;
 use function is_string;
-use function realpath;
 use function setlocale;
 use function str_contains;
 use function strlen;
 use function strtolower;
 
-use const DIRECTORY_SEPARATOR;
 use const LC_CTYPE;
 use const PHP_EOL;
 use const STDERR;
@@ -72,6 +67,7 @@ final class LanguageServer
             'find-dead-code',
             'help',
             'root:',
+            'scan-threads:',
             'map-folder::',
             'use-ini-defaults',
             'version',
@@ -84,6 +80,7 @@ final class LanguageServer
             'enable-provide-diagnostics::',
             'enable-provide-hover::',
             'enable-provide-signature-help::',
+            'enable-provide-document-symbols::',
             'enable-provide-definition::',
             'show-diagnostic-warnings::',
             'in-memory::',
@@ -108,17 +105,12 @@ final class LanguageServer
 
         CliUtils::setMemoryLimit($options, '1');
 
-        if (array_key_exists('help', $options)) {
-            $options['h'] = false;
-        }
-
-        if (array_key_exists('version', $options)) {
-            $options['v'] = false;
-        }
-
-        if (isset($options['config'])) {
-            $options['c'] = $options['config'];
-        }
+        CliUtils::syncShortOptions($options, [
+            'help' => 'h',
+            'version' => 'v',
+            'config' => 'c',
+            'root' => 'r',
+        ]);
 
         if (isset($options['c']) && is_array($options['c'])) {
             fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
@@ -142,6 +134,10 @@ final class LanguageServer
 
                 -r, --root
                     If running Psalm globally you'll need to specify a project root. Defaults to cwd
+
+                --scan-threads=INT|auto
+                    The number of threads to scan the project with. `auto` (the default) uses the scanThreads setting of
+                    the config, or else one thread per CPU core.
 
                 --map-folder[=SERVER_FOLDER:CLIENT_FOLDER]
                     Specify folder to map between the client and the server. Use this when the client
@@ -185,6 +181,9 @@ final class LanguageServer
                 --enable-provide-signature-help[=BOOL]
                     Enables or disables providing signature help. Default is true.
 
+                --enable-provide-document-symbols[=BOOL]
+                    Enables or disables providing document symbols. Default is true.
+
                 --enable-provide-definition[=BOOL]
                     Enables or disables providing definition. Default is true.
 
@@ -214,46 +213,18 @@ final class LanguageServer
             exit;
         }
 
-        if (getcwd() === false) {
-            fwrite(STDERR, 'Cannot get current working directory' . PHP_EOL);
-            exit(1);
-        }
-
-        if (isset($options['root'])) {
-            $options['r'] = $options['root'];
-        }
-
-        $current_dir = (string) getcwd();
-
-        if (isset($options['r']) && is_string($options['r'])) {
-            $root_path = realpath($options['r']);
-
-            if ($root_path === false) {
-                fwrite(
-                    STDERR,
-                    'Could not locate root directory ' . $current_dir . DIRECTORY_SEPARATOR . $options['r'] . PHP_EOL,
-                );
-                exit(1);
-            }
-
-            $current_dir = $root_path;
-        }
+        $current_dir = CliUtils::getCurrentDir($options);
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
         $include_collector = new IncludeCollector();
 
-        $autoloaders = $include_collector->runAndCollect(
-            // we ignore the FQN because of a hack in scoper.inc that needs full path
-            // phpcs:ignore SlevomatCodingStandard.Namespaces.ReferenceUsedNamesOnly.ReferenceViaFullyQualifiedName
-            /** @return list<ClassLoader> */
-            static fn(): array =>
-                CliUtils::requireAutoloaders(
-                    $current_dir,
-                    isset($options['r']),
-                    $vendor_dir,
-                    !array_key_exists('v', $options),
-                ),
+        $autoloaders = CliUtils::loadAutoloaders(
+            $include_collector,
+            $current_dir,
+            isset($options['r']),
+            $vendor_dir,
+            !array_key_exists('v', $options),
         );
 
         if (array_key_exists('v', $options)) {
@@ -261,17 +232,7 @@ final class LanguageServer
             exit;
         }
 
-        $ini_handler = new PsalmRestarter('PSALM');
-
-        $ini_handler->disableExtensions([
-            'grpc',
-            'uopz',
-            // extensions bellow are incompatible with JIT
-            'pcov',
-            'blackfire',
-            // Issues w/ parallel forking
-            'uv',
-        ]);
+        $ini_handler = CliUtils::createRestarter('PSALM');
 
         $disableXdebug = !isset($options['disable-xdebug'])
             || !is_string($options['disable-xdebug'])
@@ -326,9 +287,7 @@ final class LanguageServer
             $clientConfiguration->baseline = $options['use-baseline'];
         }
 
-        if (isset($options['disable-on-change']) && is_numeric($options['disable-on-change'])) {
-            $clientConfiguration->onchangeLineLimit = (int) $options['disable-on-change'];
-        }
+        $clientConfiguration->onchangeLineLimit = self::getOnchangeLineLimit($options);
 
         if (isset($options['on-change-debounce-ms']) && is_numeric($options['on-change-debounce-ms'])) {
             $clientConfiguration->onChangeDebounceMs = (int) $options['on-change-debounce-ms'];
@@ -345,6 +304,10 @@ final class LanguageServer
         $clientConfiguration->provideSignatureHelp = !isset($options['enable-provide-signature-help'])
             || !is_string($options['enable-provide-signature-help'])
             || strtolower($options['enable-provide-signature-help']) !== 'false';
+
+        $clientConfiguration->provideDocumentSymbols = !isset($options['enable-provide-document-symbols'])
+            || !is_string($options['enable-provide-document-symbols'])
+            || strtolower($options['enable-provide-document-symbols']) !== 'false';
 
         $clientConfiguration->provideHover = !isset($options['enable-provide-hover'])
             || !is_string($options['enable-provide-hover'])
@@ -391,7 +354,38 @@ final class LanguageServer
         $clientConfiguration->TCPServerAddress = $options['tcp'] ?? null;
         $clientConfiguration->TCPServerMode = isset($options['tcp-server']);
 
-        LanguageServerLanguageServer::run($config, $clientConfiguration, $current_dir, $path_mapper, $inMemory);
+        require_once __DIR__ . '/Psalm.php';
+
+        LanguageServerLanguageServer::run(
+            $config,
+            $clientConfiguration,
+            $current_dir,
+            $path_mapper,
+            $inMemory,
+            Psalm::getThreads($options, $config, true),
+        );
+    }
+
+    /**
+     * The line limit of --disable-on-change: 0 when the option is given without a value, so that no change is
+     * analyzed, the given line count when it has one, and null (no limit) when it isn't given
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-pure
+     */
+    public static function getOnchangeLineLimit(array $options): ?int
+    {
+        if (!isset($options['disable-on-change'])) {
+            return null;
+        }
+
+        $value = $options['disable-on-change'];
+
+        if ($value === false) {
+            return 0;
+        }
+
+        return is_numeric($value) ? (int) $value : null;
     }
 
     /** @param array<string,string|false|list<string|false>> $options */

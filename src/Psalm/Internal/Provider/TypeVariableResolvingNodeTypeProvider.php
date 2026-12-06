@@ -44,6 +44,14 @@ final class TypeVariableResolvingNodeTypeProvider implements NodeTypeProvider
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function isViewOf(NodeDataProvider $node_data): bool
+    {
+        return $this->node_data === $node_data;
+    }
+
+    /**
      * @param Expr|Name|Return_ $node
      */
     #[Override]

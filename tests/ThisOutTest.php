@@ -22,6 +22,102 @@ final class ThisOutTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticSelfOutOfACallOnAnObjectIsItsClass' => [
+                'code' => '<?php
+                    class S {
+                        /** @psalm-self-out static */
+                        public function touch(): void {}
+                    }
+
+                    /** @var S */
+                    $s = null;
+                    $s->touch();',
+                'assertions' => [
+                    '$s===' => 'S',
+                ],
+            ],
+            'fluentMethodReturnsTheThisOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    class ObjectProphecy {
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $parentClass
+                         * @return $this
+                         * @psalm-this-out static<T&U>
+                         */
+                        public function willExtend(string $parentClass): static {
+                            return $this;
+                        }
+                    }
+
+                    $prophecy = new ObjectProphecy();
+                    $returned = $prophecy->willExtend(Countable::class);
+                    $chained = (new ObjectProphecy())->willExtend(Countable::class);',
+                'assertions' => [
+                    '$prophecy===' => 'ObjectProphecy<Countable>',
+                    '$returned===' => 'ObjectProphecy<Countable>',
+                    '$chained===' => 'ObjectProphecy<Countable>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'finalMethodReturningOnlyThisReturnsTheThisOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    class Box {
+                        /**
+                         * @template U
+                         * @param U $v
+                         * @psalm-this-out static<T|U>
+                         */
+                        final public function add(mixed $v): static {
+                            return $this;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function makeBox(): Box {
+                        /** @var Box<int> */
+                        return new Box();
+                    }
+
+                    $added = makeBox()->add("x");',
+                'assertions' => [
+                    '$added===' => 'Box<\'x\'|int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticReturnIsNotTheThisOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    class Builder {
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $class
+                         * @return static
+                         * @psalm-this-out static<U>
+                         */
+                        public function with(string $class): static {
+                            return clone $this;
+                        }
+                    }
+
+                    /** @var Builder<Exception> $builder */
+                    $copy = $builder->with(Countable::class);',
+                'assertions' => [
+                    '$copy===' => 'Builder<Exception>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'changeInterface' => [
                 'code' => '<?php
                       interface Foo {
@@ -159,8 +255,8 @@ final class ThisOutTest extends TestCase
                     $c2->prepend(true, 0);
                 ',
                 'assertions' => [
-                    '$c1===' => 'Coll<int|string, bool>&static',
-                    '$c2===' => 'Coll<string, bool>&static',
+                    '$c1===' => 'Coll<int|string, bool>',
+                    '$c2===' => 'Coll<string, bool>',
                 ],
             ],
             'parameterConditionalOnBothReturnAndSelfOutForSameParam' => [
@@ -183,9 +279,9 @@ final class ThisOutTest extends TestCase
                     $r2 = $h2->m(5);
                 ',
                 'assertions' => [
-                    '$h1===' => 'H<int>&static',
+                    '$h1===' => 'H<int>',
                     '$r1===' => 'int',
-                    '$h2===' => 'H<string>&static',
+                    '$h2===' => 'H<string>',
                     '$r2===' => 'string',
                 ],
             ],

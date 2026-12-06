@@ -81,6 +81,75 @@ final class CliOnlyCallTest extends TestCase
                         }
                     }',
             ],
+            'cliOnlyMethodOverridingACliOnlyMethod' => [
+                'code' => '<?php
+                    interface Command {
+                        /** @psalm-cli-only */
+                        public function run(): void;
+                    }
+
+                    abstract class Importer {
+                        /** @psalm-cli-only */
+                        abstract public function run(): void;
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ImportCommand extends Importer implements Command {
+                        public function run(): void {}
+                    }',
+            ],
+            'cliOnlyMethodOverridingAMethodRequiringACliOnlyInstance' => [
+                'code' => '<?php' . self::REQUEST . '
+                    class Importer {
+                        public function run(Request $request): void {}
+                    }
+
+                    final class CsvImporter extends Importer {
+                        /** @psalm-cli-only */
+                        public function run(Request $request): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'cliOnlyMethodOverridingAMethodStartingWithASapiCheck' => [
+                'code' => '<?php
+                    interface Command {
+                        public function run(): void;
+                    }
+
+                    final class ImportCommand implements Command {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ExportCommand implements Command {
+                        public function run(): void {
+                            throw new LogicException("Not implemented");
+                        }
+                    }',
+            ],
+            'cliOnlyMethodImplementingATraitMethod' => [
+                'code' => '<?php
+                    trait Runs {
+                        abstract public function run(): void;
+
+                        public function start(): void {
+                            $this->run();
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ImportCommand {
+                        use Runs;
+
+                        public function run(): void {}
+                    }',
+            ],
             'calledFromATraitMethodOfACliOnlyClass' => [
                 'code' => '<?php
                     /** @psalm-cli-only */
@@ -504,6 +573,9 @@ final class CliOnlyCallTest extends TestCase
                             return ["path" => $this->path];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'cliOnlyInstancesThatCanNotBeUnserialized' => [
                 'code' => '<?php
@@ -602,6 +674,60 @@ final class CliOnlyCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'The method Importer::run() only runs',
+            ],
+            'cliOnlyMethodOverridingAMethod' => [
+                'code' => '<?php
+                    class Importer {
+                        public function run(): void {}
+                    }
+
+                    final class CsvImporter extends Importer {
+                        /** @psalm-cli-only */
+                        public function run(): void {}
+                    }',
+                'error_message' => 'The method CsvImporter::run() only runs from the command line (@psalm-cli-only),'
+                    . ' but overrides Importer::run',
+            ],
+            'cliOnlyMethodImplementingAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface Command {
+                        public function run(): void;
+                    }
+
+                    final class ImportCommand implements Command {
+                        /** @psalm-cli-only */
+                        public function run(): void {}
+                    }',
+                'error_message' => 'overrides Command::run',
+            ],
+            'methodOfACliOnlyClassImplementingAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface Command {
+                        public function run(): void;
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ImportCommand implements Command {
+                        public function run(): void {}
+                    }',
+                'error_message' => 'The method ImportCommand::run() only runs from the command line',
+            ],
+            'cliOnlyMethodOverridingAMethodWithASapiCheckAfterItsFirstStatement' => [
+                'code' => '<?php
+                    interface Command {
+                        public function run(): void;
+                    }
+
+                    final class ImportCommand implements Command {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            echo "Importing";
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+                    }',
+                'error_message' => 'overrides Command::run',
             ],
             'cliOnlyInterfaceMethod' => [
                 'code' => '<?php

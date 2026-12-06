@@ -1,0 +1,134 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests;
+
+use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Union;
+
+final class TypeIntersectionTest extends TestCase
+{
+    public function testArrayIntersectionPreservesGenericElements(): void
+    {
+        $value = new Union([new TTemplateParam('T', Type::getMixed(), 'test')]);
+        $generic_array = new Union([new TArray([Type::getArrayKey(), $value])]);
+        $non_empty_array = new Union([new TNonEmptyArray([Type::getInt(), Type::getMixed()], count: 3)]);
+
+        foreach ([[$generic_array, $non_empty_array], [$non_empty_array, $generic_array]] as [$left, $right]) {
+            $intersection = Type::intersectUnionTypes($left, $right, $this->project_analyzer->getCodebase());
+            $this->assertNotNull($intersection);
+            $array = $intersection->getSingleAtomic();
+            $this->assertInstanceOf(TNonEmptyArray::class, $array);
+            $this->assertSame(3, $array->count);
+            $this->assertSame('int', $array->type_params[0]->getId());
+            $this->assertSame($value->getId(), $array->type_params[1]->getId());
+        }
+    }
+
+    public function testIterablesIntersectIntoOneIterable(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['iterable<string, int>', 'iterable[pure]<mixed, mixed>'],
+            ['iterable[pure]<mixed, mixed>', 'iterable<string, int>'],
+        ] as [$left, $right]) {
+            $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+            $this->assertNotNull($intersection);
+            $this->assertSame('iterable[pure]<string, int>', $intersection->getId());
+        }
+
+        $intersection = Type::intersectUnionTypes(
+            Type::parseString('iterable<string, int>&Countable'),
+            Type::parseString('iterable<array-key, int>'),
+            $codebase,
+        );
+        $this->assertNotNull($intersection);
+        $this->assertSame('iterable<string, int>&Countable', $intersection->getId());
+    }
+
+    public function testLiteralsIntersectTheSameLiteralAndTheOtherTypes(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $mask = 'int-mask<1, 2, 4, 8, 16, 32, 64, 128, 256>';
+
+        foreach ([
+            [$mask, $mask, true, Type::parseString($mask)->getId()],
+            [$mask, 'int<500, max>|float', false, '500|501|502|503|504|505|506|507|508|509|510|511'],
+            ['1|2|3', '1|2|3|4', true, '1|2|3'],
+            ['0|1|2|3|4|5|6|7|8|9', '1|2|3|positive-int', true, '1|2|3|4|5|6|7|8|9'],
+            ['0|1|2|3|4|5|6|7|8|9', 'int<2, 4>', true, '2|3|4'],
+            ['1|2|3', '1.0|2.0', true, null],
+            ['1|2.0', '1.0|2.0', true, 'float(2)'],
+            ['1.0|2|float', '1|2|3|4', true, '1|2|3|4'],
+            ['1.0|2|float', '1|2|3|4', false, '2'],
+            ['1.0|2|float', '1.0|2.0', false, 'float(1)|float(2)'],
+            ["'1.0'|1.0|1", 'numeric', true, "'1.0'|1|float(1)"],
+            ["'a'|'b'", "'b'|string", true, "'a'|'b'"],
+            ["'a'|1|2.0", "'a'|'b'|1|2", true, "'a'|1"],
+        ] as [$left, $right, $allow_float_int_equality, $expected]) {
+            $intersection = Type::intersectUnionTypes(
+                Type::parseString($left),
+                Type::parseString($right),
+                $codebase,
+                false,
+                $allow_float_int_equality,
+            );
+            $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+        }
+    }
+
+    public function testLiteralIntersectionKeepsTheFlagsBothTypesHave(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $docblock = Type::parseString("1|3|'a'|'c'")->setProperties([
+            'from_docblock' => true,
+            'possibly_undefined' => true,
+        ]);
+
+        $intersection = Type::intersectUnionTypes(
+            $docblock,
+            Type::parseString("3|4|'a'|'b'|non-empty-string")->setProperties(['possibly_undefined' => true]),
+            $codebase,
+        );
+        $this->assertNotNull($intersection);
+        $this->assertSame("'a'|'c'|3", $intersection->getId());
+        $this->assertTrue($intersection->possibly_undefined);
+        $this->assertFalse($intersection->from_docblock);
+
+        $intersection = Type::intersectUnionTypes($docblock, Type::parseString("1|'c'|int"), $codebase);
+        $this->assertNotNull($intersection);
+        $this->assertSame("'c'|1|3", $intersection->getId());
+        $this->assertFalse($intersection->possibly_undefined);
+    }
+
+    public function testArrayIntersectionPreservesNestedGenericElements(): void
+    {
+        $value = new Union([new TTemplateParam('T', Type::getMixed(), 'test')]);
+        $generic_array = new Union([new TArray([
+            Type::getInt(),
+            new Union([new TArray([Type::getInt(), $value])]),
+        ])]);
+
+        $bound = Type::parseString('array<array-key, array<array-key, mixed>>');
+        foreach ([[$generic_array, $bound], [$bound, $generic_array]] as [$left, $right]) {
+            $intersection = Type::intersectUnionTypes($left, $right, $this->project_analyzer->getCodebase());
+            $this->assertNotNull($intersection);
+            $this->assertSame($generic_array->getId(), $intersection->getId());
+        }
+    }
+
+    public function testArrayIntersectionRejectsIncompatibleElements(): void
+    {
+        $integers = Type::parseString('non-empty-array<int, int>');
+        $strings = Type::parseString('non-empty-array<int, string>');
+
+        foreach ([[$integers, $strings], [$strings, $integers]] as [$left, $right]) {
+            $this->assertNull(Type::intersectUnionTypes($left, $right, $this->project_analyzer->getCodebase()));
+        }
+    }
+}

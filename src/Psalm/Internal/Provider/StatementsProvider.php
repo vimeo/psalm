@@ -18,6 +18,7 @@ use Psalm\Config;
 use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
@@ -107,6 +108,14 @@ final class StatementsProvider
     }
 
     /**
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->evictStatements($file_path);
+    }
+
+    /**
      * @return list<Stmt>
      */
     public function getStatementsForFile(
@@ -114,6 +123,7 @@ final class StatementsProvider
         int $analysis_php_version_id,
         bool $do_diff,
         ?Progress $progress = null,
+        bool $is_stub_file = false,
     ): array {
         unset($this->errors[$file_path]);
 
@@ -125,8 +135,10 @@ final class StatementsProvider
 
         $config = Config::getInstance();
 
+        // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
-            || (!$config->isInProjectDirs($file_path)
+            || (!$is_stub_file
+                && !$config->isInProjectDirs($file_path)
                 && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
         ) {
             // ProjectAnalyzer::getMethodMutations() asks for the same vendor parent classes over and over. Without a
@@ -138,6 +150,10 @@ final class StatementsProvider
             [$kept_parsed_from, $kept_statements] = $this->vendor_statements[$file_path] ?? [null, null];
 
             if ($kept_statements !== null && $kept_parsed_from === $parsed_from) {
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::parserCacheHit();
+                }
+
                 return self::unserializeStatements($kept_statements);
             }
 
@@ -146,6 +162,10 @@ final class StatementsProvider
             $parse_errors = [];
 
             $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parsed();
+            }
 
             self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
@@ -197,6 +217,13 @@ final class StatementsProvider
             $existing_statements_copy = null;
 
             if ($existing_statements !== null
+                && $existing_file_contents !== null
+                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
+            ) {
+                Perf\Collector::cap('parser.partial_reparse_size');
+            }
+
+            if ($existing_statements !== null
                 && $existing_file_contents  !== null
                 && abs(strlen($existing_file_contents) - strlen($file_contents)) < 5_000
             ) {
@@ -209,6 +236,7 @@ final class StatementsProvider
                     /** @var list<PhpParser\Node\Stmt> */
                     $existing_statements_copy = $traverser->traverse($existing_statements);
                 } else {
+                    Perf\Collector::cap('parser.partial_reparse_changes');
                     $file_changes = null;
                 }
             }
@@ -224,6 +252,10 @@ final class StatementsProvider
             $existing_statements_copy,
             $file_changes,
         );
+
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parsed();
+        }
 
         self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
@@ -491,6 +523,10 @@ final class StatementsProvider
         array $stmts,
         array $parse_errors,
     ): array {
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parserCacheHit();
+        }
+
         self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
         if ($parse_errors !== [] && !$stmts) {

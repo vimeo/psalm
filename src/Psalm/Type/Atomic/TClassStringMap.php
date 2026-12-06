@@ -38,7 +38,7 @@ final class TClassStringMap extends Atomic
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         return 'class-string-map'
             . '<'
@@ -117,7 +117,6 @@ final class TClassStringMap extends Atomic
     }
 
     /**
-     * @psalm-suppress InaccessibleProperty We're only acting on cloned instances
      * @return static
      */
     #[Override]
@@ -226,10 +225,13 @@ final class TClassStringMap extends Atomic
         return true;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getAssertionString(): string
     {
-        return $this->getKey();
+        return 'array';
     }
 
     public function getStandinKeyParam(): Union

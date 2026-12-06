@@ -170,6 +170,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingClosureParamType](issues/MissingClosureParamType.md)
  - [MissingClosureReturnType](issues/MissingClosureReturnType.md)
  - [MissingConstructor](issues/MissingConstructor.md)
+ - [MissingExtensionRequirement](issues/MissingExtensionRequirement.md)
  - [MissingParamType](issues/MissingParamType.md)
  - [MissingPropertyType](issues/MissingPropertyType.md)
  - [MissingReturnType](issues/MissingReturnType.md)
@@ -240,6 +241,7 @@ These issues become info (non-blocking) at level 4 and higher.
 
 These issues become info (non-blocking) at level 5 and higher.
 
+ - [ContinueTargetingSwitch](issues/ContinueTargetingSwitch.md)
  - [FalseOperand](issues/FalseOperand.md)
  - [ForbiddenCode](issues/ForbiddenCode.md)
  - [HiddenGeneratorReturn](issues/HiddenGeneratorReturn.md)
@@ -249,6 +251,7 @@ These issues become info (non-blocking) at level 5 and higher.
  - [ImplicitToStringCast](issues/ImplicitToStringCast.md)
  - [InheritorViolation](issues/InheritorViolation.md)
  - [InternalClass](issues/InternalClass.md)
+ - [InternalFunction](issues/InternalFunction.md)
  - [InternalMethod](issues/InternalMethod.md)
  - [InternalProperty](issues/InternalProperty.md)
  - [InvalidDocblock](issues/InvalidDocblock.md)
@@ -386,6 +389,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedSql](issues/TaintedSql.md)
  - [TaintedSystemSecret](issues/TaintedSystemSecret.md)
  - [TaintedTextWithQuotes](issues/TaintedTextWithQuotes.md)
+ - [TaintedTimingComparison](issues/TaintedTimingComparison.md)
  - [TaintedUnserialize](issues/TaintedUnserialize.md)
  - [TaintedUrlComponent](issues/TaintedUrlComponent.md)
  - [TaintedUrlPath](issues/TaintedUrlPath.md)

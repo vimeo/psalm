@@ -8,6 +8,7 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function count;
+use function is_string;
 
 /**
  * @internal
@@ -97,12 +99,23 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
 
+        // the columns of rows that are objects are read as their properties
+        if ($first_arg_type = $statements_source->node_data->getType($call_args[0]->value)) {
+            self::addColumnPropertyReferences(
+                $statements_source,
+                $context,
+                $code_location,
+                $first_arg_type,
+                [$value_column_name, $key_column_name],
+            );
+        }
+
         $row_type = $row_shape = null;
         $input_array_not_empty = false;
 
         // calculate row shape
         if (($first_arg_type = $statements_source->node_data->getType($call_args[0]->value))
-            && $first_arg_type->isSingle()
+            && $first_arg_type->isSingleAtomic()
             && $first_arg_type->hasArray()
         ) {
             $input_array = $first_arg_type->getArray();
@@ -232,7 +245,10 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 //array_column skips undefined elements so resulting type is necessarily defined
                 $result_element_type = $result_element_type->setPossiblyUndefined(false);
             } elseif (!$value_column_name_is_null) {
-                $result_element_type = Type::getMixed();
+                // a column the shape doesn't list is one of the other items of an unsealed shape, if any
+                $result_element_type = null !== $value_column_name && $row_shape->fallback_params !== null
+                    ? $row_shape->fallback_params[1]
+                    : Type::getMixed();
             }
 
             if ((null !== $key_column_name) && isset($row_shape->properties[$key_column_name])) {
@@ -284,6 +300,11 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
 
+        // a column of a row typed as a generic array is one of its values
+        if ($row_shape instanceof TArray && $second_arg_type && self::isNeverNull($second_arg_type)) {
+            $result_element_type = $row_shape->type_params[1];
+        }
+
         if ($third_arg_type && !$key_column_name_is_null) {
             $type = $have_at_least_one_res ?
                 new TNonEmptyArray([$result_key_type, $result_element_type ?? Type::getMixed()])
@@ -295,6 +316,23 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         return new Union([$type]);
+    }
+
+    /**
+     * A null column returns whole rows, so a column type that may hold null (also mixed or a template) can't be read
+     * as a value column
+     *
+     * @psalm-pure
+     */
+    private static function isNeverNull(Union $column_type): bool
+    {
+        foreach ($column_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TString && !$atomic instanceof TInt && !$atomic instanceof TArrayKey) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -385,7 +423,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         Context $context,
         CodeLocation $code_location,
     ): ?Atomic {
-        if ($row_type && $row_type->isSingle()) {
+        if ($row_type && $row_type->isSingleAtomic()) {
             if ($row_type->hasArray()) {
                 return $row_type->getArray();
             } elseif ($row_type->hasObjectType()) {
@@ -418,5 +456,63 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
         return null;
+    }
+
+    /**
+     * @param list<int|string|null> $column_names
+     */
+    private static function addColumnPropertyReferences(
+        StatementsAnalyzer $statements_source,
+        Context $context,
+        CodeLocation $code_location,
+        Union $array_type,
+        array $column_names,
+    ): void {
+        $codebase = $statements_source->getCodebase();
+
+        foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            if ($array_atomic instanceof TArray) {
+                $row_types = $array_atomic->type_params[1]->getAtomicTypes();
+            } elseif ($array_atomic instanceof TKeyedArray) {
+                $row_types = $array_atomic->getGenericValueType()->getAtomicTypes();
+            } else {
+                continue;
+            }
+
+            foreach ($row_types as $row_atomic) {
+                if (!$row_atomic instanceof TNamedObject
+                    || !$codebase->classOrInterfaceExists($row_atomic->value)
+                ) {
+                    continue;
+                }
+
+                $declaring_property_ids = $codebase->classlike_storage_provider->get($row_atomic->value)
+                    ->declaring_property_ids;
+
+                foreach ($column_names as $column_name) {
+                    // array_column() reads the properties of an object that are visible where it is called
+                    if (is_string($column_name)
+                        && isset($declaring_property_ids[$column_name])
+                        && ClassLikeAnalyzer::checkPropertyVisibility(
+                            $row_atomic->value . '::$' . $column_name,
+                            $context,
+                            $statements_source,
+                            $code_location,
+                            $statements_source->getSuppressedIssues(),
+                            false,
+                        ) === true
+                    ) {
+                        $codebase->properties->propertyExists(
+                            $codebase,
+                            $row_atomic->value . '::$' . $column_name,
+                            true,
+                            $statements_source,
+                            $context,
+                            $code_location,
+                        );
+                    }
+                }
+            }
+        }
     }
 }

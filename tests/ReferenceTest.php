@@ -1117,6 +1117,67 @@ final class ReferenceTest extends TestCase
                         return $total + $sub;
                     }',
             ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnotherLoopAfterTheVariableItWasBoundToIsReleased' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        unset($a);
+                        foreach ($keys as $_k) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c;
+                    }',
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnotherLoopAfterTheVariableItWasBoundToIsRebound' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $o = 5;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        $a = &$o;
+                        foreach ($keys as $_k) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c + $o;
+                    }',
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnIfAfterTheVariableItWasBoundToIsReleased' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        unset($a);
+                        if (rand(0, 1)) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c;
+                    }',
+            ],
             'referenceThatWasOneBeforeTheIfIsReboundToTheSameTargetInBothBranches' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -1204,6 +1265,93 @@ final class ReferenceTest extends TestCase
                         if ($nested) {
                             $cursor = &$cursor[$key];
                             $cursor = $value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceReboundToAnItemBeforeABreakDoesNotWriteToTheArrayItWasBoundTo' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function rebindThenBreak(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            if ($key === "stop") {
+                                $cursor = &$cursor[$key];
+                                $cursor = $value;
+                                break;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<list<string>> $paths
+                     */
+                    function rebindThenBreakTwoLoops(array &$data, array $paths, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($paths as $path) {
+                            foreach ($path as $key) {
+                                $cursor = &$cursor[$key];
+                                $cursor = $value;
+                                break 2;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function rebindThenBreakOutOfASwitchAndALoop(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            switch ($key) {
+                                case "stop":
+                                    $cursor = &$cursor[$key];
+                                    $cursor = $value;
+                                    break 2;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceReboundToAnItemInASwitchCaseDoesNotWriteToTheArrayItWasBoundTo' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $data */
+                    function inACase(array &$data, string $key, string $value): void {
+                        $cursor = &$data;
+
+                        switch ($key) {
+                            case "nested":
+                                $cursor = &$cursor[$key];
+                                $cursor = $value;
+                                break;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $data */
+                    function beforeABreakInACase(array &$data, string $key, string $value, bool $nested): void {
+                        $cursor = &$data;
+
+                        switch ($key) {
+                            case "nested":
+                                if ($nested) {
+                                    $cursor = &$cursor[$key];
+                                    $cursor = $value;
+                                    break;
+                                }
+
+                                echo 1;
                         }
                     }',
                 'assertions' => [],
@@ -2197,7 +2345,7 @@ final class ReferenceTest extends TestCase
                     $x = "z";
                 ',
                 'assertions' => [
-                    '$out===' => 'array{n: non-empty-array<string, \'z\'|1|true>}',
+                    '$out===' => 'array{n: array{m: \'z\'|1|true, ...<string, \'z\'|1>}}',
                 ],
             ],
             'writeAfterLoopReachesItemsBoundInNestedIf' => [
@@ -2270,7 +2418,7 @@ final class ReferenceTest extends TestCase
                     $x = "z";
                 ',
                 'assertions' => [
-                    '$out===' => 'non-empty-array<string, \'z\'|1|3>',
+                    '$out===' => 'array{q: \'z\'|1|3, ...<string, \'z\'|1>}',
                 ],
             ],
             'writeAfterLoopLeavesArrayAssignedSinceUnchanged' => [
@@ -2484,6 +2632,28 @@ final class ReferenceTest extends TestCase
                     . 'Variable $data is limited to values of type array<string, mixed> because it is passed by '
                     . 'reference, array<string, mixed>|string type found',
                 'error_levels' => ['MixedArrayAccess'],
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundBeforeABreakAndWrittenToAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function set(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            if ($key === "stop") {
+                                $cursor = &$cursor[$key];
+                                break;
+                            }
+                        }
+
+                        $cursor = $value;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - '
+                    . 'Variable $data is limited to values of type array<string, mixed> because it is passed by '
+                    . 'reference, array<string, mixed>|string type found',
             ],
             'referenceThatWasOneBeforeATernaryIsReboundAndWrittenToAfterIt' => [
                 'code' => '<?php
@@ -2764,6 +2934,40 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
+            'referenceNotReboundBeforeABreakStillWritesToTheParameter' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function set(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            if ($key === "stop") {
+                                $cursor = $value;
+                                break;
+                            }
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'referenceReboundInASwitchCaseThatFallsThroughIsStillWrittenToInTheNextCase' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $data */
+                    function fallthroughThenWrite(array &$data, string $key, string $value): void {
+                        $cursor = &$data;
+
+                        switch ($key) {
+                            case "a":
+                                $cursor = &$cursor["x"];
+                                // no break
+                            case "b":
+                                $cursor = $value;
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
             'referenceReuseDeclaredInElseif' => [
                 'code' => '<?php
                     /** @var array<int> */
@@ -2895,6 +3099,85 @@ final class ReferenceTest extends TestCase
                     }
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
+            'referenceReuseOfVariableReleasedSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $a = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$keys;
+                        }
+                        unset($x);
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25',
+            ],
+            'referenceReuseOfVariableMadeStaticSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $a = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$keys;
+                        }
+                        static $x;
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25',
+            ],
+            'referenceReuseOfVariableBoundByAForeachAndReleasedSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $keys
+                     * @param non-empty-list<int> $arr
+                     */
+                    function f(array $keys, array $arr): array {
+                        $a = $m = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$m;
+                        }
+                        foreach ($arr as &$x) {}
+                        unset($x);
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a, $m, $arr];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:25',
             ],
         ];
     }

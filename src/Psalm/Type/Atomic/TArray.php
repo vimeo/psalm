@@ -57,6 +57,7 @@ class TArray extends Atomic
 
     /**
      * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -65,7 +66,7 @@ class TArray extends Atomic
         ?string $this_class,
         int $analysis_php_version_id,
     ): string {
-        return $this->getKey();
+        return 'array';
     }
 
     #[Override]
@@ -109,6 +110,16 @@ class TArray extends Atomic
         }
 
         return $this->getId();
+    }
+
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable
+            || ($this->type_params[1]->isNever() && $this->type_params[1]->isFromTypeVariable());
     }
 
     public function isEmptyArray(): bool

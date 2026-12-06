@@ -93,6 +93,7 @@ class PDO
 
     public function errorCode(): ?string {}
 
+    /** @return array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed} */
     public function errorInfo(): array {}
 
     /**
@@ -103,7 +104,23 @@ class PDO
      */
     public function exec(string $statement) {}
 
-    /** @return bool|int|string|array|null */
+    /**
+     * PDO answers these attributes itself, whatever the driver: ATTR_DRIVER_NAME (16), ATTR_ERRMODE (3),
+     * ATTR_CASE (8), ATTR_ORACLE_NULLS (11), ATTR_DEFAULT_FETCH_MODE (19), ATTR_PERSISTENT (12),
+     * ATTR_STATEMENT_CLASS (13).
+     *
+     * @return (
+     *     $attribute is 16 ? non-empty-string : (
+     *         $attribute is 3|8|11 ? int<0, 2> : (
+     *             $attribute is 19 ? int : (
+     *                 $attribute is 12 ? bool : (
+     *                     $attribute is 13 ? array : bool|int|string|array|null
+     *                 )
+     *             )
+     *         )
+     *     )
+     * )
+     */
     public function getAttribute(int $attribute) {}
 
     public static function getAvailableDrivers(): array {}
@@ -151,10 +168,10 @@ class PDOStatement implements Traversable
      *
      * @template T of object
      * @param class-string<T> $class
-     * @param array $ctorArgs
+     * @param array $constructorArgs
      * @return false|T
      */
-    public function fetchObject($class = \stdclass::class, array $ctorArgs = array()) {}
+    public function fetchObject($class = \stdclass::class, array $constructorArgs = array()) {}
 
     public function bindValue(string|int $param, mixed $value, int $type = PDO::PARAM_STR): bool {}
 

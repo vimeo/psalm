@@ -36,6 +36,16 @@ final class TTypeVariable extends Atomic
         parent::__construct($from_docblock);
     }
 
+    /**
+     * @internal
+     * @psalm-pure
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return true;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -62,7 +72,7 @@ final class TTypeVariable extends Atomic
      *      their current state
      */
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         // Bounds are rendered through the types they hold, which may (directly
         // or through another variable) mention this variable again. A variable
@@ -240,5 +250,45 @@ final class TTypeVariable extends Atomic
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
         return false;
+    }
+
+    /**
+     * A type variable has no docblock syntax: it is written as the type it stands for, and as
+     * `mixed` where that type mentions the variable again
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        /**
+         * @var array<string, true> $rendering
+         * @psalm-suppress ImpureStaticVariable only tracks the variables being
+         *      rendered on the current call stack
+         */
+        static $rendering = [];
+
+        $resolved = isset($rendering[$this->name]) ? null : $this->getResolvedType(null, false);
+
+        if ($resolved === null) {
+            return 'mixed';
+        }
+
+        $rendering[$this->name] = true;
+
+        try {
+            return $resolved->toNamespacedString(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                $use_phpdoc_format,
+            );
+        } finally {
+            unset($rendering[$this->name]);
+        }
     }
 }

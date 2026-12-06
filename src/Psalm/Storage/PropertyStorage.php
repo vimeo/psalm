@@ -40,6 +40,11 @@ final class PropertyStorage implements HasAttributesInterface
      */
     public bool $is_final = false;
 
+    /**
+     * Whether the property is declared `abstract`
+     */
+    public bool $is_abstract = false;
+
     public ?CodeLocation $location = null;
 
     public ?CodeLocation $stmt_location = null;
@@ -76,6 +81,12 @@ final class PropertyStorage implements HasAttributesInterface
     public ?Union $suggested_type = null;
 
     public bool $has_default = false;
+
+    /**
+     * Whether the running PHP declares a native type of the property of a reflected builtin class that isn't recorded,
+     * as the PHP version analysed is older
+     */
+    public bool $has_unrecorded_signature_type = false;
 
     public bool $deprecated = false;
 
@@ -133,6 +144,11 @@ final class PropertyStorage implements HasAttributesInterface
 
     public ?PropertyHookStorage $hook_get = null;
     public ?PropertyHookStorage $hook_set = null;
+
+    /**
+     * A hooked property with no value of its own: none of its hooks reads or writes it
+     */
+    public bool $is_virtual = false;
 
     /**
      * @psalm-mutation-free
