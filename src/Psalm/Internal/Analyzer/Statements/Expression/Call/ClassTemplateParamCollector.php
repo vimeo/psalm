@@ -12,6 +12,7 @@ use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\ClassLikeStorage;
@@ -217,7 +218,7 @@ final class ClassTemplateParamCollector
         TGenericObject $lhs_type_part,
     ): array {
         $lhs_type_params = TemplateDefaults::fillTypeArguments(
-            $lhs_type_part->type_params,
+            TemplateStandinTypeReplacer::readGeneratorReturn($lhs_type_part->value, $lhs_type_part->type_params),
             $class_storage,
             $codebase,
             $lhs_type_part->from_docblock,

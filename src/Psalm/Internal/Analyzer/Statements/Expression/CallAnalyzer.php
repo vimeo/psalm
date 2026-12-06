@@ -464,6 +464,25 @@ abstract class CallAnalyzer
                 $context->forgetAssignedProperty($property_id);
             } else {
                 $context->forgetPropertyOfHeldObject($property_id);
+
+                // which properties of the object it holds were written is not recorded
+                if (isset($context->vars_in_scope[$property_id])) {
+                    $held_type = $context->vars_in_scope[$property_id];
+
+                    foreach ($held_type->getAtomicTypes() as $atomic) {
+                        if ($atomic instanceof TObjectWithProperties) {
+                            foreach ($atomic->properties as $held_name => $_) {
+                                $held_type = self::forgetPropertyInCreationShape(
+                                    $statements_analyzer->getCodebase(),
+                                    $held_type,
+                                    (string) $held_name,
+                                );
+                            }
+                        }
+                    }
+
+                    $context->vars_in_scope[$property_id] = $held_type;
+                }
             }
 
             if (isset($context->vars_in_scope[$var_id])) {
@@ -854,7 +873,33 @@ abstract class CallAnalyzer
                                         $class_template_params + $template_types,
                                     );
                                 } else {
+                                    // the templates of the calling class in it are what the receiver bound them to, or
+                                    // else what they stand for
                                     $output_type_candidate = new Union([$atomic_type]);
+                                    $receiver_result = new TemplateResult([], []);
+
+                                    foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
+                                        $receiver_result->lower_bounds[$template_type->param_name]
+                                            [$template_type->defining_class] = [new TemplateBound(
+                                                self::getGenericParamForOffset(
+                                                    $template_type->defining_class,
+                                                    $template_type->param_name,
+                                                    $calling_class_storage->template_extended_params,
+                                                    $class_template_params + $template_types
+                                                        + [$template_type->param_name => [
+                                                            $template_type->defining_class => $template_type->as,
+                                                        ]],
+                                                ),
+                                            )];
+                                    }
+
+                                    if ($receiver_result->lower_bounds !== []) {
+                                        $output_type_candidate = TemplateInferredTypeReplacer::replace(
+                                            $output_type_candidate,
+                                            $receiver_result,
+                                            $codebase,
+                                        );
+                                    }
                                 }
 
                                 $output_type = Type::combineUnionTypes(
@@ -2020,8 +2065,6 @@ abstract class CallAnalyzer
             $asserted_keys[$var_id] = true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
         if ($type_assertions) {
             $template_type_map = [];
 
@@ -2066,21 +2109,8 @@ abstract class CallAnalyzer
 
             foreach ($changed_var_ids as $var_id => $_) {
                 if (isset($op_vars_in_scope[$var_id])) {
-                    $first_appearance = $statements_analyzer->getFirstAppearance($var_id);
-
-                    if ($first_appearance
-                        && isset($context->vars_in_scope[$var_id])
-                        && $context->vars_in_scope[$var_id]->hasMixed()
-                    ) {
-                        if ($statements_analyzer->shouldCountMixed($context)) {
-                            $codebase->analyzer->decrementMixedCount($statements_analyzer->getFilePath());
-                        }
-
-                        IssueBuffer::remove(
-                            $statements_analyzer->getFilePath(),
-                            'MixedAssignment',
-                            $first_appearance->raw_file_start,
-                        );
+                    if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasMixed()) {
+                        $statements_analyzer->removeMixedAssignments($context, $var_id);
                     }
 
                     $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);

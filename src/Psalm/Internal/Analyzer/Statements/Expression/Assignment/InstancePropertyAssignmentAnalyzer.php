@@ -1266,7 +1266,13 @@ final class InstancePropertyAssignmentAnalyzer
                 if (($lhs_type_part instanceof TNamedObject
                         && strtolower($lhs_type_part->value) === 'stdclass')
                     || ($lhs_type_part instanceof TObjectWithProperties
-                        && isset($lhs_type_part->properties[$prop_name]))
+                        && (isset($lhs_type_part->properties[$prop_name])
+                            // a shape of `(object) [...]` describes a stdClass, which holds any property as assigned
+                            || array_any(
+                                $lhs_type_part->getIntersectionTypes(),
+                                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                                    && strtolower($type->value) === 'stdclass',
+                            )))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
@@ -1538,10 +1544,32 @@ final class InstancePropertyAssignmentAnalyzer
                         );
                     }
 
+                    // a value the property can't be read as isn't what a read gives: `__set()` stored something else
+                    $read_type = null;
+                    if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+                        $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
+                            $codebase,
+                            $class_storage,
+                            $prop_name,
+                            $lhs_type_part,
+                            null,
+                        );
+
+                        if (!UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $assignment_value_type,
+                            $declared_read_type,
+                        )) {
+                            $read_type = $declared_read_type;
+                        }
+                    }
+
                     return new AssignedProperty(
                         $class_property_type,
                         $property_id,
                         $assignment_value_type,
+                        $read_type !== null,
+                        $read_type,
                     );
                 }
             }

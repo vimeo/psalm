@@ -7042,6 +7042,37 @@ final class TaintTest extends TestCase
                     remember((string) $_GET["x"]);
                     echo remember("safe");',
             ],
+            'proxyFlowOfAnOmittedOptionalParameterPassesNoArgument' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $command = "ls"): void {}
+
+                    runCommand();',
+            ],
+            'proxyFlowOfAnOmittedParameterBeforeAGivenOneKeepsTheTargetArgumentsApart' => [
+                'code' => '<?php
+                    function sink(string $a, string $b): void {
+                        exec($a);
+                    }
+
+                    /**
+                     * @psalm-flow proxy sink($a, $b)
+                     */
+                    function two(string $a = "", string $b = ""): void {}
+
+                    two(b: (string) $_GET["c"]);',
+            ],
+            'proxyFlowOfAVariadicParameterPassesItsFirstArgument' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy escapeshellarg($command)
+                     */
+                    function variadic(string ...$command): void {}
+
+                    variadic("a", (string) $_GET["c"]);',
+            ],
             'keyedStoreKeepsDifferentExactKeysApart' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -10893,6 +10924,12 @@ final class TaintTest extends TestCase
                     echo hash("sha256", (string) $_GET["x"]);
                     echo hash_hmac("sha256", (string) $_GET["x"], "key");',
             ],
+            'hexadecimalDigestsAreNotTaintedBeforePhp8' => [
+                'code' => '<?php
+                    echo hash("sha256", (string) $_GET["x"]);
+                    echo hash_hmac("sha256", (string) $_GET["x"], "key");',
+                'php_version' => '7.4',
+            ],
             'resultOfACallableArrayEscapingItsArgument' => [
                 'code' => '<?php
                     final class Printer {
@@ -13515,6 +13552,12 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo hash("sha256", (string) $_GET["x"], true);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintedRawHmacBeforePhp8' => [
+                'code' => '<?php
+                    echo (string) hash_hmac("sha256", (string) $_GET["x"], "key", true);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '7.4',
             ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
@@ -23828,6 +23871,47 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintWhatIsSentToAGeneratorAnEarlierSendSentToAnother' => [
+                'code' => '<?php // --taint-analysis
+                    function receiver(): Generator {
+                        $received = yield 1;
+                        echo $received;
+                    }
+
+                    function relay(): Generator {
+                        /** @var Generator $sent */
+                        $sent = yield 1;
+                        $own = relay();
+                        $target = rand() ? $sent : $own;
+                        // the search from this send goes through `$sent` before it links `receiver()` to it
+                        $target->send(rand() ? receiver() : "");
+                        // the search from this one finds `receiver()` through that link
+                        $sent->send((string) $_GET["value"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatIsSentToAGeneratorAnEarlierSendSentToASpecializedOne' => [
+                'code' => '<?php // --taint-analysis
+                    function receiver(): Generator {
+                        $received = yield 1;
+                        echo $received;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function relay(string $value): Generator {
+                        /** @var Generator $sent */
+                        $sent = yield 1;
+                        $own = relay("");
+                        $target = rand() ? $sent : $own;
+                        // the search from this send goes through what the generator of `relay()` here is sent
+                        $target->send($value);
+                        // this one is linked to it after that
+                        $own->send(receiver());
+                        // the search from this one finds `receiver()` through that link
+                        $sent->send((string) $_GET["value"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintWhatAGeneratorYields' => [
                 'code' => '<?php // --taint-analysis
                     /** @return Generator<int, string> */
@@ -32017,6 +32101,51 @@ final class TaintTest extends TestCase
 
                     some_stub($r);',
                 'error_message' => 'TaintedCallable',
+            ],
+            'taintFlowProxyOfANamedArgumentGivenOutOfOrder' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix, string $command): void {}
+
+                    runCommand(command: (string) $_GET["c"], prefix: "");',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintFlowProxyOfAParameterAfterAnOmittedOptionalOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix = "", string $command = ""): void {}
+
+                    runCommand(command: (string) $_GET["c"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintFlowProxyOfANamedArgumentAfterAnUnpackedOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix, string $command): void {}
+
+                    runCommand(...["safe"], command: (string) $_GET["c"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'taintFlowProxyOfTwoParametersGivenByName' => [
+                'code' => '<?php
+                    function sink(string $a, string $b): void {
+                        exec($b);
+                    }
+
+                    /**
+                     * @psalm-flow proxy sink($a, $b)
+                     */
+                    function two(string $a = "", string $b = ""): void {}
+
+                    two(b: (string) $_GET["c"], a: "");',
+                'error_message' => 'TaintedShell',
             ],
             'taintFlowProxyAndReturn' => [
                 'code' => '<?php

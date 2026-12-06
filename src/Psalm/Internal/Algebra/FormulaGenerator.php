@@ -56,6 +56,8 @@ use function array_values;
 use function count;
 use function in_array;
 use function is_string;
+use function preg_match;
+use function preg_quote;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
@@ -1032,7 +1034,7 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether the clause tests one of the variables, or an item or property of one
+     * Whether the clause tests one of the variables, an item or property of one, or an offset or property one names
      *
      * @param array<string, mixed> $var_ids
      * @psalm-pure
@@ -1043,9 +1045,26 @@ final class FormulaGenerator
             if (isset($var_ids[$var]) || isset($var_ids[substr($var, 0, strcspn($var, '[-'))])) {
                 return true;
             }
+
+            foreach ($var_ids as $var_id => $_) {
+                if (self::namesVarInAnOffsetOrProperty($var, $var_id)) {
+                    return true;
+                }
+            }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a variable id names the variable in an offset or a property name, as `$a[$k]` and `$o->{$k}` do `$k`,
+     * which assigning `$k` makes stale (as in Context::filterClauses())
+     *
+     * @psalm-pure
+     */
+    public static function namesVarInAnOffsetOrProperty(string $var, string $var_id): bool
+    {
+        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-}]/', $var) === 1;
     }
 
     /**
@@ -1108,6 +1127,96 @@ final class FormulaGenerator
             $source,
             $codebase,
             false,
+        );
+    }
+
+    /**
+     * The clauses of a condition without what they say of an offset or a property of a variable that is mixed in
+     * $context, which isn't tracked (see Clause::forgetItemsOfMixedVars()), unless a clause of the condition is about
+     * the variable itself (`is_array($a) && isset($a["k"])`). As for an `if`, whose body gets what the right side of an
+     * `&&` condition sees (see AndAnalyzer), an `&&` condition keeps them.
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    public static function forgetItemsOfMixedVarsOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return $clauses;
+        }
+
+        $mixed_vars = self::getMixedVarsNotInClauses($clauses, $context);
+
+        if ($mixed_vars === []) {
+            return $clauses;
+        }
+
+        return array_map(
+            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            $clauses,
+        );
+    }
+
+    /**
+     * The variables that are mixed in $context and that no clause is about, with whether each may be unset
+     *
+     * @param list<Clause> $clauses
+     * @return array<string, bool>
+     * @psalm-capabilities read-props
+     */
+    private static function getMixedVarsNotInClauses(array $clauses, Context $context): array
+    {
+        $mixed_vars = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($type->isMixed()) {
+                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+            }
+        }
+
+        foreach ($clauses as $clause) {
+            $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
+        }
+
+        return $mixed_vars;
+    }
+
+    /**
+     * Where the negation of a condition only holds if a mixed variable that may be unset is set
+     * (`while (!isset($a["k"]))`), clauses saying it is set, for a condition forgetItemsOfMixedVarsOf() was applied to
+     *
+     * @param list<Clause> $clauses the clauses of the condition, with those on mixed variables
+     * @return list<Clause>
+     */
+    public static function getNegatedSetMixedVarClausesOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return [];
+        }
+
+        return self::getNegatedSetMixedVarClauses(
+            $clauses,
+            self::getMixedVarsNotInClauses($clauses, $context),
+            $conditional,
+            $conditional_object_id,
+            $context->self,
+            $source,
+            $codebase,
         );
     }
 
@@ -1380,7 +1489,8 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether the clause tests what one of the assignments writes, an item or property of it, or the array holding it
+     * Whether the clause tests what one of the assignments writes, an item or property of it, the array holding it, or
+     * an offset or property it names
      *
      * @param array<string, true> $assigned_ids
      * @psalm-pure
@@ -1393,6 +1503,7 @@ final class FormulaGenerator
                     || str_starts_with($var, $assigned_id . '[')
                     || str_starts_with($var, $assigned_id . '->')
                     || str_starts_with($assigned_id, $var . '[')
+                    || self::namesVarInAnOffsetOrProperty($var, $assigned_id)
                 ) {
                     return true;
                 }

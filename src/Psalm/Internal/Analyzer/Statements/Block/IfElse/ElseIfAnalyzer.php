@@ -301,7 +301,12 @@ final class ElseIfAnalyzer
                                 $var_id,
                             )
                         ) {
-                            $elseif_context->removePossibleReference($var_id);
+                            Reconciler::updateDependentVarOfBranch(
+                                $statements_analyzer->getCodebase(),
+                                $elseif_context,
+                                $var_id,
+                                $changed_var_id,
+                            );
                         }
                     }
                 }
@@ -324,7 +329,7 @@ final class ElseIfAnalyzer
         $outer_context->removeClausesOfVarsChangedIn($elseif_context, $statements_analyzer);
 
         $new_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
-        $elseif_context->assigned_var_ids = $pre_stmts_assigned_var_ids + $new_stmts_assigned_var_ids;
+        $elseif_context->assigned_var_ids = $new_stmts_assigned_var_ids + $pre_stmts_assigned_var_ids;
 
         $new_stmts_possibly_assigned_var_ids = $elseif_context->possibly_assigned_var_ids;
         $elseif_context->possibly_assigned_var_ids =

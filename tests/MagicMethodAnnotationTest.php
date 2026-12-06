@@ -569,6 +569,18 @@ final class MagicMethodAnnotationTest extends TestCase
                         $c->spacedVariadic($i, $i);
                     }',
             ],
+            'methodParamWithAUnionType' => [
+                'code' => '<?php
+                    /** @method void handle(int|string $value) */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticInTheParamsOfAStaticMethodTagOrOfAMixinMethodTag' => [
                 'code' => '<?php
                     /**
@@ -3558,6 +3570,34 @@ final class MagicMethodAnnotationTest extends TestCase
                      */
                     class Foo {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamFollowedByAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @method void handle(int $value|string)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamOfTypeThis' => [
+                'code' => '<?php
+                    /**
+                     * @method void accept($this $value)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'methodParamWithAnEllipsisInAnUnclosedGeneric' => [
                 'code' => '<?php
