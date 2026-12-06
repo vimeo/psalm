@@ -10230,6 +10230,33 @@ final class TaintTest extends TestCase
                     remember((string) $_GET["x"]);
                     echo remember("safe");',
             ],
+            'aTemplateNarrowedToANumberIsNotTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template T of float|string
+                     * @param T $x
+                     */
+                    function echoFloat($x): void {
+                        if (is_float($x)) {
+                            echo $x;
+                        }
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param T $x
+                     */
+                    function echoInt($x): void {
+                        if (is_int($x)) {
+                            echo $x;
+                        }
+                    }
+
+                    /** @psalm-suppress MixedArgument */
+                    echoFloat($_GET["x"]);
+                    /** @psalm-suppress MixedArgument */
+                    echoInt($_GET["y"]);',
+            ],
             'dontTaintWithAStaticVariableCounter' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */

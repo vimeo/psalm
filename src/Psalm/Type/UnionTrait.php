@@ -1995,6 +1995,11 @@ trait UnionTrait
             return 0;
         }
 
+        // the value of a template is always within its bound
+        if ($atomic instanceof TTemplateParam) {
+            return $atomic->as->getTaintsToRemove($input_taints);
+        }
+
         // a value the code wrote, or null, cannot hold what the client sends
         if ($atomic instanceof TLiteralString
             || $atomic instanceof TNonspecificLiteralString
