@@ -3244,6 +3244,29 @@ final class FunctionCallTest extends TestCase
                     '$e===' => 'false|int',
                 ],
             ],
+            'dateCreateLiteral' => [
+                'code' => '<?php
+                    $a = date_create("2020-01-01");
+                    $b = date_create_immutable("-6 month");
+                    $c = date_create();
+                    $d = date_create("not a date at all");
+                    $e = date_create_immutable("not a date at all");
+                    /** @var string $s */
+                    $f = date_create($s);
+                    $g = date_create_immutable($s);
+                    /** @var "now"|"garbage xx" $u */
+                    $h = date_create($u);',
+                'assertions' => [
+                    '$a===' => 'DateTime',
+                    '$b===' => 'DateTimeImmutable',
+                    '$c===' => 'DateTime',
+                    '$d===' => 'DateTime|false',
+                    '$e===' => 'DateTimeImmutable|false',
+                    '$f===' => 'DateTime|false',
+                    '$g===' => 'DateTimeImmutable|false',
+                    '$h===' => 'DateTime|false',
+                ],
+            ],
             'hrtime' => [
                 'code' => '<?php
                     $a = hrtime(true);
