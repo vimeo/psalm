@@ -890,7 +890,7 @@ final class TypeCombiner
      * combined now is too: `iterable<int, string>|iterable&Countable` is not Countable
      *
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
-     * @psalm-capabilities read-props|write-props
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function intersectExtraTypes(
         TypeCombination $combination,
