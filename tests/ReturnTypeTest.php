@@ -136,6 +136,87 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    final class Shapes {
+                        public const U = [Foo::class => 1];
+                    }
+
+                    /** @param array<class-string, int>&Shapes::U $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{Foo::class: 1, ...<class-string, int>} */;
+                    }
+
+                    /** @param array<string, int>&Shapes::U $b */
+                    function g(array $b): void {
+                        /** @psalm-check-type-exact $b = array{Foo::class: 1, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassConstantValueInAParamDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        public const K = 3;
+
+                        /** @param array<string, int>&array{k: self::K} $a */
+                        public function a(array $a): void {
+                            echo $a["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAValueOfEnumInAParamDocblock' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case H = "h";
+                    }
+
+                    /** @param array<string, string>&array{s: value-of<Suit>} $b */
+                    function b(array $b): void {
+                        echo $b["s"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<class-string, int>&array{Foo::class: int} $c */
+                    function c(array $c): void {
+                        echo $c[Foo::class];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonEmptyGenericArrayAndAShapeThatMayBeEmptyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int>&array{a?: int} $d */
+                    function d(array $d): void {
+                        echo count($d);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeInAParamDocblockAreIntersectedByKeysAndValues' => [
+                'code' => '<?php
+                    /** @param array<string, int>&array{id: int} $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{id: int, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'selfDocblockForStaticSignatureOfAFinalClass' => [
                 'code' => '<?php
                     abstract class AB {

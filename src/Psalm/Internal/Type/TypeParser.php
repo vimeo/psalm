@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ParseTree\TemplateIsTree;
 use Psalm\Internal\Type\ParseTree\UnionTree;
 use Psalm\Internal\Type\ParseTree\Value;
 use Psalm\Internal\Type\PurityWildcard;
+use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -94,6 +95,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
 use function array_keys;
@@ -1784,15 +1786,7 @@ final class TypeParser
                 $members,
                 static fn(array $member): bool => $member[0] instanceof TArray,
             )
-            // a generic array and a shape are intersected by what keys and values each allows
-            && !(count($members) === 2
-                && array_any($members, static fn(array $member): bool => $member[0] instanceof TArray)
-                && array_any(
-                    $members,
-                    static fn(array $member): bool => $member[0] instanceof TKeyedArray
-                        && !$member[0]->is_list
-                        && $member[0]->disjoint_shapes === null,
-                ))
+            && !self::isIntersectedByKeysAndValues($members)
         ) {
             // keyed arrays are merged, with a generic array as their fallback
             return self::intersectObjectTypes(
@@ -1819,6 +1813,47 @@ final class TypeParser
         return count($atomic_types) === 1
             ? $atomic_types[0]
             : TypeCombiner::combine($atomic_types)->setProperties(['from_docblock' => $from_docblock]);
+    }
+
+    /**
+     * Whether the members are a generic array and a shape that are intersected by what keys and values each allows:
+     * not when either holds a type only known once the codebase is scanned, a class-string key, or when the array is
+     * non-empty and the shape may be empty, which are merged
+     *
+     * @param array<array-key, non-empty-list<Atomic>> $members
+     * @psalm-capabilities read-props
+     */
+    private static function isIntersectedByKeysAndValues(array $members): bool
+    {
+        if (count($members) !== 2) {
+            return false;
+        }
+
+        $array = null;
+        $shape = null;
+
+        foreach ($members as $member) {
+            if ($member[0] instanceof TArray) {
+                $array = $member[0];
+            } elseif ($member[0] instanceof TKeyedArray) {
+                $shape = $member[0];
+            }
+        }
+
+        if ($array === null
+            || $shape === null
+            || $shape->is_list
+            || $shape->disjoint_shapes !== null
+            || ($shape->class_strings ?? []) !== []
+            || ($array instanceof TNonEmptyArray && !$shape->isNonEmpty())
+        ) {
+            return false;
+        }
+
+        $visitor = new ContainsUnresolvedReferenceVisitor();
+        $visitor->traverseArray([$array, $shape]);
+
+        return !$visitor->matches();
     }
 
     /**
@@ -2392,11 +2427,15 @@ final class TypeParser
         $properties = [];
 
         foreach ($keyed_array->properties as $key => $property_type) {
-            if (!UnionTypeComparator::isContainedBy(
-                $codebase,
-                new Union([is_int($key) ? new TLiteralInt($key) : TLiteralString::make($key)]),
-                $key_type,
-            )) {
+            if (is_int($key)) {
+                $key_atomic = new TLiteralInt($key);
+            } elseif (isset($keyed_array->class_strings[$key])) {
+                $key_atomic = new TLiteralClassString($key);
+            } else {
+                $key_atomic = TLiteralString::make($key);
+            }
+
+            if (!UnionTypeComparator::isContainedBy($codebase, new Union([$key_atomic]), $key_type)) {
                 if ($property_type->possibly_undefined) {
                     continue;
                 }
@@ -2430,7 +2469,9 @@ final class TypeParser
         return [
             TKeyedArray::make(
                 $properties,
-                null,
+                $keyed_array->class_strings !== null
+                    ? array_intersect_key($keyed_array->class_strings, $properties)
+                    : null,
                 $fallback_params[0]->isNever() || $fallback_params[1]->isNever() ? null : $fallback_params,
                 false,
                 $from_docblock,
