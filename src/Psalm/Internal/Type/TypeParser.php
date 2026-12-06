@@ -843,6 +843,16 @@ final class TypeParser
         /** @var array<int, TypeArgumentProjection> the `covariant` and `contravariant` arguments, by object id */
         $variance_params = [];
 
+        foreach ($parse_tree->projections as $i => $projection) {
+            $child_tree = $parse_tree->children[$i] ?? null;
+
+            if (!$child_tree || ($child_tree instanceof Value && $child_tree->value === StarProjection::NAME)) {
+                throw new TypeParseTreeException(
+                    'The ' . strtolower($projection->name) . ' keyword must be followed by a type argument',
+                );
+            }
+        }
+
         foreach ($parse_tree->children as $i => $child_tree) {
             if ($child_tree instanceof Value && $child_tree->value === StarProjection::NAME) {
                 // without the class there is no template bound to hold: see StarProjection::resolve()
@@ -916,6 +926,18 @@ final class TypeParser
         ) {
             throw new TypeParseTreeException(
                 'The * type argument is only for the type arguments of a class, not of ' . $generic_type_value,
+            );
+        }
+
+        // a builtin generic has no declared variance for a projection to narrow
+        if ($variance_params !== []
+            && isset(TypeTokenizer::PSALM_RESERVED_WORDS[$generic_type_value])
+            && $generic_type_value !== 'self'
+            && $generic_type_value !== 'static'
+        ) {
+            throw new TypeParseTreeException(
+                'The covariant and contravariant keywords are only for the type arguments of a class, not of '
+                . $generic_type_value,
             );
         }
 
@@ -2861,6 +2883,11 @@ final class TypeParser
 
         $type = $parse_tree->value;
 
+        $non_empty = $type === 'non-empty-array' || $type === 'non-empty-list';
+        if ($non_empty) {
+            $type = substr($type, 10);
+        }
+
         $had_optional = false;
         $had_explicit = false;
         $had_implicit = false;
@@ -3010,6 +3037,10 @@ final class TypeParser
 
         // `array{}` and `list{}` are empty, while `array{...}` and `list{...<T>}` have no fields but are open
         if (!$properties && $sealed && ($extra_params === null || $extra_params === [])) {
+            if ($non_empty) {
+                throw new TypeParseTreeException('A non-empty shape cannot be empty');
+            }
+
             return new TArray([Type::getNever($from_docblock), Type::getNever($from_docblock)], $from_docblock);
         }
 
@@ -3056,11 +3087,18 @@ final class TypeParser
                 Type::getMixed(false, $from_docblock),
             ];
 
+            if ($non_empty) {
+                return $is_list
+                    ? Type::getNonEmptyListAtomic($fallback_params[1], $from_docblock)
+                    : new TNonEmptyArray($fallback_params, null, null, 'non-empty-array', $from_docblock);
+            }
+
             return $is_list
                 ? Type::getListAtomic($fallback_params[1], $from_docblock)
                 : new TArray($fallback_params, $from_docblock);
         }
-        return $callable
+
+        $keyed_array = $callable
             ? TKeyedArray::makeCallable(
                 $properties,
                 $class_strings,
@@ -3075,8 +3113,18 @@ final class TypeParser
                 ),
                 $is_list,
                 $from_docblock,
-            )
-        ;
+            );
+
+        if (!$non_empty) {
+            return $keyed_array;
+        }
+
+        // a shape whose only key can't be set is the empty array
+        if (!$keyed_array instanceof TKeyedArray) {
+            throw new TypeParseTreeException('A non-empty shape cannot be empty');
+        }
+
+        return $keyed_array->setNonEmpty();
     }
 
     /**

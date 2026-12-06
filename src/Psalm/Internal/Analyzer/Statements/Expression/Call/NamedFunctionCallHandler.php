@@ -22,6 +22,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DeprecatedFunction;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -393,6 +394,14 @@ final class NamedFunctionCallHandler
                         if (!$context->inside_negation) {
                             $context->check_consts = false;
                         }
+                    } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
+                        && !$context->hasVariable($fq_const_name)
+                    ) {
+                        // a constant the file declares further down is known with its type once it is checked,
+                        // in this context only: setConstType() would count it as declared for the whole file
+                        $context->vars_in_scope[$fq_const_name] = $const_type;
+                        $context->constants[$fq_const_name] = $const_type;
                     }
                 } else {
                     $context->check_consts = false;
@@ -432,14 +441,10 @@ final class NamedFunctionCallHandler
 
             if ($all_args_string_literals) {
                 $arr = new VirtualArray($new_items, $stmt->getAttributes());
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
                 ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
 
                 $arr_type = $statements_analyzer->node_data->getType($arr);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($arr_type) {
                     $statements_analyzer->node_data->setType($stmt, $arr_type);
@@ -487,7 +492,10 @@ final class NamedFunctionCallHandler
             );
         }
 
-        if (isset($codebase->config->forbidden_functions[$function_id])) {
+        // the calls a switch case is compared with aren't in the code
+        if (isset($codebase->config->forbidden_functions[$function_id])
+            && !$stmt->getAttribute('switchCaseCondition')
+        ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'You have forbidden the use of ' . $function_id,
@@ -858,7 +866,7 @@ final class NamedFunctionCallHandler
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 false,
                             );
                         }

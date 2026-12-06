@@ -390,7 +390,6 @@
       <code><![CDATA[if (AtomicTypeComparator::isContainedBy(]]></code>
     </ConflictingReferenceConstraint>
     <ImplicitToStringCast>
-      <code><![CDATA[$comment_type]]></code>
       <code><![CDATA[$iterator_type]]></code>
       <code><![CDATA[$iterator_type]]></code>
     </ImplicitToStringCast>
@@ -399,10 +398,6 @@
       <code><![CDATA[!$var_comment->var_id]]></code>
       <code><![CDATA[$calling_type_params]]></code>
       <code><![CDATA[$generic_storage->template_types]]></code>
-      <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
-      <code><![CDATA[$var_comment->line_number]]></code>
-      <code><![CDATA[$var_comment->type_end]]></code>
-      <code><![CDATA[$var_comment->type_start]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1096,10 +1091,6 @@
       <code><![CDATA[!$var_comment->var_id]]></code>
       <code><![CDATA[$class_template_params]]></code>
       <code><![CDATA[$classlike_storage->declaring_yield_fqcn]]></code>
-      <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$var_comment->line_number]]></code>
-      <code><![CDATA[$var_comment->type_end]]></code>
-      <code><![CDATA[$var_comment->type_start]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/ReturnAnalyzer.php">
@@ -1248,8 +1239,6 @@
   </file>
   <file src="src/Psalm/Internal/Codebase/Functions.php">
     <ImpureStaticProperty>
-      <code><![CDATA[self::$stubbed_functions]]></code>
-      <code><![CDATA[self::$stubbed_functions]]></code>
       <code><![CDATA[self::$stubbed_functions]]></code>
       <code><![CDATA[self::$stubbed_functions]]></code>
       <code><![CDATA[self::$stubbed_functions]]></code>
@@ -2335,8 +2324,12 @@
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
+      <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$server]]></code>
+      <code><![CDATA[self::$trial_recording_levels]]></code>
+      <code><![CDATA[self::$trial_recording_levels]]></code>
+      <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
@@ -3024,7 +3017,7 @@
             null,
             false,
             true,
-            500,
+            TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         )]]></code>
       <code><![CDATA[Type::combineUnionTypes($property, $value_type)]]></code>

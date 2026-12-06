@@ -68,6 +68,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -1262,8 +1263,16 @@ final class InstancePropertyAssignmentAnalyzer
             )
         ) {
             if ($var_id) {
-                if ($lhs_type_part instanceof TNamedObject &&
-                    strtolower($lhs_type_part->value) === 'stdclass'
+                if (($lhs_type_part instanceof TNamedObject
+                        && strtolower($lhs_type_part->value) === 'stdclass')
+                    || ($lhs_type_part instanceof TObjectWithProperties
+                        && (isset($lhs_type_part->properties[$prop_name])
+                            // a shape of `(object) [...]` describes a stdClass, which holds any property as assigned
+                            || array_any(
+                                $lhs_type_part->getIntersectionTypes(),
+                                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                                    && strtolower($type->value) === 'stdclass',
+                            )))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
@@ -1502,6 +1511,26 @@ final class InstancePropertyAssignmentAnalyzer
                         $class_storage->parent_class,
                     );
 
+                    $localizing_type_part = self::getLocalizingTypePart(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $lhs_var_id,
+                        $lhs_type_part,
+                        $fq_class_name,
+                    );
+
+                    if ($localizing_type_part !== null) {
+                        $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
+                            $codebase,
+                            $class_property_type,
+                            $localizing_type_part,
+                            $class_storage,
+                            $class_storage,
+                            true,
+                        );
+                    }
+
                     $has_regular_setter = true;
 
                     if (!$context->collect_initializations) {
@@ -1515,10 +1544,32 @@ final class InstancePropertyAssignmentAnalyzer
                         );
                     }
 
+                    // a value the property can't be read as isn't what a read gives: `__set()` stored something else
+                    $read_type = null;
+                    if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+                        $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
+                            $codebase,
+                            $class_storage,
+                            $prop_name,
+                            $lhs_type_part,
+                            null,
+                        );
+
+                        if (!UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $assignment_value_type,
+                            $declared_read_type,
+                        )) {
+                            $read_type = $declared_read_type;
+                        }
+                    }
+
                     return new AssignedProperty(
                         $class_property_type,
                         $property_id,
                         $assignment_value_type,
+                        $read_type !== null,
+                        $read_type,
                     );
                 }
             }
@@ -2038,12 +2089,8 @@ final class InstancePropertyAssignmentAnalyzer
             $context->removePossibleReference($var_id);
         }
 
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         // `__set` is called on this part of the receiver's type only
-        $receiver_type = $old_data_provider->getType($stmt->var);
+        $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
         $statements_analyzer->node_data->setType(
             $stmt->var,
             $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
@@ -2072,6 +2119,8 @@ final class InstancePropertyAssignmentAnalyzer
             false,
         );
 
-        $statements_analyzer->node_data = $old_data_provider;
+        if ($receiver_type !== null) {
+            $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+        }
     }
 }

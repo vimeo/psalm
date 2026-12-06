@@ -9,7 +9,6 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Array_;
-use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\ClassConstFetch;
@@ -19,9 +18,6 @@ use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
-use PhpParser\Node\Expr\YieldFrom;
-use PhpParser\Node\Expr\Yield_;
-use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\InterpolatedStringPart;
 use PhpParser\Node\Name;
@@ -33,7 +29,6 @@ use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\Node\Stmt\Trait_;
-use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -104,30 +99,35 @@ final class StringStartScanner
 
     public static function scan(ClassLike $class, ClassLikeStorage $storage, Aliases $aliases): void
     {
-        self::$magic_constants = self::getMagicConstants($class, $storage->name, $aliases);
+        $nodes = StringStartVisitor::collect($class->stmts, $class->getMethods());
+        self::$magic_constants = self::getMagicConstants($class, $nodes, $storage->name, $aliases);
         try {
-            self::scanClass($class, $storage, $aliases);
+            self::scanClass($class, $nodes, $storage, $aliases);
         } finally {
             self::$magic_constants = [];
         }
     }
 
-    private static function scanClass(ClassLike $class, ClassLikeStorage $storage, Aliases $aliases): void
-    {
+    private static function scanClass(
+        ClassLike $class,
+        StringStartVisitor $nodes,
+        ClassLikeStorage $storage,
+        Aliases $aliases,
+    ): void {
         $self = $storage->name;
-        $encoded = self::getCallArguments($aliases, $self, $class);
+        $encoded = self::getCallArguments($aliases, $self, $class, $nodes);
         $properties = self::getKnownProperties($class);
         $starts = [];
 
         foreach ($class->getMethods() as $method) {
-            $stmts = $method->stmts ?? [];
-            $return_start = self::getReturnStart($aliases, $self, $stmts);
+            $body = $nodes->getBody($method);
+            $return_start = self::getReturnStart($aliases, $self, $method->stmts ?? [], $body);
             if ($return_start !== null) {
                 $encoded['m:' . $method->name->toLowerString()] = $return_start;
             }
 
             $is_constructor = $method->name->toLowerString() === '__construct';
-            foreach ((new NodeFinder())->findInstanceOf($stmts, Assign::class) as $assign) {
+            foreach ($body->assigns as $assign) {
                 $property = self::getOwnPropertyName($assign->var);
                 if ($property === null) {
                     continue;
@@ -198,7 +198,12 @@ final class StringStartScanner
      */
     public static function scanFunction(Function_ $function, FunctionStorage $storage, Aliases $aliases): void
     {
-        $return_start = self::getReturnStart($aliases, '', $function->stmts);
+        $return_start = self::getReturnStart(
+            $aliases,
+            '',
+            $function->stmts,
+            StringStartVisitor::collect($function->stmts, [$function])->getBody($function),
+        );
 
         // a start of nothing known is the same as none recorded
         $storage->return_string_start = $return_start === null
@@ -385,8 +390,12 @@ final class StringStartScanner
      *
      * @param array<array-key, Node\Stmt> $stmts
      */
-    private static function getReturnStart(Aliases $aliases, string $self, array $stmts): ?string
-    {
+    private static function getReturnStart(
+        Aliases $aliases,
+        string $self,
+        array $stmts,
+        StringStartBody $body,
+    ): ?string {
         $stmts = array_values($stmts);
         $return = $stmts === [] ? null : $stmts[count($stmts) - 1];
         if (!$return instanceof Return_ || $return->expr === null) {
@@ -395,7 +404,12 @@ final class StringStartScanner
 
         if (count($stmts) === 1 || !$return->expr instanceof Variable || !is_string($return->expr->name)) {
             $starts = [];
-            foreach (self::getOwnReturns($stmts) ?? [] as $own_return) {
+            foreach ($body->own_exits as $own_return) {
+                // a generator, whose returns don't give what it returns
+                if (!$own_return instanceof Return_) {
+                    return null;
+                }
+
                 if ($own_return->expr === null) {
                     return null;
                 }
@@ -406,17 +420,15 @@ final class StringStartScanner
             return $starts === [] ? null : implode(self::START_SEPARATOR, $starts);
         }
 
-        $finder = new NodeFinder();
-
         // the last statement is the only return
-        if (count($finder->findInstanceOf($stmts, Return_::class)) !== 1) {
+        if ($body->return_count !== 1) {
             return null;
         }
 
         $name = $return->expr->name;
         $known = [spl_object_id($return->expr) => true];
         $starts = [];
-        foreach ($finder->findInstanceOf($stmts, Assign::class) as $assign) {
+        foreach ($body->assigns as $assign) {
             if ($assign->var instanceof ArrayDimFetch
                 && $assign->var->var instanceof Variable
                 && $assign->var->var->name === $name
@@ -439,52 +451,13 @@ final class StringStartScanner
         }
 
         // the variable used in any other way may get anything
-        foreach ($finder->findInstanceOf($stmts, Variable::class) as $variable) {
+        foreach ($body->variables as $variable) {
             if ($variable->name === $name && !isset($known[spl_object_id($variable)])) {
                 return null;
             }
         }
 
         return $starts === [] ? null : implode(self::START_SEPARATOR, $starts);
-    }
-
-    /**
-     * The returns of the function-like whose statements these are, not those of the closures, functions and classes
-     * declared in them; null if it is a generator, whose returns don't give what it returns
-     *
-     * @param list<Node\Stmt> $stmts
-     * @return list<Return_>|null
-     */
-    private static function getOwnReturns(array $stmts): ?array
-    {
-        $finder = new NodeFinder();
-        $is_exit = static fn(Node $node): bool => $node instanceof Return_
-            || $node instanceof Yield_
-            || $node instanceof YieldFrom;
-
-        $nested = [];
-        $scopes = $finder->find(
-            $stmts,
-            static fn(Node $node): bool => $node instanceof FunctionLike || $node instanceof ClassLike,
-        );
-        foreach ($finder->find($scopes, $is_exit) as $node) {
-            $nested[spl_object_id($node)] = true;
-        }
-
-        $returns = [];
-        foreach ($finder->find($stmts, $is_exit) as $node) {
-            if (isset($nested[spl_object_id($node)])) {
-                continue;
-            }
-
-            if (!$node instanceof Return_) {
-                return null;
-            }
-
-            $returns[] = $node;
-        }
-
-        return $returns;
     }
 
     /**
@@ -495,33 +468,23 @@ final class StringStartScanner
      *
      * @return array<string, string>
      */
-    private static function getCallArguments(Aliases $aliases, string $self, ClassLike $class): array
-    {
+    private static function getCallArguments(
+        Aliases $aliases,
+        string $self,
+        ClassLike $class,
+        StringStartVisitor $nodes,
+    ): array {
         $private = [];
         foreach ($class->getMethods() as $method) {
-            if ($method->isPrivate()) {
+            // named otherwise than by a call: called with anything
+            if ($method->isPrivate() && !isset($nodes->strings[$method->name->toLowerString()])) {
                 $private[$method->name->toLowerString()] = $method;
             }
         }
 
-        $calls = [];
-        (new NodeFinder())->find(
-            $class->stmts,
-            static function (Node $node) use (&$private, &$calls): bool {
-                if ($node instanceof String_) {
-                    // named otherwise than by a call: called with anything
-                    unset($private[strtolower($node->value)]);
-                } elseif ($node instanceof CallLike) {
-                    $calls[] = $node;
-                }
-
-                return false;
-            },
-        );
-
         $arguments = [];
         $news = [];
-        foreach ($calls as $call) {
+        foreach ($nodes->calls as $call) {
             if ($call instanceof New_ && $call->class instanceof Name) {
                 $is_self = in_array($call->class->toLowerString(), ['self', 'static'], true);
                 $target = strtolower(
@@ -694,27 +657,16 @@ final class StringStartScanner
      *
      * @return array<int, string>
      */
-    private static function getMagicConstants(ClassLike $class, string $self, Aliases $aliases): array
-    {
+    private static function getMagicConstants(
+        ClassLike $class,
+        StringStartVisitor $nodes,
+        string $self,
+        Aliases $aliases,
+    ): array {
         $is_named = $class->name !== null && !$class instanceof Trait_;
-        $finder = new NodeFinder();
         $values = [];
         foreach ($class->getMethods() as $method) {
-            $stmts = $method->stmts ?? [];
-            $nested = [];
-            $scopes = $finder->find(
-                $stmts,
-                static fn(Node $node): bool => $node instanceof FunctionLike || $node instanceof ClassLike,
-            );
-            foreach ($finder->findInstanceOf($scopes, MagicConst::class) as $constant) {
-                $nested[spl_object_id($constant)] = true;
-            }
-
-            foreach ($finder->findInstanceOf($stmts, MagicConst::class) as $constant) {
-                if (isset($nested[spl_object_id($constant)])) {
-                    continue;
-                }
-
+            foreach ($nodes->getBody($method)->own_magic_constants as $constant) {
                 $value = match (true) {
                     $constant instanceof MagicConst\Namespace_ => $aliases->namespace ?? '',
                     !$is_named => null,

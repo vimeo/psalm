@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -45,6 +46,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -72,6 +74,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
         PhpParser\Node\Identifier $stmt_name,
+        CodeLocation $name_location,
         array $args,
         Codebase $codebase,
         Context $context,
@@ -124,8 +127,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($fq_class_name === 'Closure' && $method_name_lc === '__invoke') {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             $fake_function_call = new VirtualFuncCall(
                 $stmt->var,
                 $args,
@@ -161,14 +162,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name,
                 $method_id . '()',
             );
-        }
-
-        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
-            && $context->collect_initializations
-            && $stmt->var->name === 'this'
-            && $source instanceof FunctionLikeAnalyzer
-        ) {
-            self::collectSpecialInformation($source, $stmt_name->name, $context);
         }
 
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
@@ -304,17 +297,29 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if (!$is_first_class_callable && self::checkMethodArgs(
+        $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
             $args,
             $template_result,
             $context,
-            new CodeLocation($source, $stmt_name),
+            $name_location,
             $statements_analyzer,
             false,
             $overload,
             $intersection_method_ids,
-        ) === false) {
+        ) !== false;
+
+        // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
+        // sets it
+        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
+            && $context->collect_initializations
+            && $stmt->var->name === 'this'
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            self::collectSpecialInformation($source, $stmt_name->name, $context);
+        }
+
+        if (!$args_checked) {
             return Type::getMixed();
         }
 
@@ -356,19 +361,17 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             MethodCallProhibitionAnalyzer::checkBuiltinDeprecation(
                 $statements_analyzer,
                 $method_id,
-                new CodeLocation($statements_analyzer, $stmt_name),
+                $name_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
             );
         } else {
-            $name_code_location = new CodeLocation($statements_analyzer, $stmt_name);
-
             MethodCallProhibitionAnalyzer::analyze(
                 $statements_analyzer,
                 $context,
                 $method_id,
                 $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
-                $name_code_location,
+                $name_location,
                 $statements_analyzer->getSuppressedIssues(),
             );
 
@@ -378,6 +381,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name,
                 $context,
                 $fq_class_name,
+                $lhs_type_part,
             );
 
             if ($getter_return_type) {
@@ -399,7 +403,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         new IfThisIsMismatch(
                             'Class type must be ' . $method_storage->if_this_is_type->getId()
                             . ' current type ' . $class_type->getId(),
-                            new CodeLocation($source, $stmt->name),
+                            $name_location,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -601,6 +605,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Identifier $stmt_name,
         Context $context,
         string $fq_class_name,
+        TNamedObject $lhs_type_part,
     ): ?Union {
         $method_name = strtolower($stmt_name->name);
         if (!in_array($method_name, ['__get', '__set'], true)) {
@@ -619,6 +624,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        // a template of the class is what the object's type arguments say
+        $localize = static fn(Union $type, bool $star_input): Union => $lhs_type_part instanceof TGenericObject
+            ? AtomicPropertyFetchAnalyzer::localizePropertyType(
+                $codebase,
+                $type,
+                $lhs_type_part,
+                $class_storage,
+                $class_storage,
+                $star_input,
+            )
+            : $type;
 
         $codebase->propertyExists(
             $property_id,
@@ -652,12 +669,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     : null;
 
                 if (isset($class_storage->pseudo_property_set_types['$' . $prop_name]) && $second_arg_type) {
-                    $pseudo_set_type = TypeExpander::expandUnion(
-                        $codebase,
-                        $class_storage->pseudo_property_set_types['$' . $prop_name],
-                        $fq_class_name,
-                        new TNamedObject($fq_class_name),
-                        $class_storage->parent_class,
+                    $pseudo_set_type = $localize(
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            $class_storage->pseudo_property_set_types['$' . $prop_name],
+                            $fq_class_name,
+                            new TNamedObject($fq_class_name),
+                            $class_storage->parent_class,
+                        ),
+                        true,
                     );
 
                     $union_comparison_results = new TypeComparisonResult();
@@ -747,7 +767,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
 
                 if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                    return $class_storage->pseudo_property_get_types['$' . $prop_name];
+                    return $localize($class_storage->pseudo_property_get_types['$' . $prop_name], false);
                 }
 
                 break;
@@ -772,8 +792,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $new_this = $args[0]->value;
 
         ExpressionAnalyzer::analyze($statements_analyzer, $new_this, $context);
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
         $fake_function_call = new VirtualFuncCall(
             $stmt->var,

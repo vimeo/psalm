@@ -266,6 +266,44 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testSwitchCasesDoNotCallTheFunctionsTheirComparisonsAreAnalysedWith(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenFunctions>
+                        <function name="in_array" />
+                        <function name="rand" />
+                    </forbiddenFunctions>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $s): void {
+                    switch ($s) {
+                        case "a":
+                        case "b":
+                        case "c":
+                            echo 1;
+                            break;
+                        case "d":
+                        default:
+                        case "e":
+                            echo 2;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testNoExceptionWithMatchingNameButDifferentNamespace(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

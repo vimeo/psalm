@@ -497,7 +497,7 @@ final class ReturnAnalyzer
                     $declared_return_type = $storage->signature_return_type;
                 }
 
-                if ($declared_return_type && !$declared_return_type->hasMixed()) {
+                if ($declared_return_type && !$declared_return_type->hasUnconstrainedMixed()) {
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
                         $storage instanceof MethodStorage && $storage->final,
@@ -543,7 +543,14 @@ final class ReturnAnalyzer
                         }
                     }
 
-                    if ($stmt_type->hasMixed()) {
+                    // a non-empty-mixed value for a non-empty-mixed return type is not a mixed one
+                    $non_empty_mixed_fits = $stmt_type->hasMixed()
+                        && $local_return_type->hasMixed()
+                        && !$stmt_type->hasUnconstrainedMixed()
+                        && !$local_return_type->hasUnconstrainedMixed()
+                        && UnionTypeComparator::isContainedBy($codebase, $stmt_type, $local_return_type);
+
+                    if ($stmt_type->hasMixed() && !$non_empty_mixed_fits) {
                         if ($local_return_type->isVoid() || $local_return_type->isNever()) {
                             if (IssueBuffer::accepts(
                                 new InvalidReturnStatement(
@@ -586,7 +593,7 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    if ($local_return_type->isMixed()) {
+                    if ($local_return_type->isMixed() && $local_return_type->hasUnconstrainedMixed()) {
                         return;
                     }
 
@@ -1010,8 +1017,9 @@ final class ReturnAnalyzer
         $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $storage->added_taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event)
-            & ~$expr_removed_taints;
+        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $storage->returned_taints |= $expr_added_taints;
+        $storage->added_taints |= $expr_added_taints;
 
         if ($inferred_type->parent_nodes) {
             // what the returned value cannot hold, given its type or the native return type PHP enforces
