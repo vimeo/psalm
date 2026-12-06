@@ -669,7 +669,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
 
-        if ($statements_analyzer->getCodebase()->methods->getDeclaringMethodId($constructor_id) !== null) {
+        if ($statements_analyzer->getCodebase()->methodExists($constructor_id)) {
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
                 $constructor_id,

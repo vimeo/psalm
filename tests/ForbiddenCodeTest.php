@@ -508,6 +508,16 @@ final class ForbiddenCodeTest extends TestCase
                 $class . 'new Ctor();',
                 'No new.',
             ],
+            'builtinConstructor' => [
+                '<function name="DateTimeImmutable::__construct" message="No new." />',
+                '<?php new DateTimeImmutable();',
+                'No new.',
+            ],
+            'constructorOfClassWithoutOne' => [
+                '<function name="Lib\Base::__construct" />',
+                $class . 'new Base();',
+                null,
+            ],
             'firstClassCallable' => [
                 '<function name="Lib\Base::evil" message="Banned." />',
                 $class . '(new Base)->evil(...);',
