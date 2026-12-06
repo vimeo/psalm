@@ -69,8 +69,6 @@ use function strlen;
 use function strtolower;
 use function substr;
 
-use const PHP_VERSION_ID;
-
 /**
  * @internal
  * @psalm-import-type CapabilitySet from Capabilities
@@ -1258,8 +1256,8 @@ final class MethodComparator
 
     /**
      * The native type of a parameter of a builtin method, which an overriding method may only widen: PHP reports a
-     * fatal error for a narrower one. It is the type of the PHP that runs Psalm, so it is only read when both that
-     * and the analysed PHP are 8.0 or newer, where the builtin methods are typed alike.
+     * fatal error for a narrower one. It is the type of the PHP that runs Psalm, so it is only read when the analysed
+     * PHP is 8.0 or newer, where the builtin methods are typed alike.
      */
     private static function getNativeParamType(
         Codebase $codebase,
@@ -1267,9 +1265,9 @@ final class MethodComparator
         string $method_name,
         int $param_offset,
     ): ?Union {
+        // an internal class is always loaded: don't autoload (and so run) project code
         if ($codebase->analysis_php_version_id < 8_00_00
-            || PHP_VERSION_ID < 8_00_00
-            || (!class_exists($class_name) && !interface_exists($class_name))
+            || (!class_exists($class_name, false) && !interface_exists($class_name, false))
         ) {
             return null;
         }
