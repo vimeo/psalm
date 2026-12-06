@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\ObjectShapeIntersection;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -25,6 +26,7 @@ use Psalm\Type\Union;
 use UnitEnum;
 use stdClass;
 
+use function explode;
 use function reset;
 use function strtolower;
 
@@ -55,7 +57,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
     ): Atomic {
         self::$fallback ??= new TArray([Type::getString(), Type::getMixed()]);
 
-        if ($first_arg_type->isSingle()) {
+        if ($first_arg_type->isSingleAtomic()) {
             $atomics = $first_arg_type->getAtomicTypes();
             $object_type = reset($atomics);
 
@@ -112,6 +114,11 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
 
                 $properties = [];
                 foreach ($class_storage->appearing_property_ids as $name => $property_id) {
+                    // static properties belong to the class, not to the object
+                    if ($codebase->properties->getStorage($property_id)->is_static) {
+                        continue;
+                    }
+
                     if (ClassAnalyzer::checkPropertyVisibility(
                         $property_id,
                         $context,
@@ -130,6 +137,21 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                             continue;
                         }
 
+                        $declaring_class_name = $codebase->properties->getDeclaringClassForProperty($property_id, true);
+
+                        if ($declaring_class_name !== null) {
+                            $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class_name);
+
+                            $property_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
+                                $codebase,
+                                $property_type,
+                                $declaring_storage,
+                                explode('::$', $property_id)[0],
+                                $object_type,
+                                $class_storage->final,
+                            );
+                        }
+
                         $property_type = $object_type instanceof TGenericObject
                             ? AtomicPropertyFetchAnalyzer::localizePropertyType(
                                 $codebase,
@@ -137,10 +159,12 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                                 $object_type,
                                 $class_storage,
                                 $class_storage,
+                                false,
                             )
                             : $property_type
                         ;
-                        $properties[$name] = $property_type;
+                        // as reading the property does
+                        $properties[$name] = TypeVariableTracker::resolveTypeVariables($property_type, $codebase);
                     }
                 }
 

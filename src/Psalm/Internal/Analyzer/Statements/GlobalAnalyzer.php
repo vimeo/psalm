@@ -42,10 +42,27 @@ final class GlobalAnalyzer
     private const VARIABLE_ID_PATTERN = '/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D';
 
     /**
+     * Of the file being analyzed ($globals_written_by_file): a function called by name resolves to the declaration
+     * that file sees
+     *
      * @see getGlobalsWrittenBy()
      * @var ?WeakMap<FunctionLikeStorage, array<string, bool>>
      */
     private static ?WeakMap $globals_written_by = null;
+
+    /**
+     * The root and checked file paths of $globals_written_by
+     */
+    private static ?string $globals_written_by_file = null;
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$globals_written_by = null;
+        self::$globals_written_by_file = null;
+    }
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -112,15 +129,20 @@ final class GlobalAnalyzer
             }
 
             // `self` and `static` of a `@global` tag are the class the function is in
-            $global_type = isset($function_storage->global_types[$var_id])
-                ? TypeExpander::expandUnion(
+            if (isset($function_storage->global_types[$var_id])) {
+                $global_type = TypeExpander::expandUnion(
                     $codebase,
                     $function_storage->global_types[$var_id],
                     $context->self,
                     $context->self,
                     $statements_analyzer->getParentFQCLN(),
-                )
-                : null;
+                );
+            } elseif (!$context->is_global && isset($codebase->config->globals[$var_id])) {
+                // declared for the whole program: what the file scope assigns may have changed before the call
+                $global_type = VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
+            } else {
+                $global_type = null;
+            }
 
             if ($comment_type) {
                 $context->vars_in_scope[$var_id] = $comment_type;
@@ -134,8 +156,11 @@ final class GlobalAnalyzer
                     $context->vars_in_scope[$var_id] = $global_type;
                     $context->vars_possibly_in_scope[$var_id] = true;
                 } else {
-                    $global_type = $global_context && $global_context->hasVariable($var_id)
-                        ? $global_context->vars_in_scope[$var_id]
+                    // at file scope, the variable already is the global
+                    $scope_context = $context->is_global ? $context : $global_context;
+
+                    $global_type = $scope_context && $scope_context->hasVariable($var_id)
+                        ? $scope_context->vars_in_scope[$var_id]
                         : VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
 
                     // `global` creates the global as null when it is not set, but a superglobal is read as set
@@ -155,6 +180,11 @@ final class GlobalAnalyzer
                     $context->vars_possibly_in_scope[$var_id] = true;
 
                     $context->byref_constraints[$var_id] = new ReferenceConstraint();
+
+                    // what the variable holds now is not what a call can leave in the global
+                    if ($context->is_global) {
+                        $global_type = null;
+                    }
                 }
             }
 
@@ -297,7 +327,13 @@ final class GlobalAnalyzer
                 )
                 : $declared_type;
 
-            $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
+            // the global may hold another object or array now: what is known of its properties and items is gone
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id], $type, $statements_analyzer);
+            } else {
+                $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
+            }
+
             $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
             $context->vars_possibly_in_scope[$var_id] = true;
         }
@@ -317,9 +353,12 @@ final class GlobalAnalyzer
             return $storage->global_variables;
         }
 
-        if (self::$globals_written_by === null) {
+        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+
+        if (self::$globals_written_by === null || self::$globals_written_by_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, array<string, bool>> */
             self::$globals_written_by = new WeakMap();
+            self::$globals_written_by_file = $file_key;
         }
 
         $memoized = self::$globals_written_by[$storage] ?? null;
@@ -328,24 +367,10 @@ final class GlobalAnalyzer
             return $memoized;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $global_variables = [];
-        $seen = new WeakMap();
-        $seen[$storage] = true;
-        $queue = [$storage];
+        $global_variables = $storage->global_variables;
 
-        while ($queue) {
-            $function_like_storage = array_pop($queue);
-            $global_variables += $function_like_storage->global_variables;
-
-            foreach ($function_like_storage->called_function_like_ids as $function_like_id => $_) {
-                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
-
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
-                    $seen[$callee_storage] = true;
-                    $queue[] = $callee_storage;
-                }
-            }
+        foreach (self::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee_storage) {
+            $global_variables += $callee_storage->global_variables;
         }
 
         self::$globals_written_by[$storage] = $global_variables;
@@ -354,9 +379,41 @@ final class GlobalAnalyzer
     }
 
     /**
+     * The other function-likes that the function-like of $storage calls by name, and those that they do
+     *
+     * @return list<FunctionLikeStorage>
+     */
+    public static function getFunctionLikesCalledBy(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $callee_storages = [];
+        $seen = new WeakMap();
+        $seen[$storage] = true;
+        $queue = [$storage];
+
+        while ($queue) {
+            foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
+                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
+
+                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                    $seen[$callee_storage] = true;
+                    $callee_storages[] = $callee_storage;
+                    $queue[] = $callee_storage;
+                }
+            }
+        }
+
+        return $callee_storages;
+    }
+
+    /**
+     * The function-like of an id of FunctionLikeStorage::$called_function_like_ids
+     *
      * @param lowercase-string $function_like_id
      */
-    private static function getCalleeStorage(
+    public static function getCalleeStorage(
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
         string $function_like_id,
@@ -424,6 +481,17 @@ final class GlobalAnalyzer
         );
 
         return $global_node;
+    }
+
+    /**
+     * The node of what the program stores in the session (see DataFlowNode::getForSession())
+     */
+    public static function getSessionNode(TaintFlowGraph $graph): DataFlowNode
+    {
+        $session_node = DataFlowNode::getForSession();
+        $graph->addNode($session_node);
+
+        return $session_node;
     }
 
     /**

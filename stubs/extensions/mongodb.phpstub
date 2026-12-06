@@ -2,6 +2,7 @@
 
 namespace MongoDB\BSON
 {
+    use ArrayAccess;
     use IteratorAggregate;
     use JsonSerializable;
     use Serializable;
@@ -87,8 +88,9 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<string, TValue>
+     * @template-implements ArrayAccess<array-key, TValue>
      */
-    final class Document implements IteratorAggregate, Serializable
+    final class Document implements IteratorAggregate, Serializable, ArrayAccess, Type
     {
         private function __construct()
         {
@@ -131,6 +133,32 @@ namespace MongoDB\BSON
         }
 
         final public function toRelaxedExtendedJSON(): string
+        {
+        }
+
+        /** @param mixed $offset */
+        final public function offsetExists($offset): bool
+        {
+        }
+
+        /**
+         * @param array-key $offset
+         * @return TValue
+         */
+        final public function offsetGet($offset)
+        {
+        }
+
+        /**
+         * @param never $offset
+         * @param never $value
+         */
+        final public function offsetSet($offset, $value): void
+        {
+        }
+
+        /** @param never $offset */
+        final public function offsetUnset($offset): void
         {
         }
 
@@ -201,8 +229,9 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<int, TValue>
+     * @template-implements ArrayAccess<int, TValue>
      */
-    final class PackedArray implements IteratorAggregate, Serializable
+    final class PackedArray implements IteratorAggregate, Serializable, ArrayAccess, Type
     {
         private function __construct()
         {
@@ -228,6 +257,32 @@ namespace MongoDB\BSON
 
         /** @return array|object */
         final public function toPHP(?array $typeMap = null)
+        {
+        }
+
+        /** @param mixed $offset */
+        final public function offsetExists($offset): bool
+        {
+        }
+
+        /**
+         * @param int $offset
+         * @return TValue
+         */
+        final public function offsetGet($offset)
+        {
+        }
+
+        /**
+         * @param never $offset
+         * @param never $value
+         */
+        final public function offsetSet($offset, $value): void
+        {
+        }
+
+        /** @param never $offset */
+        final public function offsetUnset($offset): void
         {
         }
 
@@ -264,12 +319,22 @@ namespace MongoDB\Driver
 
     /**
      * @template-covariant TKey
-     * @template-covariant TValue
+     * @template-covariant TValue of array|object
      *
      * @template-extends Iterator<TKey, TValue>
      */
     interface CursorInterface extends Iterator
     {
+        /**
+         * @return TValue
+         */
+        public function current(): array|object|null;
+
+        /**
+         * @return TKey
+         */
+        public function key(): int|null;
+
         /**
          * @return array<TValue>
          */

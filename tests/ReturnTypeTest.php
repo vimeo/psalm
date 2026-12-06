@@ -73,6 +73,45 @@ final class ReturnTypeTest extends TestCase
         );
     }
 
+    public function testStringableReturnedForANativeStringUnderStrictTypes(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                declare(strict_types=1);
+
+                final class S {
+                    public function __toString(): string {
+                        return "s";
+                    }
+                }
+
+                function f(S $s): string {
+                    return $s;
+                }
+
+                final class A {
+                    public function __toString(): string {
+                        return new S();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $types = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type');
+        sort($types);
+
+        self::assertSame(
+            ['InvalidReturnStatement', 'InvalidReturnStatement', 'InvalidReturnType', 'InvalidToString'],
+            $types,
+        );
+    }
+
     public function testUnicodeEscapeOfADocblockStringLiteralIsNotTheInternalEncoding(): void
     {
         $encoding = mb_internal_encoding();
@@ -97,6 +136,326 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    final class Shapes {
+                        public const U = [Foo::class => 1];
+                    }
+
+                    /** @param array<class-string, int>&Shapes::U $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{Foo::class: 1, ...<class-string, int>} */;
+                    }
+
+                    /** @param array<string, int>&Shapes::U $b */
+                    function g(array $b): void {
+                        /** @psalm-check-type-exact $b = array{Foo::class: 1, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassConstantValueInAParamDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        public const K = 3;
+
+                        /** @param array<string, int>&array{k: self::K} $a */
+                        public function a(array $a): void {
+                            echo $a["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAValueOfEnumInAParamDocblock' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case H = "h";
+                    }
+
+                    /** @param array<string, string>&array{s: value-of<Suit>} $b */
+                    function b(array $b): void {
+                        echo $b["s"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<class-string, int>&array{Foo::class: int} $c */
+                    function c(array $c): void {
+                        echo $c[Foo::class];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonEmptyGenericArrayAndAShapeThatMayBeEmptyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int>&array{a?: int} $d */
+                    function d(array $d): void {
+                        echo count($d);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeInAParamDocblockAreIntersectedByKeysAndValues' => [
+                'code' => '<?php
+                    /** @param array<string, int>&array{id: int} $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{id: int, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfDocblockForStaticSignatureOfAFinalClass' => [
+                'code' => '<?php
+                    abstract class AB {
+                        abstract public function ret(): static;
+                    }
+
+                    final class Impl extends AB {
+                        /** @return self */
+                        public function ret(): static {
+                            return $this;
+                        }
+                    }',
+            ],
+            'returnTypeIsInheritedWhenTheImplementationDocumentsOnlyItsParams' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Message {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /**
+                         * @param T $node
+                         * @return list<Message>
+                         */
+                        public function handle(Node $node): array;
+                    }
+
+                    /** @implements Handler<Leaf> */
+                    final class LeafHandler implements Handler {
+                        /** @param Leaf $node */
+                        #[Override]
+                        public function handle(Node $node): array {
+                            return [new Message()];
+                        }
+                    }
+
+                    $messages = (new LeafHandler())->handle(new Leaf());',
+                'assertions' => [
+                    '$messages===' => 'list<Message>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'returnTypeWithATemplateOfTheOverriddenMethodIsNotInheritedByAMethodDocumentingItsParams' => [
+                'code' => '<?php
+                    class P {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public function f($x): array {
+                            return [$x];
+                        }
+                    }
+
+                    final class C extends P {
+                        /** @param int $x */
+                        #[Override]
+                        public function f($x): array {
+                            return [$x];
+                        }
+                    }
+
+                    $d = (new C())->f(3);',
+                'assertions' => [
+                    '$d===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['LessSpecificImplementedReturnType', 'MoreSpecificImplementedParamType'],
+                'php_version' => '8.3',
+            ],
+            'returnTypeWithATemplateOfTheOverriddenMethodMeetsTheTemplateOfTheOverridingMethod' => [
+                'code' => '<?php
+                    class P {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public function f($x): array {
+                            return [$x];
+                        }
+                    }
+
+                    final class C extends P {
+                        /**
+                         * @template U of int
+                         * @param U $x
+                         */
+                        #[Override]
+                        public function f($x): array {
+                            return [$x];
+                        }
+                    }
+
+                    $d = (new C())->f(3);',
+                'assertions' => [
+                    '$d===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['LessSpecificImplementedReturnType', 'MoreSpecificImplementedParamType'],
+                'php_version' => '8.3',
+            ],
+            'nativeReturnTypeOfTheMethodIsKeptWhenTheOverriddenOneDocumentsOnlyItsParams' => [
+                'code' => '<?php
+                    interface Console {
+                        /** @param positive-int $n */
+                        public function times(int $n): self;
+                        /** @param positive-int $n */
+                        public function twice(int $n): self;
+                    }
+
+                    trait HasTimes {
+                        /** @param positive-int $n */
+                        public function times(int $n): static {
+                            return $this;
+                        }
+
+                        /** @param positive-int $n */
+                        public function twice(int $n): static {
+                            return $this->times($n);
+                        }
+                    }
+
+                    final class GenericConsole implements Console {
+                        use HasTimes;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.3',
+            ],
+            'nativeReturnTypeOfTheMethodIsKeptWhenTheOverriddenClassMethodDocumentsOnlyItsParams' => [
+                'code' => '<?php
+                    class Console {
+                        /** @param positive-int $n */
+                        public function times(int $n): self {
+                            return $this;
+                        }
+
+                        /** @param positive-int $n */
+                        public function twice(int $n): self {
+                            return $this;
+                        }
+                    }
+
+                    trait HasTimes {
+                        /** @param positive-int $n */
+                        public function times(int $n): static {
+                            return $this;
+                        }
+
+                        /** @param positive-int $n */
+                        public function twice(int $n): static {
+                            return $this->times($n);
+                        }
+                    }
+
+                    final class GenericConsole extends Console {
+                        use HasTimes;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.3',
+            ],
+            'returnTypeIsInheritedFromTwoInterfacesThatDocumentTheSameOne' => [
+                'code' => '<?php
+                    interface InstanceHandler {
+                        /** @return class-string */
+                        public function getClass(): string;
+                    }
+
+                    interface StaticHandler {
+                        /** @return class-string */
+                        public function getClass(): string;
+                    }
+
+                    final class Handler implements InstanceHandler, StaticHandler {
+                        #[Override]
+                        public function getClass(): string {
+                            return Handler::class;
+                        }
+                    }
+
+                    $class = (new Handler())->getClass();',
+                'assertions' => [
+                    '$class===' => 'class-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'returnTypeIsInheritedFromTwoGenericInterfacesResolvingToTheSameOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface First {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /** @template T */
+                    interface Second {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @implements First<int>
+                     * @implements Second<int>
+                     */
+                    final class IntHolder implements First, Second {
+                        #[Override]
+                        public function get(): mixed {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @implements First<U>
+                     * @implements Second<U>
+                     */
+                    final class Holder implements First, Second {
+                        /** @param U $value */
+                        public function __construct(private mixed $value) {}
+
+                        #[Override]
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    $int = (new IntHolder())->get();
+                    $string = (new Holder("a"))->get();',
+                'assertions' => [
+                    '$int===' => 'int',
+                    '$string===' => '\'a\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'doWhileBodyAlwaysReturning' => [
                 'code' => '<?php
                     function f(int $i): string {
@@ -171,6 +530,30 @@ final class ReturnTypeTest extends TestCase
                     /** @return \'\\\\\\\\\' */
                     function twoBackslashesSingleQuoted(): string {
                         return \'\\\\\\\\\';
+                    }',
+            ],
+            'thisOfAFinalClassIsAnInterfaceItImplementsIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class A implements I {
+                        /** @return I&static */
+                        public function get(): I {
+                            return $this;
+                        }
+                    }',
+            ],
+            'thisOfAFinalClassIsAGenericInterfaceItImplementsIntersectedWithStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        /** @return I<int>&static */
+                        public function get(): I {
+                            return $this;
+                        }
                     }',
             ],
             'docblockStringLiteralWithAUnicodeEscapeWithLeadingZeros' => [
@@ -534,6 +917,29 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'voidNeverDeclaredWithAnExitPathAndAnExplicitReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+
+                        return;
+                    }',
+            ],
+            'voidNeverDeclaredOnAFunctionThatAlwaysExits' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        echo "bye";
+                        exit;
+                    }',
+            ],
             'nullableDocblockReturnWithoutReturnStatements' => [
                 'code' => '<?php
                     /**
@@ -879,6 +1285,8 @@ final class ReturnTypeTest extends TestCase
                             return $a1;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'returnTypeAfterIfElseIfWithThrow' => [
                 'code' => '<?php
@@ -900,6 +1308,8 @@ final class ReturnTypeTest extends TestCase
                             return $a1;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'tryCatchReturnType' => [
                 'code' => '<?php
@@ -2320,6 +2730,34 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'mixedAndShapeIntersection' => [
+                'code' => '<?php
+                    /** @return mixed&array{a: int} */
+                    function shape(): array {
+                        throw new RuntimeException();
+                    }
+
+                    $a = shape();',
+                'assertions' => [
+                    '$a===' => 'array{a: int, ...<array-key, mixed>}',
+                ],
+            ],
+            'genericArrayAndClassConstantShapeIntersection' => [
+                'code' => '<?php
+                    /** @return array<string, int>&Shapes::USER */
+                    function user(): array {
+                        throw new RuntimeException();
+                    }
+
+                    final class Shapes {
+                        const USER = ["id" => 1];
+                    }
+
+                    $a = user();',
+                'assertions' => [
+                    '$a===' => 'array{id: 1, ...<string, int>}',
+                ],
+            ],
             'invalidClassConstantIntersectionIsIgnored' => [
                 'code' => '<?php
                     /** @return Names::FOO&class-string */
@@ -2694,6 +3132,20 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => ['RedundantCondition'],
                 'php_version' => '8.0',
             ],
+            'unionOfThisAndStaticStaysStatic' => [
+                'code' => '<?php
+                    class A {
+                        /** @return static */
+                        public function me() {
+                            return $this;
+                        }
+
+                        /** @return static */
+                        public function pick(bool $f) {
+                            return $f ? $this : $this->me();
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -2704,6 +3156,122 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
+                'code' => '<?php
+                    class Impl {
+                        /** @return self */
+                        final public function ret(): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'narrowerSelfDocblockForStaticSignatureOfAFinalClassStillChecksTheBody' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @return self<int> */
+                        public function f(): static {
+                            return new self("a");
+                        }
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Type \'a\''
+                    . ' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayReturnedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @return list{int, int} */
+                    function ret(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'emptyArrayPassedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @param array{int, int} $x */
+                    function arg(array $x): void {}
+
+                    arg([]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'returnTypeDocumentedByTheImplementationIsStillCheckedAgainstTheParent' => [
+                'code' => '<?php
+                    final class Message {}
+
+                    interface Handler {
+                        /** @return list<Message> */
+                        public function handle(string $node): array;
+                    }
+
+                    final class LeafHandler implements Handler {
+                        /**
+                         * @param string $node
+                         * @return array<int, Message>
+                         */
+                        #[Override]
+                        public function handle(string $node): array {
+                            return [];
+                        }
+                    }',
+                'error_message' => 'LessSpecificImplementedReturnType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnTypeOfTwoInterfacesThatDocumentDifferentOnesIsNotInherited' => [
+                'code' => '<?php
+                    interface First {
+                        /** @return class-string<First> */
+                        public function getClass(): string;
+                    }
+
+                    interface Second {
+                        /** @return class-string */
+                        public function getClass(): string;
+                    }
+
+                    final class Handler implements First, Second {
+                        #[Override]
+                        public function getClass(): string {
+                            return First::class;
+                        }
+                    }',
+                'error_message' => 'LessSpecificImplementedReturnType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnTypeOfTwoGenericInterfacesResolvingToDifferentOnesIsNotInherited' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface First {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /** @template T */
+                    interface Second {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @implements First<int>
+                     * @implements Second<string>
+                     */
+                    final class Holder implements First, Second {
+                        #[Override]
+                        public function get(): mixed {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'LessSpecificImplementedReturnType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'doWhileBodyContinuingToAFalseCondition' => [
                 'code' => '<?php
                     function f(int $i): string {
@@ -2770,6 +3338,32 @@ final class ReturnTypeTest extends TestCase
                         end:
                     }',
                 'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'thisOfAFinalClassIsNotAnInterfaceItDoesNotImplementIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class A {
+                        /** @return I&static */
+                        public function get(): object {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'thisOfAFinalClassIsNotAGenericInterfaceWithOtherTypeArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        /** @return I<string>&static */
+                        public function get(): I {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'doWhileLeftByGoto' => [
                 'code' => '<?php
@@ -2941,6 +3535,20 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'sealedShapeMissingARequiredKeyReturned' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Child extends Base {}
+
+                    /**
+                     * @param array{a: Base} $a
+                     * @return array{a: Child, b: int}
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'generatorReturnsImplicitlyOnAPath' => [
                 'code' => '<?php
                     /** @return Generator<int, int, mixed, string> */
@@ -2973,6 +3581,18 @@ final class ReturnTypeTest extends TestCase
                          */
                         public function foo() {
                             echo "hello";
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType',
+            ],
+            'voidNeverDeclaredWithOnlyAnExplicitReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 10) > 5) {
+                            return;
                         }
                     }',
                 'error_message' => 'MoreSpecificReturnType',
@@ -3056,6 +3676,36 @@ final class ReturnTypeTest extends TestCase
                     function f(string $s): void {}
                     f("0");',
                 'error_message' => 'InvalidArgument',
+            ],
+            'genericArrayAndAShapeWithAKeyItDoesNotAllowInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param array<int, string>&array{user_id: int} $b */
+                    function b($b): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
+            'genericListAndAShapeWithAStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param list<int>&array{user_id: int} $a */
+                    function a($a): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
+            'emptyGenericArrayAndClassConstantShapeIntersection' => [
+                'code' => '<?php
+                    /** @return array<int, int>&Shapes::USER */
+                    function user(): array {
+                        throw new RuntimeException();
+                    }
+
+                    final class Shapes {
+                        const USER = ["id" => 1];
+                    }',
+                'error_message' => 'No value has all the types of the intersection',
             ],
             'emptyClassConstantIntersection' => [
                 'code' => '<?php
@@ -3688,6 +4338,7 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'finalMethodThatAlwaysThrowsAfterAnotherStatementIsNever' => [
                 'code' => '<?php
@@ -3918,7 +4569,7 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnType',
-                'error_levels' => ['UnusedVariable'],
+                'error_levels' => ['UnusedVariable', 'InvalidArrayOffset'],
             ],
             'codeAfterExhaustiveTypeChecksIsAnalyzed' => [
                 'code' => '<?php
@@ -3948,6 +4599,101 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType',
                 'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'unionOfThisAndOtherInstanceIsNotStatic' => [
+                'code' => '<?php
+                    class A {
+                        /** @return static */
+                        public function pick(A $other, bool $f) {
+                            return $f ? $this : $other;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'possiblyFalseReturnTypeForTrueOrInt' => [
+                'code' => '<?php
+                    /** @psalm-suppress FalsableReturnStatement */
+                    function f(int|false $i): true|int {
+                        return $i;
+                    }',
+                'error_message' => 'InvalidFalsableReturnType',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'possiblyFalseReturnedForTrueOrInt' => [
+                'code' => '<?php
+                    function f(int|false $i): true|int {
+                        return $i;
+                    }',
+                'error_message' => 'FalsableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'stringableReturnTypeForANonEmptyStringUnderStrictTypes' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /**
+                     * @return non-empty-string
+                     * @psalm-suppress InvalidReturnStatement
+                     */
+                    function f(S $s): string {
+                        return $s;
+                    }',
+                'error_message' => 'InvalidReturnType',
+            ],
+            'stringableReturnedForANonEmptyStringUnderStrictTypes' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function f(S $s): string {
+                        return $s;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'falseReturnedThroughAnIgnoredFalsableReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @return false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function no(): bool {
+                        return false;
+                    }
+
+                    function f(): int {
+                        return no();
+                    }',
+                'error_message' => 'FalsableReturnStatement',
+            ],
+            'stringableReturnedForADocblockStringUnderStrictTypes' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @return string */
+                    function f(S $s) {
+                        return $s;
+                    }',
+                'error_message' => 'ImplicitToStringCast',
             ],
         ];
     }

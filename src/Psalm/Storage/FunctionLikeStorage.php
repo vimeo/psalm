@@ -15,8 +15,10 @@ use Stringable;
 use function array_column;
 use function array_fill_keys;
 use function array_map;
+use function array_values;
 use function count;
 use function implode;
+use function sort;
 
 /**
  * @api
@@ -42,6 +44,13 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var array<string, bool>
      */
     public array $param_lookup = [];
+
+    /**
+     * The signatures of the `@psalm-overload` tags, in the order of the docblock
+     *
+     * @var list<MethodStorage>
+     */
+    public array $overloads = [];
 
     public ?Union $return_type = null;
 
@@ -172,7 +181,62 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $throw_locations = [];
 
+    /**
+     * For each thrown class, the other classes of every intersection type (`A&B`) it is part of
+     *
+     * @var array<string, list<list<string>>>
+     */
+    public array $throw_intersections = [];
+
+    /**
+     * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
+     *
+     * @var array<string, true>
+     */
+    public array $throws_alone = [];
+
+    /**
+     * What the function declares as `@throws`, one entry per thrown type: a class alone, or the classes of an
+     * intersection (`A&B`)
+     *
+     * @return list<list<string>>
+     * @psalm-mutation-free
+     */
+    public function getThrowGroups(): array
+    {
+        $groups = [];
+
+        foreach ($this->throws ?: [] as $exception_name => $_) {
+            if (!isset($this->throw_intersections[$exception_name])) {
+                $groups[] = [$exception_name];
+
+                continue;
+            }
+
+            if (isset($this->throws_alone[$exception_name])) {
+                $groups[$exception_name] = [$exception_name];
+            }
+
+            foreach ($this->throw_intersections[$exception_name] as $other_members) {
+                $group = [$exception_name, ...$other_members];
+                $sorted_group = $group;
+                sort($sorted_group);
+
+                // the group is stored under each of its classes
+                $groups[implode('&', $sorted_group)] ??= $group;
+            }
+        }
+
+        return array_values($groups);
+    }
+
     public bool $has_yield = false;
+
+    /** Whether the body hands objects to other code, with Fiber::suspend() or through a generator or a fiber */
+    public bool $hands_over_objects = false;
+
+    /** Whether what it hands over may be `$this`, or held by it */
+    public bool $hands_over_this = false;
 
     public ?string $return_type_description = null;
 
@@ -184,6 +248,24 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $has_undertyped_native_parameters = false;
 
     public bool $is_static = false;
+
+    /**
+     * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
+     * writes, by variable name: true when it assigns the property itself, false when it only writes items or
+     * properties of what it holds
+     *
+     * @var array<string, array<string, bool>>
+     */
+    public array $param_property_mutations = [];
+
+    /**
+     * The calls the body passes its parameters to, which may write their properties: the parameter name, the id of
+     * the function-like called (as in $called_function_like_ids, or `$param::method` for a method of a parameter) and
+     * the offset or name of the argument the parameter is, null when the method is called on the parameter itself
+     *
+     * @var list<array{string, lowercase-string, int|string|null}>
+     */
+    public array $param_calls = [];
 
     /**
      * The capabilities (side effects) this function-like may use: a bitmask of
@@ -254,6 +336,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $specialize_call = false;
 
     /**
+     * Whether the function-like returns an object nothing else holds (`@psalm-return-fresh`): its callers may
+     * mutate it as freely as an object they create with `new`. Each return statement is checked.
+     */
+    public bool $returns_fresh = false;
+
+    /**
      * Whether the function-like only runs from the command line (`@psalm-cli-only`): what it prints goes to a
      * terminal, not to an HTML response
      */
@@ -268,6 +356,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public int $taint_source_types = 0;
 
     /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it implements or overrides are
+     * sources of, and neither are the methods overriding it that have no `@psalm-taint-source` of their own
+     */
+    public bool $no_taint_source = false;
+
+    /**
      * The taints of the sources under keys of what the function-like returns, the keys outermost first:
      * `@psalm-taint-source input return['key']`
      *
@@ -275,7 +369,16 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_source_keys = [];
 
+    /**
+     * The taints added to what the function-like returns: those `@psalm-taint-unescape` adds back to what flows into
+     * it, and {@see self::$returned_taints}
+     */
     public int $added_taints = 0;
+
+    /**
+     * The taints AddTaints handlers add to the expressions the function-like returns: its calls are a source of them
+     */
+    public int $returned_taints = 0;
 
     public int $removed_taints = 0;
 
@@ -291,6 +394,14 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var list<array{param: int, type: Union}>
      */
     public array $conditional_taint_sinks = [];
+
+    /**
+     * `@psalm-taint-source (<conditional>)`: the conditional types of the taints of what the function-like returns,
+     * which each call resolves with its arguments
+     *
+     * @var list<Union>
+     */
+    public array $conditional_taint_sources = [];
 
     /**
      * @var array<int, string>
@@ -320,6 +431,23 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $callable_param_argument_sources = [];
 
     /**
+     * The path types of the flows from what the callables given to a parameter return to the arguments the callables
+     * given to a parameter are called with, by the offset of that parameter, then of the parameter given the callables
+     * returning them: `@psalm-flow ($callback()) -> $callback()`
+     *
+     * @var array<int, array<int, string>>
+     */
+    public array $callable_param_argument_callable_sources = [];
+
+    /**
+     * The path types of the flows from the object a method is called on to the arguments the callables given to a
+     * parameter are called with, by the offset of that parameter: `@psalm-flow ($this) -> $callback()`
+     *
+     * @var array<int, string>
+     */
+    public array $callable_param_argument_this_sources = [];
+
+    /**
      * The flows of arguments into keyed stores: `@psalm-flow ($value) -> Store::$data[$key]`. `key` is the offset of
      * the parameter giving the key (a list of keys with `is_list`), null for any key; `params` are those whose
      * arguments are stored, `callable_params` those whose callables' results are (`($compute()) -> ...`).
@@ -340,9 +468,40 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     /**
      * The flows out of keyed stores into what the function-like returns: `@psalm-flow Store::$data[$key] -> return`
      *
-     * @var list<array{store: string, key: ?int, is_list: bool, path_type: string, is_late_bound: bool}>
+     * @var list<array{
+     *     store: string,
+     *     key: ?int,
+     *     is_list: bool,
+     *     path_type: string,
+     *     is_late_bound: bool,
+     *     callable_param: ?int,
+     * }>
      */
     public array $taint_store_reads = [];
+
+    /**
+     * What a call of the function-like stores in the database and reads from it: `@psalm-database-query $sql $params`,
+     * ... (see DatabaseTaints), with parameters as offsets
+     *
+     * @var list<array{
+     *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch',
+     *     sql?: int,
+     *     params?: int,
+     *     statement?: int,
+     *     name?: int,
+     *     key?: int,
+     *     value?: int,
+     *     values?: int,
+     *     base?: int,
+     *     table?: int,
+     *     data?: int,
+     *     from?: int,
+     *     result?: 'result'|'rows'|'value'|'column'|'any_value'|'any_column'|'value_or_row'|'none',
+     *     optional_first?: int,
+     *     readonly?: true,
+     * }>
+     */
+    public array $database_calls = [];
 
     /**
      * The flows of arguments into a property of the object a method is called on:
@@ -425,6 +584,53 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public function isExternalMutationFree(): bool
     {
         return Capabilities::allowsAnyOf(Capabilities::EXTERNAL_MUTATION_FREE, $this->capabilities);
+    }
+
+    /**
+     * This function-like called as one of its overloads: with the parameters and the return type of the overload
+     *
+     * @psalm-mutation-free
+     */
+    public function withOverload(self $overload): static
+    {
+        $variant = clone $this;
+        $variant->params = $overload->params;
+
+        $last_param = $this->params === [] ? null : $this->params[count($this->params) - 1];
+        $real_variadic = $last_param !== null && $last_param->is_variadic ? $last_param : null;
+
+        // what the real parameter at the same position declares for the arguments, not their types
+        foreach ($variant->params as $position => $overload_param) {
+            $real_param = $this->params[$position] ?? $real_variadic;
+
+            if ($real_param === null) {
+                continue;
+            }
+
+            $overload_param = clone $overload_param;
+            $overload_param->sinks |= $real_param->sinks;
+            $overload_param->value_sinks |= $real_param->value_sinks;
+            foreach ($real_param->key_sinks as $key => $taints) {
+                $overload_param->key_sinks[$key] = ($overload_param->key_sinks[$key] ?? 0) | $taints;
+            }
+            $overload_param->assert_untainted = $overload_param->assert_untainted || $real_param->assert_untainted;
+            $overload_param->by_ref = $real_param->by_ref;
+            $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;
+            $overload_param->closure_this_type ??= $real_param->closure_this_type;
+
+            $variant->params[$position] = $overload_param;
+        }
+
+        $variant->param_lookup = $overload->param_lookup;
+        $variant->required_param_count = $overload->required_param_count;
+        $variant->return_type = $overload->return_type ?? $this->return_type;
+        $variant->return_type_location = $overload->return_type === null
+            ? $this->return_type_location
+            : $overload->return_type_location;
+        $variant->template_types = $overload->template_types ?? $this->template_types;
+        $variant->overloads = [];
+
+        return $variant;
     }
 
     /**

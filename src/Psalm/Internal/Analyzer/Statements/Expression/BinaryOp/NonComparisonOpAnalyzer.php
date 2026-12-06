@@ -64,6 +64,15 @@ final class NonComparisonOpAnalyzer
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
         ) {
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Pow) {
+                ArithmeticOpAnalyzer::checkZeroToNegativePower(
+                    $statements_analyzer,
+                    $stmt_left_type,
+                    $stmt_right_type,
+                    $stmt,
+                );
+            }
+
             $int_mask_bits = IntMask::getBitwiseOpBits($stmt, $stmt_left_type, $stmt_right_type);
 
             $result_type = null;
@@ -104,6 +113,11 @@ final class NonComparisonOpAnalyzer
                                 ? new Union([new TInt()])
                                 : new Union([new TInt(), new TFloat()])
                         );
+            }
+
+            // such as an array added to another one
+            if ($stmt_left_type->isFromTypeVariable() || $stmt_right_type->isFromTypeVariable()) {
+                $result_type = $result_type->setFromTypeVariable(true, false);
             }
 
             $statements_analyzer->node_data->setType($stmt, $result_type);

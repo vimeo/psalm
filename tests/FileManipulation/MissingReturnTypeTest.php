@@ -18,6 +18,95 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'returnTypeOfAGenericConstructedFromValuesDoesNotNameATypeVariable' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class I {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+                    }
+
+                    function a() {
+                        return new I(5);
+                    }
+
+                    function b(bool $c) {
+                        return $c ? new I("x") : new I(1);
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class I {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+                    }
+
+                    /**
+                     * @psalm-return I<5>
+                     */
+                    function a(): I {
+                        return new I(5);
+                    }
+
+                    /**
+                     * @psalm-return I<\'x\'>|I<1>
+                     */
+                    function b(bool $c): I {
+                        return $c ? new I("x") : new I(1);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeOfAGenericHoldingItselfDoesNotRecurse' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    function a() {
+                        $b = new Box(5);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    /**
+                     * @psalm-return Box<5|Box<mixed>>
+                     */
+                    function a(): Box {
+                        $b = new Box(5);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingVoidReturnType56' => [
                 'input' => '<?php
                     function foo() { }',
@@ -51,6 +140,595 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeObjectShape72' => [
+                'input' => '<?php
+                    /**
+                     * @param object{a: int} $o
+                     */
+                    function foo($o) {
+                        return $o;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param object{a: int} $o
+                     *
+                     * @psalm-return object{a:int}
+                     */
+                    function foo($o): object {
+                        return $o;
+                    }',
+                'php_version' => '7.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingReturnTypeObjectShape71' => [
+                'input' => '<?php
+                    /**
+                     * @param object{a: int} $o
+                     */
+                    function foo($o) {
+                        return $o;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param object{a: int} $o
+                     *
+                     * @return object
+                     *
+                     * @psalm-return object{a:int}
+                     */
+                    function foo($o) {
+                        return $o;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'arrayKeyReturn80' => [
+                'input' => '<?php
+                    function scope(array $array) {
+                        return (array_keys($array))[0] ?? null;
+                    }',
+                'output' => '<?php
+                    function scope(array $array): int|string|null {
+                        return (array_keys($array))[0] ?? null;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingReturnTypeWritesTheStringRefinementWithoutADocblock' => [
+                'input' => '<?php
+                    function foo(string $s) {
+                        if ($s === "") {
+                            throw new Exception();
+                        }
+                        return $s;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return non-empty-string
+                     */
+                    function foo(string $s): string {
+                        if ($s === "") {
+                            throw new Exception();
+                        }
+                        return $s;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeNamesTheEnumOfACaseRelativeToTheNamespace' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    function foo() {
+                        return Suit::Hearts;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    /**
+                     * @return Suit::Hearts
+                     */
+                    function foo(): Suit {
+                        return Suit::Hearts;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfAClosureWithAnOptionalByReferenceVariadicParam' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo() {
+                        return \array_multisort(...);
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[pure](array &$_, array|int &...$_):bool
+                     */
+                    function foo(): \Closure {
+                        return \array_multisort(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfAClosureWithAnOptionalVariadicParam' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo() {
+                        return \array_merge(...);
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[pure](array...):array
+                     */
+                    function foo(): \Closure {
+                        return \array_merge(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeNamesTheParentOfAnAnonymousClassFromAnotherNamespace' => [
+                'input' => '<?php
+                    namespace Bar {
+                        class Base {}
+                    }
+
+                    namespace Foo {
+                        function foo() {
+                            return new class extends \Bar\Base {};
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Bar {
+                        class Base {}
+                    }
+
+                    namespace Foo {
+                        function foo(): \Bar\Base {
+                            return new class extends \Bar\Base {};
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeKeepsTheStringRefinement' => [
+                'input' => '<?php
+                    /**
+                     * @param non-empty-string $s
+                     */
+                    function foo(string $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param non-empty-string $s
+                     *
+                     * @psalm-return non-empty-string
+                     */
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeKeepsTheRefinementOfListValues' => [
+                'input' => '<?php
+                    /**
+                     * @param list<lowercase-string> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<lowercase-string> $s
+                     *
+                     * @return lowercase-string[]
+                     *
+                     * @psalm-return list<lowercase-string>
+                     */
+                    function foo(array $s): array {
+                        return $s;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeWritesACompoundStringRefinementOfListValuesAsStringInPhpdoc' => [
+                'input' => '<?php
+                    /**
+                     * @param list<non-falsy-string&numeric-string> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<non-falsy-string&numeric-string> $s
+                     *
+                     * @return string[]
+                     *
+                     * @psalm-return list<non-falsy-string&numeric-string>
+                     */
+                    function foo(array $s): array {
+                        return $s;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAnIntersectionOfListValues' => [
+                'input' => '<?php
+                    interface Foo {}
+                    interface Bar {}
+                    /**
+                     * @param list<Foo&Bar> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    interface Foo {}
+                    interface Bar {}
+                    /**
+                     * @param list<Foo&Bar> $s
+                     *
+                     * @return (Foo&Bar)[]
+                     *
+                     * @psalm-return list<Foo&Bar>
+                     */
+                    function foo(array $s): array {
+                        return $s;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAUnionTemplateBoundOfListValues' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     * @param list<T> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     *
+                     * @param list<T> $s
+                     *
+                     * @return (Baz|Qux)[]
+                     *
+                     * @psalm-return list<T>
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAUnionTemplateBoundOfNullableListValues' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     * @param list<T>|null $s
+                     */
+                    function foo(?array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     *
+                     * @param list<T>|null $s
+                     *
+                     * @return (Baz|Qux)[]|null
+                     *
+                     * @psalm-return list<T>|null
+                     */
+                    function foo(?array $s) {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAUnionTemplateBoundOfNonEmptyListValues' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     * @param non-empty-list<T> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     *
+                     * @param non-empty-list<T> $s
+                     *
+                     * @return (Baz|Qux)[]
+                     *
+                     * @psalm-return non-empty-list<T>
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAUnionTemplateBoundOfShapeValues' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     * @param T $s
+                     */
+                    function foo($s) {
+                        return [$s];
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz|Qux
+                     *
+                     * @param T $s
+                     *
+                     * @return (Baz|Qux)[]
+                     *
+                     * @psalm-return list{T}
+                     */
+                    function foo($s): array {
+                        return [$s];
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesANullableTemplateBoundOfListValues' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as ?Baz
+                     * @param list<T> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as ?Baz
+                     *
+                     * @param list<T> $s
+                     *
+                     * @return (Baz|null)[]
+                     *
+                     * @psalm-return list<T>
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeKeepsASingleTemplateBoundOfListValuesBare' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz
+                     * @param list<T> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz
+                     *
+                     * @param list<T> $s
+                     *
+                     * @return Baz[]
+                     *
+                     * @psalm-return list<T>
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAnIntersectionOnlyOnceInNestedLists' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz
+                     * @param list<list<Baz&Qux>> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    /**
+                     * @template T as Baz
+                     *
+                     * @param list<list<Baz&Qux>> $s
+                     *
+                     * @return (Baz&Qux)[][]
+                     *
+                     * @psalm-return list<list<Baz&Qux>>
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAUnionTemplateBoundInAnIntersection' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    interface Quux {}
+                    /**
+                     * @template T as Baz|Qux
+                     * @param Quux&T $s
+                     */
+                    function foo($s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    interface Quux {}
+                    /**
+                     * @template T as Baz|Qux
+                     *
+                     * @param Quux&T $s
+                     *
+                     * @return Quux&(Baz|Qux)
+                     *
+                     * @psalm-return Quux&T
+                     */
+                    function foo($s) {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeParenthesisesAUnionTemplateBoundInAnIntersectionOfListValues' => [
+                'input' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    interface Quux {}
+                    /**
+                     * @template T as Baz|Qux
+                     * @param list<Quux&T> $s
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+                    interface Baz {}
+                    interface Qux {}
+                    interface Quux {}
+                    /**
+                     * @template T as Baz|Qux
+                     *
+                     * @param list<Quux&T> $s
+                     *
+                     * @return (Quux&(Baz|Qux))[]
+                     *
+                     * @psalm-return list<Quux&T>
+                     */
+                    function foo(array $s) {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeWritesEmptyNumericAsNumeric' => [
+                'input' => '<?php
+                    /**
+                     * @param numeric $m
+                     */
+                    function foo($m) {
+                        if (!$m) {
+                            return $m;
+                        }
+                        return null;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param numeric $m
+                     *
+                     * @return null|numeric
+                     */
+                    function foo($m) {
+                        if (!$m) {
+                            return $m;
+                        }
+                        return null;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingStringReturnType56' => [
                 'input' => '<?php
                     function foo() {
@@ -69,6 +747,32 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingIntersectionReturnTypeBeforePhp81' => [
+                'input' => '<?php
+                    interface Foo {}
+
+                    function foo(Foo $f) {
+                        if ($f instanceof Countable) {
+                            return $f;
+                        }
+                        throw new Exception();
+                    }',
+                'output' => '<?php
+                    interface Foo {}
+
+                    /**
+                     * @return Foo&Countable
+                     */
+                    function foo(Foo $f): Countable {
+                        if ($f instanceof Countable) {
+                            return $f;
+                        }
+                        throw new Exception();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingStringReturnType70' => [
                 'input' => '<?php
                     function foo() {
@@ -79,6 +783,24 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                         return "hello";
                     }',
                 'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeEscapesAQuoteInAStringLiteral' => [
+                'input' => '<?php
+                    function foo() {
+                        return "it\'s";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return string
+                     *
+                     * @psalm-return \'it\\\'s\'
+                     */
+                    function foo() {
+                        return "it\'s";
+                    }',
+                'php_version' => '5.6',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
@@ -204,7 +926,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @return string[]
                      *
-                     * @psalm-return array{a: \'goodbye\'|\'hello\', b?: \'hello again\'}
+                     * @psalm-return array{a: \'goodbye\', b: \'hello again\'}|array{a: \'hello\'}
                      */
                     function foo(): array {
                         return rand(0, 1) ? ["a" => "hello"] : ["a" => "goodbye", "b" => "hello again"];
@@ -229,7 +951,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @return int[]
                      *
-                     * @psalm-return array{a?: 1, b?: 2}
+                     * @psalm-return array<never, never>|array{a: 1, b: 2}
                      */
                     function foo(): array {
                         if (rand(0, 1)) {
@@ -240,6 +962,31 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                             "a" => 1,
                             "b" => 2,
                         ];
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingUnsealedTKeyedArrayReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, string>} $a
+                     * @param list{int, ...<string>} $l
+                     */
+                    function foo(array $a, array $l) {
+                        return [$a, $l];
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, string>} $a
+                     * @param list{int, ...<string>} $l
+                     *
+                     * @return (int|string)[][]
+                     *
+                     * @psalm-return list{array{a: int, ...<string, string>}, list{int, ...<string>}}
+                     */
+                    function foo(array $a, array $l): array {
+                        return [$a, $l];
                     }',
                 'php_version' => '7.0',
                 'issues_to_fix' => ['MissingReturnType'],
@@ -304,7 +1051,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @return string[]
                      *
-                     * @psalm-return array{a: \'goodbye\'|\'hello\', b?: \'hello again\'}
+                     * @psalm-return array{a: \'goodbye\'}|array{a: \'hello\', b: \'hello again\'}
                      */
                     function foo(): array {
                         if (rand(0, 1)) {
@@ -908,6 +1655,101 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
+            'returnNullAndReturnTrue82' => [
+                'input' => '<?php
+                    function a() {
+                        if (rand(0,1)){
+                            return true;
+                        }
+
+                        return null;
+                    }',
+                'output' => '<?php
+                    function a(): true|null {
+                        if (rand(0,1)){
+                            return true;
+                        }
+
+                        return null;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTrue82' => [
+                'input' => '<?php
+                    function a() {
+                        return true;
+                    }',
+                'output' => '<?php
+                    function a(): true {
+                        return true;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTrue81' => [
+                'input' => '<?php
+                    function a() {
+                        return true;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return true
+                     */
+                    function a(): bool {
+                        return true;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnFalse82' => [
+                'input' => '<?php
+                    function a() {
+                        return false;
+                    }',
+                'output' => '<?php
+                    function a(): false {
+                        return false;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnIntOrFalse80' => [
+                'input' => '<?php
+                    function a() {
+                        return rand(0, 1) ? rand() : false;
+                    }',
+                'output' => '<?php
+                    function a(): int|false {
+                        return rand(0, 1) ? rand() : false;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnNullAndReturnTrueWithDocblock82' => [
+                'input' => '<?php
+                    /**
+                     * Does a.
+                     */
+                    function a() {
+                        return rand(0, 1) ? true : null;
+                    }',
+                'output' => '<?php
+                    /**
+                     * Does a.
+                     */
+                    function a(): true|null {
+                        return rand(0, 1) ? true : null;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'staticReturn5.6' => [
                 'input' => '<?php
                     class HelloWorld
@@ -1062,14 +1904,30 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'output' => '<?php
                     class A {}
 
-                    /**
-                     * @return A
-                     */
-                    function f()
+                    function f(): A
                     {
                         return new class extends A {};
                     }',
                 'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'returnAnonymClassOld' => [
+                'input' => '<?php
+                    function f()
+                    {
+                        return new class {};
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return object
+                     */
+                    function f()
+                    {
+                        return new class {};
+                    }',
+                'php_version' => '7.1',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
                 'allow_backwards_incompatible_changes' => true,
@@ -1263,6 +2121,78 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                         return $x;
                     }',
                 'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'propertiesOfTemplateReturn' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     * @return properties-of<T>
+                     */
+                    function p($o) { return []; }
+
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     */
+                    function q($o) { return p($o); }
+                    ',
+                'output' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     * @return properties-of<T>
+                     */
+                    function p($o) { return []; }
+
+                    /**
+                     * @template T of object
+                     *
+                     * @param T $o
+                     *
+                     * @return properties-of<T>
+                     */
+                    function q($o): array { return p($o); }
+                    ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'nullablePropertiesOfTemplateReturn' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     * @return properties-of<T>
+                     */
+                    function p($o) { return []; }
+
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     */
+                    function q($o, bool $b) { return $b ? p($o) : null; }
+                    ',
+                'output' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     * @return properties-of<T>
+                     */
+                    function p($o) { return []; }
+
+                    /**
+                     * @template T of object
+                     *
+                     * @param T $o
+                     *
+                     * @return null|properties-of<T>
+                     */
+                    function q($o, bool $b): array|null { return $b ? p($o) : null; }
+                    ',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],

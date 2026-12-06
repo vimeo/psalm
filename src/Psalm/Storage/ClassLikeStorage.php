@@ -380,6 +380,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $documenting_method_ids = [];
 
     /**
+     * The methods the class-like takes from its traits that take parameter types from the methods they override in
+     * it: a copy of the trait's method (see MethodSignatureInheritor)
+     *
+     * @var array<lowercase-string, MethodStorage>
+     */
+    public array $inheriting_trait_methods = [];
+
+    /**
      * @var array<lowercase-string, MethodIdentifier>
      */
     public array $inheritable_method_ids = [];
@@ -403,6 +411,22 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, Union>
      */
     public array $pseudo_property_get_types = [];
+
+    /**
+     * The names (`$name`) of the `@property` and `@property-write` tags in the docblock of the class itself, not
+     * inherited or used
+     *
+     * @var array<string, true>
+     */
+    public array $declared_pseudo_property_set_names = [];
+
+    /**
+     * The names (`$name`) of the `@property` and `@property-read` tags in the docblock of the class itself, not
+     * inherited or used
+     *
+     * @var array<string, true>
+     */
+    public array $declared_pseudo_property_get_names = [];
 
     /**
      * @var array<string, string>
@@ -440,9 +464,20 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?array $template_types = null;
 
     /**
+     * Whether each template is declared with `@template-covariant`. `false` doesn't mean invariant: a contravariant
+     * template is `false` here too. Read the variance of a template with getTemplateVariance().
+     *
      * @var array<int, bool>|null
      */
     public ?array $template_covariants = null;
+
+    /**
+     * The offsets of the templates declared with `@template-contravariant`. Read the variance of a template with
+     * getTemplateVariance().
+     *
+     * @var array<int, true>|null
+     */
+    public ?array $template_contravariants = null;
 
     /**
      * The templates declared with `@psalm-purity-template` (capability sets); the others are type templates.
@@ -483,9 +518,17 @@ final class ClassLikeStorage implements HasAttributesInterface
      * This is only used in the populator, which poulates the $template_extended_params property below.
      *
      * @internal
-     * @var array<string, non-empty-array<int, Union>>|null
+     * @var array<lowercase-string, non-empty-array<int, Union>>|null
      */
     public ?array $template_extended_offsets = null;
+
+    /**
+     * The offsets of the `*` arguments in $template_extended_offsets, which stand for the bound of the template
+     *
+     * @internal
+     * @var array<lowercase-string, non-empty-list<int>>
+     */
+    public array $template_extended_star_offsets = [];
 
     /**
      * A map of which generic classlikes are extended or implemented by this class or interface.
@@ -504,13 +547,13 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?array $template_extended_params = null;
 
     /**
-     * @var array<string, int>|null
+     * @var array<lowercase-string, int>|null
      */
     public ?array $template_type_extends_count = null;
 
 
     /**
-     * @var array<string, int>|null
+     * @var array<lowercase-string, int>|null
      */
     public ?array $template_type_implements_count = null;
 
@@ -519,7 +562,7 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?string $declaring_yield_fqcn = null;
 
     /**
-     * @var array<string, int>|null
+     * @var array<lowercase-string, int>|null
      */
     public ?array $template_type_uses_count = null;
 
@@ -697,6 +740,24 @@ final class ClassLikeStorage implements HasAttributesInterface
         }
 
         return $type_params;
+    }
+
+    /**
+     * How the type arguments of the template at $offset compare.
+     *
+     * @psalm-mutation-free
+     */
+    public function getTemplateVariance(int $offset): TemplateVariance
+    {
+        if (isset($this->template_contravariants[$offset])) {
+            return TemplateVariance::Contravariant;
+        }
+
+        if ($this->template_covariants[$offset] ?? false) {
+            return TemplateVariance::Covariant;
+        }
+
+        return TemplateVariance::Invariant;
     }
 
     /**

@@ -13,11 +13,16 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\ObjectShapeIntersection;
@@ -25,6 +30,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
+use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidCast;
 use Psalm\Issue\PossiblyInvalidCast;
@@ -60,19 +66,25 @@ use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_merge;
 use function array_pop;
+use function array_shift;
 use function array_values;
 use function count;
+use function preg_match;
 use function range;
+use function strlen;
 use function strtolower;
 
 /**
@@ -88,11 +100,18 @@ final class CastAnalyzer
         'Decimal\Decimal',
     ];
 
+    /**
+     * The widest bounded int range a cast turns into one literal per value
+     */
+    private const MAX_RANGE_LITERALS = 128;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Cast $stmt,
         Context $context,
     ): bool {
+        self::checkCastName($statements_analyzer, $stmt);
+
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
                 return false;
@@ -107,10 +126,11 @@ final class CastAnalyzer
                     }
                 }
 
-                $type = self::castIntAttempt(
+                $type = self::castNumericAttempt(
                     $statements_analyzer,
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
                     $stmt->expr,
+                    'int',
                     true,
                 );
             } else {
@@ -134,10 +154,11 @@ final class CastAnalyzer
                     self::handleRedundantCast($maybe_type, $statements_analyzer, $stmt);
                 }
 
-                $type = self::castFloatAttempt(
+                $type = self::castNumericAttempt(
                     $statements_analyzer,
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
                     $stmt->expr,
+                    'float',
                     true,
                 );
             } else {
@@ -291,6 +312,20 @@ final class CastAnalyzer
 
             if ($statements_analyzer->data_flow_graph) {
                 $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
+
+                // an object gives its properties
+                $properties_node = $stmt_expr_type === null
+                    ? null
+                    : ReceiverPropertyTaints::readAsArray(
+                        $statements_analyzer,
+                        $stmt_expr_type,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
+                    );
+
+                if ($properties_node !== null) {
+                    $type = $type->addParentNodes([$properties_node->id => $properties_node]);
+                }
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -349,6 +384,41 @@ final class CastAnalyzer
     }
 
     /**
+     * The types a value of a template is, as it is one of its bound and every type it is intersected with
+     * (`T&Stringable` of a `T as object` is a `Stringable`)
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    public static function getTemplateBoundAtomics(TTemplateParam $template): array
+    {
+        $bound_atomics = array_values($template->as->getAtomicTypes());
+
+        if (!$template->extra_types) {
+            return $bound_atomics;
+        }
+
+        $intersected_types = [];
+
+        foreach ($bound_atomics as $bound_atomic) {
+            if ($bound_atomic instanceof TNamedObject || $bound_atomic instanceof TTemplateParam) {
+                $intersected_types[] = $bound_atomic->setIntersectionTypes(
+                    [...$bound_atomic->extra_types, ...$template->extra_types],
+                );
+            } elseif ($bound_atomic instanceof TObject || $bound_atomic instanceof TMixed) {
+                // an object or anything that is also each of the intersected types is the first of them and the others
+                $extra_types = $template->extra_types;
+                $first_type = array_shift($extra_types);
+                $intersected_types[] = $first_type->setIntersectionTypes($extra_types);
+            } else {
+                $intersected_types[] = $bound_atomic;
+            }
+        }
+
+        return $intersected_types;
+    }
+
+    /**
      * A bare class-template type variable stands for the shape inferred at its construction site, and key-of<T> and
      * value-of<T> for their bound: that is what is being cast
      */
@@ -360,17 +430,24 @@ final class CastAnalyzer
         );
     }
 
-    public static function castIntAttempt(
+    /**
+     * @param 'int'|'float' $target
+     */
+    public static function castNumericAttempt(
         StatementsAnalyzer $statements_analyzer,
         Union $stmt_type,
         PhpParser\Node\Expr $stmt,
+        string $target,
         bool $explicit_cast = false,
     ): Union {
         $codebase = $statements_analyzer->getCodebase();
 
+        $is_int = $target === 'int';
+        $numeric_type = $is_int ? new TInt() : new TFloat();
+
         $risky_cast = [];
         $invalid_casts = [];
-        $valid_ints = [];
+        $valid_numbers = [];
         $castable_types = [];
 
         // a bare class-template type variable stands for the shape inferred at
@@ -379,104 +456,21 @@ final class CastAnalyzer
 
         $atomic_types = $stmt_type->getAtomicTypes();
 
-        $parent_nodes = [];
-
-        if ($statements_analyzer->data_flow_graph) {
-            $parent_nodes = $stmt_type->parent_nodes;
-        }
-
         while ($atomic_types) {
             $atomic_type = array_pop($atomic_types);
 
-            if ($atomic_type instanceof TInt) {
-                $valid_ints[] = $atomic_type;
+            $numbers = self::castScalarToNumber($codebase, $atomic_type, $is_int);
+
+            if ($numbers === []) {
+                $castable_types[] = $numeric_type;
 
                 continue;
             }
 
-            if ($atomic_type instanceof TFloat) {
-                $int = $atomic_type instanceof TLiteralFloat ? LiteralCast::toInt($atomic_type->value) : null;
-
-                if ($int === null) {
-                    $castable_types[] = new TInt();
-                } else {
-                    $valid_ints[] = new TLiteralInt($int);
-                }
+            if ($numbers !== null) {
+                $valid_numbers = [...$valid_numbers, ...$numbers];
 
                 continue;
-            }
-
-            if ($atomic_type instanceof TString) {
-                if ($atomic_type instanceof TLiteralString) {
-                    $valid_ints[] = new TLiteralInt((int) $atomic_type->value);
-                } elseif ($atomic_type instanceof TNumericString) {
-                    $castable_types[] = new TInt();
-                } else {
-                    // any normal string is technically $valid_int[] = new TLiteralInt(0);
-                    // however we cannot be certain that it's not inferred, therefore less strict
-                    $castable_types[] = new TInt();
-                }
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
-                $valid_ints[] = new TLiteralInt(0);
-                continue;
-            }
-
-            if ($atomic_type instanceof TTrue) {
-                $valid_ints[] = new TLiteralInt(1);
-                continue;
-            }
-
-            if ($atomic_type instanceof TBool) {
-                // do NOT use TIntRange here, as it will cause invalid behavior, e.g. bitwiseAssignment
-                $valid_ints[] = new TLiteralInt(0);
-                $valid_ints[] = new TLiteralInt(1);
-                continue;
-            }
-
-            // could be invalid, but allow it, as it is allowed for TString below too
-            if ($atomic_type instanceof TMixed
-                || $atomic_type instanceof TClosedResource
-                || $atomic_type instanceof TResource
-                || $atomic_type instanceof Scalar
-            ) {
-                $castable_types[] = new TInt();
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TNamedObject) {
-                $intersection_types = [$atomic_type];
-
-                if ($atomic_type->extra_types) {
-                    $intersection_types = [...$intersection_types, ...$atomic_type->extra_types];
-                }
-
-                foreach ($intersection_types as $intersection_type) {
-                    if (!$intersection_type instanceof TNamedObject) {
-                        continue;
-                    }
-
-                    // prevent "Could not get class storage for mixed"
-                    if (!$codebase->classExists($intersection_type->value)) {
-                        continue;
-                    }
-
-                    foreach (self::PSEUDO_CASTABLE_CLASSES as $pseudo_castable_class) {
-                        if (strtolower($intersection_type->value) === strtolower($pseudo_castable_class)
-                            || $codebase->classExtends(
-                                $intersection_type->value,
-                                $pseudo_castable_class,
-                            )
-                        ) {
-                            $castable_types[] = new TInt();
-                            continue 3;
-                        }
-                    }
-                }
             }
 
             if ($atomic_type instanceof TNonEmptyArray
@@ -484,7 +478,7 @@ final class CastAnalyzer
             ) {
                 $risky_cast[] = $atomic_type->getId();
 
-                $valid_ints[] = new TLiteralInt(1);
+                $valid_numbers[] = self::getNumericLiteral(1, $is_int);
 
                 continue;
             }
@@ -496,8 +490,8 @@ final class CastAnalyzer
                 // welcome to off-by-one hell if that happens :-)
                 $risky_cast[] = $atomic_type->getId();
 
-                $valid_ints[] = new TLiteralInt(0);
-                $valid_ints[] = new TLiteralInt(1);
+                $valid_numbers[] = self::getNumericLiteral(0, $is_int);
+                $valid_numbers[] = self::getNumericLiteral(1, $is_int);
 
                 continue;
             }
@@ -509,7 +503,7 @@ final class CastAnalyzer
             }
 
             // always 1 for "error" cases
-            $valid_ints[] = new TLiteralInt(1);
+            $valid_numbers[] = self::getNumericLiteral(1, $is_int);
 
             $invalid_casts[] = $atomic_type->getId();
         }
@@ -517,7 +511,7 @@ final class CastAnalyzer
         if ($invalid_casts) {
             IssueBuffer::maybeAdd(
                 new InvalidCast(
-                    $invalid_casts[0] . ' cannot be cast to int',
+                    $invalid_casts[0] . ' cannot be cast to ' . $target,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -525,7 +519,8 @@ final class CastAnalyzer
         } elseif ($risky_cast) {
             IssueBuffer::maybeAdd(
                 new RiskyCast(
-                    'Casting ' . $risky_cast[0] . ' to int has possibly unintended value of 0/1',
+                    'Casting ' . $risky_cast[0] . ' to ' . $target . ' has possibly unintended value of '
+                        . ($is_int ? '0/1' : '0.0/1.0'),
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -534,216 +529,131 @@ final class CastAnalyzer
             // todo: emit error here
         }
 
-        $valid_types = [...$valid_ints, ...$castable_types];
-
-        if (!$valid_types) {
-            $int_type = Type::getInt();
-        } else {
-            $int_type = TypeCombiner::combine(
-                $valid_types,
-                $codebase,
-            );
-        }
-
         return self::stripCastTaints(
             $statements_analyzer,
-            $int_type,
+            TypeCombiner::combine([...$valid_numbers, ...$castable_types] ?: [$numeric_type], $codebase),
             $stmt,
-            $parent_nodes,
-            'int',
+            $stmt_type->parent_nodes,
+            $target,
             $stmt_type,
         );
     }
 
-    public static function castFloatAttempt(
-        StatementsAnalyzer $statements_analyzer,
-        Union $stmt_type,
-        PhpParser\Node\Expr $stmt,
-        bool $explicit_cast = false,
-    ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+    /**
+     * The numbers (int) or (float) makes of a number, a string, a bool, null, mixed, a resource or an object that
+     * can be cast: [] stands for any number, and null for the other types
+     *
+     * @return list<Atomic>|null
+     */
+    private static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
+    {
+        if ($is_int ? $atomic_type instanceof TInt : $atomic_type instanceof TFloat) {
+            return [$atomic_type];
+        }
 
-        $risky_cast = [];
-        $invalid_casts = [];
-        $valid_floats = [];
-        $castable_types = [];
+        // from here on, a TFloat is cast to int and a TInt to float
+        if ($atomic_type instanceof TFloat) {
+            $int = $atomic_type instanceof TLiteralFloat ? LiteralCast::toInt($atomic_type->value) : null;
 
-        // a bare class-template type variable stands for the shape inferred at
-        // its construction site; that shape is what is being cast
-        $stmt_type = TypeVariableResolver::resolveTopLevel($stmt_type, $codebase);
+            return $int === null ? [] : [new TLiteralInt($int)];
+        }
 
-        $atomic_types = $stmt_type->getAtomicTypes();
+        if ($atomic_type instanceof TIntRange
+            && $atomic_type->min_bound !== null
+            && $atomic_type->max_bound !== null
+        ) {
+            if (($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS) {
+                $floats = [];
 
-        while ($atomic_types) {
-            $atomic_type = array_pop($atomic_types);
-
-            if ($atomic_type instanceof TFloat) {
-                $valid_floats[] = $atomic_type;
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TIntRange
-                && $atomic_type->min_bound !== null
-                && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
-            ) {
                 foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                    $valid_floats[] = new TLiteralFloat((float) $literal_int_value);
+                    $floats[] = new TLiteralFloat((float) $literal_int_value);
                 }
 
-                continue;
+                return $floats;
             }
 
-            if ($atomic_type instanceof TInt) {
-                if ($atomic_type instanceof TLiteralInt) {
-                    $valid_floats[] = new TLiteralFloat((float) $atomic_type->value);
-                } else {
-                    $castable_types[] = new TFloat();
-                }
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TString) {
-                if ($atomic_type instanceof TLiteralString) {
-                    $valid_floats[] = new TLiteralFloat((float) $atomic_type->value);
-                } else {
-                    // a numeric string can be any float, and any other string is technically
-                    // $valid_floats[] = new TLiteralFloat(0.0);
-                    // however we cannot be certain that it's not inferred, therefore less strict
-                    $castable_types[] = new TFloat();
-                }
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
-                $valid_floats[] = new TLiteralFloat(0.0);
-                continue;
-            }
-
-            if ($atomic_type instanceof TTrue) {
-                $valid_floats[] = new TLiteralFloat(1.0);
-                continue;
-            }
-
-            if ($atomic_type instanceof TBool) {
-                $valid_floats[] = new TLiteralFloat(0.0);
-                $valid_floats[] = new TLiteralFloat(1.0);
-                continue;
-            }
-
-            // could be invalid, but allow it, as it is allowed for TString below too
-            if ($atomic_type instanceof TMixed
-                || $atomic_type instanceof TClosedResource
-                || $atomic_type instanceof TResource
-                || $atomic_type instanceof Scalar
-            ) {
-                $castable_types[] = new TFloat();
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TNamedObject) {
-                foreach ([$atomic_type, ...$atomic_type->extra_types] as $intersection_type) {
-                    if (!$intersection_type instanceof TNamedObject) {
-                        continue;
-                    }
-
-                    // prevent "Could not get class storage for mixed"
-                    if (!$codebase->classExists($intersection_type->value)) {
-                        continue;
-                    }
-
-                    foreach (self::PSEUDO_CASTABLE_CLASSES as $pseudo_castable_class) {
-                        if (strtolower($intersection_type->value) === strtolower($pseudo_castable_class)
-                            || $codebase->classExtends(
-                                $intersection_type->value,
-                                $pseudo_castable_class,
-                            )
-                        ) {
-                            $castable_types[] = new TFloat();
-                            continue 3;
-                        }
-                    }
-                }
-            }
-
-            if ($atomic_type instanceof TNonEmptyArray
-                || ($atomic_type instanceof TKeyedArray && $atomic_type->isNonEmpty())
-            ) {
-                $risky_cast[] = $atomic_type->getId();
-
-                $valid_floats[] = new TLiteralFloat(1.0);
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TArray
-                || $atomic_type instanceof TKeyedArray
-            ) {
-                // if type is not specific, it can be both 0 or 1, depending on whether the array has data or not
-                // welcome to off-by-one hell if that happens :-)
-                $risky_cast[] = $atomic_type->getId();
-
-                $valid_floats[] = new TLiteralFloat(0.0);
-                $valid_floats[] = new TLiteralFloat(1.0);
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = array_merge($atomic_types, $atomic_type->as->getAtomicTypes());
-
-                continue;
-            }
-
-            // always 1.0 for "error" cases
-            $valid_floats[] = new TLiteralFloat(1.0);
-
-            $invalid_casts[] = $atomic_type->getId();
+            Perf\Collector::cap('literals.cast_int_range');
         }
 
-        if ($invalid_casts) {
-            IssueBuffer::maybeAdd(
-                new InvalidCast(
-                    $invalid_casts[0] . ' cannot be cast to float',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif ($risky_cast) {
-            IssueBuffer::maybeAdd(
-                new RiskyCast(
-                    'Casting ' . $risky_cast[0] . ' to float has possibly unintended value of 0.0/1.0',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif ($explicit_cast && !$castable_types) {
-            // todo: emit error here
+        if ($atomic_type instanceof TInt) {
+            return $atomic_type instanceof TLiteralInt ? [new TLiteralFloat((float) $atomic_type->value)] : [];
         }
 
-        $valid_types = [...$valid_floats, ...$castable_types];
+        if ($atomic_type instanceof TString) {
+            // a numeric string can be any number, and any other string is technically 0,
+            // however we cannot be certain that it's not inferred, therefore less strict
+            if (!$atomic_type instanceof TLiteralString) {
+                return [];
+            }
 
-        if (!$valid_types) {
-            $float_type = Type::getFloat();
-        } else {
-            $float_type = TypeCombiner::combine(
-                $valid_types,
-                $codebase,
-            );
+            if (!$is_int) {
+                return [new TLiteralFloat((float) $atomic_type->value)];
+            }
+
+            $int = LiteralCast::toInt($atomic_type->value);
+
+            return $int === null ? [] : [new TLiteralInt($int)];
         }
 
-        return self::stripCastTaints(
-            $statements_analyzer,
-            $float_type,
-            $stmt,
-            $stmt_type->parent_nodes,
-            'float',
-            $stmt_type,
-        );
+        if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+            return [self::getNumericLiteral(0, $is_int)];
+        }
+
+        if ($atomic_type instanceof TTrue) {
+            return [self::getNumericLiteral(1, $is_int)];
+        }
+
+        if ($atomic_type instanceof TBool) {
+            // do NOT use TIntRange here, as it will cause invalid behavior, e.g. bitwiseAssignment
+            return [self::getNumericLiteral(0, $is_int), self::getNumericLiteral(1, $is_int)];
+        }
+
+        // could be invalid, but allow it, as it is allowed for TString above too
+        if ($atomic_type instanceof TMixed
+            || $atomic_type instanceof TClosedResource
+            || $atomic_type instanceof TResource
+            || $atomic_type instanceof Scalar
+            || ($atomic_type instanceof TNamedObject && self::isPseudoCastableObject($codebase, $atomic_type))
+        ) {
+            return [];
+        }
+
+        return null;
+    }
+
+    private static function isPseudoCastableObject(Codebase $codebase, TNamedObject $atomic_type): bool
+    {
+        foreach ([$atomic_type, ...$atomic_type->extra_types] as $intersection_type) {
+            if (!$intersection_type instanceof TNamedObject) {
+                continue;
+            }
+
+            // prevent "Could not get class storage for mixed"
+            if (!$codebase->classExists($intersection_type->value)) {
+                continue;
+            }
+
+            foreach (self::PSEUDO_CASTABLE_CLASSES as $pseudo_castable_class) {
+                if (strtolower($intersection_type->value) === strtolower($pseudo_castable_class)
+                    || $codebase->classExtends(
+                        $intersection_type->value,
+                        $pseudo_castable_class,
+                    )
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getNumericLiteral(int $value, bool $is_int): TLiteralInt|TLiteralFloat
+    {
+        return $is_int ? new TLiteralInt($value) : new TLiteralFloat((float) $value);
     }
 
     /**
@@ -902,7 +812,7 @@ final class CastAnalyzer
             }
 
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = array_merge($atomic_types, $atomic_type->as->getAtomicTypes());
+                $atomic_types = array_merge($atomic_types, self::getTemplateBoundAtomics($atomic_type));
 
                 continue;
             }
@@ -999,14 +909,17 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
             ) {
-                $strings = [];
-                foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                    $strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
+                if (($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS) {
+                    $strings = [];
+                    foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
+                        $strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
+                    }
+
+                    return $strings;
                 }
 
-                return $strings;
+                Perf\Collector::cap('literals.cast_int_range');
             }
 
             // an int is cast to its canonical decimal form
@@ -1125,7 +1038,7 @@ final class CastAnalyzer
             $atomic_type = array_pop($atomic_types);
 
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = [...$atomic_types, ...array_values($atomic_type->as->getAtomicTypes())];
+                $atomic_types = [...$atomic_types, ...self::getTemplateBoundAtomics($atomic_type)];
 
                 continue;
             }
@@ -1311,7 +1224,16 @@ final class CastAnalyzer
             return $result_type;
         }
 
-        $removed_taints = $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+        $removed_taints = 0;
+
+        if ($cast_type !== 'string') {
+            $result_type = $result_type->setFromTypeVariable(false);
+        } elseif ($cast_value_type?->isFromTypeVariable() === true) {
+            $result_type = $result_type->setFromTypeVariable(true);
+            $removed_taints = TaintKind::ARRAY_ONLY;
+        }
+
+        $removed_taints |= $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
 
         if ($removed_taints !== 0 && $parent_nodes) {
             $cast_node = DataFlowNode::getForAssignment(
@@ -1328,6 +1250,11 @@ final class CastAnalyzer
                     0,
                     $removed_taints,
                 );
+            }
+
+            if ($statements_analyzer->taint_flow_graph && $cast_type === 'string') {
+                UrlHosts::recordCast($statements_analyzer->taint_flow_graph, $parent_nodes, $cast_node);
+                CanonicalPaths::recordFlow($statements_analyzer->taint_flow_graph, $parent_nodes, $cast_node);
             }
 
             $parent_nodes = [$cast_node->id => $cast_node];
@@ -1414,10 +1341,34 @@ final class CastAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
+        $cast = match (true) {
+            $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Double => 'float',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Bool_ => 'bool',
+            $stmt instanceof PhpParser\Node\Expr\Cast\String_ => 'string',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Object_ => 'object',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Array_ => 'array',
+            default => throw new UnexpectedValueException('Unexpected redundant cast ' . $stmt::class),
+        };
+        $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
+
         $file_manipulation = null;
+        $cast_start = (int) $stmt->getAttribute('startFilePos');
+        $cast_end = $cast_start;
+        if ($codebase->alter_code) {
+            preg_match(
+                '/\G\(\s*\w+\s*\)\s*/',
+                $codebase->getFileContents($statements_analyzer->getFilePath()),
+                $cast_token,
+                0,
+                $cast_start,
+            );
+            $cast_end += strlen($cast_token[0] ?? '');
+        }
+
         if ($maybe_type->from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
-                'Redundant cast to ' . $maybe_type->getKey() . ' given docblock-provided type',
+                $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
@@ -1425,14 +1376,14 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }
         } else {
             $issue = new RedundantCast(
-                'Redundant cast to ' . $maybe_type->getKey(),
+                $message,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
@@ -1440,8 +1391,8 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }
@@ -1529,5 +1480,41 @@ final class CastAnalyzer
         }
 
         return [$conversion_node->id => $conversion_node];
+    }
+
+    /**
+     * Reports the cast names PHP deprecates, whatever PHP version is analysed
+     */
+    private static function checkCastName(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr\Cast $stmt): void
+    {
+        [$name, $canonical_name] = match (true) {
+            $stmt instanceof PhpParser\Node\Expr\Cast\Int_
+                && $stmt->getAttribute('kind') === PhpParser\Node\Expr\Cast\Int_::KIND_INTEGER
+                => ['integer', 'int'],
+            $stmt instanceof PhpParser\Node\Expr\Cast\Bool_
+                && $stmt->getAttribute('kind') === PhpParser\Node\Expr\Cast\Bool_::KIND_BOOLEAN
+                => ['boolean', 'bool'],
+            $stmt instanceof PhpParser\Node\Expr\Cast\Double
+                && $stmt->getAttribute('kind') === PhpParser\Node\Expr\Cast\Double::KIND_DOUBLE
+                => ['double', 'float'],
+            $stmt instanceof PhpParser\Node\Expr\Cast\String_
+                && $stmt->getAttribute('kind') === PhpParser\Node\Expr\Cast\String_::KIND_BINARY
+                => ['binary', 'string'],
+            default => [null, null],
+        };
+
+        if ($name !== null) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedSyntax(
+                    PhpDeprecations::getDeprecatedSinceMessage(
+                        'The (' . $name . ') cast',
+                        8_05_00,
+                        '(' . $canonical_name . ')',
+                    ),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 }

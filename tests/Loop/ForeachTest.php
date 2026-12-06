@@ -84,6 +84,231 @@ final class ForeachTest extends TestCase
         );
     }
 
+    public function testAVariableDefinedOnSomeWaysOutOfTheLoopKeepsItsType(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<string> $list */
+                function atABreak(array $list, string $needle): string {
+                    foreach ($list as $item) {
+                        if ($item === $needle) {
+                            $found = $item;
+                            break;
+                        }
+                    }
+                    return $found ?? "";
+                }
+
+                /** @param non-empty-list<string> $list */
+                function atABreakOfALoopAlwaysEntered(array $list, string $needle): void {
+                    foreach ($list as $item) {
+                        if ($item === $needle) {
+                            $found = $item;
+                            break;
+                        }
+                    }
+                    /** @psalm-check-type-exact $found? = string */;
+                }
+
+                /** @param list<int> $list */
+                function inALoopPossiblyNotEntered(array $list): void {
+                    foreach ($list as $k => $item) {
+                        $last = $item;
+                    }
+                    /** @psalm-check-type-exact $last? = int */;
+                    /** @psalm-check-type-exact $k? = int<0, max> */;
+                    /** @psalm-check-type-exact $item? = int */;
+                }
+
+                /** @param list<int> $list */
+                function atABreakAndAtTheEnd(array $list): void {
+                    foreach ($list as $item) {
+                        if ($item > 2) {
+                            $x = 1;
+                            break;
+                        }
+                        $x = "s";
+                    }
+                    /** @psalm-check-type-exact $x? = "s"|1 */;
+                }
+
+                /** @param list<int> $list */
+                function atAContinue(array $list): void {
+                    foreach ($list as $item) {
+                        if ($item > 2) {
+                            $x = "c";
+                            continue;
+                        }
+                        $x = 1;
+                    }
+                    /** @psalm-check-type-exact $x? = "c"|1 */;
+                }
+
+                /** @param list<list<int>> $lists */
+                function inANestedLoop(array $lists): void {
+                    foreach ($lists as $list) {
+                        foreach ($list as $item) {
+                            $x = $item;
+                        }
+                    }
+                    /** @psalm-check-type-exact $x? = int */;
+                }
+
+                /** @param list<list<int>> $lists */
+                function atABreakOutOfTheOuterLoop(array $lists): void {
+                    foreach ($lists as $list) {
+                        foreach ($list as $item) {
+                            if ($item) {
+                                $x = $item;
+                                break 2;
+                            }
+                        }
+                    }
+                    /** @psalm-check-type-exact $x? = int */;
+                }
+
+                /** @param list<int> $list */
+                function byReference(array $list): void {
+                    foreach ($list as &$item) {
+                        $item++;
+                    }
+                    /** @psalm-check-type-exact $item? = int */;
+                }
+
+                /** @param list<int> $list */
+                function unsetAtTheEnd(array $list): void {
+                    foreach ($list as $item) {
+                        $x = $item;
+                        unset($x);
+                    }
+                    echo $x;
+                }
+
+                /** @param list<string> $list */
+                function readAfterTheLoop(array $list, string $needle): void {
+                    foreach ($list as $item) {
+                        if ($item === $needle) {
+                            $found = $item;
+                            break;
+                        }
+                    }
+                    echo $found;
+                }
+
+                /** @param list<int> $list */
+                function notFromABodyEndingInAReturn(array $list, bool $c): int {
+                    foreach ($list as $_) {
+                        if ($c) {
+                            $a = 1;
+                            break;
+                        }
+                        $a = "s";
+                        return 0;
+                    }
+                    /** @psalm-check-type-exact $a? = 1 */;
+                    return $a ?? 0;
+                }
+
+                /** @param list<int> $list */
+                function notFromABodyEndingInAThrow(array $list, bool $c): int {
+                    foreach ($list as $_) {
+                        if ($c) {
+                            $a = 1;
+                            break;
+                        }
+                        $a = "s";
+                        throw new Exception($a);
+                    }
+                    /** @psalm-check-type-exact $a? = 1 */;
+                    return $a ?? 0;
+                }
+
+                /** @param list<int> $list */
+                function notAtTheNextIterationFromABodyEndingInAReturn(array $list): void {
+                    foreach ($list as $_) {
+                        /** @psalm-check-type-exact $x? = 1 */;
+                        if (rand(0, 1)) {
+                            $x = 1;
+                            continue;
+                        }
+                        $x = "s";
+                        return;
+                    }
+                }
+
+                /** @param list<int> $list */
+                function possiblyDefinedBeforeTheLoopWithNoType(array $list, int $n): void {
+                    switch ($n) {
+                        case 1:
+                            $x = "s";
+                            break;
+                    }
+                    foreach ($list as $_) {
+                        $x = 1;
+                    }
+                    echo $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedVariable 95:26',
+                'MixedArgument 95:26',
+                'PossiblyUndefinedVariable 106:26',
+                'PossiblyUndefinedVariable 160:26',
+                'MixedArgument 160:26',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testInvalidIteratorNamesTheScalarTypeWithoutItsValue(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param non-empty-string $s */
+                function f(string $s): void {
+                    foreach (5 as $_) {}
+                    foreach (1.5 as $_) {}
+                    foreach ("abc" as $_) {}
+                    foreach (true as $_) {}
+                    foreach ($s as $_) {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Cannot iterate over int',
+                'Cannot iterate over float',
+                'Cannot iterate over string',
+                'Cannot iterate over true',
+                'Cannot iterate over string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAnItemAssignedToAVariableOfAPreviousIterationCreatesTheArray(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -210,6 +435,625 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $metas */
+                    function f(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            return;
+                        }
+                    }
+
+                    function g(): void {
+                        $x = 0;
+                        while (rand(0, 1)) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param list<string> $metas */
+                    function h(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                            } else {
+                                $x = "s";
+                                return;
+                            }
+                        }
+                    }',
+            ],
+            'breakTwoDoesNotRedefineAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function ints(): array {
+                        return [1];
+                    }
+
+                    $v = 1;
+                    $after_inner = 1;
+
+                    foreach (ints() as $_) {
+                        foreach (ints() as $_) {
+                            $v = "s";
+                            break 2;
+                        }
+
+                        $after_inner = $v;
+                    }
+
+                    $after_outer = $v;',
+                'assertions' => [
+                    '$after_inner===' => '1',
+                    '$after_outer===' => "'s'|1",
+                ],
+            ],
+            'mongodbCursorInterfaceWithoutTypeArgumentsYieldsDocuments' => [
+                'code' => '<?php
+                    function rows(MongoDB\Driver\CursorInterface $cursor): void {
+                        foreach ($cursor as $document) {
+                            /** @psalm-check-type-exact $document = array<array-key, mixed>|object */;
+                        }
+                        $current = $cursor->current();
+                        /** @psalm-check-type-exact $current = array<array-key, mixed>|object */;
+                    }',
+            ],
+            'mongodbCursorInterfaceWithTypeArgumentsYieldsItsKeysAndDocuments' => [
+                'code' => '<?php
+                    /** @param MongoDB\Driver\CursorInterface<int, array<array-key, mixed>> $cursor */
+                    function rows(MongoDB\Driver\CursorInterface $cursor): void {
+                        foreach ($cursor as $key => $document) {
+                            /** @psalm-check-type-exact $key = int */;
+                            /** @psalm-check-type-exact $document = array<array-key, mixed> */;
+                        }
+                        $current = $cursor->current();
+                        /** @psalm-check-type-exact $current = array<array-key, mixed> */;
+                        $currentKey = $cursor->key();
+                        /** @psalm-check-type-exact $currentKey = int */;
+                    }',
+            ],
+            'variableAssignedBeforeABreakTwoLevelsOutInsideALoopIsDefinedAfterTheLoopItLeaves' => [
+                'code' => '<?php
+                    /** @param non-empty-list<non-empty-list<string>> $rows */
+                    function pick(array $rows): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($rows as $row) {
+                                foreach ($row as $cell) {
+                                    $picked = $cell;
+                                    if ($cell === "x") {
+                                        break 2;
+                                    }
+                                }
+                            }
+                            /** @psalm-check-type-exact $picked = string */;
+                        }
+                    }',
+            ],
+            'continueTwoFromANestedLoopContinuesTheOuterLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $_) {
+                            if ($x !== null) {
+                                echo "seen";
+                            }
+                            foreach ($a as $v) {
+                                if ($v === 1) {
+                                    $x = 1;
+                                    continue 2;
+                                }
+                            }
+                            $x = null;
+                        }
+                    }',
+            ],
+            'continueThreeFromASwitchInTwoLoopsContinuesTheOuterLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $_) {
+                            if ($x !== null) {
+                                echo "seen";
+                            }
+                            foreach ($a as $v) {
+                                switch ($v) {
+                                    case 1:
+                                        $x = 1;
+                                        continue 3;
+                                }
+                            }
+                            $x = null;
+                        }
+                    }',
+            ],
+            'continueThreeFromThreeLoopsContinuesTheOutermostLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $_) {
+                            if ($x !== null) {
+                                echo "seen";
+                            }
+                            foreach ($a as $_b) {
+                                foreach ($a as $v) {
+                                    if ($v === 1) {
+                                        $x = 1;
+                                        continue 3;
+                                    }
+                                }
+                                $x = null;
+                            }
+                            $x = null;
+                        }
+                    }',
+            ],
+            'variableAssignedBeforeEveryBreakAndContinueOfALoopInsideALoopIsDefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param non-empty-list<string> $candidates */
+                    function pick(array $candidates): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($candidates as $candidate) {
+                                if ($candidate === "y") {
+                                    $picked = 1;
+                                    continue;
+                                }
+                                $picked = 2;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            }
+                            /** @psalm-check-type-exact $picked = 1|2 */;
+                        }
+                    }',
+            ],
+            'variableAssignedBeforeEveryBreakOfALoopInsideALoopKeepsEveryBreakType' => [
+                'code' => '<?php
+                    /** @param non-empty-list<string> $candidates */
+                    function pick(array $candidates): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($candidates as $candidate) {
+                                if ($candidate === "y") {
+                                    $picked = 1;
+                                    break;
+                                }
+                                $picked = "s";
+                                break;
+                            }
+                            /** @psalm-check-type-exact $picked = 1|"s" */;
+                        }
+                    }',
+            ],
+            'searchLoopInsideALoopKeepsWhatItFinds' => [
+                'code' => '<?php
+                    /** @param list<non-empty-list<int>> $lists */
+                    function search(array $lists): void {
+                        foreach ($lists as $list) {
+                            $found = null;
+                            foreach ($list as $s) {
+                                if ($s > 5) {
+                                    $found = $s;
+                                    break;
+                                }
+                            }
+                            /** @psalm-check-type-exact $found = int<6, max>|null */;
+                        }
+                    }',
+            ],
+            'foreachValueByReferenceNarrowedByABreakChangesTheArray' => [
+                'code' => '<?php
+                    /** @param list<list<int|string>> $lists */
+                    function f(array $lists): void {
+                        foreach ($lists as $list) {
+                            foreach ($list as &$v) {
+                                if (is_int($v)) {
+                                    break;
+                                }
+                                $v = null;
+                            }
+                            unset($v);
+                            /** @psalm-check-type-exact $list = list<int|null|string> */;
+                        }
+                    }',
+            ],
+            'propertyNarrowedBeforeTheLoopIsKeptAfterABreakNotReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    /** @param list<int> $l */
+                    function keep(O $o, array $l): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        foreach ($l as $_) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+
+                        return $o->p->imm();
+                    }',
+            ],
+            'varUnsetAndRedefinedBeforeAJumpStaysDefined' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items): int {
+                        $x = 0;
+                        foreach ($items as $i) {
+                            if ($i > 1) {
+                                unset($x);
+                                $x = 4;
+                                break;
+                            }
+                            if ($i) {
+                                unset($x);
+                                $x = 2;
+                                continue;
+                            }
+                        }
+                        return $x;
+                    }',
+            ],
+            'varUnsetBeforeAContinueThroughFinallyAssigningItStaysDefined' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items): int {
+                        $x = 0;
+                        foreach ($items as $_) {
+                            try {
+                                unset($x);
+                                continue;
+                            } finally {
+                                $x = 3;
+                            }
+                        }
+                        return $x;
+                    }',
+            ],
+            'foreachValueKeyIsNotWhatTheLastIterationWrote' => [
+                'code' => '<?php
+                    final class Id {}
+                    final class Photo {}
+
+                    function takesId(Id $_id): void {}
+
+                    /** @param non-empty-list<array{photo: Id}> $links */
+                    function f(array $links): void {
+                        foreach ($links as $link) {
+                            takesId($link["photo"]);
+                        }
+
+                        foreach ($links as $link) {
+                            takesId($link["photo"]);
+                            $link["photo"] = new Photo();
+                        }
+                    }',
+            ],
+            'whileConditionValueKeyIsNotWhatTheLastIterationWrote' => [
+                'code' => '<?php
+                    final class Id {}
+                    final class Photo {}
+
+                    function takesId(Id $_id): void {}
+
+                    /** @return array{photo: Id}|null */
+                    function nextLink(): ?array {
+                        return rand(0, 1) ? ["photo" => new Id()] : null;
+                    }
+
+                    function f(): void {
+                        $link = nextLink();
+                        if ($link === null) {
+                            return;
+                        }
+                        takesId($link["photo"]);
+
+                        while ($link = nextLink()) {
+                            takesId($link["photo"]);
+                            $link["photo"] = new Photo();
+                        }
+                    }',
+            ],
+            'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
+                'code' => '<?php
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Items implements IteratorAggregate {
+                        #[Override]
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator(["a"]);
+                        }
+                    }
+
+                    final class Holder {
+                        private ?Items $items = null;
+
+                        public function names(): void {
+                            foreach (($this->items ??= new Items()) as $name) {
+                                echo $name;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'yieldFromAnIteratorAggregateGivenByACoalesceAssignment' => [
+                'code' => '<?php
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Items implements IteratorAggregate {
+                        #[Override]
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator(["a"]);
+                        }
+                    }
+
+                    final class Holder {
+                        private ?Items $items = null;
+
+                        /** @return Generator<int, string, mixed, void> */
+                        public function names(): Generator {
+                            yield from ($this->items ??= new Items());
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'foreachAndYieldFromAnAggregateOfARawIteratorGivenByACoalesceAssignment' => [
+                'code' => '<?php
+                    final class RawIt implements Iterator {
+                        #[Override]
+                        public function current(): string { return "a"; }
+                        #[Override]
+                        public function key(): int { return 0; }
+                        #[Override]
+                        public function next(): void {}
+                        #[Override]
+                        public function rewind(): void {}
+                        #[Override]
+                        public function valid(): bool { return false; }
+                    }
+
+                    final class AggRaw implements IteratorAggregate {
+                        #[Override]
+                        public function getIterator(): RawIt { return new RawIt(); }
+                    }
+
+                    final class H {
+                        private ?AggRaw $aggRaw = null;
+
+                        public function a(): void {
+                            foreach (($this->aggRaw ??= new AggRaw()) as $v) {
+                                echo $v;
+                            }
+                        }
+
+                        public function b(): Generator {
+                            yield from ($this->aggRaw ??= new AggRaw());
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.3',
+            ],
+            'methodCallOnArrayElementSetInLoop' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var array<int, Box> */
+                    $values = [];
+                    $merged = [];
+                    foreach ($values as $key => $value) {
+                        $merged[$key] = isset($merged[$key]) ? $merged[$key]->merge($value) : $value;
+                    }',
+                'assertions' => [
+                    '$merged===' => 'array<int, Box>',
+                ],
+            ],
+            'propertyFetchOnArrayElementSetInLoop' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var array<int, Box> */
+                    $values = [];
+                    $nexts = [];
+                    foreach ($values as $key => $value) {
+                        $nexts[$key] = isset($nexts[$key]) ? $nexts[$key]->next : $value;
+                    }',
+                'assertions' => [
+                    '$nexts===' => 'array<int, Box|null>',
+                ],
+            ],
+            'offsetFetchOnArrayElementSetInLoop' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var array<int, Box> */
+                    $values = [];
+                    /** @var array<int, list<Box>> */
+                    $lists = [];
+                    $firsts = [];
+                    foreach ($lists as $key => $list) {
+                        $firsts[$key] = isset($firsts[$key]) ? $firsts[$key][0] : $list;
+                    }',
+                'assertions' => [
+                    '$firsts===' => 'array<int, Box|list<Box>>',
+                ],
+            ],
+            'methodCallOnLoopVariableStartingAsNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var list<Box> */
+                    $values = [];
+                    $context = null;
+                    foreach ($values as $after) {
+                        $context = $context === null ? $after : $context->merge($after);
+                    }',
+                'assertions' => [
+                    '$context===' => 'Box|null',
+                ],
+            ],
+            'methodCallInElseOfLoopVariableStartingAsNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var list<Box> */
+                    $values = [];
+                    $context = null;
+                    $merges = 0;
+                    foreach ($values as $after) {
+                        if ($context === null) {
+                            $context = $after;
+                        } else {
+                            $context = $context->merge($after);
+                            $merges++;
+                        }
+                    }',
+                'assertions' => [
+                    '$context===' => 'Box|null',
+                    '$merges===' => 'int<0, max>',
+                ],
+            ],
+            'propertyFetchOnLoopVariableStartingAsNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var list<Box> */
+                    $values = [];
+                    $context = null;
+                    foreach ($values as $after) {
+                        $context = $context === null ? $after : $context->next;
+                    }',
+                'assertions' => [
+                    '$context===' => 'Box|null',
+                ],
+            ],
+            'methodCallOnWhileLoopVariableStartingAsNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+
+                        public function merge(Box $other): Box {
+                            return $other;
+                        }
+                    }
+
+                    /** @var list<Box> */
+                    $values = [];
+                    $context = null;
+                    $i = 0;
+                    while ($i < count($values)) {
+                        $after = $values[$i++];
+                        $context = $context === null ? $after : $context->merge($after);
+                    }',
+                'assertions' => [
+                    '$context===' => 'Box|null',
+                ],
+            ],
+            'foreachIteratedExpressionIsAnalysedOnce' => [
+                'code' => '<?php
+                    class Entity {
+                        public ?int $id = null;
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert !null $this->id
+                         */
+                        public function getIdAssert(): int {
+                            return 1;
+                        }
+                    }
+
+                    function onlyValue(Entity $entity): void {
+                        foreach ([$entity->getIdAssert()] as $_) {
+                        }
+                    }
+
+                    function keyAndValue(Entity $entity): void {
+                        foreach ([$entity->getIdAssert()] as $_key => $_value) {
+                        }
+                    }
+
+                    function destructured(Entity $entity): void {
+                        foreach ([[$entity->getIdAssert()]] as [$_first]) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'foreachIteratedExpressionIncrementsOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    foreach ([$i++] as $_) {
+                    }',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+            ],
             'foreachCounterIncrementedThroughAReferenceIsWidened' => [
                 'code' => <<<'PHP'
                     <?php
@@ -652,7 +1496,7 @@ final class ForeachTest extends TestCase
 
                         unset($row);
 
-                        /** @psalm-check-type-exact $rows = list<array{extra?: 1, label: string}> */
+                        /** @psalm-check-type-exact $rows = list<array{extra: 1, label: \'a\'}|array{label: string}> */
                         echo count($rows);
                     }',
                 'assertions' => [],
@@ -849,6 +1693,36 @@ final class ForeachTest extends TestCase
 
                     function iterate(AttributeReader $reader): void {
                         foreach ($reader->read() as $class => $attribute) {
+                            /** @psalm-check-type-exact $class = class-string<MappingAttribute> */
+                            /** @psalm-check-type-exact $attribute = MappingAttribute|RepeatableAttributeCollection<MappingAttribute> */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachOverAClassStringMapReturnedByAStaticMethodWithATemplateOfTheSameName' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface MappingAttribute {}
+
+                    /** @template T of MappingAttribute */
+                    final class RepeatableAttributeCollection {}
+
+                    final class AttributeReader {
+                        /**
+                         * @return class-string-map<T, T|RepeatableAttributeCollection<T>>
+                         *
+                         * @template T of MappingAttribute
+                         */
+                        public static function read(): array {
+                            return [];
+                        }
+                    }
+
+                    function iterate(): void {
+                        foreach (AttributeReader::read() as $class => $attribute) {
                             /** @psalm-check-type-exact $class = class-string<MappingAttribute> */
                             /** @psalm-check-type-exact $attribute = MappingAttribute|RepeatableAttributeCollection<MappingAttribute> */
                         }
@@ -1111,6 +1985,42 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $continued = list<\'skipped\'|null> */;
                     }',
             ],
+            'variableAssignedBeforeEveryBreakOfANonEmptyLoopInsideALoopIsDefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param non-empty-list<string> $candidates */
+                    function pick(array $candidates): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($candidates as $candidate) {
+                                $picked = $candidate;
+                                if ($picked !== "x") {
+                                    break;
+                                }
+                            }
+                            /** @psalm-check-type-exact $picked = string */;
+                        }
+                    }',
+            ],
+            'variablePossiblyUndefinedFromATryAssignedBeforeEveryBreakIsDefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return 1;
+                    }
+
+                    /** @param non-empty-list<string> $candidates */
+                    function pick(array $candidates): void {
+                        try {
+                            $picked = mayThrow();
+                        } catch (Exception $_) {
+                        }
+                        foreach ($candidates as $candidate) {
+                            $picked = $candidate;
+                            if ($candidate !== "x") {
+                                break;
+                            }
+                        }
+                        /** @psalm-check-type-exact $picked = string */;
+                    }',
+            ],
             'superglobalReadInALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function f(): array {
@@ -1121,6 +2031,35 @@ final class ForeachTest extends TestCase
                         }
 
                         return array_keys($GLOBALS);
+                    }',
+            ],
+            'unknownVariableAfterExtractNarrowedByACallInALoop' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    /**
+                     * @param list<string> $rows
+                     * @param array<string, mixed> $vars
+                     */
+                    function render(array $rows, array $vars): void {
+                        extract($vars);
+                        foreach ($rows as $_row) {
+                            takesInt($campaignid);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'variableDefinedByAByRefClosureUseInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $c */
+                    function f(array $c): void {
+                        foreach ($c as $_) {
+                            $f = function () use (&$cu): void {
+                                $cu = 1;
+                            };
+                            $f();
+                        }
                     }',
             ],
             'switchVariableWithContinue' => [
@@ -1618,7 +2557,7 @@ final class ForeachTest extends TestCase
                       continue;
                     }',
                 'assertions' => [
-                    '$a' => 'bool',
+                    '$a' => 'true',
                 ],
             ],
             'falseToBoolInBreak' => [
@@ -2159,6 +3098,47 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachAlwaysEnteredKeepsWhatItsBodyAssignsAVariableNarrowerThanBefore' => [
+                'code' => '<?php
+                    function f(?int $x): int {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                        }
+                        /** @psalm-check-type-exact $x = 1 */;
+                        return $x;
+                    }',
+            ],
+            'nestedForeachCountsInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    function f(): int {
+                        $total = 0;
+                        foreach ([1, 2] as $_) {
+                            foreach ([3, 4] as $_) {
+                                while (rand(0, 1)) {
+                                    $n = ($n ?? 0) + 1;
+                                    $total += $n;
+                                }
+                            }
+                        }
+                        /** @psalm-check-type-exact $total = int<0, max> */;
+                        return $total;
+                    }',
+            ],
+            'nestedForeachConcatenatesInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    /** @param list<list<non-empty-string>> $lists */
+                    function f(array $lists): string {
+                        $s = "";
+                        foreach ($lists as $l) {
+                            foreach ($l as $item) {
+                                $acc = ($acc ?? "") . $item;
+                                $s .= $acc;
+                            }
+                        }
+                        /** @psalm-check-type-exact $s = string */;
+                        return $s;
+                    }',
+            ],
             'iteratorForeach' => [
                 'code' => '<?php
                     /**
@@ -2394,6 +3374,7 @@ final class ForeachTest extends TestCase
 
                     unset($v);',
                 'assertions' => [
+                    // what the loop writes, and what the closure leaves from the types it was created with
                     '$a===' => "non-empty-array<int, 'x'|1|2|5>",
                 ],
             ],
@@ -2759,8 +3740,8 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'assertions' => [
-                    '$direct===' => 'int<1, max>',
-                    '$deep===' => 'int<1, max>',
+                    '$direct===' => 'int',
+                    '$deep===' => 'int',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2803,7 +3784,7 @@ final class ForeachTest extends TestCase
                             $results[$elem]++;
                         }
 
-                        return isset($results['one']) && $results['one'] == 4;
+                        return $results['one'] == 4;
                     }
 
                     class Counter {
@@ -2982,6 +3963,450 @@ final class ForeachTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullIterator'],
             ],
+            'foreachOverANonEmptyArrayWithAContinueRunsAtLeastOnce' => [
+                'code' => '<?php
+                    final class Flag {
+                        public function equals(Flag $other): bool {
+                            return $this === $other;
+                        }
+                    }
+
+                    /** @param non-empty-array<Flag> $items */
+                    function withContinue(array $items): Flag {
+                        $last = null;
+                        foreach ($items as $item) {
+                            if ($last === null) {
+                                $last = $item;
+                                continue;
+                            }
+                            if (!$last->equals($item)) {
+                                return new Flag();
+                            }
+                        }
+                        return $last;
+                    }
+
+                    /** @param array<Flag> $items */
+                    function maybeEmpty(array $items): ?Flag {
+                        $last = null;
+                        foreach ($items as $item) {
+                            if ($last === null) {
+                                $last = $item;
+                                continue;
+                            }
+                        }
+                        /** @psalm-check-type-exact $last = Flag|null */;
+                        return $last;
+                    }
+
+                    /** @param non-empty-list<int> $items */
+                    function unchangedOnSomePaths(array $items): bool {
+                        $seen = false;
+                        foreach ($items as $item) {
+                            if ($item > 3) {
+                                $seen = true;
+                                continue;
+                            }
+                        }
+                        /** @psalm-check-type-exact $seen = bool */;
+                        return $seen;
+                    }',
+            ],
+            'itemKeyedByTheValueIsForgottenOnEachIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int|string> $r
+                     * @param list<string> $keys
+                     */
+                    function f(array $r, array $keys): void {
+                        $k = 'z';
+                        $r[$k] = 1;
+                        foreach ($keys as $k) {
+                            $y = $r[$k];
+                            /** @psalm-check-type-exact $y = int|string */;
+                            $r[$k] = 1;
+                        }
+                    }
+                PHP,
+            ],
+            'itemKeyedByTheValueIsForgottenOnEachIterationUnderANarrowedKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int|string> $r
+                     * @param list<string> $keys
+                     */
+                    function f(array $r, array $keys): void {
+                        $k = 'z';
+                        $r[$k] = 1;
+                        foreach ($keys as $k) {
+                            if ($k === 'a') {
+                                $y = $r[$k];
+                                /** @psalm-check-type-exact $y = int|string */;
+                            }
+                            $r[$k] = 1;
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAListTheCovariantTemplateOfNewInferredAsNeverHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template-covariant T of Countable */
+                    final class Bounded {
+                        /** @return list<T> */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function f(): void {
+                        foreach ((new Bounded())->all() as $x) {
+                            echo count($x);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAnEmptyArrayHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        foreach ([] as $x) {
+                            echo count($x);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAnEmptyArrayVariableHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $items = [];
+
+                        foreach ($items as $item) {
+                            echo count($item);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAListOfNeverHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $x) {
+                            echo count($x);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAnArrayOfNeverHasNoKeyAndNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $k => $v) {
+                            echo strlen($k), count($v);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachDestructuringAListOfNeverHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as [$a, $b]) {
+                            echo count($a), count($b);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAnIterableOfNeverHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param iterable<int, never> $items */
+                    function f(iterable $items): void {
+                        foreach ($items as $k => $x) {
+                            echo $k, count($x);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverATraversableOfNeverHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param Traversable<int, never> $items */
+                    function f(Traversable $items): void {
+                        foreach ($items as $x) {
+                            echo count($x);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverAnIteratorAggregateOfNeverHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @implements IteratorAggregate<int, never> */
+                    final class Nothing implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    function f(Nothing $nothing): void {
+                        foreach ($nothing as $x) {
+                            echo count($x);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachByReferenceOverAnEmptyArrayHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $items = [];
+
+                        foreach ($items as &$item) {
+                            $item = count($item);
+                        }
+
+                        unset($item);
+                    }
+                PHP,
+            ],
+            'foreachOverNeverStillGivesTheVariablesTheBodyWritesTheirTypeOfAnyLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): bool {
+                        $found = false;
+                        $total = 0;
+
+                        foreach (nothing() as $x) {
+                            if (count($x) > 1) {
+                                $found = true;
+                            }
+
+                            $total += count($x);
+                        }
+
+                        /** @psalm-check-type-exact $found = bool */;
+                        /** @psalm-check-type-exact $total = int<0, max> */;
+
+                        return $found;
+                    }
+                PHP,
+            ],
+            'foreachOverAnArrayTheOuterLoopFillsAfterItsFirstIterationStillChecksItsItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $input */
+                    function f(array $input): int {
+                        $seen = [];
+                        $sum = 0;
+
+                        foreach ($input as $i) {
+                            foreach ($seen as $s) {
+                                /** @psalm-check-type-exact $s = int */;
+                                $sum += $s;
+                            }
+
+                            $seen[] = $i;
+                        }
+
+                        return $sum;
+                    }
+                PHP,
+            ],
+            'foreachOverNeverReportsNothingForWhatTheBodyDoesWithTheItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class User {
+                        public int $id = 0;
+
+                        public function name(): string {
+                            return '';
+                        }
+                    }
+
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function takesUser(User $user): void {
+                        echo $user->id;
+                    }
+
+                    function f(): int {
+                        foreach (nothing() as $key => $user) {
+                            $copy = $user;
+                            echo $copy->id, $user->id, $user->name(), $user['a'], $user + 1, 'a' . $user;
+                            echo (string) $user;
+                            takesUser($user);
+                            $users = [$user];
+                            $users[$user] = 1;
+                            foreach ($user as $inner) {
+                                echo $inner;
+                            }
+                            if ($user instanceof User) {
+                                echo $key + 1;
+                            }
+                            $closure = fn() => $user->id;
+                            $user->id = 5;
+                            echo json_encode([$user, $closure]);
+
+                            return $user;
+                        }
+
+                        return 0;
+                    }
+
+                    function g(): void {
+                        foreach (nothing() as [$a, $b]) {
+                            echo count($a), count($b);
+                        }
+                    }
+                PHP,
+            ],
+            'foreachOverNeverReportsNothingForTheChecksCallsAndReturnsOfTheItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public const C = 1;
+
+                        public static function m(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function takesInt(int $i): int {
+                        return $i;
+                    }
+
+                    /** @return Generator<int, mixed> */
+                    function gen(): Generator {
+                        foreach (nothing() as $item) {
+                            yield $item;
+                        }
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $item) {
+                            if (is_string($item) || is_int($item) || is_array($item) || is_object($item)) {
+                                echo 1;
+                            }
+
+                            if ($item instanceof Foo) {
+                                echo 2;
+                            }
+
+                            if ($item === 1 || $item == 'a') {
+                                echo 3;
+                            }
+
+                            echo match ($item) {
+                                1 => 'a',
+                                default => 'b',
+                            };
+
+                            switch ($item) {
+                                case 1:
+                                    echo 4;
+                                    break;
+                                default:
+                                    echo 5;
+                            }
+
+                            $item();
+                            $item::m();
+                            echo $item::C;
+                            $object = new $item();
+                            $copy = clone $item;
+                            echo takesInt($item);
+                            $typed = static fn(): int => $item;
+                            $typedToo = function () use ($item): int {
+                                return $item;
+                            };
+                            echo "x {$item} y $item";
+                            echo json_encode([$object, $copy, $typed, $typedToo]);
+                        }
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'foreachOverAnEmptyListOrAListOfIntsHasIntItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never>|list<int> */
+                    function items(): array {
+                        return [];
+                    }
+
+                    function f(): int {
+                        foreach (items() as $item) {
+                            /** @psalm-check-type-exact $item = int */;
+
+                            return $item;
+                        }
+
+                        return 0;
+                    }
+                PHP,
+            ],
+            'arithmeticOnAVariableAssignedInTheSamePassIsExact' => [
+                'code' => '<?php
+                    /** @param 2 $n */
+                    function takesTwo(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $names = ["a", "b", "c"];
+
+                        foreach ($list as $_) {
+                            $i = 0;
+                            echo $names[$i++];
+                            echo $names[$i++];
+                            takesTwo($i);
+
+                            $j = 5;
+                            $j -= 2;
+                            $j--;
+                            takesTwo($j);
+
+                            $k = 1;
+                            $k = $k + 1;
+                            takesTwo($k);
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -2992,6 +4417,319 @@ final class ForeachTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableNotAssignedBeforeAContinueInsideALoopIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param non-empty-list<string> $candidates */
+                    function pick(array $candidates): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($candidates as $candidate) {
+                                if ($candidate === "y") {
+                                    continue;
+                                }
+                                $picked = $candidate;
+                                if ($picked !== "x") {
+                                    break;
+                                }
+                            }
+                            echo $picked;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'undefinedVariableReadInALoopIsMixedOnEveryIteration' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param list<string> $rows */
+                    function render(array $rows): void {
+                        foreach ($rows as $_row) {
+                            takesInt($campaignid);
+                        }
+                    }',
+                'error_message' => 'MixedArgument',
+                'error_levels' => ['UndefinedVariable'],
+            ],
+            'undefinedVariableAssignedOnAnotherPathIsMixedOnEveryIterationOfALoop' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param list<string> $rows */
+                    function render(array $rows): void {
+                        if (rand(0, 1)) {
+                            $campaignid = 5;
+                            return;
+                        }
+                        foreach ($rows as $_row) {
+                            takesInt($campaignid);
+                        }
+                    }',
+                'error_message' => 'MixedArgument',
+                'error_levels' => ['UndefinedVariable'],
+            ],
+            'variableReadWhereUndefinedOnOnePathBeforeALoopKeepsWhatTheLoopAssigns' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param list<string> $rows */
+                    function f(array $rows): void {
+                        if (rand(0, 1)) {
+                            $x = 1;
+                        } else {
+                            /** @psalm-suppress UndefinedVariable, MixedArgument */
+                            takesInt($x);
+                        }
+                        foreach ($rows as $row) {
+                            if (isset($x)) {
+                                takesInt($x);
+                            }
+                            $x = $row;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42 - Argument 1 of takesInt expects int, but 1|string provided',
+            ],
+            'byRefOutParamAfterAnUndefinedReadInALoopKeepsItsType' => [
+                'code' => '<?php
+                    function takesString(string $_s): void {}
+
+                    /** @param list<string> $rows */
+                    function f(array $rows): void {
+                        foreach ($rows as $row) {
+                            /** @psalm-suppress UndefinedVariable, MixedArgument */
+                            if (is_string($matches)) {
+                                takesString($matches);
+                            }
+                            if (preg_match("/a/", $row, $matches)) {
+                                takesString($matches[0]);
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'invalidGeneratorIteratorShowsTheRefinedSendType' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, non-empty-string, void> */
+                    function g(): Generator {
+                        $x = yield 1;
+                        echo $x;
+                    }
+
+                    foreach (g() as $_) {}',
+                'error_message' => 'non-null send() type Generator<int, int, non-empty-string',
+            ],
+            'possiblyInvalidGeneratorIteratorShowsTheSendType' => [
+                'code' => '<?php
+                    /** @param list<int>|Generator<int, int, string, void> $a */
+                    function f($a): void {
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'Cannot iterate over generator with non-null send() type Generator<int, int, string',
+            ],
+            'nullableIteratorShowsTheRefinedType' => [
+                'code' => '<?php
+                    /** @param list{5, non-empty-string}|null $a */
+                    function f(?array $a): void {
+                        foreach ($a as $_) {}
+                    }',
+                'error_message' => 'PossiblyNullIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34 - Cannot iterate over nullable var list{5, non-empty-string}|null',
+            ],
+            'propertyNarrowedBeforeTheLoopIsForgottenAfterABreakReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    /** @param list<int> $l */
+                    function reassign(O $o, array $l): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        foreach ($l as $_) {
+                            $o = new O();
+                            break;
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'propertyNarrowedBeforeNestedLoopsIsForgottenAfterABreak2ReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    /** @param list<int> $l */
+                    function reassign(O $o, array $l): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        foreach ($l as $_) {
+                            while (true) {
+                                $o = new O();
+                                break 2;
+                            }
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'offsetNarrowedBeforeTheLoopIsForgottenAfterABreakReassigningItsArray' => [
+                'code' => '<?php
+                    /** @param array{k: int|null} $a */
+                    function reassign(array $a): int {
+                        if ($a["k"] === null) {
+                            return 0;
+                        }
+
+                        foreach ([1] as $_) {
+                            $a = ["k" => null];
+                            break;
+                        }
+
+                        return $a["k"] + 1;
+                    }',
+                'error_message' => 'PossiblyNullOperand',
+            ],
+            'varUnsetBeforeContinueIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $items */
+                    function f(array $items): void {
+                        $x = 0;
+                        foreach ($items as $i) {
+                            if ($i) {
+                                unset($x);
+                                continue;
+                            }
+                            $x = 5;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varConditionallyUnsetInTheBodyIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items): void {
+                        $x = 0;
+                        foreach ($items as $i) {
+                            if ($i) {
+                                unset($x);
+                            }
+                            echo $i;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varUnsetBeforeBreakIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items): void {
+                        $x = 0;
+                        foreach ($items as $i) {
+                            if ($i) {
+                                unset($x);
+                                break;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varUnsetBeforeOneOfSeveralBreaksIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items, bool $other): void {
+                        $x = 0;
+                        foreach ($items as $i) {
+                            if ($i) {
+                                unset($x);
+                                break;
+                            }
+                            if ($other) {
+                                break;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varUnsetBeforeOneOfSeveralContinuesIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items, bool $other): void {
+                        $x = 0;
+                        foreach ($items as $i) {
+                            if ($i) {
+                                unset($x);
+                                continue;
+                            }
+                            if ($other) {
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varUnsetBeforeContinueOfTheOuterLoopIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $a
+                     * @param list<int> $b
+                     */
+                    function f(array $a, array $b): void {
+                        $x = 0;
+                        foreach ($a as $v) {
+                            foreach ($b as $w) {
+                                if ($w) {
+                                    unset($x);
+                                    continue 2;
+                                }
+                            }
+                            $x = 1;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'foreachIteratedExpressionAssertedTwiceInTheLoop' => [
+                'code' => '<?php
+                    class Entity {
+                        public ?int $id = null;
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert !null $this->id
+                         */
+                        public function getIdAssert(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(Entity $entity): void {
+                        foreach ([$entity->getIdAssert(), $entity->getIdAssert()] as $_) {
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'foreachOverATemplateReportsEveryTypeOfItsBound' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3069,6 +4807,23 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
+            ],
+            'foreachKeyBoundByReferenceToTheValueAssignsItTheNextKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class C {
+                        public function run(): void {}
+                    }
+
+                    /** @param list<C> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $k => $v) {
+                            $v->run();
+                            $k =& $v;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:13',
             ],
             'foreachReadOfAVariableAssignedOnlyBeforeContinue' => [
                 'code' => <<<'PHP'
@@ -3288,6 +5043,40 @@ final class ForeachTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:38',
             ],
+            'variableAssignedAfterABreakTwoLevelsOutIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param non-empty-list<non-empty-list<string>> $rows */
+                    function pick(array $rows): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($rows as $row) {
+                                foreach ($row as $cell) {
+                                    if ($cell === "x") {
+                                        break 2;
+                                    }
+                                    $picked = $cell;
+                                }
+                            }
+                            echo $picked;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedAfterABreakInsideALoopIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param non-empty-list<string> $candidates */
+                    function pick(array $candidates): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($candidates as $candidate) {
+                                if ($candidate === "x") {
+                                    break;
+                                }
+                                $picked = $candidate;
+                            }
+                            echo $picked;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'foreachKeyAndDestructuredValueNotNullAfterBreakingLoopOnNonEmptyArray' => [
                 'code' => '<?php
                     /** @param non-empty-array<int, array{int, string|null}> $argument_map */
@@ -3328,6 +5117,7 @@ final class ForeachTest extends TestCase
                         $moo = $foo;
                     }',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => ['ContinueTargetingSwitch'],
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php
@@ -3457,6 +5247,27 @@ final class ForeachTest extends TestCase
                         }
                     }',
                 'error_message' => 'ContinueOutsideLoop - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'continueThreeFromThreeLoopsSkipsTheRestOfTheMiddleLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        foreach ($a as $_) {
+                            $x = null;
+                            foreach ($a as $_b) {
+                                if ($x !== null) {
+                                    echo "seen";
+                                }
+                                foreach ($a as $v) {
+                                    if ($v === 1) {
+                                        $x = 1;
+                                        continue 3;
+                                    }
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
             ],
             'possiblyUndefinedVariableInForeachDueToBreakBefore' => [
                 'code' => '<?php
@@ -3599,6 +5410,290 @@ final class ForeachTest extends TestCase
                         return $z;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'foreachOverNeverLeavesAVariableOnlyItsBodyAssignsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): int {
+                        foreach (nothing() as $x) {
+                            $seen = 1;
+                        }
+
+                        return $seen;
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:16',
+            ],
+            'foreachOverNeverDoesNotSilenceTheRestOfTheLoopItIsIn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        foreach ($ints as $i) {
+                            foreach (nothing() as $x) {
+                                echo count($x);
+                            }
+
+                            echo strlen($i);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25',
+            ],
+            'foreachOverAListOfNeverStillReportsUndefinedFunctionOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $item) {
+                            echo count($item);
+                            undefined_function();
+                        }
+                    }
+                PHP,
+                'error_message' => 'UndefinedFunction',
+            ],
+            'foreachOverAStaleEmptyPropertyStillReportsUndefinedFunctionOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Collector {
+                        /** @var list<int> */
+                        public array $ids = [];
+                    }
+
+                    function f(): void {
+                        $c = new Collector();
+                        $c->ids = [];
+                        // a closure called through a variable: what it writes is not followed, so $c->ids stays []
+                        $fill = function (Collector $c): void {
+                            $c->ids[] = 1;
+                        };
+                        $fill($c);
+
+                        foreach ($c->ids as $item) {
+                            echo count($item);
+                            undefined_function();
+                        }
+                    }
+                PHP,
+                'error_message' => 'UndefinedFunction',
+            ],
+            'foreachOverAListOfNeverStillReportsUndefinedVariableOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $item) {
+                            echo count($item);
+                            echo $undefined;
+                        }
+                    }
+                PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'foreachOverAStaleEmptyPropertyStillReportsUndefinedVariableOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Collector {
+                        /** @var list<int> */
+                        public array $ids = [];
+                    }
+
+                    function f(): void {
+                        $c = new Collector();
+                        $c->ids = [];
+                        // a closure called through a variable: what it writes is not followed, so $c->ids stays []
+                        $fill = function (Collector $c): void {
+                            $c->ids[] = 1;
+                        };
+                        $fill($c);
+
+                        foreach ($c->ids as $item) {
+                            echo count($item);
+                            echo $undefined;
+                        }
+                    }
+                PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'foreachOverAListOfNeverStillReportsInvalidArgumentOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $item) {
+                            echo count($item);
+                            echo strlen([]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'foreachOverAStaleEmptyPropertyStillReportsInvalidArgumentOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Collector {
+                        /** @var list<int> */
+                        public array $ids = [];
+                    }
+
+                    function f(): void {
+                        $c = new Collector();
+                        $c->ids = [];
+                        // a closure called through a variable: what it writes is not followed, so $c->ids stays []
+                        $fill = function (Collector $c): void {
+                            $c->ids[] = 1;
+                        };
+                        $fill($c);
+
+                        foreach ($c->ids as $item) {
+                            echo count($item);
+                            echo strlen([]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'foreachOverNeverMethodCallOnTheItemDoesNotHideTheRestOfTheBody' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class User {
+                        public function name(): string {
+                            return '';
+                        }
+                    }
+
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $user) {
+                            $user->name();
+                            undefined_function();
+                        }
+                    }
+                PHP,
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:13',
+            ],
+            'foreachOverNeverMethodCallOnTheItemDoesNotHideAnInvalidArgumentAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class User {
+                        public function name(): string {
+                            return '';
+                        }
+                    }
+
+                    /** @return list<never> */
+                    function nothing(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (nothing() as $user) {
+                            $user->name();
+                            echo strlen([]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25',
+            ],
+            'foreachOverAnEmptyListOrAListOfIntsStillChecksItsInts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<never>|list<int> */
+                    function items(): array {
+                        return [];
+                    }
+
+                    function f(): void {
+                        foreach (items() as $item) {
+                            echo strlen($item);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'foreachOverAPossiblyEmptyListStillChecksItsItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $items */
+                    function f(array $items): void {
+                        foreach ($items as $item) {
+                            echo strlen($item);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'arithmeticOnAVariableThatMayHoldAnEarlierIterationsValueIsARange' => [
+                'code' => '<?php
+                    /** @param 1 $n */
+                    function takesOne(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list, bool $carry): void {
+                        $previous = 0;
+
+                        foreach ($list as $_) {
+                            $i = 0;
+
+                            if ($carry) {
+                                $i = $previous;
+                            }
+
+                            $i++;
+                            $previous = $i;
+                            takesOne($i);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38',
+            ],
+            'arithmeticInAnInnerLoopOnAVariableAssignedInTheOuterPassIsARange' => [
+                'code' => '<?php
+                    /** @param 1 $n */
+                    function takesOne(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            $i = 0;
+
+                            while (rand(0, 1)) {
+                                $i++;
+                                takesOne($i);
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42',
             ],
         ];
     }
