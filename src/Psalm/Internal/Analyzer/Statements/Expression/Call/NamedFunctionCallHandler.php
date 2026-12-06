@@ -504,7 +504,8 @@ final class NamedFunctionCallHandler
         ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of ' . $function_id,
+                    $codebase->config->forbidden_function_messages[$function_id]
+                        ?? 'You have forbidden the use of ' . $function_id,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),

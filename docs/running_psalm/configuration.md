@@ -983,12 +983,13 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method`, and also matches calls through its subclasses, `new` for `Class::__construct`, and first-class callables. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
   <function name="var_dump" />
-  <function name="dd" />
+  <function name="dd" message="Remove debugging calls." />
+  <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead." />
 </forbiddenFunctions>
 ```
 

@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\DeprecatedMethod;
+use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalMethod;
 use Psalm\IssueBuffer;
@@ -44,6 +45,7 @@ final class MethodCallProhibitionAnalyzer
 
         CliOutput::checkMethodCall($statements_analyzer, $context, $method_id, $code_location);
         self::checkBuiltinDeprecation($statements_analyzer, $method_id, $code_location, $suppressed_issues);
+        self::checkForbidden($statements_analyzer, $method_id, $code_location, $suppressed_issues);
 
         $method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
@@ -84,6 +86,40 @@ final class MethodCallProhibitionAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Reports a call of a method `<forbiddenFunctions>` lists as `Class::method`
+     *
+     * @param  string[]     $suppressed_issues
+     */
+    public static function checkForbidden(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $config = $codebase->config;
+
+        if (!$config->forbidden_functions) {
+            return;
+        }
+
+        $forbidden_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
+
+        if (!isset($config->forbidden_functions[$forbidden_id])) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new ForbiddenCode(
+                $config->forbidden_function_messages[$forbidden_id]
+                    ?? 'You have forbidden the use of ' . $forbidden_id,
+                $code_location,
+            ),
+            $suppressed_issues,
+        );
     }
 
     /**

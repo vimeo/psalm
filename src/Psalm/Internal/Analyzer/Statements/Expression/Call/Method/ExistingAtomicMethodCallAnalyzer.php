@@ -358,6 +358,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
             );
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+            );
         } else {
             MethodCallProhibitionAnalyzer::analyze(
                 $statements_analyzer,
