@@ -8018,7 +8018,7 @@ final class ClassTemplateTest extends TestCase
                     final class Holder {
                         /** @return object{T: int} */
                         public function get(): object {
-                            return (object) ["a" => 1];
+                            return new DateTimeImmutable();
                         }
                     }',
                 'error_message' => "does not match the declared return type 'object{(T:Holder as string):int}' for Holder::get",

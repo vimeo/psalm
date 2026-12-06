@@ -159,7 +159,8 @@ final class TObjectWithProperties extends TObject
 
         foreach ($this->template_keys as $key => $template) {
             $type = $this->template_properties[$key];
-            $properties_string .= ($properties_string === '' ? '' : ', ') . $template->getId($exact, true)
+            $properties_string .= ($properties_string === '' ? '' : ', ')
+                . ($exact && !$template->extra_types ? '(' . $template->getId() . ')' : $template->getId($exact))
                 . ($type->possibly_undefined ? '?' : '') . ':' . $type->getId($exact);
         }
 
