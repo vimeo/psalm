@@ -8,8 +8,12 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -284,6 +288,31 @@ final class AssertAnnotationTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testTheBodyIsAnalysedAfterAnAssertionNamingAMissingClass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-assert Missing $v */
+                function f(mixed $v): void {
+                    echo $undefinedVar;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedDocblockClass', 'UndefinedVariable', 'MixedArgument'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
 
@@ -5243,6 +5272,58 @@ final class AssertAnnotationTest extends TestCase
                         $either->isLeft() ? testLeft($either) : testRight($either);
                     }',
             ],
+            'negatedInstanceofClosedInheritanceTooFewTemplateParams' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @psalm-inheritors A|B
+                     */
+                    interface I {}
+                    /** @implements I<int, string> */
+                    final class A implements I {}
+                    /** @implements I<int, string> */
+                    final class B implements I {}
+
+                    /** @param I<int> $x */
+                    function f(I $x): void {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'negatedInstanceofClosedInheritanceTooFewTemplateParamsUsesAsType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @psalm-inheritors A<T, U> | B<T, U>
+                     */
+                    interface I {}
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @implements I<T, U>
+                     */
+                    final class A implements I {}
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @implements I<T, U>
+                     */
+                    final class B implements I {}
+
+                    /** @param I<int> $x */
+                    function f(I $x): void {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B<int, string> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
+            ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
                     /**
@@ -6556,6 +6637,36 @@ final class AssertAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class ParentClass {
+                        /** @psalm-assert T $value */
+                        public static function assertValue(mixed $value): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:48'
+                    . ' - Docblock-defined class, interface or enum named T does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionNamingAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-assert Missing $value */
+                    function assertMissing(mixed $value): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalAssertionNamingAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true Missing $value */
+                    function isMissing(mixed $value): bool {
+                        return is_object($value);
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfAUnionWithAReceiverThatAssertsNothing' => [
                 'code' => '<?php
                     final class A {

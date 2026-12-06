@@ -19,6 +19,7 @@ use Psalm\Storage\Capabilities;
 use function array_column;
 use function array_map;
 use function getcwd;
+use function ksort;
 use function preg_quote;
 use function sort;
 use function strpos;
@@ -342,6 +343,72 @@ final class UnusedCodeTest extends TestCase
         $issue = IssueBuffer::getIssuesDataForFile($file_path)[0];
         $this->assertSame('UnnecessaryVarAnnotation', $issue->type);
         $this->assertTrue($issue->is_fixable);
+    }
+
+    public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $public_property = 0;
+                    private int $private_property = 0;
+
+                    public function publicMethod(): void {}
+                    private function privateMethod(): void {}
+                }
+
+                final class C {
+                    public int $used = 0; public int $same_line = 0;
+
+                    public function __construct(public int $promoted = 0) {}
+
+                    public function getUsed(): int { return $this->used; } private function sameLineMethod(): void {}
+                }
+
+                final class D { public int $one_line = 0; }
+
+                final class B {
+                    public int $fetched_property = 0;
+                }
+
+                /** @return mixed */
+                function f(B $b, string $name) {
+                    return $b->$name;
+                }
+
+                new A();
+                echo (new C())->used, (new C())->getUsed();
+                new D();
+            ',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->selected_text] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'PossiblyUnusedMethod publicMethod' => true,
+                'PossiblyUnusedProperty $fetched_property' => false,
+                'PossiblyUnusedProperty $one_line' => false,
+                'PossiblyUnusedProperty $promoted' => false,
+                'PossiblyUnusedProperty $public_property' => true,
+                'PossiblyUnusedProperty $same_line' => false,
+                'UnusedMethod privateMethod' => true,
+                'UnusedMethod sameLineMethod' => false,
+                'UnusedProperty $private_property' => true,
+            ],
+            $fixable,
+        );
     }
 
     public function testAFixableIssueOfTheBodyOfALoopOverNeverStaysFixable(): void
@@ -2503,6 +2570,66 @@ final class UnusedCodeTest extends TestCase
                     final class Foo extends FooBase {}
 
                     createFoo(Foo::class)->baz();',
+            ],
+            'usedInterfaceConstructorInstantiatedFromClassString' => [
+                'code' => '<?php
+                    interface I {
+                        public function __construct(int $a);
+                    }
+
+                    abstract class AbstractImpl implements I {
+                        public function __construct(protected int $a) {}
+                    }
+
+                    interface J extends I {
+                        public function get(): int;
+                    }
+
+                    final class Impl extends AbstractImpl implements J {
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }
+
+                    /** @param class-string<J> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->get();
+                    }
+
+                    echo make(Impl::class);',
+            ],
+            'usedConstructorInstantiatedFromUnionOfClassStrings' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public int $a) {}
+                    }
+
+                    final class B {
+                        public function __construct(public int $a) {}
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->a;
+                    }
+
+                    echo make(A::class);',
+            ],
+            'usedAbstractConstructorInstantiatedFromSelfClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public function __construct(public int $a) {}
+
+                        /** @param class-string<self> $class */
+                        public static function make(string $class): int {
+                            return (new $class(1))->a;
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    echo Child::make(Child::class);',
             ],
             'usedMethodReferencedByString' => [
                 'code' => '<?php

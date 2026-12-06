@@ -120,6 +120,9 @@ final class IssueBuffer
     /** @var array<int, array<int, CodeIssue>> */
     private static array $recorded_issues = [];
 
+    /** @var array<int, bool> whether each recording level is the one of a trial analysis */
+    private static array $trial_recording_levels = [];
+
     /**
      * The recorded issues that are fixable: bubbleUp() adds them as such
      *
@@ -570,31 +573,54 @@ final class IssueBuffer
     /**
      * @psalm-external-mutation-free
      */
-    private static function removeRecordedIssue(string $issue_type, int $file_offset): void
-    {
-        $recorded_issues = self::$recorded_issues[self::$recording_level];
-        $filtered_issues = [];
+    private static function removeRecordedIssue(
+        string $file_path,
+        string $issue_type,
+        int $file_offset,
+        bool $enclosing_levels,
+    ): void {
+        // a loop around the one being analysed may have recorded the issue, as in the header of a nested foreach
+        $lowest_level = $enclosing_levels ? 1 : self::$recording_level;
 
-        foreach ($recorded_issues as $issue) {
-            [$from] = $issue->code_location->getSelectionBounds();
+        for ($level = self::$recording_level; $level >= $lowest_level; --$level) {
+            $filtered_issues = [];
 
-            if ($issue::getIssueType() !== $issue_type || $from !== $file_offset) {
-                $filtered_issues[] = $issue;
+            foreach (self::$recorded_issues[$level] as $issue) {
+                [$from] = $issue->code_location->getSelectionBounds();
+
+                // an included file is analysed while the loops of its includer record
+                if ($issue::getIssueType() !== $issue_type
+                    || $from !== $file_offset
+                    || $issue->getFilePath() !== $file_path
+                ) {
+                    $filtered_issues[] = $issue;
+                }
+            }
+
+            self::$recorded_issues[$level] = $filtered_issues;
+
+            /** @psalm-suppress ImpureStaticProperty the trial levels are only read */
+            if (self::$trial_recording_levels[$level] ?? false) {
+                break;
             }
         }
-
-        self::$recorded_issues[self::$recording_level] = $filtered_issues;
     }
 
     /**
      * This will try to remove an issue that has been added for emission
      *
+     * @param bool $enclosing_levels whether to also remove the issue from what the enclosing recording levels hold,
+     *                               up to the one of a trial analysis
      * @psalm-external-mutation-free
      */
-    public static function remove(string $file_path, string $issue_type, int $file_offset): void
-    {
+    public static function remove(
+        string $file_path,
+        string $issue_type,
+        int $file_offset,
+        bool $enclosing_levels = true,
+    ): void {
         if (self::$recording_level > 0) {
-            self::removeRecordedIssue($issue_type, $file_offset);
+            self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
         }
 
         if (!isset(self::$issues_data[$file_path])) {
@@ -840,6 +866,17 @@ final class IssueBuffer
                 if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
                     continue;
                 }
+
+                $selectors = $filter->getSelectors();
+
+                if ($selectors !== []) {
+                    $selected = str_replace($config->base_dir, '', implode(', ', $selectors));
+                } elseif ($filter->hasMissingPaths()) {
+                    $selected = 'paths that do not exist';
+                } else {
+                    $selected = 'an errorLevel without paths or references';
+                }
+
                 $issues[] = new IssueData(
                     IssueData::SEVERITY_ERROR,
                     0,
@@ -848,11 +885,7 @@ final class IssueBuffer
                     sprintf(
                         'Suppressed issue type "%s" for %s was not thrown.',
                         $type,
-                        str_replace(
-                            $config->base_dir,
-                            '',
-                            implode(', ', [...$filter->getFiles(), ...$filter->getDirectories()]),
-                        ),
+                        $selected,
                     ),
                     $config->source_filename ?? '',
                     '',
@@ -1581,6 +1614,7 @@ final class IssueBuffer
         self::$error_count = 0;
         self::$recording_level = 0;
         self::$recorded_issues = [];
+        self::$trial_recording_levels = [];
         self::$unused_suppressions = [];
         self::$used_suppressions = [];
     }
@@ -1613,12 +1647,15 @@ final class IssueBuffer
     /**
      * Increase the recording level in order to start recording issues instead of adding them while in a loop
      *
+     * @param bool $is_trial whether what is analysed until stopRecording() may not hold for the code: remove() then
+     *                       leaves what the enclosing levels recorded
      * @psalm-external-mutation-free
      */
-    public static function startRecording(): void
+    public static function startRecording(bool $is_trial = false): void
     {
         ++self::$recording_level;
         self::$recorded_issues[self::$recording_level] = [];
+        self::$trial_recording_levels[self::$recording_level] = $is_trial;
     }
 
     /**

@@ -1918,6 +1918,39 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'moduloOfAnIntByAUnionOfLiteralInts' => [
+                'code' => '<?php
+                    function getId(): int {
+                        return 1234;
+                    }
+
+                    /** @return 16|1000 */
+                    function getSmallFirst(): int {
+                        return 1000;
+                    }
+
+                    /** @return 1000|16 */
+                    function getBigFirst(): int {
+                        return 16;
+                    }
+
+                    /** @return -1000|16 */
+                    function getNegativeBig(): int {
+                        return 16;
+                    }
+
+                    $a = getId() % getSmallFirst();
+                    $b = getId() % getBigFirst();
+                    $c = getId() % getNegativeBig();
+                    $d = getId() % (rand(0, 1) ? 1000 : 16);
+                    if ($d >= 16) {}',
+                'assertions' => [
+                    '$a===' => 'int<-999, 999>',
+                    '$b===' => 'int<-999, 999>',
+                    '$c===' => 'int<-999, 999>',
+                    '$d===' => 'int<-999, 999>',
+                ],
+            ],
             'numericAddition' => [
                 'code' => '<?php
                     $a = "5";
@@ -2943,6 +2976,156 @@ final class BinaryOperationTest extends TestCase
                     '$j' => 'int<100, 110>',
                 ],
             ],
+            'plusAssignOfAnIntToALiteralInALoopIsNotOneSided' => [
+                'code' => '<?php
+                    /** @param list<int> $deltas */
+                    function report(array $deltas, bool $apply): void {
+                        foreach ($deltas as $delta) {
+                            $score = 10;
+                            if ($apply) {
+                                $score += $delta;
+                            }
+                            if ($score < 10) {
+                                echo "penalty";
+                            }
+                        }
+                    }',
+            ],
+            'minusAssignOfAnIntFromALiteralInALoopIsNotOneSided' => [
+                'code' => '<?php
+                    /** @param list<int> $deltas */
+                    function report(array $deltas): void {
+                        foreach ($deltas as $delta) {
+                            $left = 100;
+                            $left -= $delta;
+                            if ($left >= 100) {
+                                echo "nothing spent";
+                            }
+                        }
+                    }',
+            ],
+            'plusAssignOfAnIntPropertyToALiteralInALoopIsNotOneSided' => [
+                'code' => '<?php
+                    final class Line {
+                        public int $depth = 0;
+                    }
+
+                    /** @param list<Line> $lines */
+                    function indent(array $lines): void {
+                        foreach ($lines as $line) {
+                            $indent = 4;
+                            $indent += $line->depth;
+                            if ($indent < 4) {
+                                echo "dedent";
+                            }
+                        }
+                    }',
+            ],
+            'minusAssignOfAnIntFromALiteralInAWhileLoopIsNotOneSided' => [
+                'code' => '<?php
+                    /** @param list<int> $amounts */
+                    function f(array $amounts): void {
+                        while ($amounts) {
+                            $amount = array_pop($amounts);
+                            $n = 5;
+                            $n -= $amount;
+                            if ($n > 4) {
+                                echo "more";
+                            }
+                        }
+                    }',
+            ],
+            'plusAssignOfANegativeLiteralInALoopThatBreaksIsNotNonNegative' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $i = 0;
+                        foreach ($xs as $_) {
+                            $i += -2;
+                            break;
+                        }
+                        if ($i < 0) {
+                            echo "negative";
+                        }
+                    }',
+            ],
+            'minusAssignOfANegativeLiteralInALoopStillWidens' => [
+                'code' => '<?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        $i -= -2;
+                    }',
+                'assertions' => [
+                    '$i' => 'int<0, max>',
+                ],
+            ],
+            'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
+                'code' => '<?php
+                    $x = 0;
+                    $s = 2;
+                    while (rand(0, 1)) {
+                        $x += $s;
+                    }',
+                'assertions' => [
+                    '$x' => 'int<0, max>',
+                ],
+            ],
+            'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
+                'code' => '<?php
+                    $x = 0;
+                    $s = 2;
+                    while (rand(0, 1)) {
+                        $x -= $s;
+                    }',
+                'assertions' => [
+                    '$x' => 'int<min, 0>',
+                ],
+            ],
+            'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @param list<bool> $flags
+                     * @return int<0, max>
+                     */
+                    function f(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count += $flag ? 1 : 0;
+                        }
+                        return $count;
+                    }
+
+                    /**
+                     * @param list<bool> $flags
+                     * @return int<min, 0>
+                     */
+                    function g(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count -= $flag ? 1 : 0;
+                        }
+                        return $count;
+                    }',
+            ],            'incrementOfTheMaxIntLiteralInALoopDoesNotCrash' => [
+                'code' => '<?php
+                    $i = 9223372036854775807;
+                    while (rand(0, 1)) {
+                        $i++;
+                    }',
+                'assertions' => [
+                    '$i' => 'float|int',
+                ],
+            ],
+            'decrementOfTheMinIntLiteralInALoopDoesNotCrash' => [
+                'code' => '<?php
+                    $i = -9223372036854775807 - 1;
+                    while (rand(0, 1)) {
+                        $i--;
+                    }',
+                'assertions' => [
+                    '$i' => 'float|int',
+                ],
+            ],
             'coalesceStatementWithThrowOrExitNarrowsTheLeftOperand' => [
                 'code' => '<?php
                     /** @var ?string $a */
@@ -3405,6 +3588,37 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
                 'php_version' => '8.1',
+            ],
+            'substrShorterLiteralIsPossible' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr($s, 0, 3) === "ab";
+                    }
+                    function g(string $s): bool {
+                        return substr($s, -3) !== "ab";
+                    }
+                    function h(string $s): bool {
+                        return substr($s, 1, 3) == "";
+                    }
+                    function i(string $s): bool {
+                        return substr($s, 0, 3) === "abc";
+                    }
+                    function j(string $s, bool $b): bool {
+                        $l = $b ? "ab" : "abcdef";
+                        return substr($s, 0, 3) === $l;
+                    }
+                    function k(string $s, bool $b): bool {
+                        $l = $b ? "ab" : "abcdef";
+                        return substr($s, 0, 3) !== $l;
+                    }
+                    function l(string $s): bool {
+                        return substr($s, 0, 3) == "1000";
+                    }
+                    function m(string $s): bool {
+                        return substr($s, 0, 3) != "1000";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
             ],
             'stringLengthCallsThatDoNotMeasureTheirFirstArgument' => [
                 'code' => '<?php
@@ -4224,10 +4438,25 @@ final class BinaryOperationTest extends TestCase
                     {
                         public function sayHello(string $s): void
                         {
-                            if (substr($s, 0, 6) === "abc") {}
+                            if (substr($s, 0, 3) === "abcdef") {}
                         }
                     }',
                     'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrUnionOfLongerLiteralsImpossible' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): bool {
+                        $l = $b ? "abcd" : "abcdef";
+                        return substr($s, 0, 3) === $l;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrNegativeOffsetLongerLiteralRedundant' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr($s, -3) !== "abcd";
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'literalConcatWithStringCreatesString' => [
                 'code' => '<?php

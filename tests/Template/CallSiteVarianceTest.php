@@ -276,6 +276,197 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'boundReturningACovariantSiblingReadsItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(): T
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function maker(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(): Dog> $p */
+                    function a(Pair $p): void {
+                        $m = $p->maker();
+                        /** @psalm-check-type-exact $m = callable():Dog */;
+                    }',
+            ],
+            'boundTakingACallableOfACovariantSiblingTakesACallableOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(callable(T): void): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(callable(Dog): void): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(function (Dog $_d): void {});
+                    }',
+            ],
+            'boundReturningACovariantSiblingAfterABoundCallingItReadsItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     * @template V of callable(): T
+                     */
+                    final class Triple {
+                        /** @return V */
+                        public function maker(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Triple<covariant Dog, contravariant callable(Animal): void, contravariant callable(): Dog> $p */
+                    function a(Triple $p): void {
+                        $m = $p->maker();
+                        /** @psalm-check-type-exact $m = callable():Dog */;
+                    }',
+            ],
+            'boundTakingACallableOfAContravariantSiblingReadsItsLowerBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<contravariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        /** @psalm-check-type-exact $h = callable(Dog): void */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundTakingACallableOfAStarSiblingTakesNever' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<*, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        /** @psalm-check-type-exact $h = callable(never): void */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundReturningTheCovariantSiblingItTakesKeepsTheReturnedType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): T
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(Dog): Dog> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        /** @psalm-check-type-exact $h = callable(never): Dog */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundListingCallablesOfAContravariantSiblingReadsItsLowerBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of list<callable(T): void>
+                     */
+                    final class ListPair {
+                        /** @return U */
+                        public function handlers(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ListPair<contravariant Dog, contravariant list<callable(Animal): void>> $p */
+                    function a(ListPair $p): void {
+                        $h = $p->handlers();
+                        /** @psalm-check-type-exact $h = list<callable(Dog): void> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundNamingAContravariantSiblingReadsTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template U of Animal
+                     * @template T of U
+                     */
+                    final class Pair2 {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair2<contravariant Dog, contravariant Dog> $p */
+                    function b(Pair2 $p): void {
+                        $g = $p->get();
+                        /** @psalm-check-type-exact $g = Animal */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'contravariantNeverAcceptsEveryArgument' => [
                 'code' => '<?php
                     class Cat {}
@@ -913,6 +1104,126 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'boundTakingACallableOfAContravariantSiblingTakesNoWiderValue' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @param U $u */
+                        public function __construct(private $u) {}
+
+                        /** @return U */
+                        public function handler(): callable {
+                            return $this->u;
+                        }
+                    }
+
+                    /** @param Pair<contravariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Animal());
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:28',
+            ],
+            'boundTakingACallableOfAStarSiblingTakesNoValue' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<*, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
+            ],
+            'boundTakingACallableOfACovariantSiblingTakesNoCallableOfAnotherType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+                    class Cat extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(callable(T): void): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(callable(Dog): void): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(function (Cat $_c): void {});
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:28',
+            ],
+            'boundReturningACallableOfACovariantSiblingTakesNoValueOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(): callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(): callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $f = $h();
+                        $f(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:28',
+            ],
+            'boundCallingACovariantSiblingTakesNoValueOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
+            ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php
                     /** @template-covariant T */
