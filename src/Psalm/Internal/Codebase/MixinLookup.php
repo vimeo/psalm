@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -265,10 +266,18 @@ final class MixinLookup
                 $receiver,
                 $template_params,
             );
-            $bound_mixin = new Union([$mixin->replaceTemplateTypesWithArgTypes(
-                $mixin_template_result,
-                $codebase,
-            )]);
+            $replaced_mixin = $mixin->replaceTemplateTypesWithArgTypes($mixin_template_result, $codebase);
+
+            if ($mixin instanceof TGenericObject && $replaced_mixin instanceof TGenericObject) {
+                $replaced_mixin = StarProjection::readStars(
+                    $mixin,
+                    $replaced_mixin,
+                    $mixin_template_result,
+                    $codebase,
+                );
+            }
+
+            $bound_mixin = new Union([$replaced_mixin]);
         }
 
         $bound_mixin = TypeExpander::expandUnion(
@@ -282,7 +291,7 @@ final class MixinLookup
             $storage->final,
         );
 
-        $bound_mixin = $bound_mixin->isSingle() ? $bound_mixin->getSingleAtomic() : null;
+        $bound_mixin = $bound_mixin->isSingleAtomic() ? $bound_mixin->getSingleAtomic() : null;
 
         return $bound_mixin instanceof TNamedObject ? $bound_mixin : null;
     }

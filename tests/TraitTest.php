@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -22,6 +23,77 @@ final class TraitTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testAnAliasOfATraitConstantIsReportedAndDefinesNothing(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                trait TraitA { private const PRIVATE_CONST = 'PRIVATE_CONST'; }
+                class ClassB { use TraitA { PRIVATE_CONST as public PUBLIC_CONST; } }
+                $c = ClassB::PUBLIC_CONST;
+                PHP,
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $messages = array_map(
+            static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        $this->assertContains(
+            'UndefinedConstant: Constant ClassB::PUBLIC_CONST is not defined',
+            $messages,
+        );
+        $this->assertCount(
+            1,
+            array_filter(
+                $messages,
+                static fn(string $message): bool
+                    => str_contains($message, 'An alias was defined for PRIVATE_CONST but this method does not exist'),
+            ),
+        );
+    }
+
+    public function testConstantOfTheFirstTraitWinsOverALaterOneLeftByAnEarlierPopulation(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            trait HasLimit {
+                public const int LIMIT = 10;
+            }
+
+            trait HasDeprecatedLimit {
+                #[\\Deprecated]
+                public const int LIMIT = 10;
+            }
+
+            final class Quota {
+                use HasLimit, HasDeprecatedLimit;
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $storage = $codebase->classlike_storage_provider->get('Quota');
+        $storage->constants['LIMIT'] = $codebase->classlike_storage_provider->get('HasDeprecatedLimit')
+            ->constants['LIMIT'];
+        $storage->populated = false;
+        $codebase->classlike_storage_provider->makeNew('quota');
+
+        $codebase->populator->populateCodebase();
+
+        self::assertFalse($storage->constants['LIMIT']->deprecated);
+    }
 
     /**
      * @param list<array{int, string}> $expected_issues line and message of each UndefinedTrait
@@ -184,6 +256,268 @@ final class TraitTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'ownMethodOfATraitIsUsedInsteadOfTheMethodItAdaptsFromAnotherTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): string {
+                            return "";
+                        }
+                    }
+
+                    trait T2 {
+                        use T {
+                            foo as private;
+                        }
+
+                        public function foo(): string {
+                            return "own";
+                        }
+                    }
+
+                    final class C {
+                        use T2;
+                    }
+
+                    $a = (new C)->foo();',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+            ],
+            'ownMethodOfAClassIsUsedInsteadOfTheTraitMethodAdaptedAsPrivate' => [
+                'code' => '<?php
+                    class P {
+                        public function __call(string $name, array $arguments): int {
+                            return 1;
+                        }
+                    }
+
+                    trait T {
+                        public function foo(): string {
+                            return "";
+                        }
+                    }
+
+                    final class C extends P {
+                        use T {
+                            foo as private;
+                        }
+
+                        public function foo(): string {
+                            return "own";
+                        }
+                    }
+
+                    $a = (new C)->foo();',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+            ],
+            'ownMethodOfAClassWithoutAMagicCallIsPublicWhenTheTraitMethodIsAdaptedAsPrivate' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): string {
+                            return "";
+                        }
+                    }
+
+                    final class C {
+                        use T {
+                            foo as private;
+                        }
+
+                        public function foo(): string {
+                            return "own";
+                        }
+                    }
+
+                    $a = (new C)->foo();',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+            ],
+            'parentClassConstantAndStaticPropertyInATraitAreTheOnesOfTheClassUsingIt' => [
+                'code' => '<?php
+                    class Box {
+                        /** @var "box"|"crate" */
+                        public const KIND = "box";
+                        /** @var "box"|"other" */
+                        public static string $count = "box";
+                    }
+
+                    trait Describes {
+                        public function describe(): void {
+                            $name = parent::class;
+                            /** @psalm-check-type-exact $name = Box::class */;
+                            $kind = parent::KIND;
+                            /** @psalm-check-type-exact $kind = "box" */;
+                            $count = parent::$count;
+                            /** @psalm-check-type-exact $count = "box"|"other" */;
+                        }
+                    }
+
+                    final class UsesTrait extends Box {
+                        use Describes;
+
+                        /** @var "crate" */
+                        public const KIND = "crate";
+                    }',
+            ],
+            'callableArrayOfTheParentInATraitIsAMethodOfTheParentOfTheUsingClass' => [
+                'code' => '<?php
+                    class Box {
+                        public static function cmp(int $a, int $b): int {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    trait Sorts {
+                        /**
+                         * @param list<int> $a
+                         * @return list<int>
+                         */
+                        public function sort(array $a): array {
+                            usort($a, [parent::class, "cmp"]);
+                            return $a;
+                        }
+                    }
+
+                    final class UsesTrait extends Box {
+                        use Sorts;
+                    }',
+            ],
+            'selfConstantInTheTypeOfATraitPropertyIsTheOneOfTheUsingClass' => [
+                'code' => '<?php
+                    trait HasKind {
+                        /** @var self::KIND */
+                        public int $kind = 5;
+                    }
+                    final class UsesTrait {
+                        use HasKind;
+                        /** @var 5 */
+                        public const KIND = 5;
+                    }
+                    $kind = (new UsesTrait())->kind;
+                    $vars = get_object_vars(new UsesTrait());',
+                'assertions' => [
+                    '$kind===' => '5',
+                    '$vars===' => 'array{kind: 5}',
+                ],
+            ],
+            'selfConstantInTheTypeOfAStaticTraitPropertyIsTheOneOfTheUsingClass' => [
+                'code' => '<?php
+                    trait HasKind {
+                        /** @var self::KIND */
+                        public static int $kind = 5;
+                    }
+                    class UsesTrait {
+                        use HasKind;
+                        /** @var 5 */
+                        public const KIND = 5;
+                    }
+                    final class OtherUser {
+                        use HasKind;
+                        /** @var 6 */
+                        public const KIND = 6;
+                    }
+                    final class Child extends UsesTrait {}
+                    $kind = UsesTrait::$kind;
+                    $other = OtherUser::$kind;
+                    $inherited = Child::$kind;',
+                'assertions' => [
+                    '$kind===' => '5',
+                    '$other===' => '6',
+                    '$inherited===' => '5',
+                ],
+                'ignored_issues' => ['InvalidPropertyAssignmentValue'],
+            ],
+            'constantOfTheFirstTraitDeclaringItWins' => [
+                'code' => '<?php
+                    trait HasLimit {
+                        public const int LIMIT = 10;
+                    }
+
+                    trait HasDeprecatedLimit {
+                        #[\\Deprecated]
+                        public const int LIMIT = 10;
+                    }
+
+                    final class Quota {
+                        use HasLimit, HasDeprecatedLimit;
+                    }
+
+                    $limit = Quota::LIMIT;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'traitConstantIsNotChangedByTheAdaptationOfAMethodOfItsName' => [
+                'code' => '<?php
+                    trait Greets {
+                        public const string hello = "hi";
+
+                        public function hello(): string {
+                            return self::hello;
+                        }
+                    }
+
+                    final class Greeter {
+                        use Greets {
+                            hello as greet;
+                        }
+                    }
+
+                    trait Counts {
+                        public const int count = 1;
+
+                        public function count(): int {
+                            return self::count;
+                        }
+                    }
+
+                    final class Counter {
+                        use Counts {
+                            count as protected;
+                        }
+                    }
+
+                    $hello = Greeter::hello;
+                    $count = Counter::count;',
+                'assertions' => [
+                    '$hello===' => "'hi'",
+                    '$count===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'adaptationsOfMethodsTheTraitsHave' => [
+                'code' => '<?php
+                    trait Greets {
+                        public function hello(): void {}
+                    }
+
+                    trait Waves {
+                        public function hello(): void {}
+                        public function wave(): void {}
+                    }
+
+                    trait GreetsToo {
+                        use Greets;
+                    }
+
+                    final class Greeter {
+                        use Greets, Waves {
+                            Waves::hello insteadof Greets;
+                            hello as protected helloAlias;
+                            Waves::wave as waveAlias;
+                        }
+                    }
+
+                    final class GreeterToo {
+                        use GreetsToo {
+                            hello as greet;
+                        }
+                    }',
+            ],
             'staticReturnOfTraitMethodOverriddenByMethodOfLaterTrait' => [
                 'code' => '<?php
                     trait A {
@@ -1616,17 +1950,6 @@ final class TraitTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
-            'constant in trait with alias' => [
-                'code' => <<<'PHP'
-                    <?php
-                    trait TraitA { private const PRIVATE_CONST = 'PRIVATE_CONST'; }
-                    class ClassB { use TraitA { PRIVATE_CONST as public PUBLIC_CONST; } }
-                    $c = ClassB::PUBLIC_CONST;
-                    PHP,
-                'assertions' => ['$c' => 'string'],
-                'ignored_issues' => [],
-                'php_version' => '8.2',
-            ],
             'thisInGenericReturnTypeParam' => [
                 'code' => '<?php
                     /**
@@ -2069,6 +2392,240 @@ final class TraitTest extends TestCase
                     '$a===' => 'string',
                 ],
             ],
+            'traitConstructorCallingParentConstructorInherited' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Component {
+                        public string $name;
+
+                        public function __construct() {
+                            $this->name = 'x';
+                        }
+                    }
+
+                    trait Promotes {
+                        public function __construct(public string $message) {
+                            parent::__construct();
+                        }
+                    }
+
+                    abstract class Base extends Component {
+                        use Promotes;
+                    }
+
+                    final class Child extends Base {}
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitConstructorInitialisesPropertyInheritedByChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait SetsLabel {
+                        protected string $label;
+
+                        public function __construct() {
+                            $this->label = "";
+                        }
+                    }
+
+                    abstract class B2 {
+                        use SetsLabel;
+                    }
+
+                    final class C2 extends B2 {}
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'immutableTraitMethodOfAMutableClassForgottenAfterAMutation' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-immutable */
+                    trait Reads {
+                        public function get(): int {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Counter {
+                        use Reads;
+
+                        private int $value = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->get() === 0) {
+                            $c->set(1);
+                            if ($c->get() === 1) {}
+                        }
+                    }
+                PHP,
+            ],
+            'immutableTraitMethodOfAMutableParentForgottenAfterAMutation' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-immutable */
+                    trait Reads {
+                        public function get(): int {
+                            return $this->value;
+                        }
+                    }
+
+                    class Counter {
+                        use Reads;
+
+                        private int $value = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class ChildCounter extends Counter {}
+
+                    function f(ChildCounter $c): void {
+                        if ($c->get() === 0) {
+                            $c->set(1);
+                            if ($c->get() === 1) {}
+                        }
+                    }
+                PHP,
+            ],
+            'immutableTraitMethodOfAMutableClassForgottenThroughAnImmutableChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-immutable */
+                    trait Reads {
+                        public function get(): int {
+                            return $this->value;
+                        }
+                    }
+
+                    class Counter {
+                        use Reads;
+
+                        private int $value = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class ChildCounter extends Counter {}
+
+                    function f(ChildCounter $c): void {
+                        if ($c->get() === 0) {
+                            $c->set(1);
+                            if ($c->get() === 1) {}
+                        }
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MutableDependency'],
+            ],
+            'immutableTraitMethodOfAnImmutableParentForgottenThroughAMutableChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-immutable */
+                    trait Reads {
+                        public function get(): int {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    class Counter {
+                        use Reads;
+
+                        public function __construct(protected int $value) {}
+                    }
+
+                    final class ChildCounter extends Counter {
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    function f(ChildCounter $c): void {
+                        if ($c->get() === 0) {
+                            $c->set(1);
+                            if ($c->get() === 1) {}
+                        }
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency', 'InaccessibleProperty'],
+                'php_version' => '8.0',
+            ],
+            'mutatingTraitMethodOfAnImmutableClassForgottenAfterAMutation' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait Counts {
+                        private int $value = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            return $this->value;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Counter {
+                        use Counts;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->get() === 0) {
+                            $c->set(1);
+                            if ($c->get() === 1) {}
+                        }
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MutableDependency'],
+            ],
+            'traitMethodReturningStaticKeepsItWhenTheInterfaceMethodOnlyDocumentsItsParams' => [
+                'code' => '<?php
+                    interface Console {
+                        /** @param positive-int $n */
+                        public function times(int $n): self;
+                    }
+
+                    trait HasTimes {
+                        public function times(int $n): static {
+                            return $this;
+                        }
+
+                        /** @param positive-int $n */
+                        public function twice(int $n): static {
+                            return $this->times($n)->times($n);
+                        }
+                    }
+
+                    class GenericConsole implements Console {
+                        use HasTimes;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -2079,6 +2636,143 @@ final class TraitTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'parentClassOfATraitUsedByAClassWithoutParent' => [
+                'code' => '<?php
+                    trait Describes {
+                        public function name(): string {
+                            return parent::class;
+                        }
+                    }
+
+                    final class NoParent {
+                        use Describes;
+                    }',
+                'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot fetch a class'
+                    . ' constant on parent as this class does not extend another',
+            ],
+            'parentStaticPropertyOfATraitUsedByAClassWithoutParent' => [
+                'code' => '<?php
+                    trait Counts {
+                        public function count(): int {
+                            return parent::$count;
+                        }
+                    }
+
+                    final class NoParent {
+                        use Counts;
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'constantOfTheFirstTraitDeclaringItIsDeprecated' => [
+                'code' => '<?php
+                    trait HasLimit {
+                        public const int LIMIT = 10;
+                    }
+
+                    trait HasDeprecatedLimit {
+                        #[\\Deprecated]
+                        public const int LIMIT = 10;
+                    }
+
+                    final class Quota {
+                        use HasDeprecatedLimit, HasLimit;
+                    }
+
+                    $limit = Quota::LIMIT;',
+                'error_message' => 'DeprecatedConstant',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'traitConstantHasNoAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait TraitA { private const PRIVATE_CONST = 'PRIVATE_CONST'; }
+                    class ClassB { use TraitA { PRIVATE_CONST as public PUBLIC_CONST; } }
+                    $c = ClassB::PUBLIC_CONST;
+                    PHP,
+                'error_message' => 'UndefinedConstant',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'traitMethodAliasIsNotAConstant' => [
+                'code' => '<?php
+                    trait Greets {
+                        public const string hello = "hi";
+
+                        public function hello(): string {
+                            return self::hello;
+                        }
+                    }
+
+                    final class Greeter {
+                        use Greets {
+                            hello as greet;
+                        }
+                    }
+
+                    $greet = Greeter::greet;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30 - Constant Greeter::greet is not defined',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'aliasWithATraitThatDoesNotExist' => [
+                'code' => '<?php
+                    trait Greets {
+                        public function hello(): void {}
+                    }
+
+                    final class Greeter {
+                        use Greets, Waves {
+                            wave as greet;
+                        }
+                    }',
+                'error_message' => 'UndefinedTrait',
+            ],
+            'aliasOfAMethodNoTraitHas' => [
+                'code' => '<?php
+                    trait Greets {
+                        public function hello(): void {}
+                    }
+
+                    final class Greeter {
+                        use Greets {
+                            hi as greet;
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - An alias was defined for hi but this method does not exist',
+            ],
+            'visibilityChangeOfAMethodTheTraitDoesNotHave' => [
+                'code' => '<?php
+                    trait Greets {
+                        public function hello(): void {}
+                    }
+
+                    final class Greeter {
+                        use Greets {
+                            Greets::hi as protected;
+                        }
+                    }',
+                'error_message' => 'The modifiers of the trait method Greets::hi() are changed, but this method does not exist',
+            ],
+            'precedenceForAMethodTheTraitDoesNotHave' => [
+                'code' => '<?php
+                    trait Greets {
+                        public function hello(): void {}
+                    }
+
+                    trait Waves {
+                        public function hello(): void {}
+                        public function wave(): void {}
+                    }
+
+                    final class Greeter {
+                        use Greets, Waves {
+                            Greets::hello insteadof Waves;
+                            Greets::wave insteadof Waves;
+                        }
+                    }',
+                'error_message' => 'A precedence rule was defined for Greets::wave but this method does not exist',
+            ],
             'staticReturnOfTraitMethodOverriddenByUnrelatedReturnTypeOfLaterTrait' => [
                 'code' => '<?php
                     class Foo {}
@@ -2605,6 +3299,43 @@ final class TraitTest extends TestCase
                     (new Child)->product();
                 PHP,
                 'error_message' => 'InaccessibleMethod',
+            ],
+            'immutableTraitMethodOfAnImmutableClassStaysMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-immutable */
+                    trait Reads {
+                        public function get(): int {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Counter {
+                        use Reads;
+
+                        public function __construct(private int $value) {}
+                    }
+
+                    final class Other {
+                        private int $value = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    function f(Counter $c, Other $o): void {
+                        if ($c->get() === 0) {
+                            $o->set(1);
+                            if ($c->get() === 1) {}
+                        }
+                    }
+                PHP,
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }

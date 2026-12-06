@@ -1,6 +1,8 @@
 ---
 name: psalm-repro
 description: Use when reproducing a Psalm bug from the CLI, showing a test fails on the base branch, comparing behaviour between a branch, master, 6.x or an old release (e.g. 7.0.0-beta19), or measuring Psalm's speed and memory (self-analysis, WordPress taint benchmark).
+metadata:
+  internal: "true"
 ---
 
 # CLI repros, version comparisons and measurements
@@ -16,8 +18,9 @@ description: Use when reproducing a Psalm bug from the CLI, showing a test fails
    </psalm>
    ```
 
-   - Extension stubs (mongodb, …) need
-     `<enableExtensions><extension name="mongodb"/></enableExtensions>`.
+   - Extension stubs (mongodb, …) load when the code uses the extension. Without
+     `composer.json` declaring it, that use reports `MissingExtensionRequirement`.
+     In tests, cover the call-map path with `TestConfig::disableExtension()`.
    - A stubbed library goes in `vendor/` + `<extraFiles>`, never in `<projectFiles>`:
      stubs don't override project-dir classes.
    - For taint modes see skill `taint-analysis`.

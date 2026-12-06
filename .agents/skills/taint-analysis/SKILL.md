@@ -1,6 +1,8 @@
 ---
 name: taint-analysis
 description: Use when changing or debugging Psalm's taint analysis (TaintFlowGraph, TaintFlowResolution, TaintKind, taint sinks/sources/escapes, InternalTaintSinkMap), writing TaintTest cases, reproducing a taint false positive or negative, or reviewing a taint PR. Covers repro modes, test-harness pitfalls, graph invariants, resolver limits and hang debugging.
+metadata:
+  internal: "true"
 ---
 
 # Taint analysis
@@ -93,8 +95,6 @@ description: Use when changing or debugging Psalm's taint analysis (TaintFlowGra
   infers as pure get specialized per call, and `error_log()` doesn't prevent it. To test
   shared-node behaviour, use `@psalm-impure`, or a non-final public method or static
   method writing a static property.
-- `PDO::query` isn't a sink in a bare scratch project (extension not loaded). Use
-  `shell_exec` for a non-html sink.
 - Two `@psalm-taint-escape (cond ? ...)` annotations on one function make every call
   remove both kinds, whatever the arguments.
 - `@psalm-suppress TaintedHtml` (or any specific `Tainted*`) in a docblock does nothing.
@@ -112,6 +112,9 @@ description: Use when changing or debugging Psalm's taint analysis (TaintFlowGra
 
 ## Writing tests
 
+- Put a new case right after the TaintTest case closest to it (same sink, function or
+  taint kind), not at the start or end of a provider: many PRs edit TaintTest at once,
+  and cases added at the same spot conflict (see "Tests" in AGENTS.md).
 - An invalid provider case and `DocumentationTest` only see the **first** issue. Which
   kind comes first when one sink reports several depends on the graph. **Whenever a change
   gives a sink more kinds, grep every provider case and docs example reaching it**
@@ -134,9 +137,8 @@ description: Use when changing or debugging Psalm's taint analysis (TaintFlowGra
 
 - A builtin that isn't stubbed (e.g. `Closure`) takes params straight from the call map,
   so sinks on reflected `MethodStorage` are never seen: use `InternalTaintSinkMap`.
-- `stubs/extensions/*.phpstub` load only when the extension is enabled (composer `ext-*`
-  or `<enableExtensions>`), so sinks for simplexml/dom/soap/… must **also** go in
-  `InternalTaintSinkMap`.
+- `stubs/extensions/*.phpstub` load when the scanned code uses one of their classes,
+  functions or constants, so a sink of a stubbed extension goes in its stub only.
 - URL-fetching sinks get `file|ssrf|url_component|url_path`; host-only sinks
   (fsockopen) get `ssrf` only.
 - Report dedupe is per (sink, predecessor, origin): SSRF hides url_component and url_path,

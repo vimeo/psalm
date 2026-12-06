@@ -18,8 +18,10 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -36,25 +38,19 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
-use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\CallableByReferenceMismatch;
 use Psalm\Issue\DeprecatedSyntax;
-use Psalm\Issue\ImplicitToStringCast;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidLiteralArgument;
-use Psalm\Issue\InvalidScalarArgument;
 use Psalm\Issue\MixedArgument;
-use Psalm\Issue\MixedArgumentTypeCoercion;
 use Psalm\Issue\NamedArgumentNotAllowed;
 use Psalm\Issue\NoValue;
-use Psalm\Issue\NullArgument;
 use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PositionalArgumentNotAllowed;
-use Psalm\Issue\PossiblyFalseArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
-use Psalm\Issue\PossiblyNullArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
+use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -78,18 +74,18 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_keys;
 use function array_shift;
 use function array_values;
 use function count;
 use function explode;
-use function implode;
 use function in_array;
 use function is_int;
 use function is_numeric;
@@ -97,7 +93,6 @@ use function is_string;
 use function max;
 use function mb_ord;
 use function preg_split;
-use function reset;
 use function str_contains;
 use function str_starts_with;
 use function strpos;
@@ -109,12 +104,24 @@ use const DIRECTORY_SEPARATOR;
 use const PREG_SPLIT_NO_EMPTY;
 
 /**
+ * @psalm-import-type CallSpecializedOverride from TaintFlowGraph
  * @internal
  */
 final class ArgumentAnalyzer
 {
     /** Set on an argument PHP never passes, whose type isn't checked against its parameter */
     public const NOT_PASSED = 'not_passed';
+
+    /**
+     * Builtins converting objects that their parameter types don't say they convert, whose result holds what
+     * __toString returns: true for those converting the values of their array arguments, or the offset of the
+     * argument they convert
+     */
+    private const TO_STRING_RESULT_BUILTINS = [
+        'strval' => 0,
+        'implode' => true,
+        'join' => true,
+    ];
 
     // callable $this
     // some PHP-internal functions (e.g. array_filter) will call the callback within the current context
@@ -216,14 +223,7 @@ final class ArgumentAnalyzer
 
         if (!$arg_value_type) {
             if ($function_param && !$function_param->by_ref) {
-                if (!$context->collect_initializations
-                    && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                    && (!(($parent_source = $statements_analyzer->getSource())
-                            instanceof FunctionLikeAnalyzer)
-                        || !$parent_source->getSource() instanceof TraitAnalyzer)
-                ) {
-                    $codebase->analyzer->incrementMixedCount($statements_analyzer->getFilePath());
-                }
+                $statements_analyzer->countMixed($context, true);
 
                 $param_type = $function_param->type;
 
@@ -240,16 +240,57 @@ final class ArgumentAnalyzer
                     }
                 }
 
-                if ($param_type && !$param_type->hasMixed()) {
+                $expected_type = null;
+
+                // the class templates are bound by the receiver, the others as bindTemplatesForAnUntypedArgument() says
+                if ($param_type) {
+                    [$expected_type] = self::bindClassTemplates(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $param_type,
+                        Type::getMixed(),
+                        $argument_offset,
+                        $class_generic_params,
+                        $template_result,
+                    );
+
+                    if ($template_result) {
+                        $expected_type = TemplateInferredTypeReplacer::replace(
+                            $expected_type,
+                            self::bindTemplatesForAnUntypedArgument($codebase, $template_result, $param_type),
+                            $codebase,
+                        );
+                    }
+
+                    $expected_type = self::atBounds($codebase, $expected_type);
+                }
+
+                if ($expected_type && !$expected_type->hasMixed()) {
                     IssueBuffer::maybeAdd(
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                                . ' cannot be mixed, expecting ' . $param_type->getId(),
+                                . ' cannot be mixed, expecting ' . $expected_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $arg->value),
                             $cased_method_id,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+                }
+
+                // what the param's templates stand for is not known either: they are bound to `mixed`, not left
+                // unbound (which would make them `never`), wherever they appear in the param (`list<T>`)
+                if ($template_result && $param_type) {
+                    foreach ($param_type->getTemplateTypes() as $template_type) {
+                        if (isset($template_result->template_types[$template_type->param_name]
+                            [$template_type->defining_class])
+                            && !isset($class_generic_params[$template_type->param_name]
+                                [$template_type->defining_class])
+                        ) {
+                            $template_result->lower_bounds[$template_type->param_name][$template_type->defining_class][]
+                                = new TemplateBound(Type::getMixed(), 1, $argument_offset);
+                        }
+                    }
                 }
             }
 
@@ -555,219 +596,58 @@ final class ArgumentAnalyzer
 
         if ($arg->unpack) {
             if ($arg_value_type->hasMixed()) {
-                if (!$context->collect_initializations
-                    && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                    && (!(($parent_source = $statements_analyzer->getSource())
-                            instanceof FunctionLikeAnalyzer)
-                        || !$parent_source->getSource() instanceof TraitAnalyzer)
-                ) {
-                    $codebase->analyzer->incrementMixedCount($statements_analyzer->getFilePath());
-                }
-
-                IssueBuffer::maybeAdd(
-                    new MixedArgument(
-                        'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                            . ' cannot unpack ' . $arg_value_type->getId() . ', expecting iterable',
-                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
+                self::analyzeMixedUnpackedArgument(
+                    $statements_analyzer,
+                    $cased_method_id,
+                    $method_id,
+                    $function_call_location,
+                    $function_storage,
+                    $function_param,
+                    $arg_value_type,
+                    $argument_offset,
+                    $unpacked_argument_offset,
+                    $arg,
+                    $context,
+                    $specialize_taint,
+                    $in_call_map,
                 );
-
-                if ($cased_method_id) {
-                    $arg_location = new CodeLocation($statements_analyzer->getSource(), $arg->value);
-
-                    self::processTaintedness(
-                        $statements_analyzer,
-                        $cased_method_id,
-                        $method_id,
-                        $argument_offset,
-                        $arg_location,
-                        $function_call_location,
-                        $function_storage,
-                        $function_param,
-                        $arg_value_type,
-                        $arg->value,
-                        $context,
-                        $specialize_taint,
-                        $in_call_map,
-                        null,
-                        $unpacked_argument_offset,
-                    );
-                }
 
                 return null;
             }
 
             if ($arg_value_type->hasArray()) {
                 $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray());
-                $arg_key_allowed = true;
+                $arg_value_type = self::analyzeUnpackedArrayArgument(
+                    $statements_analyzer,
+                    $cased_method_id,
+                    $function_param,
+                    $arg_value_type,
+                    $unpacked_atomic_array,
+                    $unpacked_argument_offset,
+                    $arg,
+                    $allow_named_args,
+                );
 
-                // a template param is as iterable as its bound
-                $unpacked_atomic_types = $arg_value_type->getAtomicTypes();
-
-                while ($unpacked_atomic_type = array_shift($unpacked_atomic_types)) {
-                    if ($unpacked_atomic_type instanceof TTemplateParam) {
-                        $unpacked_atomic_types = [
-                            ...$unpacked_atomic_types,
-                            ...$unpacked_atomic_type->as->getAtomicTypes(),
-                        ];
-
-                        continue;
-                    }
-
-                    if (!$unpacked_atomic_type instanceof TClassStringMap
-                        && !$unpacked_atomic_type instanceof TMixed
-                        && !$unpacked_atomic_type->isIterable($codebase)
-                    ) {
-                        IssueBuffer::maybeAdd(
-                            new PossiblyInvalidArgument(
-                                'Tried to unpack non-iterable ' . $arg_value_type->getId(),
-                                new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                                $cased_method_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-
-                        break;
-                    }
-                }
-
-                if ($unpacked_atomic_array instanceof TKeyedArray) {
-                    if (!$allow_named_args && !$unpacked_atomic_array->getGenericKeyType()->isInt()) {
-                        $arg_key_allowed = false;
-                    }
-
-                    if ($function_param->is_variadic) {
-                        $arg_value_type = $unpacked_atomic_array->getGenericValueType();
-                    } elseif ($codebase->analysis_php_version_id >= 8_00_00
-                        && isset($unpacked_atomic_array->properties[$function_param->name])
-                    ) {
-                        $arg_value_type = $unpacked_atomic_array->properties[$function_param->name];
-                    } elseif ($unpacked_atomic_array->is_list
-                        && isset($unpacked_atomic_array->properties[$unpacked_argument_offset])
-                    ) {
-                        $arg_value_type = $unpacked_atomic_array->properties[$unpacked_argument_offset];
-                    } elseif ($unpacked_atomic_array->fallback_params) {
-                        $arg_value_type = $unpacked_atomic_array->fallback_params[1];
-                    } elseif ($function_param->is_optional && $function_param->default_type) {
-                        if ($function_param->default_type instanceof Union) {
-                            $arg_value_type = $function_param->default_type;
-                        } else {
-                            $arg_value_type_atomic = ConstantTypeResolver::resolve(
-                                $codebase->classlikes,
-                                $function_param->default_type,
-                                $statements_analyzer,
-                            );
-
-                            $arg_value_type = new Union([$arg_value_type_atomic]);
-                        }
-                    } elseif ($codebase->analysis_php_version_id >= 8_00_00
-                        && $unpacked_atomic_array->getGenericKeyType()->allStringLiterals()
-                    ) {
-                        // the parameter has no key here: another unpacked argument can give it
-                        return null;
-                    } else {
-                        $arg_value_type = Type::getMixed();
-                    }
-                } elseif ($unpacked_atomic_array instanceof TClassStringMap) {
-                    $arg_value_type = Type::getMixed();
-                } else {
-                    if (!$allow_named_args && !$unpacked_atomic_array->type_params[0]->isInt()) {
-                        $arg_key_allowed = false;
-                    }
-                    $arg_value_type = $unpacked_atomic_array->type_params[1];
-                }
-
-                if (!$arg_key_allowed) {
-                    IssueBuffer::maybeAdd(
-                        new NamedArgumentNotAllowed(
-                            'Method ' . $cased_method_id
-                                . ' called with named unpacked array ' . $unpacked_atomic_array->getId()
-                                . ' (array with string keys)',
-                            new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                            $cased_method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
+                if ($arg_value_type === null) {
+                    return null;
                 }
             } else {
-                $non_iterable = false;
-                $invalid_key = false;
-                $invalid_string_key = false;
-                $possibly_matches = false;
-                foreach ($arg_value_type->getAtomicTypes() as $atomic_type) {
-                    if (!$atomic_type->isIterable($codebase)) {
-                        $non_iterable = true;
-                    } else {
-                        $key_type = $codebase->getKeyValueParamsForTraversableObject($atomic_type)[0];
-                        if (!UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $key_type,
-                            Type::getArrayKey(),
-                        )) {
-                            $invalid_key = true;
-
-                            continue;
-                        }
-                        if (($codebase->analysis_php_version_id < 8_00_00 || !$allow_named_args)
-                            && !$key_type->isInt()
-                        ) {
-                            $invalid_string_key = true;
-
-                            continue;
-                        }
-                        $possibly_matches = true;
-                    }
-                }
-
-                $issue_type = $possibly_matches ? PossiblyInvalidArgument::class : InvalidArgument::class;
-                if ($non_iterable) {
-                    IssueBuffer::maybeAdd(
-                        new $issue_type(
-                            'Tried to unpack non-iterable ' . $arg_value_type->getId(),
-                            new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                            $cased_method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-                if ($invalid_key) {
-                    IssueBuffer::maybeAdd(
-                        new $issue_type(
-                            'Method ' . $cased_method_id
-                                . ' called with unpacked iterable ' . $arg_value_type->getId()
-                                . ' with invalid key (must be '
-                                . ($codebase->analysis_php_version_id < 8_00_00 ? 'int' : 'int|string') . ')',
-                            new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                            $cased_method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-                if ($invalid_string_key) {
-                    if ($codebase->analysis_php_version_id < 8_00_00) {
-                        IssueBuffer::maybeAdd(
-                            new $issue_type(
-                                'String keys not supported in unpacked arguments',
-                                new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                                $cased_method_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            new NamedArgumentNotAllowed(
-                                'Method ' . $cased_method_id
-                                    . ' called with named unpacked iterable ' . $arg_value_type->getId()
-                                    . ' (iterable with string keys)',
-                                new CodeLocation($statements_analyzer->getSource(), $arg->value),
-                                $cased_method_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
+                self::analyzeUnpackedIterableArgument(
+                    $statements_analyzer,
+                    $cased_method_id,
+                    $method_id,
+                    $function_call_location,
+                    $function_storage,
+                    $function_param,
+                    $arg_value_type,
+                    $argument_offset,
+                    $unpacked_argument_offset,
+                    $arg,
+                    $context,
+                    $allow_named_args,
+                    $specialize_taint,
+                    $in_call_map,
+                );
 
                 return null;
             }
@@ -820,6 +700,305 @@ final class ArgumentAnalyzer
         return null;
     }
 
+    private static function analyzeMixedUnpackedArgument(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $cased_method_id,
+        ?MethodIdentifier $method_id,
+        CodeLocation $function_call_location,
+        ?FunctionLikeStorage $function_storage,
+        FunctionLikeParameter $function_param,
+        Union $arg_value_type,
+        int $argument_offset,
+        int $unpacked_argument_offset,
+        PhpParser\Node\Arg $arg,
+        Context $context,
+        bool $specialize_taint,
+        bool $in_call_map,
+    ): void {
+        $statements_analyzer->countMixed($context, true);
+
+        IssueBuffer::maybeAdd(
+            new MixedArgument(
+                'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
+                    . ' cannot unpack ' . $arg_value_type->getId() . ', expecting iterable',
+                new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                $cased_method_id,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        if ($cased_method_id) {
+            $arg_location = new CodeLocation($statements_analyzer->getSource(), $arg->value);
+
+            self::processTaintedness(
+                $statements_analyzer,
+                $cased_method_id,
+                $method_id,
+                $argument_offset,
+                $arg_location,
+                $function_call_location,
+                $function_storage,
+                $function_param,
+                $arg_value_type,
+                $arg->value,
+                $context,
+                $specialize_taint,
+                $in_call_map,
+                null,
+                $unpacked_argument_offset,
+            );
+        }
+    }
+
+    /**
+     * The type of the element of an unpacked array that a parameter takes, null if another unpacked argument can give
+     * the parameter its value
+     */
+    private static function getUnpackedElementType(
+        StatementsAnalyzer $statements_analyzer,
+        TKeyedArray $array,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($function_param->is_variadic) {
+            return $array->getGenericValueType();
+        }
+
+        if ($codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])) {
+            return $array->properties[$function_param->name];
+        }
+
+        if ($array->is_list && isset($array->properties[$unpacked_argument_offset])) {
+            return $array->properties[$unpacked_argument_offset];
+        }
+
+        if ($array->fallback_params) {
+            return $array->fallback_params[1];
+        }
+
+        if ($function_param->is_optional && $function_param->default_type) {
+            return $function_param->default_type instanceof Union
+                ? $function_param->default_type
+                : new Union([
+                    ConstantTypeResolver::resolve(
+                        $codebase->classlikes,
+                        $function_param->default_type,
+                        $statements_analyzer,
+                    ),
+                ]);
+        }
+
+        // the parameter has no key here: another unpacked argument can give it
+        return $codebase->analysis_php_version_id >= 8_00_00 && $array->getGenericKeyType()->allStringLiterals()
+            ? null
+            : Type::getMixed();
+    }
+
+    /**
+     * The type of the element of an unpacked array that the parameter takes (see getUnpackedElementType())
+     */
+    private static function analyzeUnpackedArrayArgument(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $cased_method_id,
+        FunctionLikeParameter $function_param,
+        Union $arg_value_type,
+        TKeyedArray|TArray|TClassStringMap $unpacked_atomic_array,
+        int $unpacked_argument_offset,
+        PhpParser\Node\Arg $arg,
+        bool $allow_named_args,
+    ): ?Union {
+        $arg_key_allowed = true;
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        // a template param is as iterable as its bound
+        $unpacked_atomic_types = $arg_value_type->getAtomicTypes();
+
+        while ($unpacked_atomic_type = array_shift($unpacked_atomic_types)) {
+            if ($unpacked_atomic_type instanceof TTemplateParam) {
+                $unpacked_atomic_types = [
+                    ...$unpacked_atomic_types,
+                    ...$unpacked_atomic_type->as->getAtomicTypes(),
+                ];
+
+                continue;
+            }
+
+            if (!$unpacked_atomic_type instanceof TClassStringMap
+                && !$unpacked_atomic_type instanceof TMixed
+                && !$unpacked_atomic_type->isIterable($codebase)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new PossiblyInvalidArgument(
+                        'Tried to unpack non-iterable ' . $arg_value_type->getId(),
+                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        $cased_method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                break;
+            }
+        }
+
+        if ($unpacked_atomic_array instanceof TKeyedArray) {
+            if (!$allow_named_args && !$unpacked_atomic_array->getGenericKeyType()->isInt()) {
+                $arg_key_allowed = false;
+            }
+
+            $element_type = self::getUnpackedElementType(
+                $statements_analyzer,
+                $unpacked_atomic_array,
+                $function_param,
+                $unpacked_argument_offset,
+            );
+
+            if ($element_type === null) {
+                return null;
+            }
+        } elseif ($unpacked_atomic_array instanceof TClassStringMap) {
+            $element_type = Type::getMixed();
+        } else {
+            if (!$allow_named_args && !$unpacked_atomic_array->type_params[0]->isInt()) {
+                $arg_key_allowed = false;
+            }
+            $element_type = $unpacked_atomic_array->type_params[1];
+        }
+
+        if (!$arg_key_allowed) {
+            IssueBuffer::maybeAdd(
+                new NamedArgumentNotAllowed(
+                    'Method ' . $cased_method_id
+                        . ' called with named unpacked array ' . $unpacked_atomic_array->getId()
+                        . ' (array with string keys)',
+                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    $cased_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $element_type;
+    }
+
+    private static function analyzeUnpackedIterableArgument(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $cased_method_id,
+        ?MethodIdentifier $method_id,
+        CodeLocation $function_call_location,
+        ?FunctionLikeStorage $function_storage,
+        FunctionLikeParameter $function_param,
+        Union $arg_value_type,
+        int $argument_offset,
+        int $unpacked_argument_offset,
+        PhpParser\Node\Arg $arg,
+        Context $context,
+        bool $allow_named_args,
+        bool $specialize_taint,
+        bool $in_call_map,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $non_iterable = false;
+        $invalid_key = false;
+        $invalid_string_key = false;
+        $possibly_matches = false;
+        foreach ($arg_value_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type->isIterable($codebase)) {
+                $non_iterable = true;
+            } else {
+                $key_type = $codebase->getKeyValueParamsForTraversableObject($atomic_type)[0];
+                if (!UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $key_type,
+                    Type::getArrayKey(),
+                )) {
+                    $invalid_key = true;
+
+                    continue;
+                }
+                if (($codebase->analysis_php_version_id < 8_00_00 || !$allow_named_args)
+                    && !$key_type->isInt()
+                ) {
+                    $invalid_string_key = true;
+
+                    continue;
+                }
+                $possibly_matches = true;
+            }
+        }
+
+        $issue_type = $possibly_matches ? PossiblyInvalidArgument::class : InvalidArgument::class;
+        if ($non_iterable) {
+            IssueBuffer::maybeAdd(
+                new $issue_type(
+                    'Tried to unpack non-iterable ' . $arg_value_type->getId(),
+                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    $cased_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+        if ($invalid_key) {
+            IssueBuffer::maybeAdd(
+                new $issue_type(
+                    'Method ' . $cased_method_id
+                        . ' called with unpacked iterable ' . $arg_value_type->getId()
+                        . ' with invalid key (must be '
+                        . ($codebase->analysis_php_version_id < 8_00_00 ? 'int' : 'int|string') . ')',
+                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    $cased_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+        if ($invalid_string_key) {
+            if ($codebase->analysis_php_version_id < 8_00_00) {
+                IssueBuffer::maybeAdd(
+                    new $issue_type(
+                        'String keys not supported in unpacked arguments',
+                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        $cased_method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                IssueBuffer::maybeAdd(
+                    new NamedArgumentNotAllowed(
+                        'Method ' . $cased_method_id
+                            . ' called with named unpacked iterable ' . $arg_value_type->getId()
+                            . ' (iterable with string keys)',
+                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        $cased_method_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
+        if ($cased_method_id !== null) {
+            self::processTaintedness(
+                $statements_analyzer,
+                $cased_method_id,
+                $method_id,
+                $argument_offset,
+                new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                $function_call_location,
+                $function_storage,
+                $function_param,
+                self::getIterableValueType($codebase, $arg_value_type),
+                $arg->value,
+                $context,
+                $specialize_taint,
+                $in_call_map,
+                null,
+                $unpacked_argument_offset,
+            );
+        }
+    }
+
     /**
      * Gives each template the argument did not bind its constraint (or the upper bound the argument gave it) as a
      * stand-in lower bound, and sets {@see TemplateBound::$from_template_free_argument} on its lower bounds, those of
@@ -849,9 +1028,19 @@ final class ArgumentAnalyzer
                 continue;
             }
 
+            // the template a conditional return type reads a parameter through stands for the argument itself:
+            // an argument that does not fit the parameter is still what the condition is about
+            $is_param_itself = str_starts_with($template_type->param_name, 'TGeneratedFromParam')
+                && $declared_param_type->isSingleAtomic()
+                && ($declared_atomic = $declared_param_type->getSingleAtomic()) instanceof TTemplateParam
+                && $declared_atomic->param_name === $template_type->param_name
+                && !$arg_type->hasMixed();
+
             $fallback_bound = new TemplateBound(
-                $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
-                    ?? $template_type->as,
+                $is_param_itself
+                    ? $arg_type
+                    : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
+                        ?? $template_type->as,
             );
             $fallback_bound->from_constraint_fallback = true;
             $fallback_bound->from_template_free_argument
@@ -925,6 +1114,60 @@ final class ArgumentAnalyzer
         return true;
     }
 
+    /**
+     * What each template stands for in a parameter the argument says nothing about: what the previous arguments bound
+     * it to, unless the argument would widen that (the template is the type of the parameter or in it), or else its
+     * bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function bindTemplatesForAnUntypedArgument(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        Union $param_type,
+    ): TemplateResult {
+        $bindable_templates = [];
+
+        foreach ($param_type->getTemplateTypes() as $template_type) {
+            $bindable_templates[$template_type->param_name][$template_type->defining_class] = true;
+        }
+
+        $types = [];
+
+        foreach ($template_result->getLowerBounds() as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $bounds) {
+                if (!isset($bindable_templates[$template_name][$defining_class])) {
+                    $types[$template_name][$defining_class]
+                        = TemplateStandinTypeReplacer::getReadTypeFromBounds($bounds, $codebase);
+                }
+            }
+        }
+
+        $unbound_templates = [];
+
+        foreach ($template_result->template_types as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $as_type) {
+                if (!isset($types[$template_name][$defining_class])) {
+                    $types[$template_name][$defining_class] = $as_type;
+                    $unbound_templates[] = [$template_name, $defining_class];
+                }
+            }
+        }
+
+        // a bound may name another template, whatever the order they are declared in
+        foreach ($unbound_templates as $_) {
+            foreach ($unbound_templates as [$template_name, $defining_class]) {
+                $types[$template_name][$defining_class] = TemplateInferredTypeReplacer::replace(
+                    $types[$template_name][$defining_class],
+                    new TemplateResult($template_result->template_types, $types),
+                    $codebase,
+                );
+            }
+        }
+
+        return new TemplateResult($template_result->template_types, $types);
+    }
+
     private static function atBounds(Codebase $codebase, Union $type): Union
     {
         return TypeExpander::expandUnion(
@@ -989,7 +1232,7 @@ final class ArgumentAnalyzer
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($param_type->hasMixed()) {
+        if ($param_type->hasUnconstrainedMixed()) {
             if ($codebase->infer_types_from_usage
                 && !$param_type->from_docblock
                 && !$param_type->had_template
@@ -1033,32 +1276,38 @@ final class ArgumentAnalyzer
 
         $method_identifier = $cased_method_id ? ' of ' . $cased_method_id : '';
 
-        if ($input_type->hasMixed()) {
-            if (!$context->collect_initializations
-                && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                && (!(($parent_source = $statements_analyzer->getSource())
-                        instanceof FunctionLikeAnalyzer)
-                    || !$parent_source->getSource() instanceof TraitAnalyzer)
-            ) {
-                $codebase->analyzer->incrementMixedCount($statements_analyzer->getFilePath());
-            }
+        $source = $statements_analyzer->getSource();
+        $unbound_input_type = $input_type;
 
-            $origin_locations = [];
+        if ($source instanceof FunctionLikeAnalyzer) {
+            // the parameter type the called function inferred from an argument of a trait template type is in
+            // the trait's terms as well
+            $source_storage = $source->getFunctionLikeStorage($statements_analyzer);
+            $input_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                $codebase,
+                $source_storage,
+                $context,
+                $input_type,
+            );
+            $param_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                $codebase,
+                $source_storage,
+                $context,
+                $param_type,
+            );
+        }
 
-            if ($statements_analyzer->variable_use_graph) {
-                foreach ($input_type->parent_nodes as $parent_node) {
-                    $origin_locations = [
-                        ...$origin_locations,
-                        ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                    ];
-                }
-            }
+        $input_type_is_bound = $input_type !== $unbound_input_type;
 
-            $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
+        // a non-empty-mixed argument for a non-empty-mixed parameter is not a mixed one
+        $non_empty_mixed_fits = $input_type->hasMixed()
+            && $param_type->hasMixed()
+            && !$input_type->hasUnconstrainedMixed()
+            && !$param_type->hasUnconstrainedMixed()
+            && UnionTypeComparator::isContainedBy($codebase, $input_type, $param_type);
 
-            if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-                $origin_location = null;
-            }
+        if ($input_type->hasMixed() && !$non_empty_mixed_fits) {
+            $statements_analyzer->countMixed($context, true);
 
             IssueBuffer::maybeAdd(
                 new MixedArgument(
@@ -1067,7 +1316,7 @@ final class ArgumentAnalyzer
                         . $param_type->getId(),
                     $arg_location,
                     $cased_method_id,
-                    $origin_location,
+                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $input_type, $arg_location),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1081,7 +1330,7 @@ final class ArgumentAnalyzer
                 ) {
                     self::coerceValueAfterGatekeeperArgument(
                         $statements_analyzer,
-                        $input_type,
+                        $input_type_is_bound ? $unbound_input_type : $input_type,
                         false,
                         $input_expr,
                         $param_type,
@@ -1130,17 +1379,30 @@ final class ArgumentAnalyzer
                 $context->has_returned = false;
             }
 
+            if ($cased_method_id !== null && $input_type->isFromTypeVariable()) {
+                self::processTaintedness(
+                    $statements_analyzer,
+                    $cased_method_id,
+                    $method_id,
+                    $argument_offset,
+                    $arg_location,
+                    $function_call_location,
+                    $function_storage,
+                    $function_param,
+                    $input_type,
+                    $input_expr,
+                    $context,
+                    $specialize_taint,
+                    $in_call_map,
+                    $argument_name,
+                    $unpack ? $unpacked_argument_offset : null,
+                );
+            }
+
             return null;
         }
 
-        if (!$context->collect_initializations
-            && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-            && (!(($parent_source = $statements_analyzer->getSource())
-                    instanceof FunctionLikeAnalyzer)
-                || !$parent_source->getSource() instanceof TraitAnalyzer)
-        ) {
-            $codebase->analyzer->incrementNonMixedCount($statements_analyzer->getFilePath());
-        }
+        $statements_analyzer->countMixed($context, false);
 
         if ($function_param->by_ref || $function_param->is_optional) {
             //if the param is optional or a ref, we'll allow the input to be possibly_undefined
@@ -1152,10 +1414,10 @@ final class ArgumentAnalyzer
             // type variables nested in the expected callable resolve through
             // their accumulated bounds (`callable(`_0 >: Foo):void` checks as
             // `callable(Foo):void`)
-            $param_type = self::resolveTypeVariablesInCallables($param_type, $codebase);
+            $param_type = self::resolveTypeVariablesInCallables($param_type, $input_type, $codebase);
         }
 
-        if ($param_type->hasCallableType() && $param_type->isSingle()) {
+        if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
             $input_type = $input_type->getBuilder();
@@ -1448,63 +1710,6 @@ final class ArgumentAnalyzer
             }
         }
 
-        if ($context->strict_types
-            && !$input_type->hasArray()
-            && !$param_type->from_docblock
-            && $cased_method_id !== 'echo'
-            && $cased_method_id !== 'print'
-            && $cased_method_id !== 'sprintf'
-        ) {
-            $union_comparison_results->scalar_type_match_found = false;
-
-            if ($union_comparison_results->to_string_cast) {
-                $union_comparison_results->to_string_cast = false;
-                $type_match_found = false;
-            }
-        }
-
-        if ($union_comparison_results->type_coerced && !$input_type->hasMixed()) {
-            if ($union_comparison_results->type_coerced_from_mixed) {
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($input_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-                if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-                    $origin_location = null;
-                }
-
-                IssueBuffer::maybeAdd(
-                    new MixedArgumentTypeCoercion(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' expects ' . $param_type->getId() .
-                            ', but parent type ' . $input_type->getId() . ' provided',
-                        $arg_location,
-                        $cased_method_id,
-                        $origin_location,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($cased_method_id !== 'echo' && $cased_method_id !== 'print') {
-                IssueBuffer::maybeAdd(
-                    new ArgumentTypeCoercion(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' expects ' . $param_type->getId() .
-                            ', but parent type ' . $input_type->getId() . ' provided',
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
-
         if ($union_comparison_results->callable_by_reference_mismatch) {
             IssueBuffer::maybeAdd(
                 new CallableByReferenceMismatch(
@@ -1518,67 +1723,17 @@ final class ArgumentAnalyzer
             );
         }
 
-        if ($union_comparison_results->to_string_cast && $cased_method_id !== 'echo' && $cased_method_id !== 'print') {
-            IssueBuffer::maybeAdd(
-                new ImplicitToStringCast(
-                    'Argument ' . ($argument_offset + 1) . $method_identifier . ' expects ' .
-                        $param_type->getId() . ', but ' . $input_type->getId() . ' provided with a __toString method',
-                    $arg_location,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
+        $mismatch_reporter = new ArgumentTypeMismatchReporter(
+            $statements_analyzer,
+            $input_type,
+            $param_type,
+            $arg_location,
+            $argument_offset,
+            $cased_method_id,
+            $context->strict_types,
+        );
 
-        if (!$type_match_found && !$union_comparison_results->type_coerced) {
-            $types_can_be_identical = UnionTypeComparator::canBeContainedBy(
-                $codebase,
-                $input_type,
-                $param_type,
-                true,
-                true,
-            );
-
-            $type = ($input_type->possibly_undefined ? 'possibly undefined ' : '') . $input_type->getId();
-            if ($union_comparison_results->scalar_type_match_found) {
-                if ($cased_method_id !== 'echo' && $cased_method_id !== 'print') {
-                    IssueBuffer::maybeAdd(
-                        new InvalidScalarArgument(
-                            'Argument ' . ($argument_offset + 1) . $method_identifier . ' expects ' .
-                                $param_type->getId() . ', but ' . $type . ' provided',
-                            $arg_location,
-                            $cased_method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            } elseif ($types_can_be_identical) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyInvalidArgument(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' expects ' . $param_type->getId() .
-                            ', but possibly different type ' . $type . ' provided',
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' expects ' . $param_type->getId()
-                            . ', but ' . $type
-                            . ($union_comparison_results->missing_shape_fields
-                                ? ' with additional array shape fields ('
-                                    . implode(', ', $union_comparison_results->missing_shape_fields)
-                                    . ') was'
-                                : '')
-                            . ' provided',
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
+        if (!$mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)) {
             return null;
         }
 
@@ -1597,80 +1752,8 @@ final class ArgumentAnalyzer
             return null;
         }
 
-        $param_has_type_variable = false;
-
-        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
-            if ($param_atomic_type instanceof TTypeVariable) {
-                // a null argument against a type variable records a bound
-                // like any other value, rather than being rejected up front
-                $param_has_type_variable = true;
-                break;
-            }
-        }
-
-        if (!$param_type->isNullable()
-            && !$param_has_type_variable
-            && $cased_method_id !== 'echo'
-            && $cased_method_id !== 'print'
-        ) {
-            if ($input_type->isNull()) {
-                IssueBuffer::maybeAdd(
-                    new NullArgument(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' cannot be null, ' .
-                            'null value provided to parameter with type ' . $param_type->getId(),
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-
-                return null;
-            }
-
-            if ($input_type->isNullable() && !$input_type->ignore_nullable_issues) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyNullArgument(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' cannot be null, possibly ' .
-                            'null value provided',
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
-
-        if (!$param_type->isFalsable() &&
-            !$param_type->hasBool() &&
-            !$param_type->hasScalar() &&
-            $cased_method_id !== 'echo' &&
-            $cased_method_id !== 'print'
-        ) {
-            if ($input_type->isFalse()) {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' cannot be false, ' .
-                        $param_type->getId() . ' value expected',
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-
-                return null;
-            }
-
-            if ($input_type->isFalsable() && !$input_type->ignore_falsable_issues) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyFalseArgument(
-                        'Argument ' . ($argument_offset + 1) . $method_identifier . ' cannot be false, possibly ' .
-                        $param_type->getId() . ' value expected',
-                        $arg_location,
-                        $cased_method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+        if ($mismatch_reporter->reportNullAndFalse()) {
+            return null;
         }
 
         if (($type_match_found || $input_type->hasMixed())
@@ -1680,9 +1763,10 @@ final class ArgumentAnalyzer
             && $cased_method_id !== 'print'
             && (!$in_call_map || $context->strict_types)
         ) {
+            // the variable keeps its type in the trait's terms, only the check uses the bound one
             self::coerceValueAfterGatekeeperArgument(
                 $statements_analyzer,
-                $input_type,
+                $input_type_is_bound && !$replace_input_type ? $unbound_input_type : $input_type,
                 $replace_input_type,
                 $input_expr,
                 $param_type,
@@ -1712,7 +1796,7 @@ final class ArgumentAnalyzer
         return $potential_method_id->fq_class_name !== $context->self
             || ($cased_method_id !== null
                 && !$method_id
-                && !in_array($cased_method_id, self::PHP_NATIVE_NON_PUBLIC_CB, true))
+                && !in_array(strtolower($cased_method_id), self::PHP_NATIVE_NON_PUBLIC_CB, true))
             || ($method_id
                 && $method_id->fq_class_name !== $context->self
                 && $method_id->fq_class_name !== 'Closure');
@@ -1769,7 +1853,7 @@ final class ArgumentAnalyzer
                 $method_storage = $codebase->methods->getStorage($potential_method_id);
 
                 $lhs_atomic = $lhs->getSingleAtomic();
-                if ($lhs->isSingle()
+                if ($lhs->isSingleAtomic()
                     && $lhs->hasNamedObjectType()
                     && ($lhs->isStaticObject()
                         || ($lhs_atomic instanceof TNamedObject
@@ -1801,7 +1885,7 @@ final class ArgumentAnalyzer
                             return false;
                         }
                     }
-                } elseif ($lhs->isSingle()) {
+                } elseif ($lhs->isSingleAtomic()) {
                     // a function calling the callback from the class of its method reaches the non-public ones
                     $non_public_reachable = !self::isCalledOutsideOfTheClassScope(
                         $potential_method_id,
@@ -1890,7 +1974,7 @@ final class ArgumentAnalyzer
         foreach ($param_type->getAtomicTypes() as $param_type_part) {
             if ($param_type_part instanceof TClassString
                 && $input_expr instanceof PhpParser\Node\Scalar\String_
-                && $param_type->isSingle()
+                && $param_type->isSingleAtomic()
             ) {
                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                     $statements_analyzer,
@@ -2083,7 +2167,7 @@ final class ArgumentAnalyzer
         bool $unpack,
         ?Atomic $unpacked_atomic_array,
     ): void {
-        if ($param_type->hasMixed()) {
+        if ($param_type->hasUnconstrainedMixed()) {
             return;
         }
 
@@ -2092,8 +2176,11 @@ final class ArgumentAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
-        
-        if (!$var_id) {
+
+        // the call doesn't define an undefined variable
+        if (!$var_id
+            || ($input_expr instanceof PhpParser\Node\Expr\Variable && !isset($context->vars_in_scope[$var_id]))
+        ) {
             return;
         }
 
@@ -2166,8 +2253,7 @@ final class ArgumentAnalyzer
 
         if (!$was_cloned
             && !$input_type_changed
-            && !$unpack
-            && ($context->vars_in_scope[$var_id] ?? null) === $input_type
+            && ($unpack || ($context->vars_in_scope[$var_id] ?? null) === $input_type)
         ) {
             return;
         }
@@ -2181,13 +2267,17 @@ final class ArgumentAnalyzer
         }
 
         if ($unpack) {
+            // the elements flow from the whole array again
+            $input_type = $input_type->setParentNodes([]);
+            $parent_nodes = $statements_analyzer->node_data->getType($input_expr)->parent_nodes ?? [];
+
             if ($unpacked_atomic_array instanceof TArray) {
                 $unpacked_atomic_array = $unpacked_atomic_array->setTypeParams([
                     $unpacked_atomic_array->type_params[0],
                     $input_type,
                 ]);
 
-                $context->vars_in_scope[$var_id] = new Union([$unpacked_atomic_array]);
+                $unpacked_type = new Union([$unpacked_atomic_array]);
             } elseif ($unpacked_atomic_array instanceof TKeyedArray
                 && $unpacked_atomic_array->is_list
             ) {
@@ -2197,18 +2287,62 @@ final class ArgumentAnalyzer
                     $unpacked_atomic_array = Type::getListAtomic($input_type);
                 }
 
-                $context->vars_in_scope[$var_id] = new Union([$unpacked_atomic_array]);
+                $unpacked_type = new Union([$unpacked_atomic_array]);
             } else {
-                $context->vars_in_scope[$var_id] = new Union([
+                $unpacked_type = new Union([
                     new TArray([
                         Type::getInt(),
                         $input_type,
                     ]),
                 ]);
             }
+
+            $context->vars_in_scope[$var_id] = $unpacked_type->setParentNodes($parent_nodes);
         } else {
             $context->vars_in_scope[$var_id] = $input_type;
         }
+    }
+
+    /**
+     * What the handlers add to and remove from an argument, and what it can't carry: the HTML of what code running
+     * from the command line prints, and, where taint analysis runs, what the call taint handlers remove and what its
+     * type can't hold
+     *
+     * @return array{int, int}
+     */
+    private static function getArgumentTaints(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+        string $cased_method_id,
+        int $argument_offset,
+        Union $input_type,
+        CodeLocation $arg_location,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $dispatcher = $codebase->config->eventDispatcher;
+
+        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
+        $added_taints = $dispatcher->dispatchAddTaints($event);
+        $removed_taints = $dispatcher->dispatchRemoveTaints($event);
+
+        // printed by code only running from the command line: to a terminal
+        if ($expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE) === true) {
+            $removed_taints |= CliOutput::HTML_TAINTS;
+        }
+
+        if (!$statements_analyzer->getTaintFlowGraphWithSuppressed()) {
+            return [$added_taints, $removed_taints];
+        }
+
+        [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
+            new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
+        );
+
+        return [
+            $added_taints | $call_added_taints,
+            $removed_taints | $call_removed_taints | $input_type->getTaintsToRemove($codebase->getInputTaints()),
+        ];
     }
 
     /**
@@ -2225,28 +2359,23 @@ final class ArgumentAnalyzer
         return false;
     }
 
-    private static function processTaintedness(
+    /**
+     * The argument with the objects its parameter converts to strings converted: their __toString calls are signalled,
+     * and what they return goes into the argument. A builtin (named by $builtin_id) without a string parameter that
+     * takes an array of strings (vsprintf, str_replace) converts the objects among its values, and one in
+     * TO_STRING_RESULT_BUILTINS, whose parameter types don't say so, converts them too.
+     */
+    private static function convertArgumentObjects(
         StatementsAnalyzer $statements_analyzer,
-        string $cased_method_id,
-        ?MethodIdentifier $method_id,
+        Context $context,
+        ?string $builtin_id,
         int $argument_offset,
-        CodeLocation $arg_location,
-        CodeLocation $function_call_location,
-        ?FunctionLikeStorage $function_storage,
-        FunctionLikeParameter $function_param,
         Union $input_type,
         PhpParser\Node\Expr $expr,
-        Context $context,
-        bool $specialize_taint,
-        bool $in_call_map,
-        ?string $argument_name = null,
-        ?int $unpacked_argument_offset = null,
-        bool $converts_to_string = false,
-    ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
-        $string_param = $function_param->type && $function_param->type->isString();
-
+        bool $string_param,
+        bool $converts_to_string,
+        bool $is_unpacked,
+    ): Union {
         if (!$input_type->isString() && ($string_param || ($converts_to_string && $input_type->hasObjectType()))) {
             // the argument check reports a bad argument itself, but the implicit __toString call is signalled
             // whether or not a data-flow graph is built
@@ -2270,31 +2399,256 @@ final class ArgumentAnalyzer
             }
         }
 
-        // a builtin taking an array of strings (vsprintf, str_replace) converts the objects among its values
-        if ($converts_to_string && $in_call_map && !$string_param) {
+        if ($builtin_id === null || $string_param) {
+            return $input_type;
+        }
+
+        if ($converts_to_string) {
             $value_type = CastAnalyzer::getArrayValueType($input_type);
 
             if ($value_type && $value_type->hasObjectType()) {
-                CastAnalyzer::castStringAttempt($statements_analyzer, $context, $value_type, $expr, false, false);
+                $string_type = CastAnalyzer::castStringAttempt(
+                    $statements_analyzer,
+                    $context,
+                    $value_type,
+                    $expr,
+                    false,
+                    false,
+                );
+
+                if (!$is_unpacked) {
+                    $input_type = $input_type->setParentNodes([
+                        ...$input_type->parent_nodes,
+                        ...$string_type->parent_nodes,
+                    ]);
+                }
             }
         }
+
+        $to_string_result = self::TO_STRING_RESULT_BUILTINS[strtolower($builtin_id)] ?? null;
+
+        if ($to_string_result === null || $is_unpacked || !$statements_analyzer->data_flow_graph) {
+            return $input_type;
+        }
+
+        $converted_type = $to_string_result === true
+            ? CastAnalyzer::getArrayValueType($input_type)
+            : ($to_string_result === $argument_offset ? $input_type : null);
+
+        if (!$converted_type || !$converted_type->hasObjectType()) {
+            return $input_type;
+        }
+
+        return $input_type->setParentNodes([
+            ...$input_type->parent_nodes,
+            ...CastAnalyzer::getStringConversionParentNodes($statements_analyzer, $context, $expr, $converted_type),
+        ]);
+    }
+
+    private static function getIterableValueType(Codebase $codebase, Union $iterable_type): Union
+    {
+        $value_type = null;
+
+        foreach ($iterable_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type->isIterable($codebase)) {
+                $value_type = Type::combineUnionTypes(
+                    $value_type,
+                    $codebase->getKeyValueParamsForTraversableObject($atomic_type)[1],
+                );
+            }
+        }
+
+        return $value_type ?? Type::getMixed();
+    }
+
+    /**
+     * The type of the element of an unpacked argument a parameter takes, with a fetch of it from the argument unless it
+     * has a flow of its own: an element of an array may be known only from what was given to the whole array, and one
+     * of an object comes from iterating it
+     */
+    private static function addUnpackedElementFlow(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $unpacked_expr,
+        Union $element_type,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+        Context $context,
+    ): Union {
+        $unpacked_type = $statements_analyzer->node_data->getType($unpacked_expr);
+
+        if (!$unpacked_type || !$unpacked_type->parent_nodes || !$statements_analyzer->data_flow_graph) {
+            return $element_type;
+        }
+
+        $fetched_keys = [];
+        $atomic_types = $unpacked_type->getAtomicTypes();
+
+        while ($atomic_type = array_shift($atomic_types)) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $atomic_types = [...$atomic_types, ...$atomic_type->as->getAtomicTypes()];
+            } elseif ($atomic_type instanceof TKeyedArray) {
+                $fetched_key = self::getFetchedUnpackedKey(
+                    $statements_analyzer->getCodebase(),
+                    $atomic_type,
+                    $function_param,
+                    $unpacked_argument_offset,
+                );
+
+                if ($fetched_key) {
+                    $fetched_keys[$fetched_key->getId()] = $fetched_key;
+                }
+            } elseif ($atomic_type instanceof TArray) {
+                if (!$element_type->parent_nodes) {
+                    $fetched_keys['array-key'] = Type::getArrayKey();
+                }
+            } elseif ($atomic_type instanceof TIterable) {
+                $fetched_keys['array-key'] = Type::getArrayKey();
+            }
+        }
+
+        foreach ($fetched_keys as $fetched_key) {
+            $element_type = self::addUnpackedElementFetch(
+                $statements_analyzer,
+                $unpacked_expr,
+                $unpacked_type,
+                $element_type,
+                $fetched_key,
+                $unpacked_argument_offset,
+            );
+        }
+
+        return $element_type->addParentNodes(
+            ForeachAnalyzer::getIterationValueNodes($statements_analyzer, $unpacked_expr, $unpacked_type, $context),
+        );
+    }
+
+    /**
+     * The type of an element of an unpacked array, with a fetch of $key from the array
+     */
+    private static function addUnpackedElementFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $unpacked_expr,
+        Union $unpacked_type,
+        Union $element_type,
+        Union $key,
+        int $unpacked_argument_offset,
+    ): Union {
+        $is_any_key = !$key->isSingleLiteral();
+        $fetched_type = Type::getMixed();
+        $fetched_key = $key;
+
+        ArrayFetchAnalyzer::taintArrayFetch(
+            $statements_analyzer,
+            $unpacked_expr,
+            'unpacked #' . ($unpacked_argument_offset + 1) . ($is_any_key ? '' : '[' . $key->getId() . ']'),
+            $fetched_type,
+            $fetched_key,
+            null,
+            $unpacked_type,
+        );
+
+        return $element_type->addParentNodes($fetched_type->parent_nodes);
+    }
+
+    /**
+     * The key of the element of an unpacked array that a parameter takes from the array itself: any key for a variadic
+     * parameter, which takes many, and null if it takes none, or only elements having flows of their own
+     */
+    private static function getFetchedUnpackedKey(
+        Codebase $codebase,
+        TKeyedArray $array,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+    ): ?Union {
+        $has_flow = $array->fallback_params === null || $array->fallback_params[1]->parent_nodes !== [];
+
+        if ($function_param->is_variadic) {
+            foreach ($array->properties as $key => $property) {
+                if (!is_int($key) || !$array->is_list || $key >= $unpacked_argument_offset) {
+                    $has_flow = $has_flow && $property->parent_nodes !== [];
+                }
+            }
+
+            return $has_flow ? null : Type::getArrayKey();
+        }
+
+        $key = null;
+
+        if ($codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])) {
+            $key = $function_param->name;
+        } elseif ($array->is_list && isset($array->properties[$unpacked_argument_offset])) {
+            $key = $unpacked_argument_offset;
+        }
+
+        if ($key !== null) {
+            if ($array->properties[$key]->parent_nodes !== []) {
+                return null;
+            }
+
+            return is_int($key) ? Type::getInt(false, $key) : Type::getString($key);
+        }
+
+        return $has_flow ? null : Type::getArrayKey();
+    }
+
+    private static function processTaintedness(
+        StatementsAnalyzer $statements_analyzer,
+        string $cased_method_id,
+        ?MethodIdentifier $method_id,
+        int $argument_offset,
+        CodeLocation $arg_location,
+        CodeLocation $function_call_location,
+        ?FunctionLikeStorage $function_storage,
+        FunctionLikeParameter $function_param,
+        Union $input_type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+        bool $specialize_taint,
+        bool $in_call_map,
+        ?string $argument_name = null,
+        ?int $unpacked_argument_offset = null,
+        bool $converts_to_string = false,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($unpacked_argument_offset !== null) {
+            $input_type = self::addUnpackedElementFlow(
+                $statements_analyzer,
+                $expr,
+                $input_type,
+                $function_param,
+                $unpacked_argument_offset,
+                $context,
+            );
+        }
+
+        $input_type = self::convertArgumentObjects(
+            $statements_analyzer,
+            $context,
+            $in_call_map ? $cased_method_id : null,
+            $argument_offset,
+            $input_type,
+            $expr,
+            $function_param->type && $function_param->type->isString(),
+            $converts_to_string,
+            $unpacked_argument_offset !== null,
+        );
 
         if (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             return;
         }
+
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
-        $removed_taints = $taint_flow_graph ? $input_type->getTaintsToRemove($codebase->getInputTaints()) : 0;
-
-        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints |= $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-        // printed by code only running from the command line: to a terminal
-        if ($expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE) === true) {
-            $removed_taints |= CliOutput::HTML_TAINTS;
-        }
+        [$added_taints, $removed_taints] = self::getArgumentTaints(
+            $statements_analyzer,
+            $context,
+            $expr,
+            $cased_method_id,
+            $argument_offset,
+            $input_type,
+            $arg_location,
+        );
 
         $callable_kind = $in_call_map ? 'builtin' : ($method_id ? 'magic-method' : 'callable-object');
 
@@ -2392,6 +2746,7 @@ final class ArgumentAnalyzer
                     $argument_name,
                     $unpacked_argument_offset,
                     $expr,
+                    $function_call_location,
                 )
                 : [];
 
@@ -2462,6 +2817,12 @@ final class ArgumentAnalyzer
             if (!$in_call_map
                 || isset($callable_param_storage->return_source_callable_params[$callable_param_offset])
                 || isset($callable_param_storage->callable_param_argument_sources[$callable_param_offset])
+                || isset($callable_param_storage->callable_param_argument_callable_sources[$callable_param_offset])
+                || isset($callable_param_storage->callable_param_argument_this_sources[$callable_param_offset])
+                || array_any(
+                    $callable_param_storage->taint_store_reads,
+                    static fn(array $read): bool => $read['callable_param'] === $callable_param_offset,
+                )
             ) {
                 FunctionCallReturnTypeFetcher::taintCallablePassedToParam(
                     $statements_analyzer,
@@ -2476,8 +2837,10 @@ final class ArgumentAnalyzer
             }
         }
 
+        // each parameter an unpacked argument fills takes its own elements of it
         $argument_value_node = DataFlowNode::getForAssignment(
-            'call to ' . $cased_method_id,
+            'call to ' . $cased_method_id
+                . ($unpacked_argument_offset !== null ? ' unpacked #' . ($unpacked_argument_offset + 1) : ''),
             $arg_location,
         );
 
@@ -2490,6 +2853,20 @@ final class ArgumentAnalyzer
             $added_taints,
             $removed_taints,
         );
+
+        if ($taint_flow_graph) {
+            self::addArgumentArraySinks(
+                $codebase,
+                $taint_flow_graph,
+                $method_id,
+                $function_param,
+                $argument_offset,
+                $dispatch_routes !== [],
+                $argument_value_node,
+                $added_taints,
+                $removed_taints,
+            );
+        }
 
         if ($taint_flow_graph && $method_id && $function_storage) {
             self::addInheritedParamSinks(
@@ -2525,6 +2902,12 @@ final class ArgumentAnalyzer
             }
         }
 
+        // an object, a closure of a method included, gives the class of what is called, not its name
+        $argument_removed_taints = ($function_param->sinks & TaintKind::INPUT_CALLABLE) !== 0
+            && FunctionCallAnalyzer::isOnlyObjects($input_type)
+                ? $removed_taints | TaintKind::INPUT_CALLABLE
+                : $removed_taints;
+
         foreach ($input_type->parent_nodes as $parent_node) {
             $graph->addNode($method_node);
             $graph->addPath(
@@ -2532,7 +2915,7 @@ final class ArgumentAnalyzer
                 $argument_value_node,
                 'arg',
                 $added_taints,
-                $removed_taints,
+                $argument_removed_taints,
             );
         }
 
@@ -2565,6 +2948,7 @@ final class ArgumentAnalyzer
 
         $sinks = 0;
         $value_sinks = 0;
+        $key_sinks = [];
         $declarations = self::getParamSinkDeclarations(
             $codebase,
             $method_id,
@@ -2587,6 +2971,9 @@ final class ArgumentAnalyzer
 
             $sinks |= $param->sinks;
             $value_sinks |= $param->value_sinks;
+            foreach ($param->key_sinks as $key => $taints) {
+                $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
+            }
         }
 
         if ($sinks !== 0) {
@@ -2602,6 +2989,91 @@ final class ArgumentAnalyzer
         if ($value_sinks !== 0) {
             $taint_flow_graph->addArgumentValuesSink($argument_value_node, $value_sinks);
         }
+
+        $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks);
+    }
+
+    /**
+     * The sinks of the values of the array the argument of this call gives a parameter (`$param[*]`, `$param['key']`),
+     * on a node of this call: on the node of the parameter, which every call shares, the calls in the same state would
+     * be reported as one. A virtual call may run an override of the method, so it takes the sinks of the parameters of
+     * the overrides too.
+     */
+    private static function addArgumentArraySinks(
+        Codebase $codebase,
+        TaintFlowGraph $taint_flow_graph,
+        ?MethodIdentifier $method_id,
+        FunctionLikeParameter $function_param,
+        int $argument_offset,
+        bool $is_virtual,
+        DataFlowNode $argument_value_node,
+        int $added_taints,
+        int $removed_taints,
+    ): void {
+        $value_sinks = $function_param->value_sinks;
+        $key_sinks = $function_param->key_sinks;
+
+        if ($is_virtual && $method_id !== null) {
+            foreach (self::getOverrideParams($codebase, $method_id, $argument_offset) as $override_param) {
+                $value_sinks |= $override_param->value_sinks;
+                foreach ($override_param->key_sinks as $key => $taints) {
+                    $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
+                }
+            }
+        }
+
+        if ($value_sinks !== 0) {
+            $taint_flow_graph->addArgumentValuesSink(
+                $argument_value_node,
+                $value_sinks,
+                $added_taints,
+                $removed_taints,
+            );
+        }
+
+        $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks, $added_taints, $removed_taints);
+    }
+
+    /**
+     * The parameters at $offset (see DataFlowNode::getParameterOffset()) of the methods of the classes extending or
+     * implementing the class of $method_id that override it
+     *
+     * @return list<FunctionLikeParameter>
+     * @psalm-capabilities read-props
+     */
+    private static function getOverrideParams(Codebase $codebase, MethodIdentifier $method_id, int $offset): array
+    {
+        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
+            return [];
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $declaring_method_id = (string) $codebase->methods->getDeclaringMethodId($method_id);
+        $params = [];
+
+        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId(
+                new MethodIdentifier($dependent_classlike_lc, $method_id->method_name),
+            );
+
+            if ($dependent_declaring_method_id === null
+                || (string) $dependent_declaring_method_id === $declaring_method_id
+                || !$codebase->methods->hasStorage($dependent_declaring_method_id)
+            ) {
+                continue;
+            }
+
+            $dependent_params = $codebase->methods->getStorage($dependent_declaring_method_id)->params;
+            $last_param = $dependent_params === [] ? null : $dependent_params[count($dependent_params) - 1];
+            // an argument after the first its variadic parameter is given has the offset of its own position
+            $dependent_param = $dependent_params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+
+            if ($dependent_param !== null) {
+                $params[] = $dependent_param;
+            }
+        }
+
+        return $params;
     }
 
     /**
@@ -2612,7 +3084,7 @@ final class ArgumentAnalyzer
      */
     private static function declaresSinks(FunctionLikeParameter $param): bool
     {
-        return $param->declares_sinks || ($param->sinks | $param->value_sinks) !== 0;
+        return $param->declares_sinks || ($param->sinks | $param->value_sinks) !== 0 || $param->key_sinks !== [];
     }
 
     /**
@@ -2696,6 +3168,8 @@ final class ArgumentAnalyzer
      * type it takes: null for the argument itself, else an element of an unpacked array, which has the position
      * or the name of its own. An argument unpacked into a variadic parameter takes the elements it is known to
      * have by their position (from its own) or key; else it may be any of them, in any parameter from its offset.
+     * The overrides specialized by call take it through the parameters of their specialization for the call at
+     * $call_location (see MethodCallReturnTypeFetcher::getReturnDispatchNode()).
      *
      * @return list<array{DataFlowNode, Union|null}>
      */
@@ -2711,6 +3185,7 @@ final class ArgumentAnalyzer
         ?string $argument_name,
         ?int $unpacked_argument_offset,
         PhpParser\Node\Expr $expr,
+        CodeLocation $call_location,
     ): array {
         $class_storage = $statements_analyzer->getCodebase()->classlike_storage_provider->get(
             $method_id->fq_class_name,
@@ -2729,7 +3204,9 @@ final class ArgumentAnalyzer
 
         if ($unpacked_argument_offset !== null && $function_param->is_variadic) {
             $unpacked_type = $statements_analyzer->node_data->getType($expr);
-            $unpacked_array = $unpacked_type && $unpacked_type->isSingle() ? $unpacked_type->getSingleAtomic() : null;
+            $unpacked_array = $unpacked_type && $unpacked_type->isSingleAtomic()
+                ? $unpacked_type->getSingleAtomic()
+                : null;
 
             if (!$unpacked_array instanceof TKeyedArray || $unpacked_array->fallback_params !== null) {
                 $arguments = [[$param_offset, null, true, null]];
@@ -2738,6 +3215,17 @@ final class ArgumentAnalyzer
                 $element_index = 0;
 
                 foreach ($unpacked_array->properties as $key => $element) {
+                    if ($unpacked_type && $unpacked_type->parent_nodes && !$element->parent_nodes) {
+                        $element = self::addUnpackedElementFetch(
+                            $statements_analyzer,
+                            $expr,
+                            $unpacked_type,
+                            $element,
+                            is_int($key) ? Type::getInt(false, $key) : Type::getString($key),
+                            $unpacked_argument_offset,
+                        );
+                    }
+
                     if (is_string($key)) {
                         // a fixed parameter of the declared signature takes it: its own argument is the one dispatched
                         foreach ($function_storage->params ?? [] as $declared_param) {
@@ -2759,7 +3247,7 @@ final class ArgumentAnalyzer
         $routes = [];
 
         foreach ($arguments as [$offset, $name, $any_following, $element]) {
-            $dispatch_node = self::getDispatchNode(
+            $dispatch_nodes = self::getDispatchNodes(
                 $statements_analyzer,
                 $taint_flow_graph,
                 $method_id,
@@ -2769,9 +3257,10 @@ final class ArgumentAnalyzer
                 $specialize_taint,
                 $name,
                 $any_following,
+                $call_location,
             );
 
-            if ($dispatch_node) {
+            foreach ($dispatch_nodes as $dispatch_node) {
                 $routes[] = [$dispatch_node, $element];
             }
         }
@@ -2780,11 +3269,14 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * The node that the calls of the method, giving the parameter at $param_offset (or the one of the name
-     * $variadic_argument_name, which the variadic parameter takes), go through to the overrides of the classes
-     * extending it, if any may run.
+     * The nodes that the call of the method at $call_location, giving the parameter at $param_offset (or the one of
+     * the name $variadic_argument_name, which the variadic parameter takes), goes through to the overrides of the
+     * classes extending it that may run: one shared by the calls for the overrides whose body is shared, and the
+     * parameters of this call's specialization of the overrides specialized by call.
+     *
+     * @return list<DataFlowNode>
      */
-    private static function getDispatchNode(
+    private static function getDispatchNodes(
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $taint_flow_graph,
         MethodIdentifier $method_id,
@@ -2794,7 +3286,8 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         ?string $variadic_argument_name,
         bool $any_following,
-    ): ?DataFlowNode {
+        CodeLocation $call_location,
+    ): array {
         $codebase = $statements_analyzer->getCodebase();
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
@@ -2807,21 +3300,87 @@ final class ArgumentAnalyzer
         );
 
         if ($taint_flow_graph->isEmptyDispatch($dispatch_node)) {
-            return null;
+            return [];
         }
 
-        if ($taint_flow_graph->hasNode($dispatch_node)) {
-            return $dispatch_node;
+        $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
+            ?? self::addDispatch(
+                $codebase,
+                $taint_flow_graph,
+                $dispatch_node,
+                $class_storage->dependent_classlikes,
+                $method_id,
+                $cased_method_id,
+                $function_param,
+                $param_offset,
+                $specialize_taint,
+                $variadic_argument_name,
+                $any_following,
+            );
+
+        if ($call_specialized_overrides === null) {
+            return [];
         }
 
-        // the first of these calls links it to the methods that may run
+        $dispatch_nodes = $taint_flow_graph->hasNode($dispatch_node) ? [$dispatch_node] : [];
+
+        foreach ($call_specialized_overrides as $override) {
+            $get_param_node = static fn(int $offset): DataFlowNode => DataFlowNode::getForMethodArgument(
+                $override['cased_body_method_id'],
+                $offset,
+                $override['storage'],
+                $call_location,
+            );
+
+            foreach ($override['offsets'] as $offset) {
+                $param_node = $get_param_node($offset);
+                $taint_flow_graph->addNode($param_node);
+                $dispatch_nodes[] = $param_node;
+
+                // one of the arguments after the first of the variadic parameter of the override, see
+                // addVariadicArgumentPath()
+                if ($override['variadic_offset'] !== null && $offset > $override['variadic_offset']) {
+                    $variadic_node = DataFlowNode::getForVariadicArguments(
+                        $get_param_node($override['variadic_offset']),
+                    );
+                    $taint_flow_graph->addNode($variadic_node);
+                    $taint_flow_graph->addPath($param_node, $variadic_node, 'arg');
+                }
+            }
+        }
+
+        return $dispatch_nodes;
+    }
+
+    /**
+     * Links $dispatch_node to the parameters of the overrides whose body is shared by their calls, once, and returns
+     * the overrides specialized by call, which each call enters with its own specialization (see getDispatchNodes()),
+     * or null if no override may run.
+     *
+     * @param array<lowercase-string, bool> $dependent_classlikes
+     * @return list<CallSpecializedOverride>|null
+     */
+    private static function addDispatch(
+        Codebase $codebase,
+        TaintFlowGraph $taint_flow_graph,
+        DataFlowNode $dispatch_node,
+        array $dependent_classlikes,
+        MethodIdentifier $method_id,
+        string $cased_method_id,
+        FunctionLikeParameter $function_param,
+        int $param_offset,
+        bool $specialize_taint,
+        ?string $variadic_argument_name,
+        bool $any_following,
+    ): ?array {
         $new_sinks = [];
         $variadic_paths = [];
+        $call_specialized_overrides = [];
 
         $cased_method_name = explode('::', $cased_method_id)[1];
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
 
-        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+        foreach ($dependent_classlikes as $dependent_classlike_lc => $_) {
             $dependent_classlike_storage = $codebase->classlike_storage_provider->get($dependent_classlike_lc);
 
             $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
@@ -2866,7 +3425,34 @@ final class ArgumentAnalyzer
                 continue;
             }
 
-            // The parameter of an override specialized by call, in the specialization keyed by the
+            // an override specialized by call, with a body, is entered by each call with its own specialization
+            if ($is_override
+                && $dependent_storage
+                && $dependent_storage->specialize_call
+                && $dependent_storage->location
+            ) {
+                $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+                $offsets = [];
+
+                foreach ($dependent_offsets as $dependent_offset) {
+                    $offsets[] = $dependent_offset ?? $param_offset;
+                }
+
+                $call_specialized_overrides[$cased_body_method_id] = [
+                    'cased_body_method_id' => $cased_body_method_id,
+                    'body_method_id' => (string) FunctionLikeAnalyzer::getBodyMethodId(
+                        $codebase,
+                        $dependent_method_id,
+                    ),
+                    'storage' => $dependent_storage,
+                    'offsets' => $offsets,
+                    'variadic_offset' => $dependent_variadic_offset,
+                ];
+
+                continue;
+            }
+
+            // The parameter of an override specialized speculatively, in the specialization keyed by the
             // location of the method, which the dispatch of its returns leaves (see
             // MethodCallReturnTypeFetcher::getReturnDispatchNode()): what its body returns of the
             // argument then reaches the call.
@@ -2927,11 +3513,19 @@ final class ArgumentAnalyzer
             }
         }
 
-        if ($new_sinks === []) {
+        $call_specialized_overrides = array_values($call_specialized_overrides);
+
+        if ($new_sinks === [] && $call_specialized_overrides === []) {
             // no override may run: the classes extending this one inherit the method
             $taint_flow_graph->addEmptyDispatch($dispatch_node);
 
             return null;
+        }
+
+        $taint_flow_graph->addCallSpecializedDispatch($dispatch_node, $call_specialized_overrides);
+
+        if ($new_sinks === []) {
+            return $call_specialized_overrides;
         }
 
         $taint_flow_graph->addNode($dispatch_node);
@@ -2946,7 +3540,7 @@ final class ArgumentAnalyzer
             $taint_flow_graph->addPath($new_sink, $variadic_node, 'arg');
         }
 
-        return $dispatch_node;
+        return $call_specialized_overrides;
     }
 
     /**
@@ -2955,8 +3549,11 @@ final class ArgumentAnalyzer
      * else untouched (callable signature validation compares shapes
      * structurally and cannot defer a variable to bound reconciliation).
      */
-    private static function resolveTypeVariablesInCallables(Union $param_type, Codebase $codebase): Union
-    {
+    private static function resolveTypeVariablesInCallables(
+        Union $param_type,
+        Union $input_type,
+        Codebase $codebase,
+    ): Union {
         $changed = false;
         $resolved_atomic_types = [];
 
@@ -2980,7 +3577,17 @@ final class ArgumentAnalyzer
                         // hasMixed() gate), dropping the coercion; leave the
                         // variable in place so the comparison records a bound
                         // (`_0 <: Item`) that reconciles at the end of the
-                        // function-like instead.
+                        // function-like instead. The same holds when values
+                        // flowed into the variable after its construction (e.g.
+                        // `$c->add("x")`): the callable receives them too, and
+                        // the construction-site shape alone would accept a
+                        // callable they don't fit. That is left to bound
+                        // reconciliation only for a callable that takes the
+                        // construction-site values but none of the later ones:
+                        // one that can take some of them is checked against
+                        // all of them by the call's template check, and one
+                        // that doesn't take the construction-site values is
+                        // reported in full here.
                         $param_changed = false;
                         $resolved_param_type = self::resolveTypeVariablesInUnion(
                             $callable_param->type,
@@ -2988,9 +3595,28 @@ final class ArgumentAnalyzer
                             $param_changed,
                         );
 
-                        if ($param_changed
-                            && !$resolved_param_type->isMixed()
-                            && $resolved_param_type !== $callable_param->type
+                        if (!$param_changed
+                            || $resolved_param_type->isMixed()
+                            || $resolved_param_type === $callable_param->type
+                        ) {
+                            continue;
+                        }
+
+                        $all_values_type = self::resolveTypeVariablesInUnion(
+                            $callable_param->type,
+                            $codebase,
+                            $param_changed,
+                            false,
+                        );
+
+                        if ($resolved_param_type->getId() === $all_values_type->getId()
+                            || !self::inputCallableParamTakes(
+                                $input_type,
+                                $param_offset,
+                                $resolved_param_type,
+                                $all_values_type,
+                                $codebase,
+                            )
                         ) {
                             $new_params[$param_offset] = $callable_param->setType($resolved_param_type);
                             $changed = true;
@@ -3017,13 +3643,43 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether a parameter of the callable passed as the argument takes every
+     * construction-site value but none of the values the variable holds now.
+     */
+    private static function inputCallableParamTakes(
+        Union $input_type,
+        int $param_offset,
+        Union $construction_site_type,
+        Union $all_values_type,
+        Codebase $codebase,
+    ): bool {
+        foreach ($input_type->getAtomicTypes() as $input_atomic) {
+            if (($input_atomic instanceof TCallable || $input_atomic instanceof TClosure)
+                && isset($input_atomic->params[$param_offset]->type)
+            ) {
+                $input_param_type = $input_atomic->params[$param_offset]->type;
+
+                return UnionTypeComparator::isContainedBy($codebase, $construction_site_type, $input_param_type)
+                    && !UnionTypeComparator::canBeContainedBy($codebase, $input_param_type, $all_values_type);
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Resolves type variables in a union through the bounds inferred at their
      * construction site (bounds recorded by later uses already reconcile on
-     * their own).
+     * their own), or with $construction_site_only false through every value
+     * that flowed into them.
      */
-    private static function resolveTypeVariablesInUnion(Union $type, Codebase $codebase, bool &$changed): Union
-    {
-        $resolver = new TypeVariableResolver($codebase);
+    private static function resolveTypeVariablesInUnion(
+        Union $type,
+        Codebase $codebase,
+        bool &$changed,
+        bool $construction_site_only = true,
+    ): Union {
+        $resolver = new TypeVariableResolver($codebase, construction_site_only: $construction_site_only);
         $resolver->traverse($type);
 
         if ($resolver->resolved_a_variable) {
@@ -3117,9 +3773,13 @@ final class ArgumentAnalyzer
         // don’t get overwritten
         $readonly_template_result->readonly = true;
 
+        $receiver_template_result = new TemplateResult($class_generic_params, []);
+        $receiver_template_result->readonly = true;
+        $receiver_template_result->of_receiver = true;
+
         $bound_param_type = TemplateStandinTypeReplacer::replace(
             $param_type,
-            $readonly_template_result,
+            $receiver_template_result,
             $codebase,
             $statements_analyzer,
             $arg_value_type,
