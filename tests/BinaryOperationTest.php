@@ -3018,33 +3018,67 @@ final class BinaryOperationTest extends TestCase
             ],
             'minusAssignOfANegativeLiteralInALoopStillWidens' => [
                 'code' => '<?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        $i -= -2;
+                    }',
+                'assertions' => [
+                    '$i' => 'int<0, max>',
+                ],
+            ],
+            'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
+                'code' => '<?php
+                    $x = 0;
+                    $s = 2;
+                    while (rand(0, 1)) {
+                        $x += $s;
+                    }',
+                'assertions' => [
+                    '$x' => 'int<0, max>',
+                ],
+            ],
+            'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
+                'code' => '<?php
+                    $x = 0;
+                    $s = 2;
+                    while (rand(0, 1)) {
+                        $x -= $s;
+                    }',
+                'assertions' => [
+                    '$x' => 'int<min, 0>',
+                ],
+            ],
+            'plusAssignOfZeroInALoopKeepsAnInt' => [
+                'code' => '<?php
                     function f(): void {
-                        $i = 0;
+                        $x = 0;
                         while (rand(0, 1)) {
-                            $i -= -2;
+                            $x += 0;
                         }
-                        if ($i > 0) {
-                            echo "positive";
+                        if ($x < 0) {
+                            echo "negative";
                         }
                     }',
             ],
-            'incrementOfTheMaxIntLiteralInALoopIsAFloat' => [
+            'incrementOfTheMaxIntLiteralInALoopDoesNotCrash' => [
                 'code' => '<?php
-                    function f(): void {
-                        $i = 9223372036854775807;
-                        while (rand(0, 1)) {
-                            $i++;
-                        }
+                    $i = 9223372036854775807;
+                    while (rand(0, 1)) {
+                        $i++;
                     }',
+                'assertions' => [
+                    '$i' => 'float|int',
+                ],
             ],
-            'decrementOfTheMinIntLiteralInALoopIsAFloat' => [
+            'decrementOfTheMinIntLiteralInALoopDoesNotCrash' => [
                 'code' => '<?php
-                    function f(): void {
-                        $i = -9223372036854775807 - 1;
-                        while (rand(0, 1)) {
-                            $i--;
-                        }
+                    $i = -9223372036854775807 - 1;
+                    while (rand(0, 1)) {
+                        $i--;
                     }',
+                'assertions' => [
+                    '$i' => 'float|int',
+                ],
             ],
             'coalesceStatementWithThrowOrExitNarrowsTheLeftOperand' => [
                 'code' => '<?php

@@ -1095,7 +1095,7 @@ final class ArithmeticOpAnalyzer
                         // if that operand is a literal the loop leaves alone
                         $step = null;
                         if ($right_type_part instanceof TLiteralInt
-                            && !self::isChangeableByLoop($right, $context)
+                            && !self::isChangeableByLoop($right, $context, false)
                         ) {
                             $step = $parent instanceof VirtualPlus
                                 ? $right_type_part->value
