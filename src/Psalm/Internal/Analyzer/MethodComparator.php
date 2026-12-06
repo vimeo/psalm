@@ -41,6 +41,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -51,6 +52,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_last;
+use function array_map;
 use function array_values;
 use function count;
 use function implode;
@@ -1668,20 +1670,12 @@ final class MethodComparator
 
         if (!$is_contained_by) {
             // the types as declared, where `static` and `self` are not resolved yet
-            $guide_declared_return_type = self::getNativeTypeId(
-                $codebase,
-                $declared_guide_signature_return_type,
-                $guide_classlike_storage->name,
-            );
+            $guide_declared_return_type = self::getNativeTypeId($codebase, $declared_guide_signature_return_type);
             $message = $implementer_method_storage->signature_return_type === null
                 ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
                     . $cased_guide_method_id . ' declares \'' . $guide_declared_return_type . '\''
                 : 'Method ' . $cased_implementer_method_id . ' with return type \''
-                    . self::getNativeTypeId(
-                        $codebase,
-                        $implementer_method_storage->signature_return_type,
-                        $implementer_classlike_storage->name,
-                    )
+                    . self::getNativeTypeId($codebase, $implementer_method_storage->signature_return_type)
                     . '\' is different to return type \'' . $guide_declared_return_type
                     . '\' of inherited method ' . $cased_guide_method_id;
 
@@ -1985,18 +1979,26 @@ final class MethodComparator
     }
 
     /**
-     * A type of a signature as it is declared (`array|string`, `static` of the class `$this_class`), class names
-     * without a leading backslash, or else its id
+     * A type of a signature as it is declared (`array|string`, `static`), class names without a leading backslash, or
+     * else its id
      *
      * @psalm-mutation-free
      */
-    private static function getNativeTypeId(Codebase $codebase, ?Union $type, ?string $this_class = null): string
+    private static function getNativeTypeId(Codebase $codebase, ?Union $type): string
     {
         if ($type === null) {
             return '';
         }
 
-        $php_string = $type->toPhpString(null, [], $this_class, $codebase->analysis_php_version_id);
+        // `static` is stored as the class it is bound to, which the user didn't write
+        $declared_type = new Union(array_map(
+            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
+                ? new TNamedObject('static')
+                : $atomic,
+            $type->getAtomicTypes(),
+        ));
+
+        $php_string = $declared_type->toPhpString(null, [], null, $codebase->analysis_php_version_id);
 
         return $php_string === null
             ? $type->getId()

@@ -2682,10 +2682,39 @@ final class MethodSignatureTest extends TestCase
                     class B extends A {
                         public function make(): self { return $this; }
                     }',
-                'error_message' => "Method N\\B::make with return type 'self' is different to return type 'static'"
+                'error_message' => "Method N\\B::make with return type 'N\\B' is different to return type 'static'"
                     . ' of inherited method N\\A::make',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'mismatchOfReturnTypesNamingTheClassesIsReportedWithTheClassNames' => [
+                'code' => '<?php
+                    namespace M;
+
+                    interface J {
+                        public function j(): J;
+                    }
+
+                    class K implements J {
+                        public function j(): K|string { return \'a\'; }
+                    }',
+                'error_message' => "Method M\\K::j with return type 'string|M\\K' is different to return type 'M\\J'"
+                    . ' of inherited method M\\J::j',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mismatchOfParamTypesNamingTheClassesIsReportedWithTheClassNames' => [
+                'code' => '<?php
+                    namespace M;
+
+                    abstract class P {
+                        public function byName(P $p): void {}
+                    }
+
+                    final class Q extends P {
+                        public function byName(Q $p): void {}
+                    }',
+                'error_message' => "Argument 1 of M\\Q::byName has wrong type 'M\\Q', expecting 'M\\P' as defined by M\\P::byName",
             ],
             'missingReturnTypeOfAStaticReturnTypeIsReportedWithTheTypeAsDeclared' => [
                 'code' => '<?php
@@ -2696,7 +2725,6 @@ final class MethodSignatureTest extends TestCase
                     }
 
                     class B extends A {
-                        /** @psalm-suppress MissingReturnType */
                         public function make() { return $this; }
                     }',
                 'error_message' => "Method N\\B::make has no return type, but inherited method N\\A::make declares 'static",
