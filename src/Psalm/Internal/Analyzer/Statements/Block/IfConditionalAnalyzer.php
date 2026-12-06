@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -115,9 +116,9 @@ final class IfConditionalAnalyzer
         //   exit
         // }
         // echo $matches[0];
-        $externally_applied_if_cond_expr = self::getDefinitelyEvaluatedExpressionAfterIf($cond);
+        $externally_applied_if_cond_expr = self::getDefinitelyEvaluatedExpression($cond, true);
 
-        $internally_applied_if_cond_expr = self::getDefinitelyEvaluatedExpressionInsideIf($cond);
+        $internally_applied_if_cond_expr = self::getDefinitelyEvaluatedExpression($cond, false);
 
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
 
@@ -229,7 +230,6 @@ final class IfConditionalAnalyzer
                 ...$if_conditional_context->parent_remove_vars,
             ];
 
-            /** @var array<string, bool> */
             $more_cond_referenced_var_ids = $if_conditional_context->cond_referenced_var_ids;
             $if_conditional_context->cond_referenced_var_ids = array_merge(
                 $more_cond_referenced_var_ids,
@@ -241,7 +241,6 @@ final class IfConditionalAnalyzer
                 $more_cond_referenced_var_ids,
             );
 
-            /** @var array<string, int> */
             $more_cond_assigned_var_ids = $if_conditional_context->assigned_var_ids;
             $if_conditional_context->assigned_var_ids = array_merge(
                 $more_cond_assigned_var_ids,
@@ -375,6 +374,7 @@ final class IfConditionalAnalyzer
             $if_context,
             $context,
             $codebase,
+            true,
         );
 
         $entry_clauses = $context->clauses;
@@ -463,9 +463,7 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            Algebra::simplifyCNF(
-                [...$context->clauses, ...$if_scope->negated_clauses],
-            ),
+            $if_scope->addNegatedClauses($context->clauses),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -478,13 +476,14 @@ final class IfConditionalAnalyzer
      *
      * @return array{list<Clause>, Closure(): list<Clause>}
      */
-    private static function getConditionClauses(
+    public static function getConditionClauses(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $cond,
         int $cond_object_id,
         Context $if_context,
         Context $context,
         Codebase $codebase,
+        bool $rebuild_when_too_complicated,
     ): array {
         // whether each mixed variable may be unset
         $mixed_vars = [];
@@ -504,7 +503,9 @@ final class IfConditionalAnalyzer
             $codebase,
         );
 
-        if (count($cond_clauses) > 200) {
+        if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+            Perf\Collector::cap('if.too_many_clauses');
+
             $cond_clauses = [];
         }
 
@@ -523,7 +524,7 @@ final class IfConditionalAnalyzer
                 $context->self,
                 $statements_analyzer,
                 $codebase,
-                true,
+                $rebuild_when_too_complicated,
             ),
             ...FormulaGenerator::getNegatedSetMixedVarClauses(
                 $cond_clauses,
@@ -613,81 +614,44 @@ final class IfConditionalAnalyzer
 
     /**
      * Returns statements that are definitely evaluated before any statements after the end of the
-     * if/elseif/else blocks
+     * if/elseif/else blocks, or before any statements inside the if block
      */
-    private static function getDefinitelyEvaluatedExpressionAfterIf(PhpParser\Node\Expr $stmt): PhpParser\Node\Expr
-    {
+    private static function getDefinitelyEvaluatedExpression(
+        PhpParser\Node\Expr $stmt,
+        bool $after_if,
+    ): PhpParser\Node\Expr {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
         ) {
             if ($stmt->left instanceof PhpParser\Node\Expr\ConstFetch
                 && $stmt->left->name->getParts() === ['true']
             ) {
-                return self::getDefinitelyEvaluatedExpressionAfterIf($stmt->right);
+                return self::getDefinitelyEvaluatedExpression($stmt->right, $after_if);
             }
 
             if ($stmt->right instanceof PhpParser\Node\Expr\ConstFetch
                 && $stmt->right->name->getParts() === ['true']
             ) {
-                return self::getDefinitelyEvaluatedExpressionAfterIf($stmt->left);
+                return self::getDefinitelyEvaluatedExpression($stmt->left, $after_if);
             }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            // the left side of `&&` is evaluated before anything after the if, that of `||` before its block
+            if ($after_if
+                ? ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd)
+                : ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
             ) {
-                return self::getDefinitelyEvaluatedExpressionAfterIf($stmt->left);
+                return self::getDefinitelyEvaluatedExpression($stmt->left, $after_if);
             }
 
             return $stmt;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BooleanNot) {
-            $inner_stmt = self::getDefinitelyEvaluatedExpressionInsideIf($stmt->expr);
-
-            if ($inner_stmt !== $stmt->expr) {
-                return $inner_stmt;
-            }
-        }
-
-        return $stmt;
-    }
-
-    /**
-     * Returns statements that are definitely evaluated before any statements inside
-     * the if block
-     */
-    private static function getDefinitelyEvaluatedExpressionInsideIf(PhpParser\Node\Expr $stmt): PhpParser\Node\Expr
-    {
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-        ) {
-            if ($stmt->left instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->left->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpressionInsideIf($stmt->right);
-            }
-
-            if ($stmt->right instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->right->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpressionInsideIf($stmt->left);
-            }
-        }
-
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-            ) {
-                return self::getDefinitelyEvaluatedExpressionInsideIf($stmt->left);
-            }
-
-            return $stmt;
-        }
-
-        if ($stmt instanceof PhpParser\Node\Expr\BooleanNot) {
-            $inner_stmt = self::getDefinitelyEvaluatedExpressionAfterIf($stmt->expr);
+            $inner_stmt = self::getDefinitelyEvaluatedExpression($stmt->expr, !$after_if);
 
             if ($inner_stmt !== $stmt->expr) {
                 return $inner_stmt;

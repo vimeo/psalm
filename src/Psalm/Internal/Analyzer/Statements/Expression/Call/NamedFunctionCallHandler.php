@@ -10,16 +10,20 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DeprecatedFunction;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -32,6 +36,7 @@ use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArrayItem;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
@@ -39,6 +44,7 @@ use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -146,6 +152,65 @@ final class NamedFunctionCallHandler
     private const CSV_ESCAPE_POSITIONS = ['fgetcsv' => 4, 'fputcsv' => 4, 'str_getcsv' => 3];
 
     /**
+     * the functions deprecated when called with more than ('>') or exactly ('===') this number of arguments,
+     * by what is deprecated, since when, its replacement and what to append to the message
+     *
+     * @var array<lowercase-string, array{'>'|'===', int, string, int, ?string, string}>
+     */
+    private const DEPRECATED_CALL_SHAPES = [
+        'mb_check_encoding' => ['===', 0, 'Calling mb_check_encoding() without arguments', 8_01_00, null, ''],
+        'mysqli_get_client_info' => [
+            '>', 0, 'Passing a connection to mysqli_get_client_info()', 8_01_00, null, ', leave it out',
+        ],
+        'imagepolygon' => ['>', 3, 'The num_points argument of imagepolygon()', 8_01_00, null, ', leave it out'],
+        'imageopenpolygon' => [
+            '>', 3, 'The num_points argument of imageopenpolygon()', 8_01_00, null, ', leave it out',
+        ],
+        'imagefilledpolygon' => [
+            '>', 3, 'The num_points argument of imagefilledpolygon()', 8_01_00, null, ', leave it out',
+        ],
+        'get_class' => [
+            '===', 0, 'Calling get_class() without arguments', 8_03_00, 'self::class or static::class', '',
+        ],
+        'get_parent_class' => [
+            '===', 0, 'Calling get_parent_class() without arguments', 8_03_00, 'get_parent_class($this)', '',
+        ],
+        'ldap_connect' => [
+            '>', 1, 'Calling ldap_connect() with more than one argument', 8_03_00, null, ', pass an LDAP URI',
+        ],
+        'pg_fetch_result' => [
+            '===', 2, 'Calling pg_fetch_result() with two arguments', 8_04_00, null, ', pass null as the row',
+        ],
+        'pg_field_prtlen' => [
+            '===', 2, 'Calling pg_field_prtlen() with two arguments', 8_04_00, null, ', pass null as the row',
+        ],
+        'pg_field_is_null' => [
+            '===', 2, 'Calling pg_field_is_null() with two arguments', 8_04_00, null, ', pass null as the row',
+        ],
+        'intlcal_set' => [
+            '>', 3, 'Calling intlcal_set() with more than three arguments', 8_04_00,
+            'IntlCalendar::setDate() or IntlCalendar::setDateTime()', '',
+        ],
+        'intlgregcal_create_instance' => [
+            '>', 2, 'Calling intlgregcal_create_instance() with more than two arguments', 8_04_00,
+            'IntlGregorianCalendar::createFromDate() or IntlGregorianCalendar::createFromDateTime()', '',
+        ],
+        'ldap_exop' => ['>', 4, 'Calling ldap_exop() with more than four arguments', 8_04_00, 'ldap_exop_sync()', ''],
+        'mysqli_store_result' => [
+            '>', 1, 'The mode argument of mysqli_store_result()', 8_04_00, null, ', leave it out',
+        ],
+        'stream_context_set_option' => [
+            '===', 2, 'Calling stream_context_set_option() with an array of options', 8_04_00,
+            'stream_context_set_options()', '',
+        ],
+        'openssl_pkey_derive' => [
+            '>', 2, 'The key_length argument of openssl_pkey_derive()', 8_05_00, null, ', leave it out',
+        ],
+        'finfo_buffer' => ['>', 3, 'The context argument of finfo_buffer()', 8_05_00, null, ', leave it out'],
+        'define' => ['>', 2, 'The case_insensitive argument of define()', 8_06_00, null, ', leave it out'],
+    ];
+
+    /**
      * @param lowercase-string $function_id
      */
     public static function handle(
@@ -181,11 +246,13 @@ final class NamedFunctionCallHandler
         }
 
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
+        TimingComparisonAnalyzer::analyzeFunctionCall($statements_analyzer, $stmt, $function_id, $stmt->getArgs());
 
-        $first_arg = $stmt->getArgs()[0] ?? null;
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
+        $first_arg = $args[0] ?? null;
 
         if ($function_id === 'method_exists') {
-            $second_arg = $stmt->getArgs()[1] ?? null;
+            $second_arg = $args[1] ?? null;
 
             if ($first_arg
                 && $first_arg->value instanceof PhpParser\Node\Expr\Variable
@@ -201,7 +268,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'class_alias') {
-            $alias_name = self::getClassNameOfArgument($stmt->getArgs()[1] ?? null);
+            $alias_name = self::getClassNameOfArgument($args[1] ?? null);
             $alias_name_parts = explode('\\', (string) $alias_name);
             $alias_message = PhpDeprecations::getClassLikeNameMessage('an alias', array_pop($alias_name_parts), false);
 
@@ -222,7 +289,7 @@ final class NamedFunctionCallHandler
             || $function_id === 'interface_exists'
             || $function_id === 'enum_exists'
         ) {
-            self::handleClassLikeDeclarationCheck($codebase, $stmt, $function_id, $context);
+            self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;
         }
@@ -328,6 +395,14 @@ final class NamedFunctionCallHandler
                         if (!$context->inside_negation) {
                             $context->check_consts = false;
                         }
+                    } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
+                        && !$context->hasVariable($fq_const_name)
+                    ) {
+                        // a constant the file declares further down is known with its type once it is checked,
+                        // in this context only: setConstType() would count it as declared for the whole file
+                        $context->vars_in_scope[$fq_const_name] = $const_type;
+                        $context->constants[$fq_const_name] = $const_type;
                     }
                 } else {
                     $context->check_consts = false;
@@ -339,8 +414,13 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'extract') {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
             self::handleExtract($statements_analyzer, $codebase, $stmt, $context);
             return;
+        }
+
+        if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($stmt->getArgs()) < 2) {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
 
         if ($function_id === 'compact') {
@@ -367,14 +447,10 @@ final class NamedFunctionCallHandler
 
             if ($all_args_string_literals) {
                 $arr = new VirtualArray($new_items, $stmt->getAttributes());
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
                 ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
 
                 $arr_type = $statements_analyzer->node_data->getType($arr);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($arr_type) {
                     $statements_analyzer->node_data->setType($stmt, $arr_type);
@@ -422,10 +498,14 @@ final class NamedFunctionCallHandler
             );
         }
 
-        if (isset($codebase->config->forbidden_functions[$function_id])) {
+        // the calls a switch case is compared with aren't in the code
+        if (isset($codebase->config->forbidden_functions[$function_id])
+            && !$stmt->getAttribute('switchCaseCondition')
+        ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of ' . $function_id,
+                    $codebase->config->forbidden_function_messages[$function_id]
+                        ?? 'You have forbidden the use of ' . $function_id,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -451,8 +531,8 @@ final class NamedFunctionCallHandler
                     );
                 }
 
-                if ($fq_const_name !== null && isset($stmt->getArgs()[1])) {
-                    $second_arg = $stmt->getArgs()[1];
+                if ($fq_const_name !== null && isset($args[1])) {
+                    $second_arg = $args[1];
                     $was_in_call = $context->inside_call;
                     $context->inside_call = true;
                     ExpressionAnalyzer::analyze($statements_analyzer, $second_arg->value, $context);
@@ -619,7 +699,7 @@ final class NamedFunctionCallHandler
                     'the array argument of ' . $function_id . '()',
                 );
 
-                if ($first_arg_type->isSingle()) {
+                if ($first_arg_type->isSingleAtomic()) {
                     IssueBuffer::maybeAdd(
                         new RawObjectIteration(
                             'Possibly undesired iteration over object properties',
@@ -645,7 +725,7 @@ final class NamedFunctionCallHandler
             $first_arg_type = $statements_analyzer->node_data->getType($first_arg->value);
 
             if ($first_arg_type && $first_arg_type->isString()) {
-                $third_arg = $stmt->getArgs()[2] ?? null;
+                $third_arg = $args[2] ?? null;
                 if ($third_arg) {
                     $third_arg_type = $statements_analyzer->node_data->getType($third_arg->value);
                 } else {
@@ -653,7 +733,7 @@ final class NamedFunctionCallHandler
                 }
 
                 if ($third_arg_type
-                    && $third_arg_type->isSingle()
+                    && $third_arg_type->isSingleAtomic()
                     && $third_arg_type->isFalse()
                 ) {
                     if ($first_arg_type->from_docblock) {
@@ -674,34 +754,79 @@ final class NamedFunctionCallHandler
         }
     }
 
+    /**
+     * The flag given to extract() when it is EXTR_OVERWRITE or EXTR_SKIP, false otherwise.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    private static function getExtractFlag(StatementsAnalyzer $statements_analyzer, array $args): int|false
+    {
+        if (!isset($args[1])) {
+            return EXTR_OVERWRITE;
+        }
+
+        $flags_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+        if (!$flags_type || !$flags_type->isSingleIntLiteral()) {
+            return false;
+        }
+
+        // @todo add support for other flags
+        return match ($flags_type->getSingleIntLiteral()->value) {
+            EXTR_SKIP => EXTR_SKIP,
+            EXTR_OVERWRITE => EXTR_OVERWRITE,
+            default => false,
+        };
+    }
+
+    /**
+     * The sealed array given to extract() when the analysis knows the variable extract() assigns for each of its
+     * keys, null otherwise.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params the parameters of extract()
+     * @psalm-capabilities read-props
+     */
+    public static function getExtractedArray(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+    ): ?TKeyedArray {
+        $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
+
+        if (!isset($args[0])
+            || $args[0]->unpack
+            || self::getExtractFlag($statements_analyzer, $args) === false
+            || !($array_type = $statements_analyzer->node_data->getType($args[0]->value))
+            || !$array_type->isSingleAtomic()
+        ) {
+            return null;
+        }
+
+        $array_atomic = $array_type->getSingleAtomic();
+
+        return $array_atomic instanceof TKeyedArray && $array_atomic->fallback_params === null
+            ? $array_atomic
+            : null;
+    }
+
     private static function handleExtract(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
     ): void {
-        $flag_value = false;
-        if (!isset($stmt->args[1])) {
-            $flag_value = EXTR_OVERWRITE;
-        } elseif (isset($stmt->args[1]->value)
-            && $stmt->args[1]->value instanceof PhpParser\Node\Expr
-            && ($flags_type = $statements_analyzer->node_data->getType($stmt->args[1]->value))
-            && $flags_type->hasLiteralInt() && count($flags_type->getAtomicTypes()) === 1) {
-            $flag_type_value = $flags_type->getSingleIntLiteral()->value;
-            if ($flag_type_value === EXTR_SKIP) {
-                $flag_value = EXTR_SKIP;
-            } elseif ($flag_type_value === EXTR_OVERWRITE) {
-                $flag_value = EXTR_OVERWRITE;
-            }
-            // @todo add support for other flags
-        }
+        $args = ArgumentsAnalyzer::getCallMapArgs('extract', $stmt->getArgs());
+        $flag_value = self::getExtractFlag($statements_analyzer, $args);
 
         $is_unsealed = true;
         $validated_var_ids = [];
-        if ($flag_value !== false && isset($stmt->args[0]->value)
-            && $stmt->args[0]->value instanceof PhpParser\Node\Expr
-            && ($array_type_union = $statements_analyzer->node_data->getType($stmt->args[0]->value))
-            && $array_type_union->isSingle()
+        if ($flag_value !== false
+            && isset($args[0])
+            && !$args[0]->unpack
+            && ($array_type_union = $statements_analyzer->node_data->getType($args[0]->value))
+            && $array_type_union->isSingleAtomic()
         ) {
             foreach ($array_type_union->getAtomicTypes() as $array_type) {
                 if ($array_type instanceof TKeyedArray) {
@@ -713,6 +838,18 @@ final class NamedFunctionCallHandler
 
                         $var_id = '$' . $key;
                         $validated_var_ids[] = $var_id;
+
+                        // the variable gets what the array holds under its key
+                        $key_type = Type::getString($key);
+                        ArrayFetchAnalyzer::taintArrayFetch(
+                            $statements_analyzer,
+                            $args[0]->value,
+                            $var_id,
+                            $type,
+                            $key_type,
+                            null,
+                            $array_type_union,
+                        );
 
                         if (isset($context->vars_in_scope[$var_id]) && $flag_value === EXTR_SKIP) {
                             $existing_type = $context->vars_in_scope[$var_id];
@@ -729,16 +866,14 @@ final class NamedFunctionCallHandler
                             );
                         } elseif (!isset($context->vars_in_scope[$var_id]) && $type->possibly_undefined === true) {
                             $context->possibly_assigned_var_ids[$var_id] = true;
-                        } elseif (isset($context->vars_in_scope[$var_id])
-                            && $type->possibly_undefined === true
-                            && $flag_value === EXTR_OVERWRITE) {
+                        } elseif (isset($context->vars_in_scope[$var_id]) && $type->possibly_undefined === true) {
                             $type = Type::combineUnionTypes(
                                 $context->vars_in_scope[$var_id],
                                 $type,
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 false,
                             );
                         }
@@ -817,11 +952,23 @@ final class NamedFunctionCallHandler
                 if (isset($context->vars_in_scope[$var_id])) {
                     if (!$context->vars_in_scope[$var_id]->hasTemplate()) {
                         if ($function_id === 'get_class') {
+                            $class_type = $context->vars_in_scope[$var_id]->hasMixed()
+                                ? Type::getObject()
+                                : $context->vars_in_scope[$var_id];
+
+                            // the class of an enum case is the enum
+                            $class_type_builder = null;
+                            foreach ($class_type->getAtomicTypes() as $key => $class_atomic_type) {
+                                if ($class_atomic_type instanceof TEnumCase) {
+                                    $class_type_builder ??= $class_type->getBuilder();
+                                    $class_type_builder->removeType($key);
+                                    $class_type_builder->addType(new TNamedObject($class_atomic_type->value));
+                                }
+                            }
+
                             $atomic_type = new TDependentGetClass(
                                 $var_id,
-                                $context->vars_in_scope[$var_id]->hasMixed()
-                                    ? Type::getObject()
-                                    : $context->vars_in_scope[$var_id],
+                                $class_type_builder?->freeze() ?? $class_type,
                             );
                         } elseif ($function_id === 'gettype') {
                             $atomic_type = new TDependentGetType($var_id);
@@ -847,7 +994,7 @@ final class NamedFunctionCallHandler
                     if ($class_type instanceof TNamedObject) {
                         $class_string_types[] = new TClassString($class_type->value, $class_type);
                     } elseif ($class_type instanceof TTemplateParam
-                        && $class_type->as->isSingle()
+                        && $class_type->as->isSingleAtomic()
                     ) {
                         $as_atomic_type = $class_type->as->getSingleAtomic();
 
@@ -910,15 +1057,16 @@ final class NamedFunctionCallHandler
      * A class_alias() declares its alias, a class_exists(), interface_exists() or enum_exists() of a missing class
      * makes it a phantom class
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @param 'class_alias'|'class_exists'|'interface_exists'|'enum_exists' $function_id
      */
     private static function handleClassLikeDeclarationCheck(
         Codebase $codebase,
-        PhpParser\Node\Expr\FuncCall $stmt,
+        array $args,
         string $function_id,
         Context $context,
     ): void {
-        $class_name = self::getClassNameOfArgument($stmt->getArgs()[0] ?? null);
+        $class_name = self::getClassNameOfArgument($args[0] ?? null);
 
         if ($class_name === null) {
             return;
@@ -927,7 +1075,7 @@ final class NamedFunctionCallHandler
         if ($function_id === 'class_alias') {
             // the alias is declared from here on, whatever was checked about it before, unless the class it aliases
             // may not exist: then class_alias() fails
-            $alias_arg = $stmt->getArgs()[1] ?? null;
+            $alias_arg = $args[1] ?? null;
 
             if (($codebase->classlikes->classOrInterfaceOrEnumExists($class_name, null, $context)
                     || $codebase->classlikes->traitExists($class_name, null, $context))
@@ -1051,65 +1199,17 @@ final class NamedFunctionCallHandler
         string $function_id,
         array $types,
     ): ?string {
+        if (isset(self::DEPRECATED_CALL_SHAPES[$function_id])) {
+            [$operator, $count, $subject, $since, $replacement, $suffix] = self::DEPRECATED_CALL_SHAPES[$function_id];
+
+            if ($operator === '>' ? count($types) > $count : count($types) === $count) {
+                return PhpDeprecations::getDeprecatedSinceMessage($subject, $since, $replacement) . $suffix;
+            }
+
+            return null;
+        }
+
         switch ($function_id) {
-            case 'mb_check_encoding':
-                if ($types === []) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling mb_check_encoding() without arguments',
-                        8_01_00,
-                        null,
-                    );
-                }
-
-                return null;
-
-            case 'mysqli_get_client_info':
-                if ($types !== []) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Passing a connection to mysqli_get_client_info()',
-                        8_01_00,
-                        null,
-                    ) . ', leave it out';
-                }
-
-                return null;
-
-            case 'imagepolygon':
-            case 'imageopenpolygon':
-            case 'imagefilledpolygon':
-                if (count($types) > 3) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'The num_points argument of ' . $function_id . '()',
-                        8_01_00,
-                        null,
-                    ) . ', leave it out';
-                }
-
-                return null;
-
-            case 'get_class':
-            case 'get_parent_class':
-                if ($types === []) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling ' . $function_id . '() without arguments',
-                        8_03_00,
-                        $function_id === 'get_class' ? 'self::class or static::class' : 'get_parent_class($this)',
-                    );
-                }
-
-                return null;
-
-            case 'ldap_connect':
-                if (count($types) > 1) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling ldap_connect() with more than one argument',
-                        8_03_00,
-                        null,
-                    ) . ', pass an LDAP URI';
-                }
-
-                return null;
-
             case 'dba_fetch':
                 if (count($types) === 3 && ($types[1] ?? null)?->isInt()) {
                     return PhpDeprecations::getDeprecatedSinceMessage(
@@ -1117,96 +1217,6 @@ final class NamedFunctionCallHandler
                         8_03_00,
                         null,
                     ) . ', pass it second and skip third';
-                }
-
-                return null;
-
-            case 'pg_fetch_result':
-            case 'pg_field_prtlen':
-            case 'pg_field_is_null':
-                if (count($types) === 2) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling ' . $function_id . '() with two arguments',
-                        8_04_00,
-                        null,
-                    ) . ', pass null as the row';
-                }
-
-                return null;
-
-            case 'intlcal_set':
-                if (count($types) > 3) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling intlcal_set() with more than three arguments',
-                        8_04_00,
-                        'IntlCalendar::setDate() or IntlCalendar::setDateTime()',
-                    );
-                }
-
-                return null;
-
-            case 'intlgregcal_create_instance':
-                if (count($types) > 2) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling intlgregcal_create_instance() with more than two arguments',
-                        8_04_00,
-                        'IntlGregorianCalendar::createFromDate() or IntlGregorianCalendar::createFromDateTime()',
-                    );
-                }
-
-                return null;
-
-            case 'ldap_exop':
-                if (count($types) > 4) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling ldap_exop() with more than four arguments',
-                        8_04_00,
-                        'ldap_exop_sync()',
-                    );
-                }
-
-                return null;
-
-            case 'mysqli_store_result':
-                if (count($types) > 1) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'The mode argument of mysqli_store_result()',
-                        8_04_00,
-                        null,
-                    ) . ', leave it out';
-                }
-
-                return null;
-
-            case 'stream_context_set_option':
-                if (count($types) === 2) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'Calling stream_context_set_option() with an array of options',
-                        8_04_00,
-                        'stream_context_set_options()',
-                    );
-                }
-
-                return null;
-
-            case 'openssl_pkey_derive':
-                if (count($types) > 2) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'The key_length argument of openssl_pkey_derive()',
-                        8_05_00,
-                        null,
-                    ) . ', leave it out';
-                }
-
-                return null;
-
-            case 'finfo_buffer':
-                if (count($types) > 3) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'The context argument of finfo_buffer()',
-                        8_05_00,
-                        null,
-                    ) . ', leave it out';
                 }
 
                 return null;
@@ -1220,17 +1230,6 @@ final class NamedFunctionCallHandler
                         8_05_00,
                         null,
                     ) . ', pass the handle opendir() returned';
-                }
-
-                return null;
-
-            case 'define':
-                if (count($types) > 2) {
-                    return PhpDeprecations::getDeprecatedSinceMessage(
-                        'The case_insensitive argument of define()',
-                        8_06_00,
-                        null,
-                    ) . ', leave it out';
                 }
 
                 return null;
@@ -1593,7 +1592,7 @@ final class NamedFunctionCallHandler
      */
     private static function lacksSessionIdMethods(StatementsAnalyzer $statements_analyzer, ?Union $type): bool
     {
-        if ($type === null || !$type->isSingle()) {
+        if ($type === null || !$type->isSingleAtomic()) {
             return false;
         }
 

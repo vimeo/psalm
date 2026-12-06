@@ -328,6 +328,66 @@ $searcher->count(1, 2);                                   // string
 $searcher->count(1.5);                                    // InvalidArgument, TooFewArguments
 ```
 
+### `@psalm-overload`
+
+Declares one signature a function or method can be called with, for one whose behaviour depends on the arguments. A call is checked against the first `@psalm-overload` whose parameters accept its arguments (by position and by name), or, when none does, against its own signature if that accepts them (an `int|string` argument for separate `int` and `string` overloads), else against the last overload. A first-class callable (`search(...)`) has the own signature. A method that overrides one with overloads has its own signature unless it declares the overloads again. On a constructor, `new` is checked like a call of a method (the return type of an overload is not used).
+
+```php
+<?php
+/**
+ * @psalm-overload (LimitedQuery $query): PagedResult
+ * @psalm-overload (UnlimitedQuery $query): PlainResult
+ */
+function search(Query $query): Result {
+    // ...
+}
+
+search(new LimitedQuery())->getPageCount();    // no issue
+search(new LimitedQuery())->getAllRecords();   // UndefinedMethod
+search(new UnlimitedQuery())->getAllRecords(); // no issue
+
+/** @var LimitedQuery|UnlimitedQuery $query */
+search($query);                                // Result, from the function's own signature
+
+class Repository {
+    /**
+     * @psalm-overload (string $id): int
+     * @psalm-overload (int $id): string
+     */
+    public static function find(string|int $id): int|string {
+        // ...
+    }
+}
+
+Repository::find("a"); // int
+Repository::find(1);   // string
+
+class Connection {
+    /**
+     * @psalm-overload (string $dsnOrHost)
+     * @psalm-overload (string $dsnOrHost, int $port)
+     */
+    public function __construct(string $dsnOrHost, ?int $port = null) {}
+}
+
+new Connection("sqlite::memory:"); // no issue
+new Connection("localhost", 3306); // no issue
+new Connection(3306);              // InvalidArgument, TooFewArguments
+```
+
+An overload has to fit the signature: the same parameter names at the same positions, and types the signature accepts. By-reference comes from the signature.
+
+```php
+<?php
+/**
+ * @psalm-overload (int $value): int
+ * @psalm-overload (string $other): string
+ */
+function pick(int|string $value): int|string { // InvalidDocblock: $other is at the position of $value
+    return $value;
+}
+```
+
 ### `@psalm-seal-methods`, `@psalm-no-seal-methods`, `@seal-methods`, `@no-seal-methods`
 
 If you have a magic method caller, you can use `@psalm-seal-methods` to instruct Psalm to disallow calling any methods not contained in a list of `@method` annotations.
@@ -478,8 +538,8 @@ $b->s = "boo"; // disallowed
 ### Purity and capabilities
 
 Psalm tracks the side effects a function, method or closure may have as a set of capabilities:
-`read-props`, `write-this-props`, `write-props`, `read-globals`, `write-globals`, `write-refs`, `io`
-and `time`, with `pure` for none of them and `impure` for all of them. [The Purity Model](purity_model.md)
+`read-props`, `write-this-props`, `write-props`, `read-globals`, `write-globals`, `write-refs`, `io`,
+`time` and `write-caches`, with `pure` for none of them and `impure` for all of them. [The Purity Model](purity_model.md)
 explains what each capability allows, how calls are charged and how purity templates work. The
 annotations are listed below.
 
@@ -567,6 +627,13 @@ declares an unnamed one. See [Purity templates](purity_model.md#purity-templates
 capabilities plus whatever `P`, a purity template or a type template bound to a closure type, is
 bound to at that call. See
 [`@psalm-purity-from-template`](purity_model.md#psalm-purity-from-template).
+
+### `@psalm-return-fresh`
+
+`@psalm-return-fresh` on a function or method: it returns an object nothing else holds, so its
+callers may mutate the result as freely as an object they create with `new`. Each `return`
+statement is checked, and overrides must declare it too. See
+[Fresh return values](purity_model.md#fresh-return-values).
 
 ### `@psalm-allow-private-mutation`
 
@@ -951,6 +1018,8 @@ class FooClass extends BaseClass {}
 class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
+
+Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
 
 ## Type Syntax
 

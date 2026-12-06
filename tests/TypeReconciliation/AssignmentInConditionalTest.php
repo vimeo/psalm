@@ -104,9 +104,8 @@ final class AssignmentInConditionalTest extends TestCase
 
                     $b = $found ?? null;',
                 'assertions' => [
-                    '$b===' => 'mixed|null',
+                    '$b===' => '1|null|string',
                 ],
-                'ignored_issues' => ['MixedAssignment'],
             ],
             'variableAssignedInACatchInTheElseIsNotTypedByTheIf' => [
                 'code' => '<?php
@@ -1204,6 +1203,36 @@ final class AssignmentInConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'variableAssignedInTheLeftOfNegatedAndIsDefinedInNextAndOperand' => [
+                'code' => '<?php
+                    function check(string $s): bool {
+                        return $s === "b";
+                    }
+
+                    function f(bool $b, bool $c, string $s): bool {
+                        return $b && !(check($x = $s) && $c) && $x === "a";
+                    }',
+            ],
+            'variableAssignedInTheLeftOfDoubleNegatedAndIsDefinedInNextAndOperand' => [
+                'code' => '<?php
+                    function check(string $s): bool {
+                        return $s === "b";
+                    }
+
+                    function f(bool $b, bool $c, string $s): bool {
+                        return $b && !!(check($x = $s) && $c) && $x === "a";
+                    }',
+            ],
+            'variableAssignedInTheLeftOfAndInsideNegatedAndIsDefinedInNextAndOperand' => [
+                'code' => '<?php
+                    function check(string $s): bool {
+                        return $s === "b";
+                    }
+
+                    function f(bool $b, bool $c, string $s): bool {
+                        return $b && !(!check($x = $s) && $c) && $x === "a";
+                    }',
             ],
             'variableAssignedInRightXorOperandIsSetInIf' => [
                 'code' => '<?php

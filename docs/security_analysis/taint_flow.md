@@ -117,12 +117,13 @@ stubs and vendor code. With `@psalm-taint-specialize`, each call returns what it
 any object the method is called on holds flows into what every call returns.
 
 The methods of the builtin containers and iterators (`ArrayObject`, `ArrayIterator`, `SplObjectStorage`, …) and of
-`Generator` return what their object holds without annotations: `getArrayCopy()` all of it, `offsetGet('key')` what
-is stored under `'key'`, `current()` an element, `key()` a key, and `Generator::getReturn()` what the generator
-returns. Plugins that follow calls themselves (such as the method calls of a template) get the path along which a
-method returns what its object holds with `Codebase::getReceiverTaintPath()`: `=`, `arrayvalue-fetch`,
-`arrayvalue-fetch-'key'` given the types of the arguments of a call with a literal key, `arraykey-fetch` or `return`,
-or null for a method returning none of it.
+`Generator` return what their object holds without annotations: `getArrayCopy()` all of it, `offsetGet('key')` what is
+stored under `'key'`, `current()` an element, `key()` a key, and `Generator::getReturn()` what the generator returns. A
+`foreach` over an `IteratorAggregate` gives the keys and values of the iterator its `getIterator()` returns, as a call
+of `getIterator()` would (with its sources and flows). Plugins that follow calls themselves (such as the method calls of
+a template) get the path along which a method returns what its object holds with `Codebase::getReceiverTaintPath()`:
+`=`, `arrayvalue-fetch`, `arrayvalue-fetch-'key'` given the types of the arguments of a call with a literal key,
+`arraykey-fetch` or `return`, or null for a method returning none of it.
 
 ### Callable result to return value hint
 
@@ -176,7 +177,60 @@ function listen(Events $events): void
 ```
 
 `-> $listener()` states that the callables given to `$listener` are called with what is given to `$payload`, as their
-arguments.
+arguments. A callable as a source gives them what the callables return, as `array_reduce()` gives its callback the
+carry its previous call returned:
+
+```php
+<?php // --taint-analysis
+interface Retry
+{
+    /**
+     * @param callable(string): string $attempt
+     * @psalm-taint-specialize
+     * @psalm-flow ($attempt()) -> $attempt()
+     */
+    public function run(callable $attempt): void;
+}
+
+function retry(Retry $retry): void
+{
+    $retry->run(function (string $previous): string {
+        echo $previous; // TaintedHtml
+        return (string) ($_GET['x'] ?? '');
+    });
+}
+```
+
+`$this` gives them the object the method is called on, and a keyed store (see below) what it holds:
+
+```php
+<?php // --taint-analysis
+final class Events
+{
+    public function __construct(public string $payload) {}
+
+    /** @psalm-flow ($this) -> $callback() */
+    public function dispatch(callable $callback): void {}
+}
+
+final class Bus
+{
+    /** @psalm-flow ($message) -> Bus::$queue[*] */
+    public static function send(string $message): void {}
+
+    /** @psalm-flow Bus::$queue[*] -> $handler() */
+    public static function consume(callable $handler): void {}
+}
+
+(new Events((string) $_GET['a']))->dispatch(static function (Events $events): void {
+    echo $events->payload; // TaintedHtml
+});
+
+Bus::send((string) $_GET['a']);
+Bus::consume(static function (string $message): void {
+    echo $message; // TaintedHtml
+});
+```
 
 ### Keyed stores
 
@@ -225,10 +279,12 @@ echo Cache::get('title_1');   // no issue
   the key starts: the start of a concatenation, of an interpolated string, of a `sprintf()` format up to its first
   conversion other than `%s`, of an `implode()` of a list with a literal separator, `__CLASS__`, or what the variable
   (also one a closure uses), the property of `$this`, the method of the class or the function giving the key starts
-  with. A property set only by its default and its constructor starts like what the constructor is given by the `new`
-  of the classes analyzed. The keys of a list start like all its items: those of a literal list, those assigned to it
-  (`$keys[] = 'lock_' . $id;`), and those of a list a method or a function builds this way and returns. A key the
-  analysis knows nothing of can be any key.
+  with (what all the returns of one ending in a `return` start with). A property set only by its default and its
+  constructor starts like what the constructor is given by the `new` of the classes analyzed. In these, what is
+  written in a method (not in a closure declared in it) knows `__NAMESPACE__`, and `__CLASS__`, `__FUNCTION__` and
+  `__METHOD__` outside a trait or an anonymous class. The keys of a list start like all its items: those of a literal
+  list, those assigned to it (`$keys[] = 'lock_' . $id;`), and those of a list a method or a function builds this way
+  and returns. A key the analysis knows nothing of can be any key.
 + Psalm's stubs declare the keyed store of phpredis, `Redis::$data`, and that of APCu, `APCu::$data`. Plugins can
   connect their own nodes to a store with `Codebase::addTaintStoreWrite()` (paths from a node into the store under
   the names) and `Codebase::addTaintStoreRead()` (paths from the store to a node), with the names
@@ -275,9 +331,9 @@ function store(PDO $pdo): void {
 }
 
 function show(PDO $pdo, string $table): void {
-    echo (string) $pdo->query("SELECT name FROM $table")->fetchColumn(); // TaintedHtml
-    echo (string) $pdo->query("SELECT * FROM $table")->fetch()['body'];  // TaintedHtml
-    echo (string) $pdo->query("SELECT * FROM $table")->fetch()['name'];  // no issue
+    echo (string) $pdo->query("SELECT name FROM $table LIMIT 1")->fetchColumn(); // TaintedHtml
+    echo (string) $pdo->query("SELECT * FROM $table LIMIT 1")->fetch()['body'];  // TaintedHtml
+    echo (string) $pdo->query("SELECT * FROM $table LIMIT 1")->fetch()['name'];  // no issue
 }
 ```
 
@@ -286,6 +342,46 @@ function show(PDO $pdo, string $table): void {
 - A column a `UNION` of `SELECT *` gives can be any column of their tables.
 - The values given to a prepared statement it can't follow back to the query that prepared it (a statement passed
   to another function) are stored in every column of every table.
+
+Psalm reads a part of the SQL it doesn't know the text of as a value when known SQL follows it, or when it is a number:
+
+```php
+<?php // --taint-analysis
+function store(PDO $pdo, int $id): void {
+    $bio = $pdo->quote($_GET['bio'] ?? '');
+    $pdo->exec("INSERT INTO users (bio) FORMAT JSONEachRow $bio");  // ClickHouse
+    $pdo->exec("ALTER TABLE users UPDATE bio = $bio WHERE id = 1"); // ClickHouse
+    $pdo->exec("UPDATE users SET bio = $bio WHERE id = 1");
+    $pdo->exec(sprintf('UPDATE users SET bio = %s WHERE id = %d', $bio, $id));
+    $pdo->exec("UPDATE users SET bio = $bio WHERE id = $id");
+    $sql = "UPDATE users SET bio = $bio";
+    $pdo->exec("$sql WHERE id = 1");
+}
+
+function show(PDO $pdo): void {
+    echo (string) $pdo->query('SELECT bio FROM users')->fetchColumn();  // TaintedHtml
+    echo (string) $pdo->query('SELECT name FROM users')->fetchColumn(); // no issue
+}
+```
+
+A statement that ends with such a part can't be parsed, because the part can go on with it (`'', name = '...'`,
+`ON DUPLICATE KEY UPDATE ...`, another statement). Neither can a statement with such a part in a comment:
+
+```php
+<?php // --taint-analysis
+function store(PDO $pdo): void {
+    $bio = $pdo->quote($_GET['bio'] ?? '');
+    $pdo->exec("UPDATE users SET bio = $bio");                           // can't be parsed
+    $pdo->exec(sprintf('UPDATE users SET bio = %s', $bio));              // can't be parsed
+    $pdo->exec("UPDATE users SET bio = 'none' /* $bio */ WHERE id = 1"); // can't be parsed
+    $sql = "UPDATE users SET bio = $bio";
+    $pdo->exec($sql);                                                    // can't be parsed
+}
+
+function show(PDO $pdo): void {
+    echo (string) $pdo->query('SELECT name FROM users')->fetchColumn(); // TaintedHtml
+}
+```
 
 #### Your own database layer
 
@@ -378,7 +474,9 @@ function show(Model $model): void {
   `$model->toArray()['title']` are tainted. What is under a key the analysis doesn't know (an array whose keys aren't
   literals, or a key read with a variable) may be any property, and a key that names no property of the class is
   still returned under that key.
-+ When `$name` isn't a literal string, the call sets or returns every property it may name. A copy loop,
++ When `$name` isn't a literal string, the call sets or returns every property it may name, also a declared one: for
+  methods setting and getting the elements of an array property, use the flows of
+  [properties held in an array property](#properties-held-in-an-array-property). A copy loop,
   `foreach ($values as $name => $value) { $model->set($name, $value); }`, sets each property to what is under its
   name in `$values`, as `($values) -> $this->{key}` does, when `$name` and `$value` are still the key and the value of
   the loop.
@@ -388,8 +486,9 @@ function show(Model $model): void {
 ### Properties held in an array property
 
 Models often hold their properties in an array property under their names, and their methods read and write them
-there. `@psalm-taint-property-bag` on the class names that array property: in the methods of the class and of the
-classes extending it, an element of it under a literal key is the property of that name.
+there. `@psalm-taint-property-bag` on the class names that array property: an element of it is the property of that
+name, in the methods of the class and of the classes extending it, and in the flows of the methods setting and getting
+properties by name.
 
 ```php
 <?php // --taint-analysis
@@ -399,17 +498,26 @@ abstract class Model
     /** @var array<string, mixed> */
     protected array $properties = [];
 
+    /** @psalm-flow $this->properties[$name] -> return */
     public function __get(string $name): mixed {
         return $this->properties[$name] ?? null;
     }
+
+    /** @psalm-flow ($value) -> $this->properties[$name] */
+    abstract public function set(string $name, mixed $value): void;
+
+    /** @psalm-flow $this->properties -> return */
+    abstract public function toArray(): array;
 }
 
 /**
  * @property string $title
  * @property string $body
  */
-final class Article extends Model
+abstract class Article extends Model
 {
+    public int $id = 0;
+
     public function setTitle(string $title): void {
         $this->properties['title'] = $title;
     }
@@ -421,19 +529,28 @@ final class Article extends Model
 
 function save(Article $article): void {
     $article->setTitle($_GET['title'] ?? '');
+    $article->set('title', $_GET['title'] ?? '');
 }
 
 function show(Article $article): void {
-    echo $article->title;     // TaintedHtml
-    echo $article->getBody(); // no issue
+    echo $article->title;              // TaintedHtml
+    echo $article->toArray()['title']; // TaintedHtml
+    echo $article->getBody();          // no issue
+    echo $article->id;                 // no issue
 }
 ```
 
 + `$this->properties['title']` reads `$this->title`, and `$this->properties['title'] = $value` sets it, also under
   further keys (`$this->properties['tags']['main'] = $tag`). They meet `$object->title`, `@property` tags and the
   flows of [properties set and got by name](#properties-set-and-got-by-name).
-+ An element under a key that isn't a literal, and the whole array, are only the array property: declare the flows
-  of the methods setting and getting properties by name with `@psalm-flow`.
++ `($value) -> $this->properties[$name]` sets the property named by `$name`, and `$this->properties[$name] -> return`
+  returns it: those of `@property` tags and those without a tag when `$name` isn't a literal string, but never a
+  declared property, unlike `$this->$name`. `$this->properties[*]` is any of them. `($values) -> $this->properties`
+  and `$this->properties -> return` set and return each of them under its name, like `$this->{key}`. These flows also
+  apply to the parent classes, interfaces and subclasses of the class, and the rules of
+  [a property and its elements](#a-property-and-its-elements) apply too.
++ In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
+  property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
 
 ### A property and its elements
 
@@ -475,7 +592,8 @@ function show(Request $request): void {
   returns it. The arrays set keep their keys.
 + `($value) -> $this->vars[$name]` sets the element of `vars` under the key given to `$name`, like
   `$object->vars[$name] = $value`, and `$this->vars[$name] -> return` returns it. Keys are told apart as for
-  [keyed stores](#keyed-stores).
+  [keyed stores](#keyed-stores). When the array property holds the properties of the object under their names, see
+  [properties held in an array property](#properties-held-in-an-array-property).
 + `$this->vars[*]` is any element: `($value) -> $this->vars[*]` for a method like `add()`, `$this->vars[*] -> return`
   for one returning any of them.
 + The flows into the properties of a constructor set them on the object it constructs: `new Request(['title' =>
@@ -521,16 +639,26 @@ Plugins can add flows that annotations can't express with these `Codebase` metho
   parameter at `$offset` and of the object it runs on, for a call the code doesn't show (e.g. a framework's). Given
   the location of the call, these are the nodes of that call if Psalm tells its calls apart (see
   `@psalm-taint-specialize`); the receiver node only exists then (null otherwise).
++ `addTaintDatabaseWrite($source, $node, $table, $column)` and `addTaintDatabaseRead($source, $table, $column, $node)`:
+  paths from a node into a column of a table of the [database](#databases), and from the column to a node, for
+  values the code stores and reads in ways the queries don't show (the fields of ORM models stored in the columns of
+  their table). A null table or column is any.
 + `addTaintValidation($source, $call, $value, $removed_taints, $kind)`: records that the call `$call` validates
   `$value` (a local variable, or one cast to a string) against a pattern removing `$removed_taints`
   (`getTaintsRemovedByPattern($pattern)`). Where a condition on its result tells the validation passed, the variable
   can't carry those taints, as long as it holds the same value: `$validator->fails()` and `passes()` for a result of
   kind `validator`, `count($violations) > 0`, `$violations->count() === 0`, ... for one of kind `violations`. Call it
   from `afterExpressionAnalysis()`.
++ `addTaintedCall($function, $argument_nodes, $argument_types, $call_location, $source = null)`: wires a call of a
+  function or a method from the nodes and the types of its arguments, as Psalm wires a PHP call of it (sinks,
+  conditional sinks and escapes, flows, specialization), and returns the node of what it returns. See
+  [Wiring calls into the taint graph](../running_psalm/plugins/authoring_plugins.md#wiring-calls-into-the-taint-graph).
 + `tracksTaintFlow($source)`: false when taints aren't tracked there, e.g. when `TaintedInput` is suppressed. The
   methods above then add nothing.
 
 See [examples/plugins/TaintModelFields.php](https://github.com/vimeo/psalm/blob/master/examples/plugins/TaintModelFields.php),
-which tracks ORM model fields from `set()` to `get()`, and
+which tracks ORM model fields from `set()` to `get()`,
+[examples/plugins/TaintModelTables.php](https://github.com/vimeo/psalm/blob/master/examples/plugins/TaintModelTables.php),
+which stores the fields of models in the columns of their table, and
 [examples/plugins/TaintPageComponents.php](https://github.com/vimeo/psalm/blob/master/examples/plugins/TaintPageComponents.php),
 which outputs what the components of a page render, as a framework would.

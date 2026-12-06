@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use PhpParser\Node\Expr\BinaryOp;
+use Psalm\Internal\Perf;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
@@ -35,9 +36,10 @@ final class IntMask
     private const MAX_LITERAL_PAIRS = 256;
 
     /**
-     * Above this many bits, the sets of a mask's bits are not listed one by one.
+     * Above this many bits, the sets of a mask's bits are not listed one by one: enough for the
+     * 9 bits of capability sets.
      */
-    private const MAX_LITERAL_BITS = 8;
+    private const MAX_LITERAL_BITS = 9;
 
     /**
      * Whether an atomic type may be an int that is not known literally.
@@ -141,8 +143,8 @@ final class IntMask
             return null;
         }
 
-        $left_bits = self::getOperandBits($left_type);
-        $right_bits = self::getOperandBits($right_type);
+        $left_bits = self::getPossibleBits($left_type);
+        $right_bits = self::getPossibleBits($right_type);
 
         if ($stmt instanceof BinaryOp\BitwiseAnd) {
             return ($left_bits ?? -1) & ($right_bits ?? -1);
@@ -162,7 +164,13 @@ final class IntMask
      */
     public static function isTooCostlyPairwise(Union $left_type, Union $right_type): bool
     {
-        return count($left_type->getAtomicTypes()) * count($right_type->getAtomicTypes()) > self::MAX_LITERAL_PAIRS;
+        if (count($left_type->getAtomicTypes()) * count($right_type->getAtomicTypes()) > self::MAX_LITERAL_PAIRS) {
+            Perf\Collector::cap('int_mask.literal_pairs');
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -185,6 +193,8 @@ final class IntMask
         }
 
         if (count($single_bits) > self::MAX_LITERAL_BITS) {
+            Perf\Collector::cap('int_mask.literal_bits');
+
             return Type::getInt();
         }
 
@@ -192,12 +202,20 @@ final class IntMask
     }
 
     /**
-     * The bits an operand of a bitwise operation may have, or null when they are unknown.
+     * The bits the ints a type holds may have, or null when they are unknown: those of an int-mask, or of literals.
+     * A type that may be anything else than an int is unknown, even when it carries the bits of a mask: a string or
+     * a float of `int-mask<1, 2>|string` may be any int once coerced.
      *
      * @psalm-pure
      */
-    private static function getOperandBits(Union $type): ?int
+    public static function getPossibleBits(Union $type): ?int
     {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TInt) {
+                return null;
+            }
+        }
+
         if ($type->int_mask_bits !== null) {
             return $type->int_mask_bits;
         }

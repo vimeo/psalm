@@ -11,8 +11,10 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
+use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\Capabilities;
 use Psalm\Type\TaintKind;
 
 /**
@@ -78,12 +80,21 @@ final class EvalAnalyzer
         if (isset($codebase->config->forbidden_functions['eval'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of eval',
+                    $codebase->config->forbidden_function_messages['eval']
+                        ?? 'You have forbidden the use of eval',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+
+        $statements_analyzer->signalMutation(
+            Capabilities::ALL,
+            $context,
+            'eval',
+            ImpureFunctionCall::class,
+            $stmt,
+        );
 
         $context->check_classes = false;
         $context->check_variables = false;

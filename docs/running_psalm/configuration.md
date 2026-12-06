@@ -236,7 +236,7 @@ When `true`, the results of method calls without arguments passed are [memoized]
   hoistConstants="[bool]"
 >
 ```
-When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called)
+When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function, and constants declared with `const` are assumed to be available from the start of their file, so code that uses one before its declaration isn't reported. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called, and a `const` only from its declaration on)
 
 #### addParamDefaultToDocblockType
 
@@ -395,7 +395,7 @@ When `true`, Psalm will treat all functions declared in scanned files as availab
 >
 ```
 
-When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`.
+When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`. The constants of a namespace (`namespace Lib; const LIMIT = 5;`) are available to all files either way.
 
 #### findUnusedPsalmSuppress
 ```xml
@@ -501,7 +501,7 @@ When `true`, Psalm enables these plugins without listing them in [`<plugins>`](p
 |---|---|
 | `psalm/plugin-phpunit` | `composer.json` requires `phpunit/phpunit` |
 | `psalm/plugin-mockery` | `composer.json` requires `mockery/mockery` |
-| `psalm/plugin-symfony` | `composer.json` requires `symfony/framework-bundle` |
+| `psalm/plugin-symfony` | `composer.json` requires a Symfony package (`symfony/*`) other than a polyfill |
 | `psalm/plugin-laravel` | `composer.json` requires `laravel/framework` or `orchestra/testbench` |
 | `weirdan/doctrine-psalm-plugin` | `composer.json` requires `doctrine/orm`, `doctrine/dbal`, `doctrine/collections` or `doctrine/persistence` |
 | the plugin of `webmozart/assert` (2.4 and later) | `webmozart/assert` is installed |
@@ -514,7 +514,12 @@ Psalm itself requires these plugins, so they don't need installing.
   phpVersion="[string]"
 >
 ```
-Set the php version Psalm should assume when checking and/or fixing the project. If this attribute is not set, Psalm uses the declaration in `composer.json` if one is present. It will check against the earliest version of PHP that satisfies the declared `php` dependency
+Set the php version Psalm should assume when checking and/or fixing the project. If this attribute is not set, Psalm uses the declaration in `composer.json` if one is present. It will check against the earliest version of PHP that satisfies the declared `php` dependency. If `composer.json` has no `php` requirement, Psalm uses the version set in `config.platform.php`:
+
+```json
+{"require": {"php": "^8.1"}, "config": {"platform": {"php": "8.3.0"}}} // 8.1
+{"config": {"platform": {"php": "8.3.0"}}} // 8.3
+```
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
 
@@ -557,7 +562,7 @@ When `true`, Psalm will treat all classes as if they had sealed properties, mean
 >
 ```
 
-When `true` (the default), Psalm will run [Taint Analysis](../security_analysis/index.md) on your codebase. This config is the same as if you were running Psalm with `--taint-analysis`.
+When `true` (the default), Psalm will run [Taint Analysis](../security_analysis/index.md) on your codebase. This config is the same as if you were running Psalm with `--taint-analysis`. `--no-taint-analysis` turns it off for one run.
 
 #### reportInfo
 
@@ -719,6 +724,18 @@ Please note that changing this setting might introduce unwanted side effects and
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
 
+A `count()` check on a list adds at most this many keys to its shape:
+```php
+/** @return list<int> */
+function getList(): array {
+    return [];
+}
+$c = getList();
+assert(count($c) < 3);   // $c: list{0?: int, 1?: int}
+$d = getList();
+assert(count($d) < 500); // $d: list<int>
+```
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### longScanWarning
@@ -810,7 +827,7 @@ is not being used to suppress an issue. Defaults to `true`.
 ## Project settings
 
 #### &lt;projectFiles&gt;
-Contains a list of all the directories that Psalm should inspect. You can also specify a set of files and folders to ignore with the `<ignoreFiles>` directive.  By default, ignored files/folders are required to exist.  An `allowMissingFiles` attribute can be added for ignored files/folders than may or may not exist.
+Contains a list of all the directories that Psalm should inspect. You can also specify a set of files and folders to ignore with the `<ignoreFiles>` directive. Psalm fails to load the config when a listed file or directory does not exist. Add `allowMissingFiles="true"` to `<projectFiles>` or `<ignoreFiles>` to skip the paths that do not exist instead. The attribute only applies to the paths listed directly in the element that has it.
 ```xml
 <projectFiles>
   <directory name="src" />
@@ -823,6 +840,18 @@ Contains a list of all the directories that Psalm should inspect. You can also s
 </projectFiles>
 ```
 
+The `name` of a `<directory>` or `<file>` can contain `*`, which matches any part of a single file or directory name, and `**` as a whole path segment, which matches any number of nested directories. A pattern that matches nothing is a missing path. This works in `<projectFiles>`, `<extraFiles>`, `<ignoreFiles>` (also the one of `<taintAnalysis>`) and the `<errorLevel>` of an [issue handler](dealing_with_code_issues.md#config-suppression), not in other paths of the config such as `<stubs>` or `autoloader`.
+```xml
+<projectFiles>
+  <directory name="src" />
+  <ignoreFiles allowMissingFiles="true">
+    <directory name="src/*/Generated" />  <!-- src/Foo/Generated, src/Bar/Generated -->
+    <directory name="src/**/cache" />     <!-- src/cache, src/Foo/cache, src/Foo/Bar/cache -->
+    <file name="src/**/*.tpl.php" />      <!-- src/a.tpl.php, src/Foo/b.tpl.php -->
+  </ignoreFiles>
+</projectFiles>
+```
+
 #### &lt;extraFiles&gt;
 Optional. Same format as `<projectFiles>`. Directories Psalm should load but not inspect.
 
@@ -830,7 +859,7 @@ Optional. Same format as `<projectFiles>`. Directories Psalm should load but not
 Optional. A list of extensions to search over. See [Checking non-PHP files](checking_non_php_files.md) to understand how to extend this.
 
 #### &lt;enableExtensions&gt;
-Optional. A list of extensions to enable. By default, only extensions required by your composer.json will be enabled.
+Optional. Extensions the project uses besides those `composer.json` declares, so that [MissingExtensionRequirement](issues/MissingExtensionRequirement.md) doesn't report their use.
 ```xml
 <enableExtensions>
   <extension name="decimal"/>
@@ -840,12 +869,7 @@ Optional. A list of extensions to enable. By default, only extensions required b
 ```
 
 #### &lt;disableExtensions&gt;
-Optional. A list of extensions to disable. By default, only extensions required by your composer.json will be enabled.
-```xml
-<disableExtensions>
-  <extension name="gmp"/>
-</disableExtensions>
-```
+Deprecated, and ignored. Psalm loads the stub of an extension it has one for (`stubs/extensions`) when the code uses one of its classes, functions or constants (the language server loads all of them), whether or not `composer.json` requires the extension.
 
 #### &lt;plugins&gt;
 Optional. A list of `<plugin filename="path_to_plugin.php" />` entries. See the [Plugins](plugins/using_plugins.md) section for more information.
@@ -866,7 +890,7 @@ Optional. A list of issues that can't be suppressed: Psalm reports them as error
 </unsuppressibleIssues>
 ```
 
-An entry names an issue, or a class or interface several issues extend, which makes all of them unsuppressible: `TaintedInput` for every taint issue, `MixedIssue` for every `Mixed*` issue, `ClassIssue`, `MethodIssue`, `PropertyIssue`, `ArgumentIssue`, `FunctionIssue`, `ClassConstantIssue`, `VariableIssue`, `PluginIssue` for every issue of a plugin, or `CodeIssue` for every issue. An issue of a plugin is named by the fully qualified name of its class.
+An entry names an issue, or a class or interface several issues extend, which makes all of them unsuppressible: `SecurityIssue` for every security issue (the taint issues, `WeakHash`, `WeakRandom`, `WeakCipher`, `InsecureCookie` and `XmlExternalEntity`), `TaintedInput` for every taint issue, `MixedIssue` for every `Mixed*` issue, `ClassIssue`, `MethodIssue`, `PropertyIssue`, `ArgumentIssue`, `FunctionIssue`, `ClassConstantIssue`, `VariableIssue`, `PluginIssue` for every issue of a plugin, or `CodeIssue` for every issue. An issue of a plugin is named by the fully qualified name of its class.
 
 Taint issues can only be suppressed in docblocks all at once, with `@psalm-suppress TaintedInput`, which stops tracking taints in the function or the statement it annotates: if any taint issue is unsuppressible, it doesn't, and every taint issue found there is reported.
 
@@ -910,7 +934,7 @@ plugins add, so that an annotation a stub gets wrong isn't silently dropped.
 
 Psalm also ships stubs for some libraries, loaded when your code uses them (see [loadLibraryStubs](#loadlibrarystubs)).
 
-Note: some extension stubs are already built into Psalm, and can be enabled by requiring the extension in your `composer.json` or by using the [enableExtensions](https://psalm.dev/docs/running_psalm/configuration/#enableextensions) config key.  
+Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
 Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
@@ -927,6 +951,17 @@ Optional. If your codebase uses global variables that are accessed with the `glo
 <globals>
   <var name="globalVariableName" type="type" />
 </globals>
+```
+
+In a function, `global` gives the variable this type, whatever the file scope assigned to it:
+```php
+// <var name="x" type="int|null" />
+$x = null;
+
+function f(): void {
+    global $x;
+    $x ??= 1; // no issue
+}
 ```
 
 Some frameworks and libraries expose functionalities through e.g. `$GLOBALS[DB]->query($query)`.
@@ -948,12 +983,13 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
   <function name="var_dump" />
-  <function name="dd" />
+  <function name="dd" message="Remove debugging calls." />
+  <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead." />
 </forbiddenFunctions>
 ```
 

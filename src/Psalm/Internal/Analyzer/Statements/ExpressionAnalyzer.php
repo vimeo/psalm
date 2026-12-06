@@ -63,6 +63,7 @@ use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualInterpolatedString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualName;
+use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Type;
@@ -116,6 +117,14 @@ final class ExpressionAnalyzer
             $context->if_body_context = null;
         }
 
+        // isset(), empty() and `??` only tolerate what is missing in the fetches above a call: the call itself, its
+        // receiver included, is evaluated as anywhere else
+        $leaves_isset_mode = $context->inside_isset && self::isEvaluatedOutsideOfIssetMode($stmt);
+
+        if ($leaves_isset_mode) {
+            $context->inside_isset = false;
+        }
+
         $handled = self::handleExpression(
             $statements_analyzer,
             $stmt,
@@ -126,6 +135,10 @@ final class ExpressionAnalyzer
             $template_result,
             $assigned_to_reference,
         );
+
+        if ($leaves_isset_mode) {
+            $context->inside_isset = true;
+        }
 
         if ($suppressed_issues) {
             $statements_analyzer->removeSuppressedIssues($suppressed_issues);
@@ -251,6 +264,30 @@ final class ExpressionAnalyzer
     }
 
     /**
+     * Only the variable a nullsafe call is made on is still read in isset mode (`$a?->b()["k"] ?? 1` doesn't warn
+     * when `$a` is undefined)
+     *
+     * @psalm-mutation-free
+     */
+    private static function isEvaluatedOutsideOfIssetMode(PhpParser\Node\Expr $stmt): bool
+    {
+        // a call the analysis made up (of a nullsafe call, of an offset read through offsetGet()) stands for code
+        // whose mode was decided where it is written
+        if ($stmt instanceof VirtualNode) {
+            return false;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall) {
+            return !$stmt->var instanceof PhpParser\Node\Expr\Variable;
+        }
+
+        return $stmt instanceof PhpParser\Node\Expr\MethodCall
+            || $stmt instanceof PhpParser\Node\Expr\StaticCall
+            || $stmt instanceof PhpParser\Node\Expr\FuncCall
+            || $stmt instanceof PhpParser\Node\Expr\New_;
+    }
+
+    /**
      * @param bool $assigned_to_reference This is set to true when the expression being analyzed
      *                                    here is being assigned to another variable by reference.
      */
@@ -283,6 +320,14 @@ final class ExpressionAnalyzer
 
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp) {
             return AssignmentAnalyzer::analyzeAssignmentOperation($statements_analyzer, $stmt, $context);
+        }
+
+        if (($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+            && $statements_analyzer->getCodebase()->analysis_php_version_id >= 8_00_00
+            && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedCall($statements_analyzer, $stmt, $context))
+                !== null
+        ) {
+            return $short_circuited;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\MethodCall) {
@@ -675,7 +720,7 @@ final class ExpressionAnalyzer
             null,
             $context,
             $stmt->getDocComment() ?? $from_stmt?->getDocComment(),
-            [],
+            null,
             !$from_stmt ? $stmt : null,
         );
 
