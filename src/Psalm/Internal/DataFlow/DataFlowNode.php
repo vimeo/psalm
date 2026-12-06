@@ -16,9 +16,13 @@ use Stringable;
 use function count;
 use function ltrim;
 use function max;
+use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function substr_compare;
@@ -46,7 +50,7 @@ use function substr_compare;
  * @psalm-consistent-constructor
  * @internal
  * @psalm-external-mutation-free
- * @psalm-type CallableKind = 'builtin'|'inherited-method'|'magic-method'|'dynamic-function-call'|'dynamic-instantiation'|'callable-object'
+ * @psalm-type CallableKind = 'builtin'|'inherited-method'|'magic-method'|'dynamic-function-call'|'dynamic-instantiation'|'dynamic-method-call'|'callable-object'
  */
 final class DataFlowNode implements Stringable
 {
@@ -207,6 +211,23 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * Whether $id is the id of the node of a property (see getForPropertyFetch() and getForInheritedProperty()), which
+     * the objects of its class share, or of a global variable (see getForGlobalVariable() and getForGlobals())
+     *
+     * @psalm-pure
+     */
+    public static function isPropertyOrGlobal(string $id): bool
+    {
+        if (str_contains($id, ' from ') || str_contains($id, ' specialized in ')) {
+            return false;
+        }
+
+        return $id === '$GLOBALS'
+            || str_starts_with($id, '$GLOBALS[')
+            || preg_match('/^[^ ]+::\$[^ ]+(?: inherited)?$/D', $id) === 1;
+    }
+
+    /**
      * What the global variable $name holds, for the whole program as a static property's: what any function-like
      * writes to it through `global` or $GLOBALS, any other may read. A null $name stands for the globals written by
      * a name not known statically, which may be any of them.
@@ -228,6 +249,16 @@ final class DataFlowNode implements Stringable
     public static function getForGlobals(): self
     {
         return self::make('$GLOBALS', '$GLOBALS', null);
+    }
+
+    /**
+     * What the program stores in $_SESSION, under its keys, which the requests reading the session back get
+     *
+     * @psalm-pure
+     */
+    public static function getForSession(): self
+    {
+        return self::make('$_SESSION', '$_SESSION', null);
     }
 
     /**
@@ -347,6 +378,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The id of the function-like the node of id $id (see getForMethodArgument()) is an argument of, with the suffix
+     * of a body analyzed for an inheriting class, null if it is another node
+     *
+     * @psalm-pure
+     */
+    public static function getFunctionLikeOfArgument(string $id): ?string
+    {
+        $pos = strrpos($id, '#');
+        $offset_length = $pos === false ? 0 : strspn($id, '0123456789', $pos + 1);
+
+        return $pos === false || $offset_length === 0
+            ? null
+            : substr($id, 0, $pos) . substr($id, $pos + 1 + $offset_length);
+    }
+
+    /**
      * The value a by-reference parameter is left with when the function-like returns: what the
      * variable passed to it holds after the call.
      *
@@ -439,6 +486,23 @@ final class DataFlowNode implements Stringable
         return self::make(
             ($param_node->unspecialized_id ?? $param_node->id) . '[*]',
             $param_node->label . '[*]',
+            $param_node->code_location,
+            $param_node->specialization_key,
+            $taints,
+        );
+    }
+
+    /**
+     * The sink of the value under the literal key $key of the array a parameter is given, for its key sinks (see
+     * FunctionLikeParameter::$key_sinks): the parameter's node flows into it through a fetch of that key.
+     *
+     * @psalm-mutation-free
+     */
+    public static function getForArgumentKey(self $param_node, string $key, int $taints): self
+    {
+        return self::make(
+            ($param_node->unspecialized_id ?? $param_node->id) . "['" . $key . "']",
+            $param_node->label . "['" . $key . "']",
             $param_node->code_location,
             $param_node->specialization_key,
             $taints,
@@ -775,16 +839,42 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * What the virtual calls of a method on a class give the `$this` of the overrides of the classes extending it
-     * that may run instead: shared by all those calls, so it has no location.
+     * What the callables given to the parameter at $param_offset of a function-like are called with from a store
+     * (`@psalm-flow Store::$data[*] -> $callback()`): of the call specialized to its location, else shared by its calls
      *
      * @psalm-pure
      */
-    public static function getForThisDispatch(string $cased_method_id): self
-    {
-        $label = 'dispatch of $this to ' . $cased_method_id;
+    public static function getForCallableParamStoreRead(
+        string $cased_method_id,
+        int $param_offset,
+        ?CodeLocation $specialization_location,
+    ): self {
+        $label = 'store read for the callables of ' . $cased_method_id . '#' . ($param_offset + 1);
 
-        return self::make(strtolower($label), $label, null);
+        return self::make(
+            strtolower($label),
+            $label,
+            null,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
+        );
+    }
+
+    /**
+     * The object a method is called on, as the callables given to its parameters get it
+     * (`@psalm-flow ($this) -> $callback()`): that of the call specialized to its location, else shared by its calls
+     *
+     * @psalm-pure
+     */
+    public static function getForCallReceiver(string $cased_method_id, ?CodeLocation $specialization_location): self
+    {
+        $label = '$this of ' . $cased_method_id;
+
+        return self::make(
+            strtolower($label),
+            $label,
+            null,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
+        );
     }
 
     /**

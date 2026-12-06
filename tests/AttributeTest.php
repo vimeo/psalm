@@ -92,6 +92,25 @@ final class AttributeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'getAttributesOfAUnionOfAttributeClasses' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    #[OnClass]
+                    final class X {}
+
+                    /** @param OnMethod::class|OnClass::class $c */
+                    function f(string $c): void {
+                        (new ReflectionClass(X::class))->getAttributes($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'attributeOfTheClassConstantTargetOnClassConstants' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
@@ -139,6 +158,9 @@ final class AttributeTest extends TestCase
                             public string $name = "",
                         ) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'functionAttributeExists' => [
                 'code' => '<?php
@@ -317,6 +339,42 @@ final class AttributeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethodWithoutReturnType' => [
+                'code' => '<?php
+                    class A {
+                        /** @return int */
+                        public function run() {
+                            return 1;
+                        }
+                    }
+
+                    final class B extends A {
+                        #[ReturnTypeWillChange]
+                        public function run(): int {
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWillChangeOnMethodAlsoOverridingNativeTentativeMethod' => [
+                'code' => '<?php
+                    interface TextOffset {
+                        public function getOffset(): string;
+                    }
+
+                    final class D extends DateTimeImmutable implements TextOffset {
+                        /** @psalm-capabilities read-props */
+                        #[ReturnTypeWillChange]
+                        public function getOffset(): string {
+                            return "+00:00";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute', 'ImplementedReturnTypeMismatch'],
                 'php_version' => '8.1',
             ],
             'allowDynamicProperties' => [
@@ -583,6 +641,9 @@ final class AttributeTest extends TestCase
                         public function __construct(#[Foo, Bar] private int $test) {}
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'multipleAttributesInMultipleGroups' => [
                 'code' => '<?php
@@ -714,6 +775,42 @@ final class AttributeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethod' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public function run(int $a): array|false;
+                    }
+
+                    final class B extends A {
+                        #[ReturnTypeWillChange]
+                        public function run(int $a): array|false {
+                            return false;
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:27 - ReturnTypeWillChange has no effect on B::run',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethodExtendingNative' => [
+                'code' => '<?php
+                    class P implements Countable {
+                        public function count(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class C extends P {
+                        #[ReturnTypeWillChange]
+                        public function count(): int {
+                            return 2;
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:27 - ReturnTypeWillChange has no effect on C::count',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'attributeClassHasNoAttributeAnnotation' => [
                 'code' => '<?php
                     class A {}
@@ -769,6 +866,8 @@ final class AttributeTest extends TestCase
                     #[Table()]
                     class Video {}',
                 'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidArgument' => [
                 'code' => '<?php
@@ -796,6 +895,8 @@ final class AttributeTest extends TestCase
                     #[Table("videos")]
                     function foo() : void {}',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'interfaceCannotBeAttributeClass' => [
                 'code' => '<?php
@@ -974,6 +1075,7 @@ final class AttributeTest extends TestCase
                     $r->getAttributes(Attr::class);
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:39 - Attribute Attr cannot be used on a method',
+                'error_levels' => ['DeprecatedMethod'],
             ],
             'getAttributesOnPropertyWithNonPropertyAttribute' => [
                 'code' => '<?php
