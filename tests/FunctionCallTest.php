@@ -166,6 +166,54 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'filterVarWithMixedFilterIsNotNever' => [
+                'code' => '<?php
+                    /** @param mixed $filter */
+                    function f(string $value, $filter): void {
+                        $filtered = filter_var($value, $filter);
+                        $after = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithMixedOptionsIsNotNever' => [
+                'code' => '<?php
+                    /** @param mixed $options */
+                    function f(string $value, $options): void {
+                        $filtered = filter_var($value, FILTER_VALIDATE_INT, $options);
+                        $after = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithIntOrShapeOptionsIsNotNever' => [
+                'code' => '<?php
+                    /** @param int|array{flags?: int, options?: array<string, mixed>} $options */
+                    function f(string $value, $options): ?int {
+                        $int = filter_var($value, FILTER_VALIDATE_INT, $options);
+                        if (!is_int($int)) {
+                            return null;
+                        }
+
+                        return $int;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithStringRegexpOptionIsNotNever' => [
+                'code' => '<?php
+                    function f(string $value, string $pattern): bool {
+                        $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
+
+                        return $match !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'ignoredNullableReturnInAnExtraEntryOfAnUnsealedShape' => [
                 'code' => '<?php
                     /** @psalm-ignore-nullable-return */

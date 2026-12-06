@@ -143,6 +143,11 @@ final class FilterUtils
         }
 
         if (! $filter_arg_type->isInt()) {
+            if ($filter_arg_type->hasMixed() || $filter_arg_type->hasInt()) {
+                // may be a valid filter
+                return null;
+            }
+
             // invalid
             if ($codebase->analysis_php_version_id >= 8_00_00) {
                 // throws
@@ -325,7 +330,10 @@ final class FilterUtils
         }
 
         foreach ($options_arg_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray) {
+            if ($atomic_type instanceof TArray
+                || $atomic_type instanceof TKeyedArray
+                || $atomic_type instanceof TMixed
+            ) {
                 continue;
             }
 
@@ -582,10 +590,11 @@ final class FilterUtils
                 continue;
             }
 
-            if (! UnionTypeComparator::isContainedBy(
+            if (! UnionTypeComparator::canBeContainedBy(
                 $codebase,
                 $option_value,
                 $all_filters[ $filter_int_used ]['options'][ $option ],
+                coerced_parts_match: true,
             )) {
                 // silently ignored by the function, but it's a bug in the code
                 // since the filtering/option will not do what you expect
