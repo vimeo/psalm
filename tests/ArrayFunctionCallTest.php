@@ -2727,6 +2727,29 @@ final class ArrayFunctionCallTest extends TestCase
                     '$empty===' => '1',
                 ],
             ],
+            'arraySumAndProductOfValuesPhpCanAddAndMultiply' => [
+                'code' => '<?php
+                    /** @param list<int|float|bool|null|numeric-string> $a */
+                    function sum(array $a): float|int {
+                        return array_sum($a) + array_product($a);
+                    }
+                    $sum = array_sum([null, false, true, "42.5", 1, 2.5]);
+                    $product = array_product([null, false, true, "42.5", 1, 2.5]);
+                    array_sum([gmp_init(42)]);
+                    array_product([gmp_init(42)]);
+                    array_sum([new SimpleXMLElement("<n>42</n>"), 2]);
+                    /** @var list<int|bool|null> $ints */
+                    $int_sum = array_sum($ints);
+                    $int_product = array_product($ints);',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                    '$int_sum===' => 'int',
+                    '$int_product===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayMapWithArrayAndCallable' => [
                 'code' => '<?php
                     /**
@@ -6999,6 +7022,32 @@ final class ArrayFunctionCallTest extends TestCase
                     implode(",", [new stdClass]);
                 ',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayProductOfAnArray' => [
+                'code' => '<?php
+                    array_product([[]]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arraySumOfANonNumericString' => [
+                'code' => '<?php
+                    array_sum(["42a"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayProductOfAnEmptyString' => [
+                'code' => '<?php
+                    array_product([""]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arraySumOfStringsThatMayNotBeNumeric' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @return float|int
+                     */
+                    function sum(array $a) {
+                        return array_sum($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'arrayCombineNotMatching' => [
                 'code' => '<?php
