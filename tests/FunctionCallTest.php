@@ -171,6 +171,7 @@ final class FunctionCallTest extends TestCase
                     /** @param mixed $filter */
                     function f(string $value, $filter): void {
                         $filtered = filter_var($value, $filter);
+                        /** @psalm-check-type-exact $filtered = mixed */
                         $after = 1;
                     }',
                 'assertions' => [],
@@ -182,6 +183,7 @@ final class FunctionCallTest extends TestCase
                     /** @param mixed $options */
                     function f(string $value, $options): void {
                         $filtered = filter_var($value, FILTER_VALIDATE_INT, $options);
+                        /** @psalm-check-type-exact $filtered = mixed */
                         $after = 1;
                     }',
                 'assertions' => [],
@@ -193,6 +195,8 @@ final class FunctionCallTest extends TestCase
                     /** @param int|array{flags?: int, options?: array<string, mixed>} $options */
                     function f(string $value, $options): ?int {
                         $int = filter_var($value, FILTER_VALIDATE_INT, $options);
+                        /** @psalm-check-type-exact $int = mixed */
+                        echo 1;
                         if (!is_int($int)) {
                             return null;
                         }
@@ -208,6 +212,7 @@ final class FunctionCallTest extends TestCase
                     function f(string $value, string $pattern): bool {
                         $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
 
+                        /** @psalm-check-type-exact $match = false|string */
                         return $match !== false;
                     }',
                 'assertions' => [],
@@ -220,6 +225,7 @@ final class FunctionCallTest extends TestCase
                     function f(string $value, $pattern): bool {
                         $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
 
+                        /** @psalm-check-type-exact $match = false|string */
                         return $match !== false;
                     }',
                 'assertions' => [],
@@ -232,6 +238,7 @@ final class FunctionCallTest extends TestCase
                     function f(string $value, $pattern): bool {
                         $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
 
+                        /** @psalm-check-type-exact $match = false|string */
                         return $match !== false;
                     }',
                 'assertions' => [],
