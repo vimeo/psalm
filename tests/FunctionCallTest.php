@@ -4522,6 +4522,56 @@ final class FunctionCallTest extends TestCase
                     '$a===' => 'int<min, 10>',
                 ],
             ],
+            'getClassMethodsIsAListOfNonFalsyStrings' => [
+                'code' => '<?php
+                    class A {}
+
+                    $a = get_class_methods(new A);
+                    $b = get_class_methods(A::class);
+                    /** @var class-string $s */
+                    $c = get_class_methods($s);
+                ',
+                'assertions' => [
+                    '$a===' => 'list<non-falsy-string>',
+                    '$b===' => 'list<non-falsy-string>',
+                    '$c===' => 'list<non-falsy-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getClassMethodsBeforePhp8IsNullableOnlyForAClassName' => [
+                'code' => '<?php
+                    class A {}
+
+                    $a = get_class_methods(new A);
+                    /** @var class-string $s */
+                    $b = get_class_methods($s);
+                    /** @var object $o */
+                    $c = get_class_methods($o);
+                    $d = get_class_methods("A");
+                    $e = get_class_methods(A::class);
+                    $f = get_class_methods("Unknown\\Foo");
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return list<non-falsy-string>
+                     */
+                    function foo(object $t): array {
+                        return get_class_methods($t);
+                    }
+                ',
+                'assertions' => [
+                    '$a===' => 'list<non-falsy-string>',
+                    '$b===' => 'list<non-falsy-string>|null',
+                    '$c===' => 'list<non-falsy-string>',
+                    '$d===' => 'list<non-falsy-string>',
+                    '$e===' => 'list<non-falsy-string>',
+                    '$f===' => 'list<non-falsy-string>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'dirnameIsALiteralOnlyWhenTheLevelIsKnown' => [
                 'code' => '<?php
                     /** @return positive-int */
