@@ -8,6 +8,7 @@ use Override;
 use PHPUnit\Framework\TestCase as BaseTestCase;
 use PhpParser\Comment\Doc;
 use Psalm\DocComment;
+use Psalm\Exception\DocblockParseException;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\Internal\Scanner\ParsedDocblock;
 
@@ -249,5 +250,50 @@ final class DocCommentTest extends BaseTestCase
         );
 
         $this->assertSame($expectedDoc, $docComment->render(''));
+    }
+
+    public function testEachParseOfADocblockReturnsItsOwnCopy(): void
+    {
+        $doc = new Doc(<<<'PHP'
+            /**
+             * @param int $a
+             */
+            PHP);
+
+        $first = DocComment::parsePreservingLength($doc);
+        $first->tags['param'] = ['string $a'];
+        $first->combined_tags = [];
+
+        $second = DocComment::parsePreservingLength($doc);
+
+        $this->assertSame(['int $a'], array_values($second->tags['param']));
+        $this->assertSame(['int $a'], array_values($second->combined_tags['param']));
+    }
+
+    public function testParsingAnotherDocblockInBetweenReturnsTheRightOne(): void
+    {
+        $a = new Doc('/** @return int */');
+        $b = new Doc('/** @return string */');
+
+        DocComment::parsePreservingLength($a);
+
+        $this->assertSame(['string'], array_values(DocComment::parsePreservingLength($b)->tags['return']));
+        $this->assertSame(['int'], array_values(DocComment::parsePreservingLength($a)->tags['return']));
+    }
+
+    public function testUnrecognisedPsalmTagIsReportedOnEveryParse(): void
+    {
+        $doc = new Doc('/** @psalm-foo */');
+
+        $this->assertArrayHasKey('psalm-foo', DocComment::parsePreservingLength($doc, true)->tags);
+
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                DocComment::parsePreservingLength($doc);
+                $this->fail('Expected a DocblockParseException');
+            } catch (DocblockParseException $e) {
+                $this->assertSame('Unrecognised annotation @psalm-foo', $e->getMessage());
+            }
+        }
     }
 }

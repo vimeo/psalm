@@ -1153,7 +1153,7 @@ final class SqlStatement
      */
     private static function getColumnName(array $tokens): string|null|false
     {
-        if (count($tokens) === 3 && isset($tokens[1], $tokens[2]) && $tokens[1][0] === '.') {
+        if (count($tokens) === 3 && $tokens[1][0] === '.') {
             $tokens = [$tokens[2]];
         }
 
