@@ -3289,6 +3289,16 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'unrecognisedPsalmAnnotationOnTraitUse' => [
+                'code' => '<?php
+                    trait T {}
+
+                    class A {
+                        /** @psalm-foo */
+                        use T;
+                    }',
+                'error_message' => 'InvalidDocblock',
+            ],
             'unrecognisedPsalmAnnotationOnGlobalConst' => [
                 'code' => '<?php
                     /** @psalm-foo */

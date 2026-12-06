@@ -140,6 +140,17 @@ final class MatchAnalyzer
                     substr($switch_var_id, 1),
                     $stmt->cond->getAttributes(),
                 );
+
+                // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
+                if ($condition_type->isBool()) {
+                    AssignmentAnalyzer::addClausesOfBoolCondition(
+                        $statements_analyzer,
+                        $context,
+                        $switch_var_id,
+                        spl_object_id($match_condition),
+                        $stmt->cond,
+                    );
+                }
             }
         }
 

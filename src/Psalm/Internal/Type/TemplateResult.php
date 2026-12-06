@@ -152,6 +152,25 @@ final class TemplateResult
     }
 
     /**
+     * Puts back upper bounds saved before a replacement, unsetting those that were absent (null)
+     *
+     * @param array<string, array<string, ?TemplateBound>> $upper_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function restoreUpperBounds(array $upper_bounds): void
+    {
+        foreach ($upper_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $upper_bound) {
+                if ($upper_bound === null) {
+                    unset($this->upper_bounds[$template_name][$defining_class]);
+                } else {
+                    $this->upper_bounds[$template_name][$defining_class] = $upper_bound;
+                }
+            }
+        }
+    }
+
+    /**
      * The lower bounds for replacing the templates of what is read from the receiver: a template of a class it
      * extends that stands for a type wrapping a template bound to a `*` is that type with the `*` in it. For what is
      * written to the receiver, every template bound to a `*` is `never` (or the type wrapping it with `never` in it).

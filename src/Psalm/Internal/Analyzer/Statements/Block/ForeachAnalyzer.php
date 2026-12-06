@@ -1495,7 +1495,7 @@ final class ForeachAnalyzer
 
                 $value_type = Type::combineUnionTypes($value_type, $iterator_atomic_type->type_params[1]);
 
-                $key_type_part = $iterator_atomic_type->type_params[0];
+                $key_type_part = self::getKeyTypeOfAnArray($iterator_atomic_type->type_params[0]);
 
                 $key_type = Type::combineUnionTypes($key_type, $key_type_part);
 
@@ -2051,6 +2051,28 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * A key read from an array is an array key, also where the array is keyed by a template that may be anything
+     *
+     * @psalm-mutation-free
+     */
+    private static function getKeyTypeOfAnArray(Union $key_type): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->hasMixed()) {
+                $atomic_type = $atomic_type->replaceAs(Type::getArrayKey());
+                $changed = true;
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $changed ? $key_type->setTypes($atomic_types) : $key_type;
     }
 
     /**
