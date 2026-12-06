@@ -834,7 +834,7 @@ final class ArithmeticOpAnalyzer
                     );
                 }
 
-                $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase, true);
+                $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase);
 
                 if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
                     && $context
@@ -1079,15 +1079,21 @@ final class ArithmeticOpAnalyzer
                                 ? PHP_INT_MAX
                                 : abs($right_type_part->value) - 1;
                             if ($always_positive) {
-                                $result_type = Type::getIntRange(0, $literal_value_max);
+                                $result_type = Type::combineUnionTypes(
+                                    Type::getIntRange(0, $literal_value_max),
+                                    $result_type,
+                                );
                             } else {
-                                $result_type = Type::getIntRange(-$literal_value_max, $literal_value_max);
+                                $result_type = Type::combineUnionTypes(
+                                    Type::getIntRange(-$literal_value_max, $literal_value_max),
+                                    $result_type,
+                                );
                             }
                         } else {
                             if ($always_positive) {
-                                $result_type = Type::getListKey();
+                                $result_type = Type::combineUnionTypes(Type::getListKey(), $result_type);
                             } else {
-                                $result_type = Type::getInt();
+                                $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                             }
                         }
                     } elseif ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus) {
@@ -1946,7 +1952,8 @@ final class ArithmeticOpAnalyzer
                 if ($right_type_part->min_bound === $right_type_part->max_bound
                     && $right_type_part->max_bound % 2 === 0
                 ) {
-                    $new_result_type = self::getCalculatedIntRange(1, null, $may_overflow);
+                    // an even power is never negative, and is 0 when the left operand is
+                    $new_result_type = self::getCalculatedIntRange(0, null, $may_overflow);
                 } else {
                     $new_result_type = Type::getInt(true);
                 }

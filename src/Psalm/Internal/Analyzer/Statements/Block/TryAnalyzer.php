@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -353,6 +354,9 @@ final class TryAnalyzer
 
             if ($catch->var && is_string($catch->var->name)) {
                 $catch_var_id = '$' . $catch->var->name;
+
+                // a closure binds the variable it captured by reference
+                AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $catch_context, $catch->var);
 
                 $catch_context->vars_in_scope[$catch_var_id] = new Union(
                     array_map(

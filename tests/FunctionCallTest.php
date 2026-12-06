@@ -166,6 +166,85 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'filterVarWithMixedFilterIsNotNever' => [
+                'code' => '<?php
+                    /** @param mixed $filter */
+                    function f(string $value, $filter): void {
+                        $filtered = filter_var($value, $filter);
+                        /** @psalm-check-type-exact $filtered = mixed */
+                        $after = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithMixedOptionsIsNotNever' => [
+                'code' => '<?php
+                    /** @param mixed $options */
+                    function f(string $value, $options): void {
+                        $filtered = filter_var($value, FILTER_VALIDATE_INT, $options);
+                        /** @psalm-check-type-exact $filtered = mixed */
+                        $after = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithIntOrShapeOptionsIsNotNever' => [
+                'code' => '<?php
+                    /** @param int|array{flags?: int, options?: array<string, mixed>} $options */
+                    function f(string $value, $options): ?int {
+                        $int = filter_var($value, FILTER_VALIDATE_INT, $options);
+                        /** @psalm-check-type-exact $int = mixed */
+                        echo 1;
+                        if (!is_int($int)) {
+                            return null;
+                        }
+
+                        return $int;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithStringRegexpOptionIsNotNever' => [
+                'code' => '<?php
+                    function f(string $value, string $pattern): bool {
+                        $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
+
+                        /** @psalm-check-type-exact $match = false|string */
+                        return $match !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithMixedRegexpOptionIsNotNever' => [
+                'code' => '<?php
+                    /** @param mixed $pattern */
+                    function f(string $value, $pattern): bool {
+                        $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
+
+                        /** @psalm-check-type-exact $match = false|string */
+                        return $match !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithStringOrIntRegexpOptionIsNotNever' => [
+                'code' => '<?php
+                    /** @param string|int $pattern */
+                    function f(string $value, $pattern): bool {
+                        $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
+
+                        /** @psalm-check-type-exact $match = false|string */
+                        return $match !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
             'ignoredNullableReturnInAnExtraEntryOfAnUnsealedShape' => [
                 'code' => '<?php
                     /** @psalm-ignore-nullable-return */
@@ -3135,6 +3214,36 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'int',
                 ],
             ],
+            'gmmktime' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidScalarArgument */
+                    $a = gmmktime("foo");
+                    /** @psalm-suppress MixedArgument */
+                    $b = gmmktime($GLOBALS["foo"]);
+                    $c = gmmktime(1, 2, 3);',
+                'assertions' => [
+                    '$a' => 'false|int',
+                    '$b' => 'false|int',
+                    '$c' => 'int',
+                ],
+            ],
+            'strtotimeLiteral' => [
+                'code' => '<?php
+                    $a = strtotime("-6 month");
+                    $b = strtotime("2020-01-01", 100);
+                    $c = strtotime("not a date at all");
+                    /** @var string $s */
+                    $d = strtotime($s);
+                    /** @var "now"|"garbage xx" $u */
+                    $e = strtotime($u);',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                    '$c===' => 'false|int',
+                    '$d===' => 'false|int',
+                    '$e===' => 'false|int',
+                ],
+            ],
             'hrtime' => [
                 'code' => '<?php
                     $a = hrtime(true);
@@ -5316,6 +5425,15 @@ final class FunctionCallTest extends TestCase
                     takesString(maybeString());',
                 'error_message' => 'PossiblyFalseArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - '
                     . 'Argument 1 of takesString cannot be false, possibly false value provided',
+            ],
+            'filterVarInvalidMinRangeIsStillReported' => [
+                'code' => '<?php
+                    function f(string $value): mixed {
+                        return filter_var($value, FILTER_VALIDATE_INT, ["options" => ["min_range" => "abc"]]);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'falseArgumentMessageNamesTheFalseValue' => [
                 'code' => '<?php

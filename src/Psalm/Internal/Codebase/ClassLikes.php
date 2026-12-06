@@ -70,6 +70,7 @@ use function implode;
 use function in_array;
 use function is_array;
 use function ltrim;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -78,16 +79,24 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
+use function strpos;
 use function strrpos;
 use function strstr;
 use function strtolower;
 use function substr;
 use function token_get_all;
+use function trim;
 
 use const PHP_EOL;
+use const T_ATTRIBUTE;
 use const T_CLASS;
 use const T_COMMENT;
+use const T_CONST;
 use const T_DOC_COMMENT;
+use const T_FINAL;
+use const T_PRIVATE;
+use const T_PROTECTED;
+use const T_PUBLIC;
 use const T_READONLY;
 use const T_STRING;
 use const T_WHITESPACE;
@@ -1203,6 +1212,130 @@ final class ClassLikes
         );
     }
 
+    /**
+     * The lines of a member to move; only the member itself where code shares its first or last line
+     * (a class declared on one line).
+     *
+     * @param bool $is_constant whether $stmt_location is a constant item, which excludes `const` and the `;`
+     * @return array{0: int, 1: int}
+     */
+    private function getMovedMemberBounds(CodeLocation $stmt_location, bool $is_constant = false): array
+    {
+        [$start, $end] = $stmt_location->getSnippetBounds();
+        [$selection_start, $selection_end] = $stmt_location->getSelectionBounds();
+
+        $file_contents = ProjectAnalyzer::getInstance()
+            ->getCodebase()
+            ->getFileContents($stmt_location->file_path);
+
+        if ($is_constant) {
+            $selection_start = self::getConstantStatementStart($file_contents, $start, $selection_start);
+            $selection_end = self::getConstantStatementEnd($file_contents, $selection_end, $end);
+        }
+
+        // a docblock moves with its member
+        if ($stmt_location->docblock_start !== null) {
+            $selection_start = min($selection_start, $stmt_location->docblock_start);
+        }
+
+        $before = substr($file_contents, 0, $selection_start);
+        $line_start = (int) strrpos($before, "\n") + 1;
+
+        if (trim(substr($before, $line_start)) !== '') {
+            $start = $selection_start;
+        }
+
+        $line_end = strpos($file_contents, "\n", $selection_end);
+        $after = substr($file_contents, $selection_end, $line_end === false ? null : $line_end - $selection_end);
+
+        // a trailing comment moves with its member
+        if (trim($after) !== '' && !preg_match('~^\s*(?://[^\n]*|/\*.*\*/)\s*$~s', $after)) {
+            $end = $selection_end;
+        }
+
+        return [$start, $end];
+    }
+
+    /**
+     * The offset of the modifiers or `const` keyword before the constant at $item_start.
+     *
+     * @psalm-pure
+     */
+    private static function getConstantStatementStart(string $file_contents, int $line_start, int $item_start): int
+    {
+        $tokens = token_get_all('<?php ' . substr($file_contents, $line_start, $item_start - $line_start));
+        $offset = $line_start - 6;
+        $statement_start = $item_start;
+        $in_statement = false;
+
+        for ($i = count($tokens) - 1, $text_end = $item_start - $line_start + 6; $i >= 0; $i--) {
+            $token = $tokens[$i];
+            $text = is_array($token) ? $token[1] : $token;
+            $text_end -= strlen($text);
+
+            if ($in_statement && is_array($token) && $token[0] === T_DOC_COMMENT) {
+                $statement_start = $offset + $text_end;
+                break;
+            }
+
+            // an attribute group
+            if ($in_statement && $token === ']') {
+                for ($depth = 1; $depth > 0 && $i > 0;) {
+                    $inner = $tokens[--$i];
+                    $text_end -= strlen(is_array($inner) ? $inner[1] : $inner);
+
+                    if ($inner === ']') {
+                        $depth++;
+                    } elseif ($inner === '[' || (is_array($inner) && $inner[0] === T_ATTRIBUTE)) {
+                        $depth--;
+                    }
+                }
+                $statement_start = $offset + $text_end;
+                continue;
+            }
+
+            if (is_array($token) && self::isTriviaToken($token[0])) {
+                continue;
+            }
+
+            if (is_array($token)
+                && ($token[0] === T_CONST
+                    || ($in_statement && in_array($token[0], [T_PUBLIC, T_PROTECTED, T_PRIVATE, T_FINAL], true)))
+            ) {
+                $in_statement = true;
+                $statement_start = $offset + $text_end;
+                continue;
+            }
+
+            if ($in_statement) {
+                break;
+            }
+        }
+
+        return $statement_start;
+    }
+
+    /**
+     * The offset after the `;` that ends the constant statement whose item ends at $item_end.
+     *
+     * @psalm-pure
+     */
+    private static function getConstantStatementEnd(string $file_contents, int $item_end, int $line_end): int
+    {
+        $tokens = token_get_all('<?php ' . substr($file_contents, $item_end, $line_end - $item_end));
+        $offset = $item_end - 6;
+
+        foreach ($tokens as $token) {
+            $offset += strlen(is_array($token) ? $token[1] : $token);
+
+            if ($token === ';') {
+                return $offset;
+            }
+        }
+
+        return $item_end;
+    }
+
     public function moveMethods(Methods $methods, ?Progress $progress = null): void
     {
         if ($progress === null) {
@@ -1246,7 +1379,7 @@ final class ClassLikes
                 && $source_method_storage->location
             ) {
                 $new_class_bounds = $classlike_storage->stmt_location->getSnippetBounds();
-                $old_method_bounds = $source_method_storage->stmt_location->getSnippetBounds();
+                $old_method_bounds = $this->getMovedMemberBounds($source_method_storage->stmt_location);
 
                 $old_method_name_bounds = $source_method_storage->location->getSelectionBounds();
 
@@ -1431,7 +1564,7 @@ final class ClassLikes
                 }
 
                 $new_class_bounds = $destination_classlike_storage->stmt_location->getSnippetBounds();
-                $old_property_bounds = $source_property_storage->stmt_location->getSnippetBounds();
+                $old_property_bounds = $this->getMovedMemberBounds($source_property_storage->stmt_location);
 
                 $old_property_name_bounds = $source_property_storage->location->getSelectionBounds();
 
@@ -1507,7 +1640,7 @@ final class ClassLikes
                 && $source_const_stmt_location->file_path
             ) {
                 $new_class_bounds = $destination_classlike_storage->stmt_location->getSnippetBounds();
-                $old_const_bounds = $source_const_stmt_location->getSnippetBounds();
+                $old_const_bounds = $this->getMovedMemberBounds($source_const_stmt_location, true);
 
                 $old_const_name_bounds = $source_const_location->getSelectionBounds();
 

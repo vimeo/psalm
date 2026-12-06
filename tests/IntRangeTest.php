@@ -552,8 +552,42 @@ final class IntRangeTest extends TestCase
                     '$x===' => '0',
                     '$y===' => 'float',
                     '$z===' => '1',
-                    '$aa===' => 'int<1, max>',
+                    '$aa===' => 'int<0, max>',
                     '$ab===' => 'float',
+                ],
+            ],
+            'evenPowerOfARangeContainingZero' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function cells(array $names): int {
+                        $cells = count($names) ** 2;
+                        if ($cells === 0) {
+                            return 0;
+                        }
+                        return $cells;
+                    }
+
+                    /** @var int<0, max> $a */
+                    $a = 0;
+                    /** @var int<0, 5> $b */
+                    $b = 0;
+                    /** @var int<-3, 3> $c */
+                    $c = 0;
+                    /** @var int<-3, 3> $d */
+                    $d = 0;
+
+                    $e = $a ** 2;
+                    $f = $a ** 4;
+                    $g = $b ** 2;
+                    $h = $c ** 2;
+                    $i = $d ** 3;
+                ',
+                'assertions' => [
+                    '$e===' => 'int<0, max>',
+                    '$f===' => 'int<0, max>',
+                    '$g===' => 'int<0, max>',
+                    '$h===' => 'int<0, max>',
+                    '$i===' => 'int',
                 ],
             ],
             'multiplications' => [
@@ -2154,6 +2188,18 @@ final class IntRangeTest extends TestCase
                         return (int) ($a * $b);
                     }',
                 'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Redundant cast',
+            ],
+            'evenPowerOfANonNegativeIntIsNotPositive' => [
+                'code' => '<?php
+                    /** @param positive-int $parts */
+                    function share(int $parts): int {
+                        return intdiv(100, $parts);
+                    }
+
+                    function shareOfSquaredLength(string $text): int {
+                        return share(strlen($text) ** 2);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'comparisonBelowTheRangeNamesLessThan' => [
                 'code' => '<?php

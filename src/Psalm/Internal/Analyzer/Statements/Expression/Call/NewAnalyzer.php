@@ -1440,6 +1440,41 @@ final class NewAnalyzer extends CallAnalyzer
         return false;
     }
 
+    /**
+     * `new $class` runs the constructor of the class named by a class-string
+     */
+    private static function markConstructorsUsed(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        Union $stmt_class_type,
+    ): void {
+        foreach (TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type)->getAtomicTypes() as $part) {
+            if ($part instanceof TTemplateParam) {
+                self::markConstructorsUsed($statements_analyzer, $codebase, $context, $stmt, $part->as);
+                continue;
+            }
+
+            $fq_class_name = $part instanceof TLiteralClassString
+                ? $part->value
+                : ($part instanceof TClassString ? $part->as_type?->value : null);
+
+            if ($fq_class_name === null) {
+                continue;
+            }
+
+            $codebase->methodExists(
+                new MethodIdentifier($fq_class_name, '__construct'),
+                $context->calling_method_id,
+                $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+            );
+        }
+    }
+
     private static function checkDynamicConstructorPurity(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -1574,6 +1609,8 @@ final class NewAnalyzer extends CallAnalyzer
                 return;
             }
         }
+
+        self::markConstructorsUsed($statements_analyzer, $codebase, $context, $stmt, $stmt_class_type);
 
         $new_type = self::getNewType(
             $statements_analyzer,
@@ -1770,20 +1807,6 @@ final class NewAnalyzer extends CallAnalyzer
                             );
                         }
                     }
-                }
-
-                if ($lhs_type_part->as_type) {
-                    $codebase->methodExists(
-                        new MethodIdentifier(
-                            $lhs_type_part->as_type->value,
-                            '__construct',
-                        ),
-                        $context->calling_method_id,
-                        $codebase->collect_locations
-                            ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
-                        $statements_analyzer,
-                        $statements_analyzer->getFilePath(),
-                    );
                 }
 
                 self::checkDynamicConstructorPurity(
