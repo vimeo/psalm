@@ -288,7 +288,7 @@ final class CallableTypeComparator
                 return false;
             }
 
-            // a generic array is never a callable array (those are keyed arrays); only int keys could be coerced
+            // a generic array is never a callable array (those are keyed arrays); coerce if its keys could be ints
             $key_type = $input_type_part->type_params[0];
 
             if ($atomic_comparison_result
