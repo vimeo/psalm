@@ -259,8 +259,11 @@ final class ClassLikeNodeScanner
                     $is_classlike_overridden = true;
                     $is_overriding_stub = $duplicate_storage->stubbed;
                     // we're overwriting some methods
-                    if ($duplicate_storage->user_defined && !$duplicate_storage->stubbed) {
-                        // the stub replaces the declaration of a file scanned before it (a polyfill):
+                    if ($duplicate_storage->user_defined
+                        && !$duplicate_storage->stubbed
+                        && $this->config->getExtensionOfStub($this->file_path) !== null
+                    ) {
+                        // the stub of an extension replaces the declaration of a file scanned before it (a polyfill):
                         // its parent, methods and constants must not survive, and the stub refines the native class
                         // as it does when nothing was scanned before it
                         $dependent_classlikes = $duplicate_storage->dependent_classlikes;

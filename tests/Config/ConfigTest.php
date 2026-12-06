@@ -2226,6 +2226,48 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    /**
+     * The polyfill of an extension is scanned before the stub of the extension, which replaces it
+     */
+    public function testExtensionStubReplacesThePolyfillScannedBeforeIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="tests/fixtures/IntlPolyfill" />
+                    </extraFiles>
+                    <enableExtensions>
+                        <extension name="intl"/>
+                    </enableExtensions>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['IntlDateFormatter.php', 'Stub.php'] as $fixture) {
+            $codebase->scanner->addFileToShallowScan(dirname(__DIR__) . '/fixtures/IntlPolyfill/' . $fixture);
+        }
+
+        $codebase->scanner->scanFiles($codebase->classlikes);
+        $this->project_analyzer->getConfig()->visitStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                $formatter = new IntlDateFormatter("de-DE", 1, 1);
+                echo $formatter->format(0);',
+        );
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testEveryExtensionStubParses(): void
     {
         $paths = glob(dirname(__DIR__, 2) . '/stubs/extensions/*.phpstub');
