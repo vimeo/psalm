@@ -435,6 +435,47 @@ final class CoreStubsTest extends TestCase
                 '$e===' => 'non-empty-string',
             ],
         ];
+        yield 'str_starts_with/str_ends_with/str_contains with a non-falsy needle assert non-falsy-string' => [ // #9410
+            'code' => '<?php
+                /** @param non-empty-string $unknown */
+                function f(string $a, string $b, string $c, string $d, string $e, string $unknown): void
+                {
+                    if (str_starts_with($a, "/")) {
+                        /** @psalm-check-type-exact $a = non-falsy-string */;
+                    }
+
+                    if (str_ends_with($b, ".php")) {
+                        /** @psalm-check-type-exact $b = non-falsy-string */;
+                    }
+
+                    if (str_contains($c, "ab")) {
+                        /** @psalm-check-type-exact $c = non-falsy-string */;
+                    }
+
+                    // "0" starts with "0"
+                    if (str_starts_with($d, "0")) {
+                        /** @psalm-check-type-exact $d = non-empty-string */;
+                    }
+
+                    // the needle may be "0"
+                    if (str_starts_with($e, $unknown)) {
+                        /** @psalm-check-type-exact $e = non-empty-string */;
+                    }
+                }
+
+                /** @return non-falsy-string */
+                function g(string $arg): string
+                {
+                    if (str_starts_with($arg, "/")) {
+                        return $arg;
+                    }
+
+                    return "hello";
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
         yield 'long || chain of str_starts_with asserts non-empty-string' => [
             'code' => '<?php
                 /** @return non-empty-string */
