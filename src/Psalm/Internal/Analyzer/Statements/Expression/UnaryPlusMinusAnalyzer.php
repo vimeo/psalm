@@ -92,6 +92,7 @@ final class UnaryPlusMinusAnalyzer
      * The type of the negation of an int or a float
      *
      * @param bool $may_overflow set when the operand may be PHP_INT_MIN, whose negation is a float
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function negate(TInt|TFloat $type_part, bool &$may_overflow): TInt|TFloat
     {
