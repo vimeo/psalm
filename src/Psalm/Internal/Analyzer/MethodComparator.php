@@ -24,6 +24,7 @@ use Psalm\Issue\ConstructorSignatureMismatch;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementedParamTypeMismatch;
 use Psalm\Issue\ImplementedReturnTypeMismatch;
+use Psalm\Issue\InvalidAttribute;
 use Psalm\Issue\LessSpecificImplementedReturnType;
 use Psalm\Issue\MethodSignatureMismatch;
 use Psalm\Issue\MethodSignatureMustProvideReturnType;
@@ -50,6 +51,7 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find;
 use function array_key_last;
 use function array_values;
 use function count;
@@ -150,10 +152,11 @@ final class MethodComparator
             }
         }
 
-        $ignore_tentative_return_type = $guide_has_tentative_return_type && array_any(
+        $return_type_will_change = array_find(
             $implementer_method_storage->attributes,
             static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
         );
+        $ignore_tentative_return_type = $guide_has_tentative_return_type && $return_type_will_change !== null;
 
         if ($guide_signature_return_type && $prevent_method_signature_mismatch
             && !$ignore_tentative_return_type
@@ -192,6 +195,21 @@ final class MethodComparator
             );
         }
 
+        // only the tentative return type of a native method can be silenced by the attribute
+        if ($return_type_will_change !== null
+            && $prevent_method_signature_mismatch
+            && $guide_classlike_storage->user_defined
+            && $guide_signature_return_type
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidAttribute(
+                    'ReturnTypeWillChange has no effect on ' . $cased_implementer_method_id
+                        . ', which overrides ' . $cased_guide_method_id . ', a method that is not native',
+                    $return_type_will_change->location,
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+            );
+        }
         // a trait method takes the docblock of the parent method per using class (see Populator), not per storage
         $inherits_return_type = $implementer_method_storage->inherited_return_type
             || (!$implementer_method_storage->has_docblock_return_type

@@ -341,6 +341,25 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethodWithoutReturnType' => [
+                'code' => '<?php
+                    class A {
+                        /** @return int */
+                        public function run() {
+                            return 1;
+                        }
+                    }
+
+                    final class B extends A {
+                        #[ReturnTypeWillChange]
+                        public function run(): int {
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'allowDynamicProperties' => [
                 'code' => '<?php
 
@@ -737,6 +756,23 @@ final class AttributeTest extends TestCase
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:17:25 - Method Bar::run',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethod' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public function run(int $a): array|false;
+                    }
+
+                    final class B extends A {
+                        #[ReturnTypeWillChange]
+                        public function run(int $a): array|false {
+                            return false;
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:27 - ReturnTypeWillChange has no effect on B::run',
+                'error_levels' => ['MissingOverrideAttribute'],
                 'php_version' => '8.1',
             ],
             'attributeClassHasNoAttributeAnnotation' => [
