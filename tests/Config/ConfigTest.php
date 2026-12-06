@@ -2181,7 +2181,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         yield 'intl' => [
             'intl',
             '<?php
-                echo INTL_MAX_LOCALE_LEN, IDNA_DEFAULT, NumberFormatter::DECIMAL;',
+                echo INTL_MAX_LOCALE_LEN, IDNA_DEFAULT, NumberFormatter::DECIMAL, IntlDateFormatter::FULL, Collator::PRIMARY, Locale::ACTUAL_LOCALE;',
         ];
 
         yield 'memcached' => [

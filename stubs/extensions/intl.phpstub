@@ -106,6 +106,63 @@ class NumberFormatter
     public const TYPE_CURRENCY = 4;
 }
 
+class IntlDateFormatter
+{
+    public const FULL = 0;
+    public const LONG = 1;
+    public const MEDIUM = 2;
+    public const SHORT = 3;
+    public const NONE = -1;
+    public const RELATIVE_FULL = 128;
+    public const RELATIVE_LONG = 129;
+    public const RELATIVE_MEDIUM = 130;
+    public const RELATIVE_SHORT = 131;
+    public const TRADITIONAL = 0;
+    public const GREGORIAN = 1;
+}
+
+class Collator
+{
+    public const FRENCH_COLLATION = 0;
+    public const ALTERNATE_HANDLING = 1;
+    public const CASE_FIRST = 2;
+    public const CASE_LEVEL = 3;
+    public const NORMALIZATION_MODE = 4;
+    public const STRENGTH = 5;
+    public const HIRAGANA_QUATERNARY_MODE = 6;
+    public const NUMERIC_COLLATION = 7;
+    public const DEFAULT_VALUE = -1;
+    public const PRIMARY = 0;
+    public const SECONDARY = 1;
+    public const TERTIARY = 2;
+    public const DEFAULT_STRENGTH = 2;
+    public const QUATERNARY = 3;
+    public const IDENTICAL = 15;
+    public const OFF = 16;
+    public const ON = 17;
+    public const SHIFTED = 20;
+    public const NON_IGNORABLE = 21;
+    public const LOWER_FIRST = 24;
+    public const UPPER_FIRST = 25;
+    public const SORT_REGULAR = 0;
+    public const SORT_STRING = 1;
+    public const SORT_NUMERIC = 2;
+}
+
+class Locale
+{
+    public const DEFAULT_LOCALE = null;
+    public const LANG_TAG = 'language';
+    public const EXTLANG_TAG = 'extlang';
+    public const SCRIPT_TAG = 'script';
+    public const REGION_TAG = 'region';
+    public const VARIANT_TAG = 'variant';
+    public const GRANDFATHERED_LANG_TAG = 'grandfathered';
+    public const PRIVATE_TAG = 'private';
+    public const ACTUAL_LOCALE = 0;
+    public const VALID_LOCALE = 1;
+}
+
 /** @since 8.5 */
 final class IntlListFormatter
 {

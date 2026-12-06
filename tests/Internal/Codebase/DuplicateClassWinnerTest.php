@@ -347,6 +347,33 @@ if (!class_exists(Lazy::class, false)) {
     }
 
     /**
+     * A stub scanned after a file declaring the same class (a polyfill) replaces it: the class keeps neither its
+     * parent, its constants nor its methods.
+     */
+    public function testStubReplacesTheDeclarationOfAFileScannedBeforeIt(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $vendor_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'polyfill' . DIRECTORY_SEPARATOR . 'a.php';
+
+        $this->file_provider->registerFile(
+            $vendor_file,
+            '<?php namespace Lib; class Base {} class Foo extends Base { const OLD = 1; public function old(): void {} }',
+        );
+        $codebase->scanner->addFileToShallowScan($vendor_file);
+        $codebase->scanner->scanFiles($codebase->classlikes);
+
+        $codebase->register_stub_files = true;
+        $this->file_provider->registerFile($this->dir . 'b.php', '<?php namespace Lib; class Foo { const NEW = 2; }');
+        $codebase->scanner->addFileToShallowScan($this->dir . 'b.php');
+        $codebase->scanner->scanFiles($codebase->classlikes);
+
+        $storage = ClassLikeStorageProvider::getAll()['lib\foo'];
+        self::assertNull($storage->parent_class);
+        self::assertSame(['NEW'], array_keys($storage->constants));
+        self::assertSame([], array_keys($storage->methods));
+    }
+
+    /**
      * Scans a file as a process that has seen nothing else would: its storages, then forgotten.
      *
      * @return array{string, array<string, ClassLikeStorage>}
@@ -354,6 +381,7 @@ if (!class_exists(Lazy::class, false)) {
     private function scanAlone(string $key, ?string $dir = null): array
     {
         $codebase = $this->project_analyzer->getCodebase();
+        $vendor_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'polyfill' . DIRECTORY_SEPARATOR . 'a.php';
         $file_path = ($dir ?? $this->dir) . $key . '.php';
 
         $this->file_provider->registerFile($file_path, self::SOURCES[$key]);

@@ -259,8 +259,17 @@ final class ClassLikeNodeScanner
                     $is_classlike_overridden = true;
                     $is_overriding_stub = $duplicate_storage->stubbed;
                     // we're overwriting some methods
-                    $storage = $this->storage = $duplicate_storage;
-                    $this->codebase->classlike_storage_provider->makeNew(strtolower($fq_classlike_name));
+                    if ($duplicate_storage->user_defined && !$duplicate_storage->stubbed) {
+                        // the stub replaces the declaration of a file scanned before it (a polyfill):
+                        // its parent, methods and constants must not survive
+                        $storage = $this->storage
+                            = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+                        $storage->dependent_classlikes = $duplicate_storage->dependent_classlikes;
+                    } else {
+                        $storage = $this->storage = $duplicate_storage;
+                        $this->codebase->classlike_storage_provider->makeNew(strtolower($fq_classlike_name));
+                    }
+
                     $storage->populated = false;
                     $storage->class_implements = []; // we do this because reflection reports
                     $storage->parent_interfaces = [];
