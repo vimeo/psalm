@@ -3901,6 +3901,51 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'closureWritingAVariableVariableThroughAByRefArgumentDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; nullify($$n); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureUnsettingAnElementOfAVariableVariableDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; unset($$n["a"]); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php
                     /**

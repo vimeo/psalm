@@ -1545,10 +1545,13 @@ final class AssignmentAnalyzer
             $expr = $expr->var;
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\Variable
-            && is_string($expr->name)
-            && isset($context->captured_by_ref['$' . $expr->name])
-        ) {
+        if (!$expr instanceof PhpParser\Node\Expr\Variable) {
+            return;
+        }
+
+        if (!is_string($expr->name)) {
+            self::markAllCapturedByRefWritten($statements_analyzer, $context);
+        } elseif (isset($context->captured_by_ref['$' . $expr->name])) {
             $closure->captured_by_ref_writes['$' . $expr->name] = true;
         }
     }
