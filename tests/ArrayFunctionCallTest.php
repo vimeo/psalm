@@ -6223,6 +6223,29 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'keyOfAListTakenInABranchIsNoKeyAnyMoreOnceTheListStoppedBeingAListBeforeItIsReassigned' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function reassign(array $a): array {
+                        if (rand(0, 1)) {
+                            $j = array_key_last($a);
+                        } else {
+                            return [];
+                        }
+
+                        $a["x"] = 1;
+                        $a = [1];
+                        $a[$j] = 5;
+
+                        return $a;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'keyOfAListTakenInALoopThatBreaksIsNoKeyAnyMoreOnceTheListIsReassigned' => [
                 'code' => '<?php
                     /**
