@@ -1054,6 +1054,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\BasenameReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ClosureReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\CountReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\DateCreateReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DateReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DateTimeModifyReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DirnameReturnTypeProvider::class,
