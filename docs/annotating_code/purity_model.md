@@ -781,11 +781,13 @@ function update(int &$ref): void {
 ### Implicit calls
 
 Everything a function-like does is checked, including what happens implicitly: `clone` calls
-`__clone`, string interpolation and casts call `__toString`, `$object()` calls `__invoke`, array
-access on objects calls the `ArrayAccess` methods, `throw new` and `new $className` call the
-constructor (an unknown class may do anything), and `foreach` over an object calls its iteration
-methods (see [Iterators and generators](#iterators-and-generators)). A callable string or array
-whose target is not known may do anything, so a pure function may not call one.
+`__clone`; casts, interpolation, concatenation and loose comparisons (`==`, `!=`, `<`, `<=`, `>`,
+`>=`, `<=>`, `switch`) with a string call `__toString`, which costs what `$object->__toString()`
+costs; `$object()` calls `__invoke`; array access on objects calls the `ArrayAccess` methods;
+`throw new` and `new $className` call the constructor (an unknown class may do anything); and
+`foreach` over an object calls its iteration methods (see
+[Iterators and generators](#iterators-and-generators)). A callable string or array whose target is
+not known may do anything, so a pure function may not call one.
 
 ### Destructors
 

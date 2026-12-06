@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\NonComparisonOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\PipeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -21,11 +22,9 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Issue\DocblockTypeContradiction;
-use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\InvalidStringClass;
 use Psalm\Issue\NullOperand;
@@ -35,7 +34,6 @@ use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
@@ -216,6 +214,21 @@ final class BinaryOpAnalyzer
                 ),
             );
 
+            $left_type = $statements_analyzer->node_data->getType($stmt->left);
+            $right_type = $statements_analyzer->node_data->getType($stmt->right);
+
+            if ($left_type && $right_type) {
+                self::signalImplicitToStringComparison(
+                    $context,
+                    $statements_analyzer,
+                    $stmt->left,
+                    $stmt->right,
+                    $left_type,
+                    $right_type,
+                    $stmt,
+                );
+            }
+
             self::addDataFlow(
                 $statements_analyzer,
                 $stmt,
@@ -295,21 +308,19 @@ final class BinaryOpAnalyzer
 
             self::checkSubstrLengthComparison($statements_analyzer, $stmt, $stmt_right_type);
 
-            $codebase = $statements_analyzer->getCodebase();
-
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            if (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
                 && $stmt_left_type
                 && $stmt_right_type
-                && ($context->capabilities !== Capabilities::ALL
-                    || $codebase->alter_code
-                )
             ) {
-                self::checkForImpureEqualityComparison(
+                self::signalImplicitToStringComparison(
                     $context,
                     $statements_analyzer,
-                    $stmt,
+                    $stmt->left,
+                    $stmt->right,
                     $stmt_left_type,
                     $stmt_right_type,
+                    $stmt,
                 );
             }
 
@@ -637,53 +648,54 @@ final class BinaryOpAnalyzer
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight;
     }
 
-    private static function checkForImpureEqualityComparison(
+    /**
+     * A loose comparison of an object with a string converts the object with its `__toString()`.
+     */
+    public static function signalImplicitToStringComparison(
         Context $context,
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\BinaryOp\Equal $stmt,
-        Union $stmt_left_type,
-        Union $stmt_right_type,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        Union $left_type,
+        Union $right_type,
+        PhpParser\Node $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
-        // an object compared loosely to a string is converted with its __toString
         foreach ([
-            [$stmt_left_type, $stmt->right, $stmt_right_type],
-            [$stmt_right_type, $stmt->left, $stmt_left_type],
+            [$left_type, $right, $right_type],
+            [$right_type, $left, $left_type],
         ] as [$string_type, $object_expr, $object_type]) {
-            $objects = $string_type->hasString() ? self::getObjectsOf($object_type) : [];
-
-            if (!$objects) {
+            if (!self::canBeString($string_type)) {
                 continue;
             }
 
-            foreach ($objects as $object) {
-                try {
-                    $storage = $codebase->methods->getStorage(new MethodIdentifier($object->value, '__tostring'));
-                } catch (UnexpectedValueException) {
-                    continue;
-                }
-
-                $var_id = ExpressionIdentifier::getExtendedVarId(
-                    $object_expr,
-                    $statements_analyzer->getFQCLN(),
+            foreach (self::getObjectsOf($object_type) as $object) {
+                MethodCallPurityAnalyzer::signalImplicitToStringCall(
                     $statements_analyzer,
-                );
-
-                $statements_analyzer->signalMutation(
-                    $storage->capabilities,
                     $context,
-                    'possibly-mutating method ' . $object->value . '::__toString',
-                    ImpureMethodCall::class,
-                    $stmt,
-                    null,
-                    false,
-                    $var_id === '$this' ? $storage : null,
+                    $object_expr,
+                    $object,
+                    $location,
                 );
             }
-
-            return;
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function canBeString(Union $type): bool
+    {
+        if ($type->hasString()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam && self::canBeString($atomic->as)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

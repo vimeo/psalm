@@ -2120,6 +2120,58 @@ final class CapabilitiesTest extends TestCase
                         return "hello $n" . (string) $n;
                     }',
             ],
+            'implicitToStringOfThisOrAFreshObjectCostsNoWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function twice(): string {
+                            return (string) $this . "$this" . $this . "!" . ("x" == $this ? "" : "");
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function fresh(): string {
+                        return (string) new Counter() . (new Counter() . "!") . (new Counter() == "x" ? "" : "");
+                    }',
+            ],
+            'castCostsAClosureWhatTheExplicitToStringCallCosts' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    $cast = fn(Name $n): string => (string) $n;
+                    $call = fn(Name $n): string => $n->__toString();',
+                'assertions' => [
+                    '$cast===' => 'Closure[write-props|read-globals|write-globals|write-refs|io|time](Name):string',
+                    '$call===' => 'Closure[write-props|read-globals|write-globals|write-refs|io|time](Name):string',
+                ],
+            ],
+            'comparisonInfersPurityInAnArrowFunction' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    $compare = fn(Name $n): bool => $n == "x";',
+                'assertions' => [
+                    '$compare===' => 'Closure[io](Name):bool',
+                ],
+            ],
             'noToStringInStrictOrNonStringSearch' => [
                 'code' => '<?php
                     final class Name {
@@ -8119,6 +8171,299 @@ final class CapabilitiesTest extends TestCase
                         return (string) $n;
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'implicitToStringOfAnotherObjectCostsWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function describe(Counter $other): string {
+                            return "other: $other";
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:44 - The context is read-props|write-this-props but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'concatOfAnotherObjectCostsWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function render(Counter $other): string {
+                        return $other . "!";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32 - The context is read-props|write-this-props but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'comparisonOfAnotherObjectCostsWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function compare(Counter $other): bool {
+                        return $other == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32 - The context is read-props|write-this-props but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'notEqualCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n != "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'smallerCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n < "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'smallerOrEqualCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n <= "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'greaterCallsToStringOnRight' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return "x" > $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'greaterOrEqualCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n >= "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'spaceshipCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): int {
+                        return $n <=> "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'inheritedToStringInConcatenation' => [
+                'code' => '<?php
+                    class ParentName {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    final class ChildName extends ParentName {}
+                    /** @psalm-pure */
+                    function render(ChildName $n): string {
+                        return "hello " . $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43',
+            ],
+            'inheritedToStringInComparison' => [
+                'code' => '<?php
+                    class ParentName {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    final class ChildName extends ParentName {}
+                    /** @psalm-pure */
+                    function compare(ChildName $n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+            ],
+            'intersectionToStringInComparison' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function compare(Countable&Stringable $n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionToStringInConcatenation' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function render(Countable&Stringable $n): string {
+                        return "hello " . $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'cachingIteratorToStringUsesItsPurityTemplate' => [
+                'code' => '<?php
+                    /** @param CachingIterator[io]<int, int, Iterator[io]<int, int>> $it
+                     * @psalm-pure
+                     */
+                    function render(CachingIterator $it): string {
+                        return (string) $it;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templateIntersectionToStringInComparison' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Countable
+                     * @param T&Stringable $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templateStringComparisonChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @template T as string
+                     * @param T $s
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $s): bool {
+                        return $n == $s;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'templateStringOnLeftOfSpaceshipChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @template T as string
+                     * @param T $s
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $s): int {
+                        return $s <=> $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'templateObjectComparisonChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @template T as Name
+                     * @param T $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'objectShapeIntersectionChargesToStringGuard' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @param object{foo:int}&Name $n
+                     * @psalm-pure
+                     */
+                    function render(object $n): string {
+                        return (string) $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41',
+            ],
+            'switchObjectWithStringCaseChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        switch ($n) {
+                            case "x": return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'switchStringWithObjectCaseChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        switch ("x") {
+                            case $n: return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'templateIntersectionToStringInCast' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Countable
+                     * @param T&Stringable $n
+                     * @psalm-pure
+                     */
+                    function render($n): string {
+                        return (string) $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'impureToStringInEcho' => [
                 'code' => '<?php
