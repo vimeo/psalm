@@ -237,10 +237,21 @@ final class TemplateStandinTypeReplacer
                 && count($original_atomic_types) > 1
             ) {
                 $bounded_class_string = new TClassString($atomic_type->as, $atomic_type->as_type);
-                $other_atomic_types = array_values(array_filter(
-                    $original_atomic_types,
-                    static fn(Atomic $other_atomic_type): bool => $other_atomic_type !== $atomic_type,
-                ));
+                // a bare template takes what its bound takes
+                $other_atomic_types = [];
+
+                foreach ($original_atomic_types as $other_atomic_type) {
+                    if ($other_atomic_type === $atomic_type) {
+                        continue;
+                    }
+
+                    if ($other_atomic_type instanceof TTemplateParam) {
+                        $other_atomic_types = [...$other_atomic_types, ...$other_atomic_type->as->getAtomicTypes()];
+                    } else {
+                        $other_atomic_types[] = $other_atomic_type;
+                    }
+                }
+
                 $bounded_input_type = $atomic_input_type->getBuilder();
 
                 foreach ($atomic_input_type->getAtomicTypes() as $input_key => $input_atomic_type) {
