@@ -228,11 +228,13 @@ final class NullsafeAnalyzer
     private static function isPureOperand(?PhpParser\Node $operand): bool
     {
         return $operand === null
-            || $operand instanceof PhpParser\Node\Scalar
-            || $operand instanceof PhpParser\Node\Expr\Variable
+            || ($operand instanceof PhpParser\Node\Scalar
+                && !$operand instanceof PhpParser\Node\Scalar\InterpolatedString)
+            || ($operand instanceof PhpParser\Node\Expr\Variable && is_string($operand->name))
             || $operand instanceof PhpParser\Node\Expr\ConstFetch
             || $operand instanceof PhpParser\Node\Expr\ClassConstFetch;
     }
+
     /**
      * @param PhpParser\Node\Expr\NullsafePropertyFetch|PhpParser\Node\Expr\NullsafeMethodCall $stmt
      */

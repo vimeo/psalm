@@ -136,6 +136,14 @@ final class IssetTest extends TestCase
                 return $foo?->items[nextKey()] ?? 0;
             }
 
+            function interpolatedOffsetIsSkipped(?Foo $foo, string $k): int {
+                return $foo?->items["{$k}"] ?? 0;
+            }
+
+            function variableVariableOffsetIsSkipped(?Foo $foo, string $k): int {
+                return $foo?->items[$$k] ?? 0;
+            }
+
             function castBreaksTheChain(?Foo $foo): bool {
                 return empty((string) $foo?->bar);
             }
@@ -164,6 +172,7 @@ final class IssetTest extends TestCase
 
         self::assertSame(
             [
+                'MixedArrayOffset 74:24-41',
                 'RedundantNullsafeOperator 18:30-40',
                 'RedundantNullsafeOperator 22:24-34',
                 'RedundantNullsafeOperator 26:30-41',
@@ -172,8 +181,8 @@ final class IssetTest extends TestCase
                 'RedundantNullsafeOperator 34:30-46',
                 'RedundantNullsafeOperator 38:24-40',
                 'RedundantNullsafeOperator 42:24-33',
-                'RedundantNullsafeOperator 74:30-44',
-                'TypeDoesNotContainType 74:24-45',
+                'RedundantNullsafeOperator 82:30-44',
+                'TypeDoesNotContainType 82:24-45',
             ],
             $issues,
         );
