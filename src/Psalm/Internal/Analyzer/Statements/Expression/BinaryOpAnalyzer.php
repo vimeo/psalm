@@ -293,100 +293,7 @@ final class BinaryOpAnalyzer
                 self::checkForNullableOperands($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
             }
 
-            if (($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && $stmt->left instanceof PhpParser\Node\Expr\FuncCall
-                && $stmt->left->name instanceof PhpParser\Node\Name
-                && $stmt->left->name->getParts() === ['substr']
-                && !$stmt->left->isPartialFunctionApplication()
-                && isset($stmt->left->getArgs()[1])
-                && $stmt_right_type
-                && $stmt_right_type->hasLiteralString()
-            ) {
-                $from_type = $statements_analyzer->node_data->getType($stmt->left->getArgs()[1]->value);
-
-                $length_type = isset($stmt->left->getArgs()[2])
-                    ? ($statements_analyzer->node_data->getType($stmt->left->getArgs()[2]->value) ?? Type::getMixed())
-                    : null;
-
-                $string_length = null;
-
-                if ($from_type && $from_type->isSingleIntLiteral() && $length_type === null) {
-                    $string_length = -$from_type->getSingleIntLiteral()->value;
-                } elseif ($length_type && $length_type->isSingleIntLiteral()) {
-                    $string_length = $length_type->getSingleIntLiteral()->value;
-                }
-
-                $impossible_length = $string_length > 0;
-
-                if ($impossible_length) {
-                    $is_loose = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                        || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual;
-
-                    foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
-                        // numeric strings compare equal whatever their length ("1e3" == "1000")
-                        if (!$atomic_right_type instanceof TLiteralString
-                            || strlen($atomic_right_type->value) <= $string_length
-                            || ($is_loose && is_numeric($atomic_right_type->value))
-                        ) {
-                            $impossible_length = false;
-                            break;
-                        }
-                    }
-                }
-
-                if ($impossible_length) {
-                    foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
-                        if ($atomic_right_type instanceof TLiteralString) {
-                            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                            ) {
-                                if ($atomic_right_type->from_docblock) {
-                                    IssueBuffer::maybeAdd(
-                                        new DocblockTypeContradiction(
-                                            $atomic_right_type . ' string is longer than ' . $string_length,
-                                            new CodeLocation($statements_analyzer, $stmt),
-                                            "strlen($atomic_right_type) > $string_length",
-                                        ),
-                                        $statements_analyzer->getSuppressedIssues(),
-                                    );
-                                } else {
-                                    IssueBuffer::maybeAdd(
-                                        new TypeDoesNotContainType(
-                                            $atomic_right_type . ' string is longer than ' . $string_length,
-                                            new CodeLocation($statements_analyzer, $stmt),
-                                            "strlen($atomic_right_type) > $string_length",
-                                        ),
-                                        $statements_analyzer->getSuppressedIssues(),
-                                    );
-                                }
-                            } else {
-                                if ($atomic_right_type->from_docblock) {
-                                    IssueBuffer::maybeAdd(
-                                        new RedundantConditionGivenDocblockType(
-                                            $atomic_right_type . ' string is always longer than ' . $string_length,
-                                            new CodeLocation($statements_analyzer, $stmt),
-                                            "strlen($atomic_right_type) > $string_length",
-                                        ),
-                                        $statements_analyzer->getSuppressedIssues(),
-                                    );
-                                } else {
-                                    IssueBuffer::maybeAdd(
-                                        new RedundantCondition(
-                                            $atomic_right_type . ' string is always longer than ' . $string_length,
-                                            new CodeLocation($statements_analyzer, $stmt),
-                                            "strlen($atomic_right_type) > $string_length",
-                                        ),
-                                        $statements_analyzer->getSuppressedIssues(),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            self::checkSubstrLengthComparison($statements_analyzer, $stmt, $stmt_right_type);
 
             $codebase = $statements_analyzer->getCodebase();
 
@@ -424,6 +331,111 @@ final class BinaryOpAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * `substr()` returns at most as many bytes as its length, so only a literal longer than that never matches.
+     */
+    private static function checkSubstrLengthComparison(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        ?Union $stmt_right_type,
+    ): void {
+        $call = $stmt->left;
+
+        if (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
+            || !$call instanceof PhpParser\Node\Expr\FuncCall
+            || !$call->name instanceof PhpParser\Node\Name
+            || $call->name->getParts() !== ['substr']
+            || $call->isPartialFunctionApplication()
+            || !isset($call->getArgs()[1])
+            || !$stmt_right_type
+            || !$stmt_right_type->hasLiteralString()
+        ) {
+            return;
+        }
+
+        $from_type = $statements_analyzer->node_data->getType($call->getArgs()[1]->value);
+
+        $length_type = isset($call->getArgs()[2])
+            ? ($statements_analyzer->node_data->getType($call->getArgs()[2]->value) ?? Type::getMixed())
+            : null;
+
+        $string_length = null;
+
+        if ($from_type && $from_type->isSingleIntLiteral() && $length_type === null) {
+            $string_length = -$from_type->getSingleIntLiteral()->value;
+        } elseif ($length_type && $length_type->isSingleIntLiteral()) {
+            $string_length = $length_type->getSingleIntLiteral()->value;
+        }
+
+        if ($string_length <= 0) {
+            return;
+        }
+
+        $is_loose = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual;
+
+        foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
+            // numeric strings compare equal whatever their length ("1e3" == "1000")
+            if (!$atomic_right_type instanceof TLiteralString
+                || strlen($atomic_right_type->value) <= $string_length
+                || ($is_loose && is_numeric($atomic_right_type->value))
+            ) {
+                return;
+            }
+        }
+
+        foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
+            if ($atomic_right_type instanceof TLiteralString) {
+                if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                ) {
+                    if ($atomic_right_type->from_docblock) {
+                        IssueBuffer::maybeAdd(
+                            new DocblockTypeContradiction(
+                                $atomic_right_type . ' string is longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    } else {
+                        IssueBuffer::maybeAdd(
+                            new TypeDoesNotContainType(
+                                $atomic_right_type . ' string is longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                } else {
+                    if ($atomic_right_type->from_docblock) {
+                        IssueBuffer::maybeAdd(
+                            new RedundantConditionGivenDocblockType(
+                                $atomic_right_type . ' string is always longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    } else {
+                        IssueBuffer::maybeAdd(
+                            new RedundantCondition(
+                                $atomic_right_type . ' string is always longer than ' . $string_length,
+                                new CodeLocation($statements_analyzer, $stmt),
+                                "strlen($atomic_right_type) > $string_length",
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /**
