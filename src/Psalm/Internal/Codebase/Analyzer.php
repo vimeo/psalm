@@ -25,6 +25,7 @@ use Psalm\Internal\FileManipulation\UnifiedDiffRenderer;
 use Psalm\Internal\Fork\AnalyzerTask;
 use Psalm\Internal\Fork\InitAnalyzerTask;
 use Psalm\Internal\Fork\Pool;
+use Psalm\Internal\Fork\ReferenceBatch;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\Fork\TaskCrashedException;
@@ -406,27 +407,42 @@ final class Analyzer
 
             $this->progress->debug('Forking analysis' . "\n");
 
-            // Wait for all tasks to complete and collect the results.
+            // Collect each worker's results as soon as it has no more files to analyze.
             Perf\Collector::poolStart('analysis', count($this->files_to_analyze));
             await($pool->runAll(new InitAnalyzerTask));
             Perf\Collector::poolStep('init_us');
+            $remaining = count($this->files_to_analyze);
+            $merged = 0;
+            $started = Perf\Collector::nowNs();
             try {
-                $pool->run($this->files_to_analyze, AnalyzerTask::class, $task_done_closure);
+                $pool->run(
+                    $this->files_to_analyze,
+                    AnalyzerTask::class,
+                    function (int $level) use (&$remaining, &$merged, $task_done_closure, $started, $pool): void {
+                        $task_done_closure($level);
+                        if (--$remaining === 0) {
+                            Perf\Collector::poolStep('run_us', $started);
+                            Perf\Collector::stage('analysis.merge');
+                            $this->progress->startPhase(Phase::MERGING_THREAD_RESULTS);
+                            $this->progress->expand($pool->threads - $merged);
+                        }
+                    },
+                    message_handler: static function (ReferenceBatch $batch) use ($codebase): null {
+                        $batch->mergeInto($codebase->file_reference_provider);
+                        return null;
+                    },
+                    final_task: new ShutdownAnalyzerTask(),
+                    consume: function (array $pool_data) use ($codebase, &$remaining, &$merged): void {
+                        $this->mergeWorkerData($codebase, $pool_data);
+                        ++$merged;
+                        if ($remaining === 0) {
+                            $this->progress->taskDone(0);
+                        }
+                        Perf\Collector::mergeDone();
+                    },
+                );
             } catch (TaskCrashedException $e) {
                 $this->throwUnlessFileChanged($codebase, $e);
-            }
-            Perf\Collector::poolStep('run_us');
-            Perf\Collector::stage('analysis.merge');
-            $this->progress->debug('Collecting forked analysis results' . "\n");
-            $this->progress->startPhase(Phase::MERGING_THREAD_RESULTS);
-            $this->progress->expand($pool->threads);
-
-            foreach ($pool->runAllThenKill(new ShutdownAnalyzerTask) as $pool_data) {
-                $this->mergeWorkerData($codebase, $pool_data);
-
-                $this->progress->taskDone(0);
-
-                Perf\Collector::mergeDone();
             }
 
             Perf\Collector::poolEnd();

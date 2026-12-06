@@ -23,6 +23,7 @@ final class InitAnalyzerTask implements Task
     public function run(Channel $channel, Cancellation $cancellation): mixed
     {
         Perf\Collector::workerStart('analysis');
+        AnalyzerTask::resetReferenceFlush();
         self::reset(ProjectAnalyzer::getInstance()->getCodebase());
 
         return null;
