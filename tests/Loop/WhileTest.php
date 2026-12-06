@@ -285,6 +285,23 @@ final class WhileTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'varUnsetBeforeContinueAndAssignedFirstInTheConditionOfAWhileIsDefined' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        $x = 0;
+                        while (($x = rand(0, 9)) > 5 || $c) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                            break;
+                        }
+                        echo $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableAssignedBeforeEveryBreakOfAnEnteredWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
@@ -3057,6 +3074,21 @@ final class WhileTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varUnsetBeforeContinueAndAssignedOnTheRightOfAnAndInTheConditionOfAWhileIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        while ($gate && ($x = rand(0, 9)) > 5) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                            break;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30',
+            ],
             'forWhoseEarlierConditionChangesTheVariableMayNotRun' => [
                 'code' => '<?php
                     /** @param non-empty-list<int> $l */

@@ -30,6 +30,22 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'varUnsetBeforeContinueAndAssignedFirstInTheConditionOfADoIsDefined' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        $x = 0;
+                        do {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        } while (($x = rand(0, 9)) > 5 && $c);
+                        echo $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableAssignedBeforeEveryBreakOfADoWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
@@ -1537,6 +1553,20 @@ final class DoTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varUnsetBeforeContinueAndAssignedInABranchOfATernaryInTheConditionOfADoIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        do {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        } while ($gate ? ($x = rand(0, 9)) > 5 : false);
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+            ],
             'doWhileConditionOnAnOffsetOfATypedArrayStillHoldsAfterTheLoop' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $m */

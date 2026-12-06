@@ -150,7 +150,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 $this->addLoopWrittenVarId($right_var_id);
             }
 
-            foreach ($this->getAssignedRootVarIds($node->var) as $var_id) {
+            foreach (self::getAssignedRootVarIds($node->var, $this->this_class_name) as $var_id) {
                 $this->addDefinedVarId($var_id);
 
                 // what is written to either of them goes into the other one
@@ -166,7 +166,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         if ($node instanceof PhpParser\Node\Expr\Assign) {
             $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name);
 
-            $left_var_ids = $this->getAssignedRootVarIds($node->var);
+            $left_var_ids = self::getAssignedRootVarIds($node->var, $this->this_class_name);
 
             // `$a = [$b]`, `$a[$k] = 1`, `[$a, $b] = [$b, $c]`
             $read_var_ids = $this->getReadVarIds([$node->expr, $node->var]);
@@ -316,7 +316,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
             foreach ([$node->keyVar, $node->valueVar] as $target) {
                 if ($target) {
-                    foreach ($this->getAssignedRootVarIds($target) as $var_id) {
+                    foreach (self::getAssignedRootVarIds($target, $this->this_class_name) as $var_id) {
                         $this->addDefinedVarId($var_id);
                     }
                 }
@@ -367,21 +367,21 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * @return list<string>
      */
-    private function getAssignedRootVarIds(PhpParser\Node\Expr $target): array
+    public static function getAssignedRootVarIds(PhpParser\Node\Expr $target, ?string $this_class_name): array
     {
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             $var_ids = [];
 
             foreach ($target->items as $item) {
                 if ($item) {
-                    $var_ids = [...$var_ids, ...$this->getAssignedRootVarIds($item->value)];
+                    $var_ids = [...$var_ids, ...self::getAssignedRootVarIds($item->value, $this_class_name)];
                 }
             }
 
             return $var_ids;
         }
 
-        $var_id = ExpressionIdentifier::getRootVarId($target, $this->this_class_name);
+        $var_id = ExpressionIdentifier::getRootVarId($target, $this_class_name);
 
         return $var_id !== null ? [$var_id] : [];
     }
