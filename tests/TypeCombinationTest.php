@@ -714,6 +714,10 @@ final class TypeCombinationTest extends TestCase
                 'bool|float|int<0, max>|string',
                 ['int<0, max>', 'float', 'bool', 'string'],
             ],
+            'builtinScalarTypesWithComplementaryIntRangesCollapseToScalar' => [
+                'scalar',
+                ['int<min, 0>', 'int<1, max>', 'float', 'bool', 'string'],
+            ],
             'builtinScalarTypesWithLiteralIntKeepTheRefinement' => [
                 'bool|float|literal-int|string',
                 ['literal-int', 'float', 'bool', 'string'],

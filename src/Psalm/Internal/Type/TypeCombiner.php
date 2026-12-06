@@ -422,7 +422,10 @@ final class TypeCombiner
             && isset($combination->value_types['bool'])
             && isset($combination->value_types['float'])
             && $combination->value_types['string']::class === TString::class
-            && $combination->value_types['int']::class === TInt::class
+            && ($combination->value_types['int']::class === TInt::class
+                || ($combination->value_types['int'] instanceof TIntRange
+                    && $combination->value_types['int']->min_bound === null
+                    && $combination->value_types['int']->max_bound === null))
         ) {
             unset(
                 $combination->value_types['string'],
