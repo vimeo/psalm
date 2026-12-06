@@ -195,11 +195,19 @@ final class MethodComparator
             );
         }
 
+        $guide_method_name_lc = strtolower($guide_method_storage->cased_name ?? '');
+
         // only the tentative return type of a native method can be silenced by the attribute
         if ($return_type_will_change !== null
             && $prevent_method_signature_mismatch
             && $guide_classlike_storage->user_defined
             && $guide_signature_return_type
+            && !array_any(
+                $implementer_classlike_storage->overridden_method_ids[$guide_method_name_lc] ?? [],
+                static fn(MethodIdentifier $overridden_id): bool
+                    => !$codebase->classlike_storage_provider->get($overridden_id->fq_class_name)->user_defined
+                        && InternalCallMapHandler::getReturnTypeKind((string) $overridden_id) === 'tentative',
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new InvalidAttribute(

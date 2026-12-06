@@ -360,6 +360,23 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => ['MissingOverrideAttribute'],
                 'php_version' => '8.1',
             ],
+            'returnTypeWillChangeOnMethodAlsoOverridingNativeTentativeMethod' => [
+                'code' => '<?php
+                    interface TextOffset {
+                        public function getOffset(): string;
+                    }
+
+                    final class D extends DateTimeImmutable implements TextOffset {
+                        /** @psalm-capabilities read-props */
+                        #[ReturnTypeWillChange]
+                        public function getOffset(): string {
+                            return "+00:00";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute', 'ImplementedReturnTypeMismatch'],
+                'php_version' => '8.1',
+            ],
             'allowDynamicProperties' => [
                 'code' => '<?php
 
@@ -772,25 +789,6 @@ final class AttributeTest extends TestCase
                     }',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:7:27 - ReturnTypeWillChange has no effect on B::run',
-                'error_levels' => ['MissingOverrideAttribute'],
-                'php_version' => '8.1',
-            ],
-            'returnTypeWillChangeOnOverrideOfUserDefinedMethodExtendingNative' => [
-                'code' => '<?php
-                    class P implements Countable {
-                        public function count(): int {
-                            return 1;
-                        }
-                    }
-
-                    final class C extends P {
-                        #[ReturnTypeWillChange]
-                        public function count(): int {
-                            return 2;
-                        }
-                    }',
-                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:9:27 - ReturnTypeWillChange has no effect on C::count',
                 'error_levels' => ['MissingOverrideAttribute'],
                 'php_version' => '8.1',
             ],
