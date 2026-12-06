@@ -1091,25 +1091,33 @@ final class ArithmeticOpAnalyzer
                             }
                         }
                     } elseif ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus) {
-                        // This seems arbitrary defined as 1/-1, to facilitate loops
-                        // and may need a better handling if there's issues
-                        $sum = $parent instanceof VirtualPlus ? 1 : -1;
-                        if ($context && $context->inside_loop && $left_type_part instanceof TLiteralInt) {
-                            if ($parent instanceof VirtualPlus) {
-                                $new_type = new TIntRange($left_type_part->value + $sum, null);
+                        // a literal the loop changes moves further every pass in the direction of the right operand,
+                        // if that operand is a literal the loop leaves alone
+                        $step = null;
+                        if ($right_type_part instanceof TLiteralInt
+                            && !self::isChangeableByLoop($right, $context)
+                        ) {
+                            $step = $parent instanceof VirtualPlus
+                                ? $right_type_part->value
+                                : ($right_type_part->value === PHP_INT_MIN ? null : -$right_type_part->value);
+                        }
+
+                        if ($context
+                            && $context->inside_loop
+                            && $left_type_part instanceof TLiteralInt
+                            && $step !== null
+                            && $step !== 0
+                            && self::isChangeableByLoop($left, $context)
+                        ) {
+                            $bound = $left_type_part->value + $step;
+
+                            if (!is_int($bound)) {
+                                $new_type = new TFloat();
+                            } elseif ($step > 0) {
+                                $new_type = new TIntRange($bound, null);
                             } else {
-                                $new_type = new TIntRange(null, $left_type_part->value + $sum);
+                                $new_type = new TIntRange(null, $bound);
                             }
-                        } elseif ($left_type_part instanceof TLiteralInt) {
-                            if ($context && $context->inside_assignment) {
-                                $new_type = new TInt();
-                            } else {
-                                $new_type = new TLiteralInt($left_type_part->value + $sum);
-                            }
-                        } elseif ($left_type_part instanceof TIntRange) {
-                            $start = $left_type_part->min_bound === null ? null : $left_type_part->min_bound + $sum;
-                            $end = $left_type_part->max_bound === null ? null : $left_type_part->max_bound + $sum;
-                            $new_type = new TIntRange($start, $end);
                         } else {
                             $new_type = new TInt();
                         }
