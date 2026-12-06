@@ -136,7 +136,12 @@ final class MethodCallReturnTypeFetcher
 
                 // a trait method's self is the class using the trait, an inherited one's the declaring class
                 $self_fq_class_name = $fq_class_name;
-                $codebase->methods->getMethodReturnType($codebase, $method_id, $self_fq_class_name);
+                $codebase->methods->getMethodReturnType(
+                    $codebase,
+                    $method_id,
+                    $self_fq_class_name,
+                    $statements_analyzer,
+                );
 
                 $closure_type = self::getFirstClassCallableType(
                     $codebase,
