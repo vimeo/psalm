@@ -161,7 +161,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $result_type = null;
-        $shapes = $array_type->getDisjointShapes();
+        $shapes = $array_type->getDisjointMembers();
         $changed = false;
         $asserted_shapes = self::getAssertedSealedShapes($assertion);
 
@@ -172,7 +172,9 @@ final class AssertionReconciler extends Reconciler
                 $shares_a_key = false;
                 $both_may_be_empty = false;
                 foreach ($asserted_shapes as $asserted_shape) {
-                    if (array_intersect_key($shape->properties, $asserted_shape->properties)) {
+                    if ($shape instanceof TKeyedArray
+                        && array_intersect_key($shape->properties, $asserted_shape->properties)
+                    ) {
                         $shares_a_key = true;
                         break;
                     }
@@ -293,8 +295,12 @@ final class AssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function mayBeEmpty(TKeyedArray $shape): bool
+    private static function mayBeEmpty(TKeyedArray|TArray $shape): bool
     {
+        if ($shape instanceof TArray) {
+            return $shape->isEmptyArray();
+        }
+
         foreach ($shape->properties as $property) {
             if (!$property->possibly_undefined) {
                 return false;
@@ -1354,6 +1360,30 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * What a key-of<T> or value-of<T> is compared loosely as when it has nothing in common with the existing type: the
+     * bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     */
+    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): Atomic
+    {
+        if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
+            return $new_type_part;
+        }
+
+        $bound = $new_type_part instanceof TTemplateKeyOf
+            ? TKeyOf::getArrayKeyType($new_type_part->as)
+            : TValueOf::getValueType($new_type_part->as, $codebase);
+
+        if ($bound === null
+            || !$bound->isSingleAtomic()
+            || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null
+        ) {
+            return $new_type_part;
+        }
+
+        return $bound->getSingleAtomic();
+    }
+
+    /**
      * Refines the type, keeping for a loose comparison the parts that PHP juggles into an equal value
      *
      * @param   string[]    $suppressed_issues
@@ -1372,7 +1402,13 @@ final class AssertionReconciler extends Reconciler
         int &$failed_reconciliation,
     ): Union {
         $juggled_type = $assertion instanceof IsLooselyEqual
-            ? self::refineLooseEquality($statements_analyzer, $assertion, $new_type_part, $existing_var_type, $negated)
+            ? self::refineLooseEquality(
+                $statements_analyzer,
+                $assertion,
+                self::getJuggledBound($statements_analyzer->getCodebase(), $new_type_part, $existing_var_type),
+                $existing_var_type,
+                $negated,
+            )
             : null;
 
         if ($juggled_type === null) {
@@ -2277,12 +2313,13 @@ final class AssertionReconciler extends Reconciler
         if ($atomic_contained_by && $atomic_comparison_results->to_string_cast === true) {
             $any_scalar_type_match_found = true;
         } elseif ($atomic_contained_by) {
-            return self::refineContainedAtomicWithAnother(
-                $type_1_atomic,
-                $type_2_atomic,
-                $codebase,
-                $atomic_comparison_results->type_coerced ?? false,
-            );
+            return self::narrowInterfaceEqualityParams($type_1_atomic, $type_2_atomic, $codebase)
+                ?? self::refineContainedAtomicWithAnother(
+                    $type_1_atomic,
+                    $type_2_atomic,
+                    $codebase,
+                    $atomic_comparison_results->type_coerced ?? false,
+                );
         }
 
         $atomic_comparison_results = new TypeComparisonResult();
@@ -2580,6 +2617,57 @@ final class AssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    /**
+     * `array<B>` is contained by `iterable<A>` for unrelated interfaces, as a value can be both. Narrowing the
+     * iterable to the array then gives `array<A&B>`, not `array<B>`.
+     */
+    private static function narrowInterfaceEqualityParams(
+        Atomic $existing,
+        Atomic $asserted,
+        Codebase $codebase,
+    ): ?Atomic {
+        if ($asserted instanceof TKeyedArray
+            && ($existing instanceof TArray || $existing instanceof TIterable)
+            && !AtomicTypeComparator::isContainedBy($codebase, $asserted, $existing)
+            && !$existing->type_params[0]->hasTemplate()
+            && !$existing->type_params[1]->hasTemplate()
+        ) {
+            $any_scalar_type_match_found = false;
+
+            return self::filterKeyedArrayWithIterable($codebase, $asserted, $existing, $any_scalar_type_match_found);
+        }
+
+        // only `array` and `iterable` share the `<K, V>` order: a class's params map to `Traversable<K, V>` through its
+        // `@implements`/`@extends`, so lining them up by index is wrong for an object
+        if (!($asserted instanceof TArray || $asserted instanceof TIterable)
+            || !($existing instanceof TArray || $existing instanceof TIterable)
+            || AtomicTypeComparator::isContainedBy($codebase, $asserted, $existing)
+        ) {
+            return null;
+        }
+
+        // a template on the existing side stays with the old result, which keeps the asserted param
+        foreach ($existing->type_params as $existing_param) {
+            if ($existing_param->hasTemplate()) {
+                return null;
+            }
+        }
+
+        $params = $asserted->type_params;
+
+        foreach ($params as $i => $asserted_param) {
+            $narrowed_param = self::filterTypeWithAnother($codebase, $asserted_param, $existing->type_params[$i]);
+
+            if ($narrowed_param === null) {
+                return null;
+            }
+
+            $params[$i] = $narrowed_param;
+        }
+
+        return $asserted->setTypeParams($params);
     }
 
     private static function refineContainedAtomicWithAnother(
