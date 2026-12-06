@@ -599,6 +599,7 @@ final class IssueBuffer
 
             self::$recorded_issues[$level] = $filtered_issues;
 
+            /** @psalm-suppress ImpureStaticProperty the trial levels are only read */
             if (self::$trial_recording_levels[$level] ?? false) {
                 break;
             }

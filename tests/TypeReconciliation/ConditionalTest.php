@@ -236,6 +236,7 @@ final class ConditionalTest extends TestCase
 
     /**
      * @return array<string, array{string}>
+     * @psalm-pure
      */
     public static function providerChecksOfANestedForeachValue(): array
     {
