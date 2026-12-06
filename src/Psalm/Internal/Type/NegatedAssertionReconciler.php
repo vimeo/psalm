@@ -639,6 +639,26 @@ final class NegatedAssertionReconciler extends Reconciler
             }
         }
 
+        if ($assertion instanceof IsNotLooselyEqual
+            && ($assertion_type instanceof TLiteralInt
+                || $assertion_type instanceof TLiteralString
+                || $assertion_type instanceof TLiteralFloat)
+        ) {
+            // `7 == '7'`: a scalar of another kind, or an object with `__toString()`, can be loosely equal
+            foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
+                if (($atomic_type instanceof Atomic\Scalar
+                        && !$atomic_type instanceof TBool
+                        && !($assertion_type instanceof TLiteralInt && $atomic_type instanceof TInt)
+                        && !($assertion_type instanceof TLiteralString && $atomic_type instanceof TString)
+                        && !($assertion_type instanceof TLiteralFloat && $atomic_type instanceof TFloat))
+                    || ($assertion_type instanceof TLiteralString && $atomic_type->isObjectType())
+                ) {
+                    $redundant = false;
+                    break;
+                }
+            }
+        }
+
         $existing_var_type = $existing_var_type->freeze();
 
         $always_equal = $removed_bool_or_null && $existing_var_type->isUnionEmpty();

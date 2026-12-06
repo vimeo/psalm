@@ -8910,6 +8910,64 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'looseInequalityWithAStringOperandIsNotRedundantForOtherScalars' => [
+                'code' => '<?php
+                    function intVsString(int $id, string $input): void {
+                        if ($id != $input) {}
+                    }
+
+                    function boolVsString(bool $flag, string $input): void {
+                        if ($flag != $input) {}
+                    }
+
+                    function nullableFloatVsString(?float $n, string $input): void {
+                        if ($n != $input) {}
+                    }
+
+                    function stringableVsString(Stringable $o, string $input): void {
+                        if ($o != $input) {}
+                    }
+
+                    function literalsVsNumericString(string $s): void {
+                        $x = $s === "a" || $s === "b" ? $s : (int) $s;
+                        if ($x != "7") {}
+                    }
+
+                    function literalIntVsString(string|int $x): void {
+                        if ($x === "a" || $x === "b") {
+                            return;
+                        }
+                        if ($x != 7) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityWithAScalarOperandIsNotRedundantForObjectsAndNull' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param scalar $value */
+                    function objectVsScalar(Foo $o, $value): void {
+                        if ($o != $value) {}
+                    }
+
+                    /** @param scalar $value */
+                    function nullVsScalar(?int $n, $value): void {
+                        if ($n != $value) {}
+                    }
+
+                    function stringVsObject(string $s, object $o): void {
+                        if ($s != $o) {}
+                    }
+
+                    function intVsObject(int $i, object $o): void {
+                        if ($i != $o) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'looseEqualityWithAnObjectKeepsBool' => [
                 'code' => '<?php
                     function boolVsObject(bool $b, stdClass $o): void {

@@ -1100,6 +1100,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     $non_scalar_types[] = new TCallableObject($type->from_docblock, $type);
                 }
             } elseif (!($type instanceof Scalar)) {
+                // an object, an array or null can be loosely equal to a scalar (`new Foo == true`, `null == 0`)
+                if ($assertion instanceof IsNotLooselyEqual) {
+                    $redundant = false;
+                }
+
                 $non_scalar_types[] = $type;
             } else {
                 $redundant = false;
@@ -1176,6 +1181,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                 $redundant = false;
             } elseif (!$type->isObjectType()) {
+                // an object with `__toString()` can be loosely equal to a string
+                if ($assertion instanceof IsNotLooselyEqual && $type instanceof Scalar) {
+                    $redundant = false;
+                }
+
                 $non_object_types[] = $type;
             } else {
                 $redundant = false;
@@ -1485,6 +1495,13 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     ...self::getScalarPartsOfKinds($type, [TFloat::class, TInt::class, TBool::class]),
                 );
             } elseif (!$type instanceof TString) {
+                // `5 == "5"`, `null == ""`, and an object with `__toString()` is compared as a string
+                if ($assertion instanceof IsNotLooselyEqual
+                    && ($type instanceof Scalar || $type instanceof TNull || $type->isObjectType())
+                ) {
+                    $redundant = false;
+                }
+
                 $non_string_types[] = $type;
             } else {
                 $redundant = false;
