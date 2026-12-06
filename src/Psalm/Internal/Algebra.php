@@ -7,6 +7,7 @@ namespace Psalm\Internal;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLessThan;
@@ -209,6 +210,12 @@ final class Algebra
             $clause_var = array_keys($clause_a->possibilities)[0];
             $only_type = array_pop(array_values($clause_a->possibilities)[0]);
             $negated_clause_type = $only_type->getNegation();
+
+            // assertions that cannot be negated (e.g. bounds implied by another operand) have no complement
+            if ($negated_clause_type instanceof Any) {
+                continue;
+            }
+
             $negated_clause_type_string = (string)$negated_clause_type;
 
             if (!isset($present_possibilities[$clause_var][$negated_clause_type_string])) {
@@ -878,6 +885,11 @@ final class Algebra
 
         foreach ($var_possibilities as $assertion) {
             if ($assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo) {
+                // a bound only implied by the condition (not equivalent to it) doesn't make the clause a tautology
+                if (!$assertion->is_negatable) {
+                    return false;
+                }
+
                 $inclusive = $assertion instanceof IsGreaterThanOrEqualTo;
                 $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
                 $covers_true = $covers_true || $inclusive || $assertion->value === 0;
@@ -890,6 +902,10 @@ final class Algebra
                     $lower_inclusive = $inclusive;
                 }
             } elseif ($assertion instanceof IsLessThan || $assertion instanceof IsLessThanOrEqualTo) {
+                if (!$assertion->is_negatable) {
+                    return false;
+                }
+
                 $inclusive = $assertion instanceof IsLessThanOrEqualTo;
                 $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
                 $covers_true = $covers_true || ($inclusive && $assertion->value !== 0);
