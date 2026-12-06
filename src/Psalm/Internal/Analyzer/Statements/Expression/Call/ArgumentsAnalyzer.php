@@ -1016,14 +1016,17 @@ final class ArgumentsAnalyzer
                             if ($replaced_param_type->hasTemplate()) {
                                 $replaced_param_type = TypeExpander::expandUnion(
                                     $codebase,
-                                    $replaced_param_type,
+                                    self::replaceTemplatesOutOfScopeByTheirBound(
+                                        $replaced_param_type,
+                                        $statements_analyzer->getTemplateTypeMap() ?? [],
+                                        $codebase,
+                                    ),
                                     null,
                                     null,
                                     null,
                                     true,
                                     false,
                                     false,
-                                    true,
                                     true,
                                 );
                             }
@@ -1117,6 +1120,38 @@ final class ArgumentsAnalyzer
                     $closure_param_offset === 1 && $method_id !== 'array_filter',
                 );
             }
+        }
+    }
+
+    /**
+     * The closure is in the caller's scope: a template of the caller stays, one of the callee is read as its bound
+     *
+     * @param array<string, array<string, Union>> $caller_template_types
+     */
+    private static function replaceTemplatesOutOfScopeByTheirBound(
+        Union $type,
+        array $caller_template_types,
+        Codebase $codebase,
+    ): Union {
+        while (true) {
+            $bounds = [];
+            foreach ($type->getTemplateTypes() as $template_type) {
+                if (!isset($caller_template_types[$template_type->param_name][$template_type->defining_class])) {
+                    $bounds[$template_type->param_name][$template_type->defining_class] = $template_type->as;
+                }
+            }
+
+            if (!$bounds) {
+                return $type;
+            }
+
+            $replaced = TemplateInferredTypeReplacer::replace($type, new TemplateResult([], $bounds), $codebase);
+
+            if ($replaced->getId() === $type->getId()) {
+                return $type;
+            }
+
+            $type = $replaced;
         }
     }
 
