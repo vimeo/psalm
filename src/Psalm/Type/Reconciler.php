@@ -2314,7 +2314,7 @@ class Reconciler
      * (`is_object($a) && isset($a->b)`) narrowing it makes the isset of the property redundant for real.
      *
      * @param array<string, Union> $types_before_reconciling
-     * @param array<string, list<non-empty-list<Assertion>>> $new_types
+     * @param array<string, array<array-key, array<int, Assertion>>> $new_types
      * @psalm-pure
      */
     private static function hasReceiverUnsetBeforeReconciling(
@@ -2341,7 +2341,7 @@ class Reconciler
     }
 
     /**
-     * @param list<non-empty-list<Assertion>> $assertions
+     * @param array<array-key, array<int, Assertion>> $assertions
      * @psalm-pure
      */
     private static function isOnlyAssertedByIsset(array $assertions): bool
