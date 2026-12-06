@@ -4976,7 +4976,7 @@ final class AssertionFinder
     }
 
     /**
-     * A comparison of strlen() with 0 or 1 that tells whether the string is empty
+     * A strlen() as a condition, or compared with 0 or 1, that tells whether the string is empty
      *
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -5050,6 +5050,8 @@ final class AssertionFinder
     }
 
     /**
+     * A strlen() as a condition is compared with 0 as `!=`
+     *
      * @return array{string, '=='|'!='|'>'|'>='|'<'|'<=', int, Union}|null
      */
     private static function getStringLengthComparison(
