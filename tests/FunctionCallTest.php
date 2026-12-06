@@ -3260,7 +3260,10 @@ final class FunctionCallTest extends TestCase
                     $i = date_create("2020-01-01", $tz);
                     $k = \DATE_CREATE_IMMUTABLE("2020-01-01");
                     /** @var array{string} $args */
-                    $l = date_create(...$args);',
+                    $l = date_create(...$args);
+                    /** @var array{DateTimeZone} $rest */
+                    $m = date_create("2020-01-01", ...$rest);
+                    $n = date_create("not a date at all", ...$rest);',
                 'assertions' => [
                     '$a===' => 'DateTime',
                     '$b===' => 'DateTimeImmutable',
@@ -3273,6 +3276,8 @@ final class FunctionCallTest extends TestCase
                     '$i===' => 'DateTime',
                     '$k===' => 'DateTimeImmutable',
                     '$l===' => 'DateTime|false',
+                    '$m===' => 'DateTime',
+                    '$n===' => 'DateTime|false',
                 ],
             ],
             'dateCreateNamedArguments' => [

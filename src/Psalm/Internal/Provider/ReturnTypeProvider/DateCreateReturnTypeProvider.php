@@ -44,14 +44,17 @@ final class DateCreateReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         $datetime_arg = null;
+        $has_unpack = false;
         foreach ($call_args as $i => $call_arg) {
             if ($call_arg->unpack) {
-                return null;
-            }
-
-            if ($call_arg->name !== null ? $call_arg->name->name === 'datetime' : $i === 0) {
+                $has_unpack = true;
+            } elseif ($call_arg->name !== null ? $call_arg->name->name === 'datetime' : $i === 0) {
                 $datetime_arg = $call_arg;
             }
+        }
+
+        if ($datetime_arg === null && $has_unpack) {
+            return null;
         }
 
         if ($datetime_arg !== null) {
