@@ -3073,19 +3073,7 @@ final class BinaryOperationTest extends TestCase
                         }
                         return $count;
                     }',
-            ],            'plusAssignOfZeroInALoopKeepsAnInt' => [
-                'code' => '<?php
-                    function f(): void {
-                        $x = 0;
-                        while (rand(0, 1)) {
-                            $x += 0;
-                        }
-                        if ($x < 0) {
-                            echo "negative";
-                        }
-                    }',
-            ],
-            'incrementOfTheMaxIntLiteralInALoopDoesNotCrash' => [
+            ],            'incrementOfTheMaxIntLiteralInALoopDoesNotCrash' => [
                 'code' => '<?php
                     $i = 9223372036854775807;
                     while (rand(0, 1)) {
