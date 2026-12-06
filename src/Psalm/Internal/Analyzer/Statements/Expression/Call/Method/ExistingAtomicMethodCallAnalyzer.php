@@ -74,6 +74,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
         PhpParser\Node\Identifier $stmt_name,
+        CodeLocation $name_location,
         array $args,
         Codebase $codebase,
         Context $context,
@@ -126,8 +127,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($fq_class_name === 'Closure' && $method_name_lc === '__invoke') {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             $fake_function_call = new VirtualFuncCall(
                 $stmt->var,
                 $args,
@@ -163,14 +162,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name,
                 $method_id . '()',
             );
-        }
-
-        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
-            && $context->collect_initializations
-            && $stmt->var->name === 'this'
-            && $source instanceof FunctionLikeAnalyzer
-        ) {
-            self::collectSpecialInformation($source, $stmt_name->name, $context);
         }
 
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
@@ -306,17 +297,29 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if (!$is_first_class_callable && self::checkMethodArgs(
+        $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
             $args,
             $template_result,
             $context,
-            new CodeLocation($source, $stmt_name),
+            $name_location,
             $statements_analyzer,
             false,
             $overload,
             $intersection_method_ids,
-        ) === false) {
+        ) !== false;
+
+        // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
+        // sets it
+        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
+            && $context->collect_initializations
+            && $stmt->var->name === 'this'
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            self::collectSpecialInformation($source, $stmt_name->name, $context);
+        }
+
+        if (!$args_checked) {
             return Type::getMixed();
         }
 
@@ -358,19 +361,17 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             MethodCallProhibitionAnalyzer::checkBuiltinDeprecation(
                 $statements_analyzer,
                 $method_id,
-                new CodeLocation($statements_analyzer, $stmt_name),
+                $name_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
             );
         } else {
-            $name_code_location = new CodeLocation($statements_analyzer, $stmt_name);
-
             MethodCallProhibitionAnalyzer::analyze(
                 $statements_analyzer,
                 $context,
                 $method_id,
                 $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
-                $name_code_location,
+                $name_location,
                 $statements_analyzer->getSuppressedIssues(),
             );
 
@@ -402,7 +403,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         new IfThisIsMismatch(
                             'Class type must be ' . $method_storage->if_this_is_type->getId()
                             . ' current type ' . $class_type->getId(),
-                            new CodeLocation($source, $stmt->name),
+                            $name_location,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -791,8 +792,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $new_this = $args[0]->value;
 
         ExpressionAnalyzer::analyze($statements_analyzer, $new_this, $context);
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
         $fake_function_call = new VirtualFuncCall(
             $stmt->var,

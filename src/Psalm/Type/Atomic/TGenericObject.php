@@ -412,8 +412,9 @@ final class TGenericObject extends TNamedObject
      * The arguments that mention a template the receiver bound to a `*`, `covariant` or `contravariant` argument
      * (`Box<T>`, `Box<Box<T>>` read from a `Box<*>`): what is read from the receiver is as unknown as the receiver, at
      * the outermost such argument. A covariant argument reads the bound and needs no marker. An invariant argument
-     * that mentions only templates bound to a `covariant X` is `covariant` itself (`Box<covariant X>`); any other is
-     * a `*`.
+     * of a named class is `covariant X` (`Box<covariant X>`), X being what is read from the receiver for the
+     * templates it mentions; a contravariant one, or one of `static<T>`, is a `*`, which holds the bound of the
+     * template of the class (see StarProjection::readStars()).
      *
      * @return array<int, TypeArgumentProjection>
      * @psalm-mutation-free
@@ -452,7 +453,9 @@ final class TGenericObject extends TNamedObject
                     continue;
                 }
 
-                if ($binding !== TypeArgumentProjection::Covariant || $variance === TemplateVariance::Contravariant) {
+                if ($variance === TemplateVariance::Contravariant
+                    || ($binding !== TypeArgumentProjection::Covariant && $class_storage === null)
+                ) {
                     $projections[$offset] = TypeArgumentProjection::Star;
 
                     break;
