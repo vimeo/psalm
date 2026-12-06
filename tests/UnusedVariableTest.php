@@ -2526,6 +2526,35 @@ final class UnusedVariableTest extends TestCase
                         if ($new_b) {}
                     }',
             ],
+            'issetOfAPropertyAndAnOffsetByItKeepsThePropertyTypeOutsideIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $p = null;
+                        public static ?string $s = null;
+                    }
+
+                    /** @param array<string, int> $map */
+                    function f(A $a, array $map): void {
+                        if (isset($a->p, $map[$a->p])) {
+                            echo $map[$a->p];
+                        } elseif ($a->p === null) {
+                            echo "unset";
+                        }
+                    }
+
+                    /** @param array<string, int> $map */
+                    function g(array $map): void {
+                        if (isset(A::$s, $map[A::$s])) {
+                            echo $map[A::$s];
+                        }
+                    }
+
+                    /** @param array<string, int> $map */
+                    function h(A $a, array $map): bool {
+                        $found = isset($a->p, $map[$a->p]);
+                        return $found || $a->p === null;
+                    }',
+            ],
             'arrayAssignOpAdditionInsideLoop' => [
                 'code' => '<?php
                     /**

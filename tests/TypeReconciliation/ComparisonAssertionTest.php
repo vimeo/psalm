@@ -117,6 +117,141 @@ final class ComparisonAssertionTest extends TestCase
                     '$kept===' => 'iterable<int, string>|null',
                 ],
             ],
+            'identicalIterableAndArrayOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Reader&Writer>',
+                    '$b===' => 'array<array-key, Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndListOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var list<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<Reader&Writer>',
+                    '$b===' => 'list<Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndArrayOfASubInterfaceKeepsTheSubInterface' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Seeker extends Reader {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Seeker> $seekers */
+                    $seekers = [];
+
+                    if ($readers === $seekers) {
+                        $a = $readers;
+                        $b = $seekers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Seeker>',
+                    '$b===' => 'array<array-key, Seeker>',
+                ],
+            ],
+            'identicalIterableAndGenericClassWithSwappedTemplatesIsNotNarrowedByIndex' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    interface D {}
+
+                    /**
+                     * @template V
+                     * @template K
+                     * @implements IteratorAggregate<K, V>
+                     */
+                    final class Swapped implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    /** @var iterable<A, B> $x */
+                    $x = [];
+                    /** @var Swapped<C, D> $y */
+                    $y = new Swapped();
+
+                    if ($x === $y) {
+                        $a = $x;
+                    }',
+                'assertions' => [
+                    '$a===' => 'Swapped<C, D>',
+                ],
+            ],
+            'identicalIterableAndGenericClassWithAFixedKeyIsNotNarrowedByIndex' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Foo implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    /**
+                     * @param iterable<A> $x
+                     * @param Foo<B, C> $y
+                     * @return Foo<B, C>
+                     */
+                    function f(iterable $x, Foo $y): Foo {
+                        if ($x === $y) {
+                            return $x;
+                        }
+
+                        return $y;
+                    }',
+            ],
+            'identicalTemplatedIterableAndArrayKeepsTheArrayValueType' => [
+                'code' => '<?php
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param iterable<T> $x
+                     * @param array<B> $y
+                     * @return array<B>
+                     */
+                    function f(iterable $x, array $y): array {
+                        if ($x === $y) {
+                            return $x;
+                        }
+
+                        return $y;
+                    }',
+            ],
             'instanceofAnInterfaceOfACallableIsNotAContradiction' => [
                 'code' => '<?php
                     interface ResetInterface {}

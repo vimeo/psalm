@@ -199,23 +199,33 @@ final class TypeCombiner
                     && $type->refines_native_array;
             }
 
-            /** @psalm-suppress ImpureMethodCall */
-            $result = self::scrapeTypeProperties(
-                $type,
-                $combination,
-                $codebase,
-                $overwrite_empty_array,
-                $overwrite_array_values,
-                $allow_mixed_union,
-                $literal_limit,
-            );
+            // the shapes of an array that may be empty are combined with the empty array, as the arrays it is made of;
+            // the empty array overwritten is that of a new array, never one this array may be
+            $members = $type instanceof TKeyedArray
+                && $type->disjoint_shapes_beside_empty !== null
+                && !$overwrite_empty_array
+                    ? $type->getDisjointMembers()
+                    : [$type];
 
-            if ($result) {
-                if ($from_docblock) {
-                    return $result->setProperties(['from_docblock' => true]);
+            foreach ($members as $member) {
+                /** @psalm-suppress ImpureMethodCall */
+                $result = self::scrapeTypeProperties(
+                    $member,
+                    $combination,
+                    $codebase,
+                    $overwrite_empty_array,
+                    $overwrite_array_values,
+                    $allow_mixed_union,
+                    $literal_limit,
+                );
+
+                if ($result) {
+                    if ($from_docblock) {
+                        return $result->setProperties(['from_docblock' => true]);
+                    }
+
+                    return $result;
                 }
-
-                return $result;
             }
         }
 
@@ -406,10 +416,16 @@ final class TypeCombiner
             $new_types = array_merge($new_types, array_values($combination->floats));
         }
 
+        // refined types (numeric-string, int<0, max>…) are stored under the same keys and must not widen to scalar
         if (isset($combination->value_types['string'])
             && isset($combination->value_types['int'])
             && isset($combination->value_types['bool'])
             && isset($combination->value_types['float'])
+            && $combination->value_types['string']::class === TString::class
+            && ($combination->value_types['int']::class === TInt::class
+                || ($combination->value_types['int'] instanceof TIntRange
+                    && $combination->value_types['int']->min_bound === null
+                    && $combination->value_types['int']->max_bound === null))
         ) {
             unset(
                 $combination->value_types['string'],
@@ -966,7 +982,10 @@ final class TypeCombiner
             if (!$type instanceof TGenericObject) {
                 $type = new TGenericObject($type->value, [Type::getMixed(), Type::getMixed()]);
             }
-        } elseif ($type instanceof TNamedObject && ($type->value === 'Traversable' || $type->value === 'Generator')) {
+        } elseif ($type instanceof TNamedObject
+            && ($type instanceof TGenericObject || !$type->extra_types)
+            && ($type->value === 'Traversable' || $type->value === 'Generator')
+        ) {
             $type_key = $type->value;
         } else {
             $type_key = $type->getKey();
@@ -1088,7 +1107,7 @@ final class TypeCombiner
             }
         }
         if ($type instanceof TArray && $type_key === 'array') {
-            if (!$type->isEmptyArray() || !$overwrite_empty_array) {
+            if (!$type->isEmptyArray()) {
                 $combination->objectlike_shapes = null;
             }
 
@@ -2584,6 +2603,29 @@ final class TypeCombiner
     }
 
     /**
+     * Keeps the shapes of a union that also holds the empty array apart, unless their combined shape is the union
+     *
+     * @param list<TKeyedArray> $shapes
+     * @psalm-pure
+     */
+    private static function setDisjointShapesBesideEmpty(TKeyedArray $objectlike, array $shapes): TKeyedArray
+    {
+        foreach ($shapes as $shape) {
+            // a shape that may be empty already holds the empty array
+            if ($shape->getMinCount() === 0) {
+                return $objectlike->setDisjointShapes($shapes);
+            }
+        }
+
+        // a shape of one key is the union once that key is optional
+        if (count($shapes) === 1 && count($shapes[0]->properties) === 1) {
+            return $objectlike;
+        }
+
+        return $objectlike->setDisjointShapesBesideEmpty($shapes);
+    }
+
+    /**
      * Whether each shape kept apart in $type has all its keys, not only the shape of their combined properties.
      *
      * @psalm-pure
@@ -2906,10 +2948,13 @@ final class TypeCombiner
 
                 if ($objectlike instanceof TKeyedArray
                     && $combination->objectlike_shapes !== null
-                    && !$combination->array_type_params
                     && !$combination->all_arrays_callable
                 ) {
-                    $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
+                    if (!$combination->array_type_params || $overwrite_empty_array) {
+                        $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
+                    } elseif ($combination->array_type_params[0]->isNever()) {
+                        $objectlike = self::setDisjointShapesBesideEmpty($objectlike, $combination->objectlike_shapes);
+                    }
                 }
 
                 if ($objectlike instanceof TKeyedArray && $combination->array_always_filled) {
