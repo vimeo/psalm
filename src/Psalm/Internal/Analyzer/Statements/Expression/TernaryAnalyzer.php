@@ -305,14 +305,19 @@ final class TernaryAnalyzer
             ...$t_else_context->vars_possibly_in_scope,
         ];
 
-        // a variable only one branch defines keeps the type it has there, possibly undefined; not when the other
+        // a variable only one branch assigns keeps the type it has there, possibly undefined; not when the other
         // branch may define it too (with a type it doesn't know), or when it was possibly defined before the
         // branches (by the condition, too)
-        $branches = [[$if_context, $t_else_context], [$t_else_context, $if_context]];
+        $branches = [
+            [$if_context, $assign_var_ifs, $t_else_context],
+            [$t_else_context, $assign_var_else, $if_context],
+        ];
 
-        foreach ($branches as [$branch_context, $other_context]) {
-            foreach ($branch_context->vars_in_scope as $var_id => $type) {
-                if (isset($context->vars_in_scope[$var_id])
+        foreach ($branches as [$branch_context, $branch_assigned_var_ids, $other_context]) {
+            foreach ($branch_assigned_var_ids as $var_id => $_) {
+                if (!isset($branch_context->vars_in_scope[$var_id])
+                    || isset($assign_all[$var_id])
+                    || isset($context->vars_in_scope[$var_id])
                     || isset($vars_possibly_in_scope_before[$var_id])
                     || isset($other_context->vars_possibly_in_scope[$var_id])
                     || str_contains($var_id, '[')
@@ -322,7 +327,7 @@ final class TernaryAnalyzer
                     continue;
                 }
 
-                $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+                $context->vars_in_scope[$var_id] = $branch_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
             }
         }
 

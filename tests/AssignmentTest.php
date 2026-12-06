@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function str_contains;
 
 final class AssignmentTest extends TestCase
 {
@@ -50,6 +51,31 @@ final class AssignmentTest extends TestCase
 
         // the assignment the if checks is not reported, the one used as mixed before it is
         self::assertSame([4], $mixed_assignment_lines);
+    }
+
+    public function testVariableOnlyTheConditionOfATernaryNarrowsStaysUndefined(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function g(): int {
+                    $x = is_int($u) ? 1 : 0;
+                    return $u + $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['UndefinedVariable', 'UndefinedVariable'],
+            array_values(array_filter(
+                array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+                static fn(string $type): bool => str_contains($type, 'UndefinedVariable'),
+            )),
+        );
     }
 
     public function testMixedAssignmentTypedOnEveryWayThroughTheFollowingIfIsNotReported(): void
@@ -577,6 +603,18 @@ final class AssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'constantNarrowedByTheConditionOfATernaryIsNotCopiedFromABranch' => [
+                'code' => '<?php
+                    function f(): array {
+                        return [
+                            (\PHP_VERSION_ID < 80400 ? 1 : 2) => true,
+                            (\PHP_VERSION_ID < 80400 ? 3 : 4) => false,
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableOnlyABranchOfATernaryOrACoalesceAssignmentDefinesKeepsItsType' => [
                 'code' => '<?php
                     function t(bool $c): void {
