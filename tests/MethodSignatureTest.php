@@ -19,8 +19,12 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_count_values;
 use function array_map;
 use function dirname;
+use function getcwd;
+use function spl_autoload_register;
+use function spl_autoload_unregister;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -29,6 +33,53 @@ final class MethodSignatureTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * A class a stub declares is not internal, and the check of a parameter against the builtin one doesn't run the
+     * autoloader to find that out: both parents are loaded alike, whether or not the child overrides a method
+     */
+    public function testNativeParamTypeOfAStubbedClassDoesNotRunTheAutoloader(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $autoloaded = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $autoloader = static function (string $class_name) use (&$autoloaded): void {
+            $autoloaded[] = $class_name;
+        };
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stubbed.phpstub',
+            '<?php
+                class StubbedParentOfAnOverride { public function m(object $o): void {} }
+                class StubbedParentOfNoOverride { public function m(object $o): void {} }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class ChildOverriding extends StubbedParentOfAnOverride {
+                    public function m(object $o): void {}
+                }
+
+                final class ChildNotOverriding extends StubbedParentOfNoOverride {}',
+        );
+
+        spl_autoload_register($autoloader);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $loaded = array_count_values($autoloaded);
+
+        self::assertSame($loaded['StubbedParentOfNoOverride'] ?? 0, $loaded['StubbedParentOfAnOverride'] ?? 0);
+    }
 
     public function testStubNativeReturnWithoutGeneratedMetadata(): void
     {
