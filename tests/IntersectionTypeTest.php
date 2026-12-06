@@ -1101,6 +1101,14 @@ final class IntersectionTypeTest extends TestCase
                     function id(object $o): void {}',
                 'error_message' => 'InvalidDocblock',
             ],
+            'objectShapeAssertedWithAClassNameInAnotherCaseIsReported' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @psalm-assert card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}',
+                'error_message' => 'InvalidClass',
+            ],
             'iterableIntersectionDoesNotAcceptTraversable' => [
                 'code' => '<?php
                     /** @param iterable&Countable $x */
