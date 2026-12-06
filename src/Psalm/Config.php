@@ -496,6 +496,11 @@ final class Config
      * @var array<lowercase-string, bool>
      */
     public array $forbidden_functions = [];
+
+    /**
+     * @var array<lowercase-string, string>
+     */
+    public array $forbidden_function_messages = [];
     /**
      * @var array<string, bool>
      */
@@ -1835,7 +1840,12 @@ final class Config
 
         if (isset($config_xml->forbiddenFunctions) && isset($config_xml->forbiddenFunctions->function)) {
             foreach ($config_xml->forbiddenFunctions->function as $forbidden_function) {
-                $config->forbidden_functions[strtolower((string) $forbidden_function['name'])] = true;
+                $forbidden_name = strtolower(ltrim((string) $forbidden_function['name'], '\\'));
+                $config->forbidden_functions[$forbidden_name] = true;
+
+                if (isset($forbidden_function['message'])) {
+                    $config->forbidden_function_messages[$forbidden_name] = (string) $forbidden_function['message'];
+                }
             }
         }
 

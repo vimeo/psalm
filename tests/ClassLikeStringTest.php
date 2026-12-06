@@ -1918,6 +1918,35 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
+            'classStringOfUnionTypeParameterAcceptsEveryClassOfTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T as A|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    /** @template T as A|B */
+                    final class Box {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                    }
+
+                    $r = test(B::class);
+                    $box = new Box(B::class);',
+                'assertions' => [
+                    '$r===' => 'class-string<B>',
+                    '$box' => 'Box<B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOfAClassTemplateWithAUnionBound' => [
                 'code' => '<?php
                     final class A {}
@@ -1996,6 +2025,24 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfUnionTypeParameterRejectsAClassOutsideTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T as A|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    test(C::class);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
+            ],
             'numericStringIsNeverAClassString' => [
                 'code' => '<?php
                     /** @param class-string $x */

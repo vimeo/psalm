@@ -542,7 +542,7 @@ abstract class Type
      */
     public static function getList(?Union $of = null, bool $from_docblock = false): Union
     {
-        return new Union([self::getListAtomic($of ?? self::getMixed($from_docblock), $from_docblock)]);
+        return new Union([self::getListAtomic($of ?? self::getMixed(false, $from_docblock), $from_docblock)]);
     }
 
     /**
@@ -550,7 +550,7 @@ abstract class Type
      */
     public static function getNonEmptyList(?Union $of = null, bool $from_docblock = false): Union
     {
-        return new Union([self::getNonEmptyListAtomic($of ?? self::getMixed($from_docblock), $from_docblock)]);
+        return new Union([self::getNonEmptyListAtomic($of ?? self::getMixed(false, $from_docblock), $from_docblock)]);
     }
 
     /**

@@ -86,8 +86,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . ($this->is_variadic ? '...' : '')
-            . ($this->is_optional ? '=' : '');
+            . ($this->is_variadic ? '...' : ($this->is_optional ? '=' : ''));
     }
 
     /** @psalm-mutation-free */

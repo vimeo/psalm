@@ -241,6 +241,7 @@ These issues become info (non-blocking) at level 4 and higher.
 
 These issues become info (non-blocking) at level 5 and higher.
 
+ - [ContinueTargetingSwitch](issues/ContinueTargetingSwitch.md)
  - [FalseOperand](issues/FalseOperand.md)
  - [ForbiddenCode](issues/ForbiddenCode.md)
  - [HiddenGeneratorReturn](issues/HiddenGeneratorReturn.md)

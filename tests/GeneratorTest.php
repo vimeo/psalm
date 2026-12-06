@@ -68,6 +68,35 @@ final class GeneratorTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingReturnType', 'MixedAssignment'],
             ],
+            'voidTReturnReadThroughATemplateOrAFirstClassCallableIsNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, void> */
+                    function gv(): Generator { yield "a"; }
+
+                    /** @return Generator<int, string, mixed, int> */
+                    function gi(): Generator { yield "a"; return 1; }
+
+                    /**
+                     * @template T
+                     * @param Generator<int, string, mixed, T> $g
+                     * @return T
+                     */
+                    function tpl(Generator $g) { return $g->getReturn(); }
+
+                    $t = tpl(gv());
+                    $i = tpl(gi());
+
+                    $c = gv()->getReturn(...);
+                    $r = $c();',
+                'assertions' => [
+                    '$t===' => 'null',
+                    '$i===' => 'int',
+                    '$c===' => 'Closure[pure]():null',
+                    '$r===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'generatorWhoseEndIsUnreachableNeverReturns' => [
                 'code' => '<?php
                     /** @return Generator<int, int, mixed, never> */
@@ -449,6 +478,19 @@ final class GeneratorTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'varAnnotationOfAYieldDropsKnownElementsOfPreviousType' => [
+                'code' => '<?php
+                    /** @return Generator<int, mixed, mixed, void> */
+                    function gen(): Generator {
+                        $a = [];
+                        $a["i"] = [1, 2];
+                        /** @psalm-suppress MixedAssignment */
+                        $x = /** @var array{i: list<string>} $a */ yield 1;
+                        $b = $a["i"];
+                        /** @psalm-check-type-exact $b = list<string> */;
+                        echo (int) $x;
+                    }',
             ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneSentNull' => [
                 'code' => '<?php
