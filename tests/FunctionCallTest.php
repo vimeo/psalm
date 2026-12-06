@@ -3214,6 +3214,19 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'int',
                 ],
             ],
+            'gmmktime' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidScalarArgument */
+                    $a = gmmktime("foo");
+                    /** @psalm-suppress MixedArgument */
+                    $b = gmmktime($GLOBALS["foo"]);
+                    $c = gmmktime(1, 2, 3);',
+                'assertions' => [
+                    '$a' => 'false|int',
+                    '$b' => 'false|int',
+                    '$c' => 'int',
+                ],
+            ],
             'strtotimeLiteral' => [
                 'code' => '<?php
                     $a = strtotime("-6 month");

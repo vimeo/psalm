@@ -31,7 +31,7 @@ final class StrtotimeReturnTypeProvider implements FunctionReturnTypeProviderInt
     /**
      * Whether a string parses doesn't depend on the clock or on the base timestamp.
      *
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|time
      */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
