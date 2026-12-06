@@ -1298,7 +1298,7 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
-            'identicalListsWithDisjointOptionalKeyStayLists' => [
+            'identicalListsWithDisjointFirstOptionalKeyAreEmpty' => [
                 'code' => '<?php
                     /**
                      * @param list{0?: int, 1?: int} $a
@@ -1306,7 +1306,7 @@ final class TypeTest extends TestCase
                      */
                     function foo(array $a, array $b): void {
                         if ($a === $b) {
-                            /** @psalm-check-type-exact $a = list{0?: int, 1?: int} */
+                            /** @psalm-check-type-exact $a = array<never, never> */
                         }
                     }',
             ],
@@ -1334,7 +1334,7 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
-            'identicalListsWithDisjointOptionalElementKeepTheNextOnes' => [
+            'identicalListsWithDisjointOptionalElementExcludeTheNextOnes' => [
                 'code' => '<?php
                     /**
                      * @param list{0?: int, 1?: string, 2?: bool} $a
@@ -1342,7 +1342,7 @@ final class TypeTest extends TestCase
                      */
                     function foo(array $a, array $b): void {
                         if ($a === $b) {
-                            /** @psalm-check-type-exact $a = list{0?: int, 1?: string, 2?: bool} */
+                            /** @psalm-check-type-exact $a = list{0?: int} */
                         }
                     }',
             ],

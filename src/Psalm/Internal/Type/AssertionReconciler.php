@@ -1904,14 +1904,26 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        // A fallback or a list allows again a key no value has in both shapes, so the first shape keeps it
-        $keep_excluded_keys = $fallback_params !== null || $array_1->is_list;
+        // A fallback allows again a key no value has in both shapes, so the first shape keeps it
+        $keep_excluded_keys = $fallback_params !== null;
+        // In a list, an element that cannot exist excludes the following ones
+        $list_is_cut = false;
         $properties = [];
 
         foreach ($array_1->properties + $array_2->properties as $key => $_) {
             $property_1 = self::getKeyedArrayProperty($codebase, $array_1, $key);
             $property_2 = self::getKeyedArrayProperty($codebase, $array_2, $key);
             $property = null;
+
+            if ($list_is_cut) {
+                if (($property_1 ?? $property_2)?->possibly_undefined === false
+                    || $property_2?->possibly_undefined === false
+                ) {
+                    return null;
+                }
+
+                continue;
+            }
 
             if ($property_1 === null || $property_2 === null) {
                 if (($property_1 ?? $property_2)?->possibly_undefined === false) {
@@ -1937,6 +1949,8 @@ final class AssertionReconciler extends Reconciler
                 );
             } elseif ($keep_excluded_keys && isset($array_1->properties[$key])) {
                 $properties[$key] = $array_1->properties[$key];
+            } elseif ($array_1->is_list) {
+                $list_is_cut = true;
             }
         }
 
