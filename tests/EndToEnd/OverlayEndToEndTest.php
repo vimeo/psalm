@@ -436,6 +436,31 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertStringNotContainsString($config, $ps->getOutput());
     }
 
+    public function testTheFreshProcessFailureKeepsItsKind(): void
+    {
+        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh-fails'],
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string'),
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        // what the fresh process was doing when it failed, as it answered, not the kind of every worker failure
+        $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
     /**
      * Composer loads functions.php into every Psalm process: it sleeps in those that PSALM_TEST_SLOW names
      */
@@ -456,6 +481,9 @@ final class OverlayEndToEndTest extends TestCase
     {
         return '<?php namespace App;
             $slow = getenv("PSALM_TEST_SLOW");
+            if ($slow === "fresh-fails" && getenv("PSALM_OVERLAY_FRESH") === "1") {
+                throw new \\RuntimeException("the fresh process fails while it loads the project");
+            }
             if ($slow === "all" || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")) {
                 usleep(2_000_000);
             }
