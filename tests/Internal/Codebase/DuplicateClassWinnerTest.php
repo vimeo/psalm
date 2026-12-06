@@ -381,7 +381,6 @@ if (!class_exists(Lazy::class, false)) {
     private function scanAlone(string $key, ?string $dir = null): array
     {
         $codebase = $this->project_analyzer->getCodebase();
-        $vendor_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'polyfill' . DIRECTORY_SEPARATOR . 'a.php';
         $file_path = ($dir ?? $this->dir) . $key . '.php';
 
         $this->file_provider->registerFile($file_path, self::SOURCES[$key]);
