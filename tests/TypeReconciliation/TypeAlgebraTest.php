@@ -6,12 +6,14 @@ namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -89,6 +91,63 @@ final class TypeAlgebraTest extends TestCase
         );
     }
 
+    public function testIssuesOfALongChainOfOrsExcludingEveryLiteral(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param "a"|"b"|"c"|"d"|"e" $s */
+                function f(string $s, bool $b): bool {
+                    return $s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || $b || $s === "a";
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                "RedundantConditionGivenDocblockType 4:84 Docblock-defined type 'e' for \$s is always 'e'",
+                "RedundantConditionGivenDocblockType 4:28 Docblock-defined type 'e' for \$s is always 'e'",
+                "DocblockTypeContradiction 4:104 Docblock-defined type never for \$s is never 'a'",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testIssuesOfALongChainOfOrsWithAnAssertionNestedInAnAssignment(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param 1|2|3|4|5 $i */
+                function f(int $i, bool $b): bool {
+                    return $i === 1 || ($z = $i === 2) || $i === 3 || $b || $i === 4;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                "RedundantConditionGivenDocblockType 4:59 Docblock-defined type 3 for \$i is never 2",
+                "RedundantConditionGivenDocblockType 4:77 Docblock-defined type 4 for \$i is never 2",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -96,6 +155,615 @@ final class TypeAlgebraTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'instanceofNarrowingATemplateOfTheClassGivesItsPropertyAMorePreciseType' => [
+                'code' => '<?php
+                    interface I {
+                        public static function foo(): array;
+                    }
+
+                    function h(ReflectionClass $c): array {
+                        echo $c->name;
+                        if ($c->isSubclassOf(I::class)) {
+                            return $c->name::foo();
+                        }
+                        return [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofNarrowingAUnionOfClassesReadsThePropertyOfTheClassKept' => [
+                'code' => '<?php
+                    final class IntValue {
+                        public function __construct(public int $value) {}
+                    }
+
+                    final class StringValue {
+                        public function __construct(public string $value) {}
+                    }
+
+                    function f(IntValue|StringValue $v): bool {
+                        $any = $v->value;
+                        if ($v instanceof StringValue) {
+                            return ctype_digit($v->value);
+                        }
+                        return $any > 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofNarrowingAnObjectKeepsWhatIsKnownOfItsProperties' => [
+                'code' => '<?php
+                    class A {
+                        public ?C $value = null;
+                    }
+
+                    final class B extends A {}
+
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+
+                    function t(A $v): void {
+                        if ($v->value) {
+                            if ($v instanceof B && "yay" === $v->value->yay()) {
+                                echo "yay";
+                            }
+                        }
+                    }',
+            ],
+            'instanceofInANestedIfKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public ?C $value = null;
+                    }
+                    final class B extends A {}
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+
+                    function nested(A $v): string {
+                        if ($v->value) {
+                            if ($v instanceof B) {
+                                return $v->value->yay();
+                            }
+                        }
+                        return "";
+                    }',
+            ],
+            'instanceofAfterAnEarlyReturnKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public ?C $value = null;
+                    }
+                    final class B extends A {}
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+
+                    function early(A $v): string {
+                        if (!$v->value) {
+                            return "";
+                        }
+                        if ($v instanceof B) {
+                            return $v->value->yay();
+                        }
+                        return "";
+                    }',
+            ],
+            'instanceofAfterAnAssignmentKeepsThePropertyType' => [
+                'code' => '<?php
+                    class A {
+                        public ?C $value = null;
+                    }
+                    final class B extends A {}
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+
+                    function assigned(A $v): string {
+                        $v->value = new C();
+                        if ($v instanceof B) {
+                            return $v->value->yay();
+                        }
+                        return "";
+                    }',
+            ],
+            'instanceofInAnElseifKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public ?C $value = null;
+                    }
+                    final class B extends A {}
+                    final class D extends A {}
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+
+                    function chain(A $v): string {
+                        if (!$v->value) {
+                            return "";
+                        }
+                        if ($v instanceof D) {
+                            return "d";
+                        } elseif ($v instanceof B) {
+                            return $v->value->yay();
+                        }
+                        return "";
+                    }',
+            ],
+            'negatedInstanceofInAnElseKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public ?C $value = null;
+                    }
+                    final class B extends A {}
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+
+                    function otherwise(A $v): string {
+                        if (!$v->value) {
+                            return "";
+                        }
+                        if (!$v instanceof B) {
+                            return "";
+                        } else {
+                            return $v->value->yay();
+                        }
+                    }',
+            ],
+            'instanceofReadsThePropertyASubclassRedeclares' => [
+                'code' => '<?php
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+                    class A {
+                        /** @var object */
+                        public $value;
+                        public function __construct() {
+                            $this->value = new C();
+                        }
+                    }
+                    final class B extends A {
+                        /** @var C */
+                        public $value;
+                    }
+
+                    function redeclared(A $v): string {
+                        $before = $v->value;
+                        if ($v instanceof B) {
+                            return $v->value->yay();
+                        }
+                        return $before::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NonInvariantDocblockPropertyType'],
+            ],
+            'instanceofForgetsTheResultOfAMethodASubclassMayOverride' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-mutation-free */
+                        public function value(): ?string {
+                            return null;
+                        }
+                    }
+                    final class B extends A {
+                        /** @psalm-mutation-free */
+                        public function value(): string {
+                            return "b";
+                        }
+                    }
+
+                    function method(A $v): string {
+                        if ($v->value() === null && $v instanceof B) {
+                            return $v->value();
+                        }
+                        return "";
+                    }',
+            ],
+            'falsyStoredConditionThatReadsTheVariableItselfDoesNotNarrow' => [
+                'code' => '<?php
+                    final class Node {}
+
+                    function selfRef(?Node $x, bool $ok): void {
+                        $ok = $x !== null && $ok;
+                        if (!$ok) {
+                            if ($x !== null) {
+                                echo "reachable";
+                            }
+                        }
+                    }',
+            ],
+            'falsyStoredConditionNarrowsToItsNegation' => [
+                'code' => '<?php
+                    final class Node {}
+                    final class Leaf {}
+
+                    function takesNode(Node $n): void {}
+                    function takesLeaf(Leaf $l): void {}
+
+                    function earlyReturn(?Node $initial): void {
+                        $missing = $initial === null;
+                        if ($missing) {
+                            return;
+                        }
+                        takesNode($initial);
+                    }
+
+                    function negatedFlag(?Node $initial): void {
+                        $missing = $initial === null;
+                        if (!$missing) {
+                            takesNode($initial);
+                        }
+                    }
+
+                    function elseOfAnInstanceofFlag(Node|Leaf $n): void {
+                        $is_node = $n instanceof Node;
+                        if ($is_node) {
+                            takesNode($n);
+                        } else {
+                            takesLeaf($n);
+                        }
+                    }
+
+                    function orFlag(?Node $a, ?Node $b): void {
+                        $either = $a === null || $b === null;
+                        if ($either) {
+                            return;
+                        }
+                        takesNode($a);
+                        takesNode($b);
+                    }
+
+                    function andFlag(?Node $a, ?Node $b): void {
+                        $both = $a !== null && $b !== null;
+                        if (!$both) {
+                            /** @psalm-check-type-exact $a = Node|null */;
+                            return;
+                        }
+                        takesNode($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringCheckedInTheRightOperandOfAnOrKeepsTheTypeOfANullCoalescedOffset' => [
+                'code' => '<?php
+                    final class VO {
+                        public function __construct(
+                            private readonly string|null $value
+                        ) {
+                        }
+                    }
+
+                    /** @var array{key?: mixed} */
+                    $array = [];
+
+                    $value = $array[\'key\'] ?? null;
+
+                    if (
+                        ($value !== null && ! is_string($value))
+                        ||
+                        (is_string($value) && empty($value))
+                    ) {
+                        throw new \\Exception();
+                    }
+
+                    new VO($value);',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'RiskyTruthyFalsyComparison'],
+                'php_version' => '8.1',
+            ],
+            'isArrayAndNotListThatDoesNotHoldKeepsTheOtherTypesOfTheUnion' => [
+                'code' => '<?php
+                    function test(array|int $value): void {
+                        if (is_array($value) && !array_is_list($value)) {
+                            return;
+                        }
+
+                        if (is_array($value)) {
+                            echo "array";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'notIdenticalKeepsNullOfBothOperandsWhereTheyDiffer' => [
+                'code' => '<?php
+                    function f(int|null $a, string|null $b): void {
+                        if ($a !== $b) {
+                            /** @psalm-check-type-exact $a = int|null */
+                            /** @psalm-check-type-exact $b = null|string */
+                        } else {
+                            /** @psalm-check-type-exact $a = int|null */
+                            /** @psalm-check-type-exact $b = null|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalKeepsFalseOfBothOperandsWhereTheyDiffer' => [
+                'code' => '<?php
+                    function f(array|false $a, string|false $b): void {
+                        if ($a !== $b) {
+                            /** @psalm-check-type-exact $a = array<array-key, mixed>|false */
+                            /** @psalm-check-type-exact $b = false|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalKeepsNullOfAScalarWhereTheyDiffer' => [
+                'code' => '<?php
+                    /**
+                     * @param \'int\'|\'string\' $scalar
+                     * @param \'int\'|\'string\'|null $other
+                     */
+                    function f($scalar, $other): void {
+                        if ($scalar !== $other) {
+                            /** @psalm-check-type-exact $other = \'int\'|\'string\'|null */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOfADocblockNotIdenticalIsNotNegated' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true !=string $x */
+                    function notStr(mixed $x): bool {
+                        return !is_string($x);
+                    }
+
+                    function g(int|string|null $x): void {
+                        if (!notStr($x)) {
+                            /** @psalm-check-type-exact $x = int|null|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalToAnArrayKeepsTheNonArrayOfTheOtherOperand' => [
+                'code' => '<?php
+                    /** @param bool|list<string> $skip */
+                    function k($skip): void {
+                        if (is_array($skip) && [\'*\'] !== $skip) {
+                        } else {
+                            /** @psalm-check-type-exact $skip = bool|list{\'*\'} */
+                        }
+
+                        if (!is_array($skip) || [\'*\'] === $skip) {
+                            /** @psalm-check-type-exact $skip = bool|list{\'*\'} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalToAListAfterArrayIsListKeepsTheArrayInTheElse' => [
+                'code' => '<?php
+                    /** @return array<string> */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $x = g();
+
+                    if (array_is_list($x) && [\'*\'] !== $x) {
+                        $r = 0;
+                    } else {
+                        $r = $x;
+                    }',
+                'assertions' => [
+                    '$r===' => '0|array<array-key, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'notIdenticalToAListAfterIsArrayAndArrayIsListKeepsTheArrayAfterTheExit' => [
+                'code' => '<?php
+                    /** @return array<string>|false */
+                    function g() {
+                        return false;
+                    }
+
+                    $x = g();
+
+                    if (is_array($x) && array_is_list($x) && [\'*\'] !== $x) {
+                        exit;
+                    }
+
+                    $r = $x;',
+                'assertions' => [
+                    '$r===' => 'array<array-key, string>|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'notIdenticalKeepsTheArrayKeyOfAVariableComparedWithANullableString' => [
+                'code' => '<?php
+                    /** @param array-key $dir */
+                    function t($dir, ?string $skip): void {
+                        if ($dir !== $skip) {
+                            /** @psalm-check-type-exact $dir = array-key */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalOfTwoPartiallyOverlappingUnionsKeepsBothUnions' => [
+                'code' => '<?php
+                    function h(int|string $a, string|bool $b): string {
+                        if ($a !== $b) {
+                            return "";
+                        }
+
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $b = bool|string */
+                        return (string) $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalOfAnOrChainGivesTheOperandsTheTypeOfTheComparedValues' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $metadata */
+                    function check(array $metadata, string $command): string {
+                        $version = $metadata["version"] ?? null;
+                        $metadataCommand = $metadata["command"] ?? null;
+                        $reason = $metadata["reason"] ?? null;
+
+                        if ($version !== 1 || $metadataCommand !== $command || $reason !== "OK") {
+                            throw new Exception("unexpected");
+                        }
+
+                        /** @psalm-check-type-exact $version = 1 */
+                        /** @psalm-check-type-exact $metadataCommand = string */
+                        /** @psalm-check-type-exact $reason = "OK" */
+                        return $metadataCommand;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'notIdenticalOfAFalsableValueKeepsTheNarrowingToFalse' => [
+                'code' => '<?php
+                    function eqFalse(string|false|null $a): string {
+                        if ($a === false) {
+                            /** @psalm-check-type-exact $a = false */
+                            return "no";
+                        }
+
+                        /** @psalm-check-type-exact $a = string|null */
+                        return (string) $a;
+                    }
+
+                    function sameFalsable(string|false $a, string|false $b): string {
+                        if ($a !== $b) {
+                            return "different";
+                        }
+
+                        /** @psalm-check-type-exact $a = false|string */
+                        return "same";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'notIdenticalKeepsTheIgnoredFalseOfTheNarrowedVariable' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function path(string $p): string|false {
+                        return $p === "" ? false : $p;
+                    }
+
+                    /** @return non-empty-string|false */
+                    function other(string $p) {
+                        return $p === "" ? false : $p;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): void {
+                        $file = path("a");
+
+                        if (other("b") !== $file) {
+                            return;
+                        }
+
+                        takesString($file);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalToAStringVariableThenExitingGivesTheString' => [
+                'code' => '<?php
+                    /** @param mixed $b */
+                    function f(string $a, $b): string {
+                        if ($b !== $a) {
+                            throw new Exception("not equal");
+                        }
+
+                        /** @psalm-check-type-exact $b = string */
+
+                        return $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalWithTheTypedVariableOnTheLeftGivesTheString' => [
+                'code' => '<?php
+                    /** @param mixed $b */
+                    function f(string $a, $b): string {
+                        if ($a !== $b) {
+                            throw new Exception("not equal");
+                        }
+
+                        /** @psalm-check-type-exact $b = string */
+
+                        return $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalOfTwoUnionsKeepsTheUnion' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): int|string {
+                        if ($a !== $b) {
+                            return 0;
+                        }
+
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $b = int|string */
+
+                        return $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'notIdenticalElseBranchOfAnUnrelatedPairIsUnchanged' => [
+                'code' => '<?php
+                    function f(string $a, string $b): string {
+                        if ($a !== $b) {
+                            return $a;
+                        }
+
+                        /** @psalm-check-type-exact $b = string */
+
+                        return $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'aTernaryBranchKnowsTheOrOfItsCondition' => [
                 'code' => '<?php
                     final class A {
@@ -161,15 +829,14 @@ final class TypeAlgebraTest extends TestCase
             ],
             'theNegatedTernaryConditionOnAnOffsetOfAVariableSetInALoopNarrowsIt' => [
                 'code' => '<?php
+                    /** @param list<array<string, mixed>> $files */
                     function f(array $files): string {
                         foreach ($files as $file) {
-                            echo (string) $file;
+                            echo count($file);
                         }
 
                         return !isset($file["a"]) ? "" : (is_string($file["a"]) ? $file["a"] : "");
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment'],
             ],
             'isAAndItsNegationAreDifferentConditions' => [
                 'code' => '<?php
@@ -299,6 +966,76 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'orOperandRepeatingOnlyAnInArrayConditionIsNoParadox' => [
+                'code' => '<?php
+                    /** @param list<string> $allowed */
+                    function f(string $a, array $allowed, ?int $b): void {
+                        if (!in_array($a, $allowed, true)) {
+                            return;
+                        }
+                        if (!in_array($a, $allowed, true) || $b === null) {
+                            echo "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchingAnotherPatternThatRemovesTheSameTaintsIsADifferentCondition' => [
+                'code' => '<?php
+                    function f(string $value): int {
+                        if ("transparent" === $value) {
+                            return 0;
+                        }
+                        if (preg_match("/^light-dark\\((.+)\\)$/s", $value)) {
+                            return 1;
+                        }
+                        if (preg_match("/^color-mix\\((.+)\\)$/s", $value)) {
+                            return 2;
+                        }
+
+                        return 3;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchingTwoPatternsThatRemoveTheSameTaintsIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string $v): int {
+                        if (preg_match(\'/^a\((.+)\)$/s\', $v) && preg_match(\'/^b\((.+)\)$/s\', $v)) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'notMatchingTwoPatternsThatRemoveTheSameTaintsIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string $v): int {
+                        if (!preg_match(\'/^a\((.+)\)$/s\', $v) && !preg_match(\'/^b\((.+)\)$/s\', $v)) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'startingWithTwoPrefixesThatFixTheUrlSchemeIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string $u): int {
+                        if (str_starts_with($u, "https://") && str_starts_with($u, "https://example.com/")) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'comparisonWithAValueThatChangedIsForgotten' => [
                 'code' => '<?php
                     final class C {
@@ -409,7 +1146,7 @@ final class TypeAlgebraTest extends TestCase
                      */
                     function f(array $x, array $row, array $failure): void {
                         if ($x === $row || $x === $failure) {
-                            /** @psalm-check-type-exact $x = array{error?: string, id?: int} */
+                            /** @psalm-check-type-exact $x = array{error: string}|array{id: int} */
                             echo "identical";
                         }
                     }',
@@ -676,6 +1413,196 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'longOrAndAndChainsNarrowLikeShortOnes' => [
+                'code' => '<?php
+                    function orChain(string $s): string {
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || $s === "f") {
+                            /** @psalm-check-type-exact $s = "a"|"b"|"c"|"d"|"e"|"f" */
+                            return $s;
+                        }
+
+                        /** @psalm-check-type-exact $s = string */
+                        return "";
+                    }
+
+                    function earlyReturnOnAnOrChain(?int $a, ?string $b, mixed $c): int {
+                        if ($a === null || $b === null || !is_string($c) || $c === "" || $a < 0 || $b === "x") {
+                            return 0;
+                        }
+
+                        /** @psalm-check-type-exact $a = int<0, max> */
+                        /** @psalm-check-type-exact $b = string */
+                        /** @psalm-check-type-exact $c = non-empty-string */
+                        return $a;
+                    }
+
+                    function andChain(?int $a, ?string $b, mixed $c): int {
+                        if ($a !== null && $b !== null && is_string($c) && $c !== "" && $a >= 0 && $b !== "x") {
+                            /** @psalm-check-type-exact $a = int<0, max> */
+                            /** @psalm-check-type-exact $c = non-empty-string */
+                            return $a;
+                        }
+
+                        return 0;
+                    }
+
+                    function andInADeepOrChain(int|string|null $a, int|string|null $b): void {
+                        if ($a === 1 || $a === 2 || $a === 3 || $a === 4 || (is_string($a) && $b !== null) || $a === 5) {
+                            /** @psalm-check-type-exact $a = 1|2|3|4|5|string */
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $a = int|null|string */
+                            echo "else";
+                        }
+                    }
+
+                    function elseifAfterAnOrChain(string $s): int {
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b" || $s === "c" || $s === "d" || $s === "e" || $s === "f") {
+                            /** @psalm-check-type-exact $s = "b"|"c"|"d"|"e"|"f" */
+                            return 2;
+                        }
+
+                        return 3;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'anOrChainInALoopIsAnalysedWithTheTypesOfEachPass' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $x = null;
+                        $y = null;
+                        foreach ($list as $v) {
+                            if ($x === null || $y === null || $v === 1 || $v === 2 || $v === 3) {
+                                /** @psalm-check-type-exact $x = 1|null */
+                                echo "if";
+                            } else {
+                                /** @psalm-check-type-exact $x = 1 */
+                                /** @psalm-check-type-exact $y = "y" */
+                                /** @psalm-check-type-exact $v = int */
+                                echo "else";
+                            }
+                            $x = 1;
+                            if ($v > 5) {
+                                $y = "y";
+                            }
+                        }
+                    }',
+            ],
+            'anOrChainOfASwitchInALoopIsAnalysedWithTheTypesOfEachPass' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $y = 1;
+                        foreach ($list as $v) {
+                            switch ($v) {
+                                default:
+                                    if ($v === $y || $v === 7 || $v === 8 || $v === 9) {
+                                        /** @psalm-check-type-exact $v = 1|2|7|8|9 */
+                                        echo "a";
+                                    }
+                            }
+                            $y = 2;
+                        }
+                    }',
+            ],
+            'longOrChainsExcludingLiteralsNarrowEachOperand' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function literals(string $s): void {
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e") {
+                            /** @psalm-check-type-exact $s = "a"|"b"|"c"|"d"|"e" */
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param 1|2|3|4|5|6 $i */
+                    function ints(int $i): void {
+                        if ($i === 1 || $i === 2 || $i === 3 || $i === 4 || $i === 5) {
+                            /** @psalm-check-type-exact $i = 1|2|3|4|5 */
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $i = 6 */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function assignedInTheChain(string $s): void {
+                        if ($s === "a" || $s === "b" || ($t = $s) === "c" || $s === "d" || $t === "e") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "c"|"e"|"f"|"g" */
+                            /** @psalm-check-type-exact $t = "d"|"f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s
+                     * @param "x"|"y"|"z" $o
+                     */
+                    function reassignedInTheChain(string $s, string $o): void {
+                        if ($s === "a" || $s === "b" || $s === "c" || ($s = $o) === "y" || $s === "z") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "x" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function withAnAnd(string $s, bool $b): void {
+                        if ($s === "a" || $s === "b" || ($s === "c" && $b) || $s === "d" || $s === "e") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "c"|"f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function twoVariables(string $s, string $u): void {
+                        if ($s === "a" || $u === "a" || $s === "b" || $u === "b" || $s === "c" || $u === "c") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "d"|"e"|"f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function byReference(string $s): void {
+                        $r = &$s;
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $r = "f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param list<"a"|"b"|"c"|"d"|"e"> $l */
+                    function inALoop(array $l): void {
+                        foreach ($l as $s) {
+                            while ($s === "a" || $s === "b" || $s === "c" || $s === "d") {
+                                $s = $s === "a" ? "e" : "a";
+                            }
+                            /** @psalm-check-type-exact $s = "e" */
+                            echo $s;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'anOrAssigningAVariableOnTheRightDoesNotAssertItsNewValueWhereTheLeftIsTrue' => [
                 'code' => '<?php
                     function load(?int $x): ?int {
@@ -814,6 +1741,18 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'aConditionReassigningAVariableComparedLooselyToZeroIsNoParadox' => [
+                'code' => '<?php
+                    function f(string $n): int {
+                        if (($h = fopen($n, "wb")) == 0) {
+                            return 1;
+                        }
+                        if (($h = fopen($n, "rb")) == 0) {
+                            return 2;
+                        }
+                        return 0;
+                    }',
             ],
             'anIfConditionAssigningAnAndKeepsTheNarrowingOfItsOperands' => [
                 'code' => '<?php
@@ -2551,10 +3490,25 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
             ],
-            'orOfAValueAnEarlierConditionExcludedAndAnotherIsNotParadoxical' => [
+            'inArrayOfLiteralsWithAValueAnEarlierConditionExcludedIsNotParadoxical' => [
                 'code' => '<?php
                     function test(string $value): int {
                         if ($value === "a") {
+                            return 1;
+                        }
+
+                        if (in_array($value, ["a", "b"], true)) {
+                            return 2;
+                        }
+
+                        return 3;
+                    }',
+                'assertions' => [],
+            ],
+            'orOfValuesOfOneVariableNoneExcludedIsNotParadoxical' => [
+                'code' => '<?php
+                    function test(string $value): int {
+                        if ($value === "c") {
                             return 1;
                         }
 
@@ -2581,6 +3535,112 @@ final class TypeAlgebraTest extends TestCase
                         }
 
                         return 0;
+                    }',
+                'assertions' => [],
+            ],
+            'orOfAndsTooLargeToNegateWithNoDeadOperandIsNotReported' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, int $x1, int $x2, int $x3, int $x4, int $x5, int $x6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3)) {
+                            return;
+                        }
+
+                        if (!is_string($a1) && $x1 > 1
+                            || !is_string($a2) && $x2 > 1
+                            || !is_string($a3) && $x3 > 1
+                            || is_string($a4) && $x4 > 1
+                            || is_string($a5) && $x5 > 1
+                            || is_string($a6) && $x6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'orOfAndsTooLargeToNegateAssigningTheVariablesItTestsIsNotParadoxical' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fetch() {
+                        return rand(0, 1) ? "a" : 1;
+                    }
+
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, bool $g1, bool $g2, bool $g3, bool $g4, bool $g5, bool $g6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6)) {
+                            return;
+                        }
+
+                        if ($g1 && is_string($a1 = fetch())
+                            || $g2 && is_string($a2 = fetch())
+                            || $g3 && is_string($a3 = fetch())
+                            || $g4 && is_string($a4 = fetch())
+                            || $g5 && is_string($a5 = fetch())
+                            || $g6 && is_string($a6 = fetch())
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'orOfAndsTooLargeToNegateComparedInASwitchIsNotParadoxical' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     * @param mixed $a7
+                     * @param mixed $a8
+                     * @param mixed $a9
+                     * @param mixed $a10
+                     * @param mixed $a11
+                     * @param mixed $a12
+                     * @param mixed $a13
+                     * @param mixed $a14
+                     * @param mixed $a15
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, $a7, $a8, $a9, $a10, $a11, $a12, $a13, $a14, $a15, bool $g1, bool $g2, bool $g3, bool $g4, bool $g5, bool $g6, bool $g7, bool $g8, bool $g9, bool $g10, bool $g11, bool $g12, bool $g13, bool $g14, bool $g15): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6) || is_string($a7) || is_string($a8) || is_string($a9) || is_string($a10) || is_string($a11) || is_string($a12) || is_string($a13) || is_string($a14) || is_string($a15)) {
+                            return;
+                        }
+
+                        switch (false) {
+                            case is_string($a1) && $g1
+                                || is_string($a2) && $g2
+                                || is_string($a3) && $g3
+                                || is_string($a4) && $g4
+                                || is_string($a5) && $g5
+                                || is_string($a6) && $g6
+                                || is_string($a7) && $g7
+                                || is_string($a8) && $g8
+                                || is_string($a9) && $g9
+                                || is_string($a10) && $g10
+                                || is_string($a11) && $g11
+                                || is_string($a12) && $g12
+                                || is_string($a13) && $g13
+                                || is_string($a14) && $g14
+                                || is_string($a15) && $g15:
+                                echo "match";
+                                break;
+                        }
                     }',
                 'assertions' => [],
             ],
@@ -2867,6 +3927,25 @@ final class TypeAlgebraTest extends TestCase
                             $a = new B;
                         } elseif ($b) {
                             // do nothing
+                        } else {
+                            return new A;
+                        }
+
+                        if (!$a) return $b;
+                        return $a;
+                    }',
+            ],
+            'twoVarLogicWithANewObjectOrNullAssignedInBranchesReinforcedInIf' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    function foo(bool $c, ?A $b): A {
+                        $a = $c ? new B : null;
+                        if ($a) {
+                            $a = new B;
+                        } elseif ($b) {
+                            $a = null;
                         } else {
                             return new A;
                         }
@@ -4001,6 +5080,197 @@ final class TypeAlgebraTest extends TestCase
                     '$var===' => "''|'x'",
                 ],
             ],
+            'offsetKnownBeforeAnArrayUnionIsKeptAfterTheArrayWasAssigned' => [
+                'code' => '<?php
+                    final class O {
+                        public ?int $p = null;
+                    }
+
+                    /** @param array<string, O> $b */
+                    function f(O $o, array $b): int {
+                        $a = ["o" => $o];
+
+                        if ($a["o"]->p === null) {
+                            return 0;
+                        }
+
+                        $a += $b;
+                        $v = $a["o"]->p;
+                        /** @psalm-check-type-exact $v = int */
+
+                        return $v;
+                    }',
+            ],
+            'offsetReadWithAKeyTheRightSideOfAnArrayUnionAssignsIsNotKept' => [
+                'code' => '<?php
+                    /** @param array{1: int, 2: string} $a */
+                    function f(array $a): string {
+                        $k = 1;
+                        $_v = $a[$k];
+                        $a += [$k = 2];
+                        $w = $a[$k];
+                        /** @psalm-check-type-exact $w = string */
+
+                        return $w;
+                    }',
+            ],
+            'offsetKnownBeforeAnArrayUnionIsNotKeptWhenItsRightSideAssignsTheArray' => [
+                'code' => '<?php
+                    final class O {
+                        public ?int $p = null;
+                    }
+
+                    function f(O $o, O $o2): ?int {
+                        $a = ["o" => $o];
+
+                        if ($a["o"]->p === null) {
+                            return 0;
+                        }
+
+                        $a += ($a = ["o" => $o2]);
+                        $v = $a["o"]->p;
+                        /** @psalm-check-type-exact $v = int|null */
+
+                        return $v;
+                    }',
+            ],
+            'offsetKnownBeforeAnArrayUnionIntoAnOffsetIsKept' => [
+                'code' => '<?php
+                    /** @param array<string, int> $b */
+                    function f(array $b, int $i): int {
+                        $a = ["x" => ["y" => $i > 0 ? $i : null]];
+
+                        if ($a["x"]["y"] === null) {
+                            return 0;
+                        }
+
+                        $a["x"] += $b;
+                        $v = $a["x"]["y"];
+                        /** @psalm-check-type-exact $v = int<1, max> */
+
+                        return $v;
+                    }',
+            ],
+            'offsetKnownBeforeAnArrayUnionIntoAPropertyIsKept' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, int|null> */
+                        public array $a = [];
+                    }
+
+                    /** @param array<string, int> $b */
+                    function f(A $o, array $b): int {
+                        if (!isset($o->a["y"])) {
+                            return 0;
+                        }
+
+                        $o->a += $b;
+                        $v = $o->a["y"];
+                        /** @psalm-check-type-exact $v = int */
+
+                        return $v;
+                    }',
+            ],
+            'referenceToAnOffsetIsDetachedWhenEveryBranchReassignsTheArray' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $_v = $a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $_v = $a["x"];
+                    }
+
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 1 */',
+            ],
+            'referenceToAnOffsetFollowsWhatEveryBranchWritesToIt' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a["x"] = 2;
+                    } else {
+                        $a["x"] = 3;
+                    }
+
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 2|3 */',
+            ],
+            'referenceToAnOffsetIsDetachedWhenOneBranchReassignsTheArray' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $_v = $a["x"];
+                    } else {
+                        $_v = $a["x"];
+                    }
+
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 1 */',
+            ],
+            'offsetBoundByReferenceIsDetachedWhenEveryBranchReassignsTheArray' => [
+                'code' => '<?php
+                    $y = 1;
+                    $a = [];
+                    $a["x"] = &$y;
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $_v = $a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $_v = $a["x"];
+                    }
+
+                    $s = $y;
+                    /** @psalm-check-type-exact $s = 1 */',
+            ],
+            'referenceToAnOffsetEveryBranchBindsAgainFollowsTheNewOffset' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $r = &$a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $r = &$a["x"];
+                    }
+
+                    $a["x"] = 7;
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 7 */',
+            ],
+            'referenceToAPropertyIsDetachedWhenABranchReassignsTheObject' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 1;
+                    }
+
+                    function f(O $o): void {
+                        $o->p = 1;
+                        $r = &$o->p;
+
+                        if (rand(0, 1)) {
+                            $o = new O();
+                            $o->p = 2;
+                        } else {
+                            $o->p = 3;
+                        }
+
+                        $s = $r;
+                        /** @psalm-check-type-exact $s = 1|3 */
+                    }',
+            ],
             'offsetKnownFromTheConditionIsKeptWhenTheArrayIsOnlyUnioned' => [
                 'code' => '<?php
                     $a = ["test" => rand(0, 1) ? null : "x"];
@@ -4051,6 +5321,332 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [
                     '$var===' => "''|'x'",
                 ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInAnElseIf' => [
+                'code' => '<?php
+                    $a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if (rand(0, 1)) {
+                    } elseif ($a["test"] === null) {
+                        $a = ["test" => ""];
+                    }
+
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'|null",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInTheElse' => [
+                'code' => '<?php
+                    $a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if ($a["test"] !== null) {
+                    } else {
+                        $a = ["test" => ""];
+                    }
+
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInANestedIf' => [
+                'code' => '<?php
+                    $a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if ($a["test"] === null) {
+                        if (rand(0, 1)) {
+                            $a = ["test" => ""];
+                        }
+                    }
+
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'|null",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): string {
+                        $a = ["test" => rand(0, 1) ? null : "x"];
+
+                        if ($a["test"] === null) {
+                            foreach ($xs as $_) {
+                                $a = ["test" => ""];
+                            }
+                        }
+
+                        $var = $a["test"];
+                        /** @psalm-check-type-exact $var = ""|"x"|null */
+
+                        return (string) $var;
+                    }',
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenThePropertyIsReassigned' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array{test: ""|"x"|null} */
+                        public array $a = ["test" => null];
+                    }
+
+                    $o = new A();
+                    $o->a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if ($o->a["test"] === null) {
+                        $o->a = ["test" => ""];
+                    }
+
+                    $var = $o->a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'",
+                ],
+            ],
+            'arrayIsReplacedWhenTheConditionOnAnOffsetAlwaysHolds' => [
+                'code' => '<?php
+                    $dummy = ["test" => ""];
+
+                    $a = ["test" => null];
+
+                    if ($a["test"] === null) {
+                        $a = $dummy;
+                    }
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$a===' => "array{test: ''}",
+                    '$var===' => "''",
+                ],
+            ],
+            'offsetIsStillSetWhenTheConditionOnItAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param array{test: null} $a */
+                    function f(array $a): void {
+                        if ($a["test"] === null) {
+                            echo "x";
+                        }
+                        /** @psalm-check-type-exact $a = array{test: null} */
+                    }',
+            ],
+            'offsetIsStillSetWhenTheConditionOnItNeverHolds' => [
+                'code' => '<?php
+                    /** @param array{test: int} $a */
+                    function f(array $a): void {
+                        if (is_string($a["test"])) {
+                            echo "x";
+                        }
+                        /** @psalm-check-type-exact $a = array{test: int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'offsetIsWrittenWhenTheConditionOnItAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param array{test: null} $a */
+                    function f(array $a): void {
+                        if ($a["test"] === null) {
+                            $a["test"] = "";
+                        }
+                        /** @psalm-check-type-exact $a = array{test: \'\'} */
+                    }',
+            ],
+            'nestedArrayIsReplacedWhenTheConditionOnItsOffsetAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param array{x: array{test: null}, y: int} $a */
+                    function f(array $a): void {
+                        if ($a["x"]["test"] === null) {
+                            $a = ["x" => ["test" => ""], "y" => 1];
+                        }
+                        /** @psalm-check-type-exact $a = array{x: array{test: \'\'}, y: 1} */
+                    }',
+            ],
+            'listIsReplacedWhenTheConditionOnAnOffsetAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param list{null, int} $a */
+                    function f(array $a): void {
+                        if ($a[0] === null) {
+                            $a = [1, 2];
+                        }
+                        /** @psalm-check-type-exact $a = list{1, 2} */
+                    }',
+            ],
+            'unsealedArrayIsReplacedWhenTheConditionOnAnOffsetAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param array{test: null, ...<string, int>} $a */
+                    function f(array $a): void {
+                        if ($a["test"] === null) {
+                            $a = ["test" => ""];
+                        }
+                        /** @psalm-check-type-exact $a = array{test: \'\'} */
+                    }',
+            ],
+            'optionalOffsetIsKeptWhenTheConditionOnItNeverHolds' => [
+                'code' => '<?php
+                    /** @param array{test?: int, other: int} $a */
+                    function f(array $a): void {
+                        if (isset($a["test"]) && is_string($a["test"])) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = array{other: int, test?: int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'otherTypesOfAUnionAreKeptWhenTheArrayCannotBeTheValue' => [
+                'code' => '<?php
+                    /** @param array{test: null}|string $a */
+                    function f($a): void {
+                        if (is_array($a) && $a["test"] !== null) {
+                            /** @psalm-check-type-exact $a = never */
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = array{test: null}|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'coalescedOffsetOfAnArrayThatCannotBeIsTheDefault' => [
+                'code' => '<?php
+                    /** @param array{t: null} $a */
+                    function f(array $a): void {
+                        if ($a["t"] !== null) {
+                            $q = $a["o"] ?? "d";
+                            /** @psalm-check-type-exact $q = "d" */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'coalescedOffsetOfAVariableThatCannotBeIsTheDefault' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+
+                        if ($a !== null) {
+                            $q = $a["o"] ?? "d";
+                            /** @psalm-check-type-exact $q = "d" */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'emptyOffsetOfAnArrayThatCannotBeIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array{t: null} $a */
+                    function f(array $a): void {
+                        if ($a["t"] !== null) {
+                            if (empty($a["o"])) {
+                                echo "x";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'listIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
+                'code' => '<?php
+                    /** @param list{null, int} $a */
+                    function f(array $a): void {
+                        if ($a[0] !== null) {
+                            $a[2] = 1;
+                        }
+                        /** @psalm-check-type-exact $a = list{null, int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'arrayIsKeptWhenOffsetsAreWrittenWhereItCannotBe' => [
+                'code' => '<?php
+                    /** @param array{test: null} $a */
+                    function f(array $a): void {
+                        if ($a["test"] !== null) {
+                            $a["other"] = 1;
+                            $a["x"]["y"] = 2;
+                        }
+                        /** @psalm-check-type-exact $a = array{test: null} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'arrayIsKeptWhenAnOffsetOfAnItemIsWrittenWhereTheItemCannotBe' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<int<0, max>, list{"", int}> $t
+                     * @param int<0, max> $i
+                     */
+                    function f(array $t, int $i): void {
+                        if ($t[$i][0] !== "") {
+                            $t[$i][0] = "g";
+                        }
+                        $item = $t[$i];
+                        /** @psalm-check-type-exact $t = non-empty-array<int<0, max>, list{"", int}> */
+                        /** @psalm-check-type-exact $item = list{"", int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'offsetOfAnEmptyArrayIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        if (isset($a["k"])) {}
+                        $a["k"]["y"] = 1;
+                        /** @psalm-check-type-exact $a = array{k: array{y: 1}} */
+                    }',
+            ],
+            'offsetThatIsNotSetIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                                $a["k"]["y"] = 1;
+                            }
+                            /** @psalm-check-type-exact $a = array{k?: array{y: 1}|null, ...<string, mixed>} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'offsetThatDoesNotExistIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]["n"]) && !array_key_exists("k", $a)) {
+                            $a["k"]["x"] = "y";
+                            /** @psalm-check-type-exact $a = array{k: array{x: "y"}, ...<string, array<string, string>>} */
+                        }
+                    }',
+            ],
+            'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
+                'code' => '<?php
+                    /** @param array{x: int} $a */
+                    function f(array $a): void {
+                        if (!is_array($a)) {
+                            $a["y"] = 1;
+                        }
+                        /** @psalm-check-type-exact $a = array{x: int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'propertyNotInitializedYetIsInitializedByAnOffsetWrite' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, int> */
+                        private array $cache;
+
+                        /** @return array<string, int> */
+                        public function get(): array {
+                            if (!isset($this->cache)) {
+                                $this->cache["a"] = 1;
+                                /** @psalm-check-type-exact $this->cache = array{a: 1} */
+                            }
+
+                            return $this->cache;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor', 'RedundantPropertyInitializationCheck'],
             ],
             'offsetKnownFromTheConditionIsKeptWhenTheArrayIsNotReassigned' => [
                 'code' => '<?php
@@ -4592,50 +6188,6 @@ final class TypeAlgebraTest extends TestCase
                         return (int) $y;
                     }',
             ],
-            'nullCheckStoredInVariableIsKeptWhenAClosureCapturingItByValueIsSpreadFromAnArray' => [
-                'code' => '<?php
-                    function run(callable ...$cs): void {
-                        foreach ($cs as $c) {
-                            $c();
-                        }
-                    }
-
-                    function f(?string $x): int {
-                        $f = function () use ($x): void {
-                            echo (string) $x;
-                        };
-                        $notNull = $x !== null;
-                        run(...[$f]);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-            ],
-            'nullCheckStoredInVariableIsKeptWhenAClosureCapturingAnotherVariableByReferenceIsSpreadFromAnArray' => [
-                'code' => '<?php
-                    function run(callable ...$cs): void {
-                        foreach ($cs as $c) {
-                            $c();
-                        }
-                    }
-
-                    function f(?string $x, ?string $y): int {
-                        $f = function () use (&$y): void {
-                            $y = null;
-                        };
-                        $notNull = $x !== null;
-                        run(...[$f]);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return (int) $y;
-                    }',
-            ],
             'nullCheckStoredInVariableIsKeptWhenAClosureCapturingItByReferenceIsNotPassed' => [
                 'code' => '<?php
                     function run(callable $c): void {
@@ -4858,6 +6410,209 @@ final class TypeAlgebraTest extends TestCase
                         return 0;
                     }',
             ],
+            'orOfANegatedAndAPositiveDocblockArrayAssertionKeepsTheNonArrays' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true list<mixed> $x */
+                    function isList(mixed $x): bool {
+                        return is_array($x) && array_is_list($x);
+                    }
+
+                    /** @psalm-assert-if-true array<string, int> $x */
+                    function isMapInt(mixed $x): bool {
+                        return is_array($x);
+                    }
+
+                    /** @param array<array-key, mixed>|bool $x */
+                    function f(array|bool $x): void {
+                        if (!isList($x) || isMapInt($x)) {
+                            /** @psalm-check-type-exact $x = array<string, int>|bool */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'elseOfAnIfTrueIfFalseArrayAssertionIsTheIfFalseType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true list<string> $arg
+                     * @psalm-assert-if-false array<string, string> $arg
+                     */
+                    function is_list_or_map(mixed $arg): bool {
+                        return is_array($arg) && array_is_list($arg);
+                    }
+
+                    /** @param array<string, string>|list<string>|null $foo */
+                    function f($foo): void {
+                        if (!is_list_or_map($foo)) {
+                            /** @psalm-check-type-exact $foo = array<string, string> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'xorNarrowsBothOperandsInTheBranchesThatFollow' => [
+                'code' => '<?php
+                    interface Runner {
+                        public function run(): void;
+                    }
+
+                    function process(object $a, object $b): void {
+                        if ($a instanceof Runner xor $b instanceof Runner) {
+                            return;
+                        }
+
+                        if ($a instanceof Runner) {
+                            $b->run();
+                        }
+                    }
+
+                    function bothOrNone(?string $a, ?int $b): int {
+                        if ($a === null xor $b === null) {
+                            return 0;
+                        }
+
+                        if ($a === null) {
+                            return 1;
+                        }
+
+                        return strlen($a) + $b;
+                    }',
+            ],
+            'xorNarrowsTheOtherOperandInsideItsBranch' => [
+                'code' => '<?php
+                    /** @return true */
+                    function onlyOne(bool $a, bool $b): bool {
+                        if ($a xor $b) {
+                            if ($a) {
+                                return !$b;
+                            }
+
+                            return $b;
+                        }
+
+                        return true;
+                    }
+
+                    /** @return true */
+                    function negated(bool $a, bool $b): bool {
+                        if (!($a xor $b)) {
+                            return true;
+                        }
+
+                        return $a ? !$b : $b;
+                    }',
+            ],
+            'xorWithAnAssignmentInAnOperandKeepsBothTypes' => [
+                'code' => '<?php
+                    function f(bool $c, ?string $s): string {
+                        if ($c xor ($t = $s) !== null) {
+                            return $t ?? "a";
+                        }
+
+                        return $t ?? "b";
+                    }',
+            ],
+            'xorChainOfSixOperandsIsAnalysed' => [
+                'code' => '<?php
+                    function chain6(bool $a, bool $b, bool $c, bool $d, bool $e, bool $f): int {
+                        if ($a xor $b xor $c xor $d xor $e xor $f) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'xorOfOperandsWhoseDisjunctionIsKnownIsNotRedundant' => [
+                'code' => '<?php
+                    function wp(string $element): string {
+                        $noopen  = !str_contains($element, "[");
+                        $noclose = !str_contains($element, "]");
+                        if ($noopen || $noclose) {
+                            if ($noopen xor $noclose) {
+                                return "stray";
+                            }
+                            return "none";
+                        }
+                        return "both";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'xorOfTwoChecksOfOneVariableNarrowsIt' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f(int|string|bool $x) {
+                        if (is_int($x) xor is_string($x)) {
+                            return $x;
+                        }
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'xorOfOperandsWhoseNegatedDisjunctionIsKnownIsNotRedundant' => [
+                'code' => '<?php
+                    function negatedSide(bool $a, bool $b): string {
+                        if (!$a || !$b) {
+                            if ($a xor $b) {
+                                return "one";
+                            }
+                            return "none";
+                        }
+                        return "both";
+                    }',
+            ],
+            'boolVarNarrowingKeptAfterUnrelatedReassignmentInElseifCondition' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+                    function f(?Bag $b, ?Bag $x, ?Bag $y, bool $c, bool $d): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            echo 1;
+                        } elseif ($d && (($y = $b) !== null)) {
+                            echo 2;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
+            'boolVarNarrowingKeptAfterUnrelatedReassignmentInConjunctionBeforeOr' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+                    function f(?Bag $b, ?Bag $x, ?Bag $y, bool $c): bool {
+                        $has = $x !== null;
+                        return ($c && (($y = $b) !== null)) || ($has && $x->get() > 0);
+                    }',
+            ],
+            'boolVarNarrowingKeptAfterReferenceAssignmentOfAnotherVariable' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+                    function f(?Bag $b, ?Bag $x, ?Bag $y, bool $c): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            $y = &$b;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -4868,6 +6623,140 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assignedAlwaysTrueCallKeepsItsClauses' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-assert-if-true string $m
+                     * @return ($m is string ? true : false)
+                     */
+                    function isStr(mixed $m): bool {
+                        return is_string($m);
+                    }
+
+                    function f(string $s): void {
+                        $y = isStr($s);
+                        if (!$y) {
+                            echo strlen($s);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NoValue',
+                'error_levels' => ['DocblockTypeContradiction'],
+                'php_version' => '8.0',
+            ],
+            'identityWithTrueOfTrueVarReportsTheIdentity' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            if ($b === true) {}
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:13 - Type true for $b is always true',
+            ],
+            'identityWithFalseOfFalseVarReportsTheIdentity' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): void {
+                        if (!$b) {
+                            if ($b !== false) {}
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:13 - Type false for $b is always false, so its negation can never be true',
+            ],
+            'propertyNotInitializedYetIsCheckedWhenAnOffsetWriteInitializesIt' => [
+                'code' => '<?php
+                    interface EntityType {}
+                    interface ContentEntityType extends EntityType {}
+
+                    final class A {
+                        /** @var ContentEntityType[] */
+                        private $moderated = [];
+
+                        /** @param array<string, EntityType> $definitions */
+                        public function f(array $definitions): void {
+                            if (!isset($this->moderated)) {
+                                foreach ($definitions as $id => $definition) {
+                                    $this->moderated[$id] = $definition;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+                'error_levels' => ['DocblockTypeContradiction', 'RedundantPropertyInitializationCheck'],
+            ],
+            'offsetOfAnArrayThatCannotBeIsNever' => [
+                'code' => '<?php
+                    /** @param array{test: null, other: int} $a */
+                    function f(array $a): void {
+                        if ($a["test"] !== null) {
+                            $b = $a["other"];
+                            echo $b;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'offsetOfAVariableThatCannotBeIsNever' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+
+                        if ($a !== null) {
+                            $b = $a["x"];
+                            echo $b;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'contradictionAfterAnIfThatConditionallyDefinesAVariable' => [
+                'code' => '<?php
+                    function a(array $l): bool {
+                        if (is_array($l) && isset($l["a"])) {
+                            $after = $l["a"];
+                        }
+
+                        if (!is_array($l)) {
+                            return false;
+                        }
+
+                        return true;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['RedundantCondition', 'MixedAssignment'],
+            ],
+            'contradictionAfterAnIfThatLeavesWhenItsConditionHolds' => [
+                'code' => '<?php
+                    function a(array $l, bool $b): bool {
+                        if (is_array($l) && $b) {
+                            return true;
+                        }
+
+                        if (!is_array($l)) {
+                            return false;
+                        }
+
+                        return true;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['RedundantCondition'],
+            ],
+            'contradictionInAnElseIfAfterAnIfOnTheSameVariable' => [
+                'code' => '<?php
+                    function a(array $l, bool $b): void {
+                        if (is_array($l) && $b) {
+                        } elseif (!is_array($l)) {
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['RedundantCondition'],
+            ],
             'aTernaryConditionReassigningAVariableDropsTheEarlierClausesOfIt' => [
                 'code' => '<?php
                     function g(): ?int {
@@ -5319,176 +7208,6 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
-            'nullCheckStoredInVariableIsForgottenWhenAClosureCapturingItByReferenceIsSpreadFromAnArrayLiteral' => [
-                'code' => '<?php
-                    function run(callable ...$cs): void {
-                        foreach ($cs as $c) {
-                            $c();
-                        }
-                    }
-
-                    function f(?string $x): int {
-                        $f = function () use (&$x): void {
-                            $x = null;
-                        };
-                        $notNull = $x !== null;
-                        run(...[$f]);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-            ],
-            'nullCheckStoredInVariableIsForgottenWhenAClosureCapturingItByReferenceIsSpreadFromAVariable' => [
-                'code' => '<?php
-                    function run(callable ...$cs): void {
-                        foreach ($cs as $c) {
-                            $c();
-                        }
-                    }
-
-                    function f(?string $x): int {
-                        $f = function () use (&$x): void {
-                            $x = null;
-                        };
-                        $notNull = $x !== null;
-                        $arr = [$f];
-                        run(...$arr);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-            ],
-            'nullCheckStoredInVariableIsForgottenWhenAClosureCapturingItByReferenceIsPassedInAList' => [
-                'code' => '<?php
-                    /** @param list<callable> $cs */
-                    function runAll(array $cs): void {
-                        foreach ($cs as $c) {
-                            $c();
-                        }
-                    }
-
-                    function f(?string $x): int {
-                        $f = function () use (&$x): void {
-                            $x = null;
-                        };
-                        $notNull = $x !== null;
-                        runAll([$f]);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-            ],
-            'nullCheckStoredInVariableIsForgottenWhenAClosureCapturingItByReferenceIsPassedInAShape' => [
-                'code' => '<?php
-                    /** @param array{cb: callable} $o */
-                    function runCb(array $o): void {
-                        $o["cb"]();
-                    }
-
-                    function f(?string $x): int {
-                        $o = ["cb" => function () use (&$x): void {
-                            $x = null;
-                        }];
-                        $notNull = $x !== null;
-                        runCb($o);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-            ],
-            'nullCheckStoredInVariableIsForgottenWhenAClosureCapturingItByReferenceIsPassedInAGenericObject' => [
-                'code' => '<?php
-                    /** @template-covariant T */
-                    final class Box {
-                        /** @param T $v */
-                        public function __construct(public readonly mixed $v) {}
-                    }
-
-                    /** @param Box<callable> $b */
-                    function runBox(Box $b): void {
-                        ($b->v)();
-                    }
-
-                    function f(?string $x): int {
-                        $f = function () use (&$x): void {
-                            $x = null;
-                        };
-                        $b = new Box($f);
-                        $notNull = $x !== null;
-                        runBox($b);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'nullCheckStoredInVariableIsForgottenWhenAClosureReturningAClosureCapturingItByReferenceIsPassed' => [
-                'code' => '<?php
-                    function runReturned(callable $c): void {
-                        $c()();
-                    }
-
-                    function f(?string $x): int {
-                        $g = function () use (&$x): void {
-                            $x = null;
-                        };
-                        $f = fn() => $g;
-                        $notNull = $x !== null;
-                        runReturned($f);
-
-                        if ($notNull) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-                'error_levels' => ['MissingClosureReturnType', 'MixedFunctionCall'],
-            ],
-            'nullCheckAssignedWithACallGivenAnArrayOfAClosureCapturingItByReferenceIsForgotten' => [
-                'code' => '<?php
-                    function run(callable ...$cs): bool {
-                        foreach ($cs as $c) {
-                            $c();
-                        }
-                        return true;
-                    }
-
-                    function f(?string $x): int {
-                        $f = function () use (&$x): void {
-                            $x = null;
-                        };
-                        $r = $x !== null && run(...[$f]);
-
-                        if ($r) {
-                            return strlen($x);
-                        }
-
-                        return 0;
-                    }',
-                'error_message' => 'PossiblyNullArgument',
-            ],
             'nullCheckAssignedWithACallOfAClosureCapturingItByReferenceIsForgotten' => [
                 'code' => '<?php
                     function f(?string $x): int {
@@ -5756,7 +7475,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }
                     PHP,
-                'error_message' => 'PossiblyNullReference',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:18',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5834,6 +7553,209 @@ final class TypeAlgebraTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:52',
+            ],
+            'deadOperandNextToAnotherValueOfTheSameVariableIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if ("term_id" === $o) {
+                            return "a";
+                        }
+
+                        if ("id" === $o || "term_id" === $o) {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44',
+            ],
+            'deadLeftOperandNextToAnotherValueOfTheSameVariableIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if ($o === "a") {
+                            return "a";
+                        }
+
+                        if ($o === "a" || $o === "b") {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'deadOperandOfTheSameVariableInAnElseIfIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if ($o === "a") {
+                            return "a";
+                        } elseif ($o === "b" || $o === "a") {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:49',
+            ],
+            'deadOperandOfAnElseIfAfterALongChainOfOrsIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e") {
+                        } elseif ($s === "f" || $s === "c") {}
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:49',
+            ],
+            'deadOperandOfAValueAnInArrayExcludedIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if (in_array($o, ["term_id", "slug"], true)) {
+                            return "a";
+                        }
+
+                        if ($o === "id" || $o === "term_id") {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44',
+            ],
+            'deadOperandOfTheSameVariableInAChainOfOrsIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if ($o === "c") {
+                            return "a";
+                        }
+
+                        if ($o === "a" || $o === "c" || $o === "b") {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:43',
+            ],
+            'deadOperandDeepInALongChainOfOrsIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if ($o === "c") {
+                            return "a";
+                        }
+
+                        if ($o === "a" || $o === "b" || $o === "d" || $o === "e" || $o === "f" || $o === "c" || $o === "g") {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:99',
+            ],
+            'deadOperandOfAnOrOfAndsTooLargeToNegateIsParadoxical' => [
+                'code' => '<?php
+                    /** @param mixed $a */
+                    function f($a, int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, int $x4, int $y4, int $x5, int $y5, int $x6, int $y6): void {
+                        if (is_string($a)) {
+                            return;
+                        }
+
+                        if ($x1 > 1 && $y1 > 1
+                            || $x2 > 1 && $y2 > 1
+                            || is_string($a)
+                            || $x3 > 1 && $y3 > 1
+                            || $x4 > 1 && $y4 > 1
+                            || $x5 > 1 && $y5 > 1
+                            || $x6 > 1 && $y6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'orOfAndsTooLargeToNegateWithOnlyDeadOperandsIsParadoxical' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, int $x1, int $x2, int $x3, int $x4, int $x5, int $x6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6)) {
+                            return;
+                        }
+
+                        if (is_string($a1) && $x1 > 1
+                            || is_string($a2) && $x2 > 1
+                            || is_string($a3) && $x3 > 1
+                            || is_string($a4) && $x4 > 1
+                            || is_string($a5) && $x5 > 1
+                            || is_string($a6) && $x6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - Condition (($a1 is string) && ($x1 is >1)) contradicts',
+            ],
+            'operandOfAnImpossibleTypeAtTheEndOfALongChainOfOrs' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i === 1 || $i === 2 || $i === 3 || $i === 4 || $i === 5 || is_string($i)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:89',
+            ],
+            'operandAfterALongChainOfOrsSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || takesInt($s);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:111 - Argument 1 of takesInt expects int, but 'f'|'g' provided",
+            ],
+            'operandAfterAShortChainOfOrsSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || takesInt($s);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:69 - Argument 1 of takesInt expects int, but 'c'|'d'|'e'|'f'|'g' provided",
+            ],
+            'literalExcludedAgainDeepInALongChainOfOrs' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || $s === "b";
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:102',
+            ],
+            'operandAfterALongChainOfOrsOnALiteralAssignedInIt' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || ($t = $s) === "c" || $s === "d" || $s === "e" || takesInt($t);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:118 - Argument 1 of takesInt expects int, but 'd'|'e'|'f'|'g' provided",
+            ],
+            'operandAfterALongChainOfOrsOnTwoVariablesSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e" $s
+                     * @param "a"|"b"|"c"|"d"|"e" $u
+                     */
+                    function f(string $s, string $u): bool {
+                        return $s === "a" || $u === "a" || $s === "b" || $u === "b" || $s === "c" || $u === "d"
+                            || takesInt($u);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:10:41 - Argument 1 of takesInt expects int, but 'c'|'e' provided",
             ],
             'deadOperandNextToAnAssignmentOfAnotherVariableIsParadoxical' => [
                 'code' => '<?php
@@ -6879,6 +8801,18 @@ final class TypeAlgebraTest extends TestCase
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
+            'truthyNullableIntOnTheLeftOfAndContradictsItsNegationInTheIf' => [
+                'code' => '<?php
+                    function f(?int $x, ?int $y): void {
+                        if ($x && $y) {
+                            if (!$x) {
+                                echo "never";
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
             'truthyNullableIntIsRedundantInTheIf' => [
                 'code' => '<?php
                     function f(?int $x): void {
@@ -7018,6 +8952,94 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:46',
+            ],
+            'xorTrueOperandMakesTheOtherOneFalse' => [
+                'code' => '<?php
+                    /** @return true */
+                    function f(bool $a, bool $b): bool {
+                        if ($a xor $b) {
+                            if ($a) {
+                                return $b;
+                            }
+                        }
+
+                        return true;
+                    }',
+                'error_message' => 'FalsableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
+            ],
+            'boolVarNarrowingDroppedAfterReferenceAssignment' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $b, ?Bag $x, bool $c): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            $x = &$b;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolVarNarrowingDroppedByReassignmentInConjunctionBeforeOr' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $b, ?Bag $x, bool $c): bool {
+                        $has = $x !== null;
+                        return ($c && (($x = $b) !== null)) || ($has && $x->get() > 0);
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolVarNarrowingDroppedAfterReassignmentInElseifCondition' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $b, ?Bag $x, bool $c, bool $d): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            echo 1;
+                        } elseif ($d && (($x = $b) !== null)) {
+                            echo 2;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolVarNarrowingDroppedAfterReassignmentOfAssignedVariableInElseifCondition' => [
+                'code' => '<?php
+                    final class Slot {
+                        public string $attributes = "";
+                    }
+
+                    function f(?Slot $source, ?Slot $other, bool $b, bool $c): void {
+                        $action = $source;
+                        $hasAction = $action !== null;
+                        if ($b) {
+                            echo 1;
+                        } elseif ($c && (($action = $other) !== null)) {
+                            echo 2;
+                        }
+                        if ($hasAction) {
+                            echo $action->attributes;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
             ],
         ];
     }

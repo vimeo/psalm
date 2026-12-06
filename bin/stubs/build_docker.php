@@ -36,27 +36,29 @@ use Composer\Semver\VersionParser;
 const VERSIONS = ['7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6'];
 
 /** The tag of the PHP base image of versions with no release yet (php:<version>-alpine otherwise). */
-const BASE_IMAGE_TAGS = [
-    '8.6' => '8.6-rc-alpine',
-];
+const BASE_IMAGE_TAGS = [];
 
 /** Alpine packages installed first, for extensions the base image of a version lacks the libraries of. */
-const BASE_IMAGE_PACKAGES = [
-    // the 8.6 release candidate images are built without mbstring
-    '8.6' => ['oniguruma-dev'],
-];
+const BASE_IMAGE_PACKAGES = [];
 
 /** Extensions installed in every image. */
 const EXTENSIONS = [
-    'memcached', 'grpc', 'soap', 'swoole', 'zookeeper',
+    'memcached', 'grpc', 'soap', 'swoole', 'zookeeper', 'ssh2',
     'amqp', 'apcu', 'zmq', 'ds', 'event', 'ev', 'redis', 'mongodb', 'imagick', 'pcntl',
     'pgsql', 'intl', 'gmp', 'mbstring', 'mysqli', 'pdo_mysql', 'pdo_pgsql',
     'snmp', 'tidy', 'xsl', 'xml', 'dom', 'iconv', 'zip', 'igbinary', 'gd', 'bcmath',
+    'bz2', 'calendar', 'dba', 'enchant', 'exif', 'gettext', 'ldap', 'odbc', 'pdo_dblib', 'pdo_firebird', 'pdo_odbc',
+    'shmop', 'sockets', 'sysvmsg', 'sysvsem', 'sysvshm', 'imap', 'pspell', 'oci8',
 ];
 
 /** Extensions added on top of EXTENSIONS for specific versions. */
 const INCLUDES = [
-    '7.4' => ['ffi'],
+    // PHP 8.0 removed xmlrpc
+    '7.0' => ['xmlrpc'],
+    '7.1' => ['xmlrpc'],
+    '7.2' => ['xmlrpc'],
+    '7.3' => ['xmlrpc'],
+    '7.4' => ['ffi', 'xmlrpc'],
     '8.0' => ['uv-beta', 'ffi'],
     '8.1' => ['uv-beta', 'ffi'],
     '8.2' => ['uv-beta', 'ffi'],
@@ -70,14 +72,30 @@ const INCLUDES = [
 const EXCLUDES = [
     // php-zmq does not build on PHP 8.5 (it calls zend_exception_get_default(), removed in 8.5).
     '8.5' => ['zmq'],
-    // these don't build on the PHP 8.6 release candidates yet (8.6 removed XtOffsetOf, zval_dtor, INI_STR, ...)
-    '8.6' => ['zmq', 'amqp', 'apcu', 'ds', 'ev', 'grpc', 'igbinary', 'memcached', 'redis', 'swoole', 'zookeeper'],
+    // php-zmq still calls zend_exception_get_default(); redis, memcached, amqp, apcu and ds use APIs 8.6 removed;
+    // swoole and zookeeper require PHP <= 8.5, and install-php-extensions doesn't support imap and pspell on 8.6
+    '8.6' => ['zmq', 'redis', 'memcached', 'amqp', 'apcu', 'ds', 'swoole', 'zookeeper', 'imap', 'pspell'],
 ];
 
 /** Extension versions pinned for specific versions, by base extension name. */
 const PINS = [
+    // event 4 requires PHP 8.1
+    '7.0' => ['event' => '3.2.0'],
     // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image
-    '7.1' => ['grpc' => '1.84.0'],
+    '7.1' => ['grpc' => '1.84.0', 'event' => '3.2.0'],
+    '7.2' => ['event' => '3.2.0'],
+    '7.3' => ['event' => '3.2.0'],
+    '7.4' => ['event' => '3.2.0'],
+    '8.0' => ['event' => '3.2.0'],
+];
+
+/**
+ * Extensions installed from a GitHub commit for specific versions, until a release supports them: the
+ * install-php-extensions source of each (<owner>/<repo>@<commit>), by base extension name.
+ */
+const GIT_INSTALLS = [
+    // igbinary 3.2.17RC1 still calls zval_dtor(), which PHP 8.6 removed
+    '8.6' => ['igbinary' => 'igbinary/igbinary@2b1f5d62e3037b07c2a46499ac32091cdb41fb40'],
 ];
 
 const PIE_VERSION = '1.5.3';
@@ -112,10 +130,11 @@ const PIE_PACKAGES = [
     ],
     'swoole' => [
         'package' => 'swoole/swoole',
-        'apk' => ['openssl-dev', 'curl-dev', 'postgresql-dev', 'linux-headers', 'c-ares-dev', 'brotli-dev', 'sqlite-dev', 'zstd-dev', 'ncurses-dev', 'libssh2-dev', 'liburing-dev'],
+        'apk' => ['openssl-dev', 'curl-dev', 'postgresql-dev', 'linux-headers', 'c-ares-dev', 'brotli-dev', 'sqlite-dev', 'zstd-dev', 'ncurses-dev', 'liburing-dev'],
+        // no --with-swoole-ssh2: it defines the ssh2_* functions of the ssh2 extension, which the images build
         'options' => [
             '--with-openssl-dir=yes', '--enable-mysqlnd', '--enable-swoole-curl', '--enable-cares', '--enable-brotli', '--enable-zstd',
-            '--enable-swoole-pgsql', '--enable-swoole-sqlite', '--enable-iouring', '--enable-uring-socket', '--with-swoole-ssh2=yes',
+            '--enable-swoole-pgsql', '--enable-swoole-sqlite', '--enable-iouring', '--enable-uring-socket',
         ],
     ],
     'amqp' => [
@@ -175,6 +194,7 @@ const SOURCES = [
     'grpc' => 'pecl',
     'swoole' => 'pecl',
     'zookeeper' => 'pecl',
+    'ssh2' => 'pecl',
     'amqp' => 'pecl',
     'apcu' => 'pecl',
     'ds' => 'pecl',
@@ -186,6 +206,10 @@ const SOURCES = [
     'igbinary' => 'pecl',
     'uv' => 'pecl',
     'zmq' => 'git:zeromq/php-zmq@master',
+    // bundled until PHP 8.3, released on PECL since (PECL_SINCE)
+    'imap' => 'pecl',
+    'pspell' => 'pecl',
+    'oci8' => 'pecl',
     'soap' => 'php',
     'pcntl' => 'php',
     'pgsql' => 'php',
@@ -205,6 +229,29 @@ const SOURCES = [
     'gd' => 'php',
     'bcmath' => 'php',
     'ffi' => 'php',
+    'bz2' => 'php',
+    'calendar' => 'php',
+    'dba' => 'php',
+    'enchant' => 'php',
+    'exif' => 'php',
+    'gettext' => 'php',
+    'ldap' => 'php',
+    'odbc' => 'php',
+    'pdo_dblib' => 'php',
+    'pdo_firebird' => 'php',
+    'pdo_odbc' => 'php',
+    'shmop' => 'php',
+    'sockets' => 'php',
+    'sysvmsg' => 'php',
+    'sysvsem' => 'php',
+    'sysvshm' => 'php',
+    'xmlrpc' => 'php',
+];
+
+/** Extensions SOURCES lists as released separately, which PHP bundled before a version: the first version without. */
+const PECL_SINCE = [
+    'imap' => '8.4',
+    'pspell' => '8.4',
 ];
 
 const INSTALLER_REPOSITORY = 'mlocati/docker-php-extension-installer';
@@ -271,15 +318,20 @@ function run(string $cmd, int $attempts = 3): void
     }
 }
 
-/** Run a command capturing stdout; abort on failure. */
-function capture(string $cmd): string
+/** Run a command capturing stdout; retry a failure (a registry can fail for a moment), abort if all fail. */
+function capture(string $cmd, int $attempts = 3): string
 {
-    $out = [];
-    exec($cmd . ' 2>/dev/null', $out, $exit);
-    if ($exit !== 0) {
-        fail("Command failed ($exit): $cmd");
+    for ($attempt = 1;; $attempt++) {
+        $out = [];
+        exec($cmd . ' 2>/dev/null', $out, $exit);
+        if ($exit === 0) {
+            return implode("\n", $out);
+        }
+        if ($attempt === $attempts) {
+            fail("Command failed ($exit): $cmd");
+        }
+        sleep(10);
     }
-    return implode("\n", $out);
 }
 
 /** A curl command fetching a URL (with retries). */
@@ -378,7 +430,7 @@ function lockedExtensions(string $version): array
     $extensions = [];
     foreach (extensionsFor($version) as $extension) {
         $base = explode('-', $extension, 2)[0];
-        if (SOURCES[$base] !== 'php') {
+        if (extensionSource($base, $version) !== 'php') {
             $extensions[$base] = $extension;
         }
     }
@@ -386,9 +438,19 @@ function lockedExtensions(string $version): array
     return $extensions;
 }
 
-/** @return array{string, string}|null the repository and ref of an extension installed from git */
-function gitSource(string $base): ?array
+/** Where an extension comes from in a version: SOURCES, but 'php' for a PECL_SINCE extension a PHP of the version bundles. */
+function extensionSource(string $base, string $version): string
 {
+    return version_compare($version, PECL_SINCE[$base] ?? '0', '<') ? 'php' : SOURCES[$base];
+}
+
+/** @return array{string, string}|null the repository and ref (a commit, for GIT_INSTALLS) of an extension installed from git */
+function gitSource(string $base, string $version): ?array
+{
+    $install = GIT_INSTALLS[$version][$base] ?? null;
+    if ($install !== null) {
+        return explode('@', $install, 2);
+    }
     return preg_match('#^git:([^@]+)@(.+)$#', SOURCES[$base], $m) ? [$m[1], $m[2]] : null;
 }
 
@@ -581,11 +643,13 @@ function writeLock(array $lock): void
 }
 
 /** Whether a locked spec still installs an extension the way the constants above ask for. */
-function specMatches(string $extension, string $spec): bool
+function specMatches(string $version, string $extension, string $spec): bool
 {
     [$base, $suffix] = array_pad(explode('-', $extension, 2), 2, '');
-    if (gitSource($base) !== null) {
-        return str_starts_with($spec, 'git@');
+    $git = gitSource($base, $version);
+    if ($git !== null) {
+        // a commit the constants pin, else a branch the lock pins at its commit
+        return str_starts_with($spec, 'git@' . (preg_match('/^[0-9a-f]{40}$/D', $git[1]) ? "$git[1]:" : ''));
     }
     if (preg_match('/^\d/', $suffix)) {
         return $spec === "pecl@$suffix";
@@ -612,7 +676,7 @@ function lockEntry(array $lock, string $version): ?array
         return null;
     }
     foreach ($extensions as $base => $extension) {
-        if (!specMatches($extension, $entry['extensions'][$base])) {
+        if (!specMatches($version, $extension, $entry['extensions'][$base])) {
             return null;
         }
     }
@@ -679,12 +743,12 @@ function resolveVersion(array $lock, string $version, bool $refresh): array
     $probes = [];
     foreach (lockedExtensions($version) as $base => $extension) {
         $locked = $refresh ? null : ($old['extensions'][$base] ?? null);
-        if ($locked !== null && specMatches($extension, $locked)) {
+        if ($locked !== null && specMatches($version, $extension, $locked)) {
             $specs[$base] = $locked;
             continue;
         }
         $suffix = explode('-', $extension, 2)[1] ?? '';
-        $git = gitSource($base);
+        $git = gitSource($base, $version);
         if ($git !== null) {
             $commit = gitCommit($git[0], $git[1]);
             $probes[$base] = ["$git[0]@$commit", "git@$commit:"];
@@ -900,10 +964,10 @@ function installerStep(string $version, string $installer): string
         . "RUN chmod +x /usr/local/bin/install-php-extensions{$supportStep}";
 }
 
-/** 8.6 dropped XtOffsetOf, an alias of offsetof, which imagick still uses */
-function cflags(string $version): string
+/** 8.6 dropped XtOffsetOf, an alias of offsetof, which grpc and imagick still use. Not CFLAGS: grpc's config.m4 overwrites it */
+function cppflags(string $version): string
 {
-    return isset(BASE_IMAGE_TAGS[$version]) ? "CFLAGS='-DXtOffsetOf=offsetof' " : '';
+    return version_compare($version, '8.6', '>=') ? "CPPFLAGS='-DXtOffsetOf=offsetof' " : '';
 }
 
 /** A RUN instruction building the ZooKeeper C client the way install-php-extensions does, or nothing. */
@@ -930,7 +994,7 @@ function installStep(string $version, array $arguments): string
     $packageStep = $packages === []
         ? ''
         : 'apk add --no-cache ' . implode(' ', $packages) . " && \\\n    ";
-    return "RUN {$packageStep}" . cflags($version) . 'install-php-extensions ' . implode(' ', $arguments);
+    return "RUN {$packageStep}" . cppflags($version) . 'install-php-extensions ' . implode(' ', $arguments);
 }
 
 /**
@@ -938,7 +1002,7 @@ function installStep(string $version, array $arguments): string
  *
  * @param array<string, string> $pieInstalls
  */
-function pieStep(array $pieInstalls, string $cflags): string
+function pieStep(array $pieInstalls, string $cppflags): string
 {
     if ($pieInstalls === []) {
         return '';
@@ -948,7 +1012,7 @@ function pieStep(array $pieInstalls, string $cflags): string
     foreach ($pieInstalls as $extension => $version) {
         $pie = PIE_PACKAGES[explode('-', $extension, 2)[0]];
         $packages = array_merge($packages, $pie['apk']);
-        $commands[] = "{$cflags}pie install --with-php-config=/usr/local/bin/php-config "
+        $commands[] = "{$cppflags}pie install --with-php-config=/usr/local/bin/php-config "
             . implode(' ', [$pie['package'] . ':' . $version, ...$pie['options']]);
     }
     $pieVersion = PIE_VERSION;
@@ -984,13 +1048,13 @@ function generateDockerfile(string $version, array $lock): string
         if ($type === 'pie') {
             $pieInstalls[$extension] = explode(':', $value, 2)[1];
         } elseif ($type === 'git') {
-            $arguments[] = gitSource($base)[0] . '@' . explode(':', $value, 2)[0];
+            $arguments[] = gitSource($base, $version)[0] . '@' . explode(':', $value, 2)[0];
         } else {
             $arguments[] = "$base-$value";
         }
     }
 
-    $cflags = cflags($version);
+    $cppflags = cppflags($version);
     // grpc takes the longest to build by far: it gets a layer of its own, before everything
     // else, which stays cached until the base image or the grpc version changes
     $ownLayerInstalls = array_filter(
@@ -998,12 +1062,14 @@ function generateDockerfile(string $version, array $lock): string
         static fn(string $extension): bool => PIE_PACKAGES[explode('-', $extension, 2)[0]]['own_layer'] ?? false,
         ARRAY_FILTER_USE_KEY,
     );
-    $ownLayerStep = pieStep($ownLayerInstalls, $cflags) . zookeeperStep($version);
+    $ownLayerStep = pieStep($ownLayerInstalls, $cppflags) . zookeeperStep($version);
     // after install-php-extensions, which installs igbinary for the memcached and redis serializers
-    $pieStep = pieStep(array_diff_key($pieInstalls, $ownLayerInstalls), $cflags);
+    $pieStep = pieStep(array_diff_key($pieInstalls, $ownLayerInstalls), $cppflags);
     $fromStep = fromStep($version, $entry['php']);
     $installerStep = installerStep($version, $lock['installer']);
     $installStep = installStep($version, $arguments);
+    // PHP 8.5 builds opcache in and always loads it
+    $opcacheStep = version_compare($version, '8.5', '<') ? "\nRUN echo 'zend_extension=opcache' > /usr/local/etc/php/php.ini" : '';
     $verifyStep = 'RUN php -r ' . escapeshellarg(VERIFY_SCRIPT) . ' -- ' . implode(' ', $locked);
 
     return <<<DOCKERFILE
@@ -1013,8 +1079,7 @@ function generateDockerfile(string $version, array $lock): string
         {$installerStep}
 
         {$installStep}
-        {$pieStep}
-        RUN echo 'zend_extension=opcache' > /usr/local/etc/php/php.ini
+        {$pieStep}{$opcacheStep}
 
         {$verifyStep}
         DOCKERFILE;

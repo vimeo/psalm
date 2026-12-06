@@ -14,6 +14,13 @@ declare(strict_types=1);
  * @var array<lowercase-string, non-empty-list<non-empty-string>>
  */
 return [
+    // the request (filter_input() and filter_input_array() are in FilterInputTaints)
+    'apache_request_headers' => ['return'],
+    'getallheaders' => ['return'],
+    'request_parse_body' => ['return'],
+    // the terminal, as with STDIN
+    'readline' => ['return'],
+    'readline_info' => ['return'],
     // sockets
     'socket_read' => ['return'],
     'socket_recv' => ['data'],
@@ -35,4 +42,6 @@ return [
     'curl_multi_getcontent' => ['return'],
     // command-line options: whoever runs the script chooses them, as with $argv
     'getopt' => ['return'],
+    // the environment, which whoever starts the process chooses
+    'getenv' => ['return'],
 ];

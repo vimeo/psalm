@@ -22,3 +22,19 @@ function get_headers(string $url, bool $associative = false, $context = null) : 
  * @psalm-flow ($values) -> return
  */
 function pack(string $format, mixed ...$values): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-empty-string
+ */
+function hash(string $algo, string $data, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data, $key) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-empty-string
+ */
+function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}

@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal;
 
 use PHPUnit\Framework\TestCase;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\CallMapVersionFilter;
+use Psalm\Tests\TestConfig;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
+use function Psalm\Internal\Stubs\assertEntryParameters;
 use function chmod;
 use function count;
 use function dirname;
@@ -58,6 +63,46 @@ final class CallMapGenerationTest extends TestCase
             'array_key_first' => 'standard',
             'random_int' => 'random',
         ]));
+    }
+
+    public function testParametersRenamedSinceAnOlderPhpMatchByPosition(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+        new ProjectAnalyzer(new TestConfig(), new Providers(new FileProvider()));
+
+        // PHP 7 reflects imap_open(..., $options, $n_retries, $params), PHP 8 imap_open(..., $flags, $retries, $options)
+        self::assertSame(
+            [
+                0 => 'false|resource',
+                'mailbox' => 'string',
+                'user' => 'string',
+                'password' => 'string',
+                'options=' => 'int',
+                'n_retries=' => 'int',
+                'params=' => 'array<array-key, mixed>',
+            ],
+            assertEntryParameters(
+                'imap_open',
+                [
+                    0 => 'mixed',
+                    'mailbox' => 'mixed',
+                    'user' => 'mixed',
+                    'password' => 'mixed',
+                    'options=' => 'mixed',
+                    'n_retries=' => 'mixed',
+                    'params=' => 'mixed',
+                ],
+                [
+                    0 => 'false|resource',
+                    'mailbox' => 'string',
+                    'user' => 'string',
+                    'password' => 'string',
+                    'flags=' => 'int',
+                    'retries=' => 'int',
+                    'options=' => 'array<array-key, mixed>',
+                ],
+            ),
+        );
     }
 
     public function testFailedImagePreventsMergingCallmaps(): void
@@ -222,6 +267,44 @@ final class CallMapGenerationTest extends TestCase
         }
     }
 
+    public function testLockPinsTheInstallsOfEachVersion(): void
+    {
+        $commit = '2b1f5d62e3037b07c2a46499ac32091cdb41fb40';
+        $process = new Process([PHP_BINARY, '-r', <<<PHP
+            register_shutdown_function(static function (): void {
+                echo json_encode([
+                    'bundled imap' => isset(lockedExtensions('8.3')['imap']),
+                    'released imap' => isset(lockedExtensions('8.4')['imap']),
+                    'pinned commit' => specMatches('8.6', 'igbinary', 'git@$commit:3.2.17'),
+                    'moved commit' => specMatches('8.6', 'igbinary', 'git@' . str_repeat('c', 40) . ':3.2.17'),
+                    'release instead of commit' => specMatches('8.6', 'igbinary', 'pecl@3.2.16'),
+                    'release' => specMatches('8.5', 'igbinary', 'pecl@3.2.16'),
+                    'commit instead of release' => specMatches('8.5', 'igbinary', 'git@$commit:3.2.17'),
+                    'branch commit' => specMatches('8.4', 'zmq', 'git@' . str_repeat('c', 40) . ':1.1.3'),
+                ]);
+            });
+            \$argv = ['build_docker.php', '--versions'];
+            require 'bin/stubs/build_docker.php';
+            PHP], dirname(__DIR__, 2));
+        $process->run();
+
+        self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $lines = explode("\n", trim($process->getOutput()));
+        self::assertSame(
+            [
+                'bundled imap' => false,
+                'released imap' => true,
+                'pinned commit' => true,
+                'moved commit' => false,
+                'release instead of commit' => false,
+                'release' => true,
+                'commit instead of release' => false,
+                'branch commit' => true,
+            ],
+            json_decode($lines[count($lines) - 1], true),
+        );
+    }
+
     public function testProbeNeverLowersALockedPeclVersion(): void
     {
         $git = 'git@' . str_repeat('c', 40);
@@ -332,8 +415,9 @@ final class CallMapGenerationTest extends TestCase
                     $extensions = [];
                     foreach (lockedExtensions($version) as $base => $extension) {
                         $pin = explode('-', $extension, 2)[1] ?? '';
-                        $extensions[$base] = gitSource($base) !== null
-                            ? 'git@' . str_repeat('c', 40) . ':1.0.0'
+                        $git = gitSource($base, $version);
+                        $extensions[$base] = $git !== null
+                            ? 'git@' . (isset(GIT_INSTALLS[$version][$base]) ? $git[1] : str_repeat('c', 40)) . ':1.0.0'
                             : (preg_match('/^\d/', $pin) ? "pecl@$pin" : 'pecl@1.0.0');
                     }
                     $lock['versions'][$version] = [

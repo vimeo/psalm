@@ -14,16 +14,18 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -300,6 +302,20 @@ final class SimpleTypeInferer
                 return Type::getString($aliases->namespace);
             }
 
+            // `use const A\SOME;` makes `SOME` the constant of A, not the global one of that name
+            if ($stmt->name->isUnqualified() && isset($aliases->constants[$name])) {
+                return null;
+            }
+
+            // in a namespace, `SOME` is the constant of the namespace where there is one, as PHP resolves it, and only
+            // otherwise the global one: it is resolved once every file is scanned, see ConstantTypeResolver
+            if ($stmt->name->isUnqualified()
+                && ($aliases->namespace ?? '') !== ''
+                && self::isNamespaceConstantDeclared($aliases->namespace . '\\' . $name)
+            ) {
+                return null;
+            }
+
             // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
             if ($codebase->getUnresolvedGlobalConstant($name) !== null) {
                 return null;
@@ -475,20 +491,22 @@ final class SimpleTypeInferer
             }
 
             $new_types = [];
+            $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                if ($type_part instanceof TLiteralInt
+                if (($type_part instanceof TInt || $type_part instanceof TFloat)
                     && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
                 ) {
-                    $new_types []= new TLiteralInt(-$type_part->value);
-                } elseif ($type_part instanceof TLiteralFloat
-                    && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
-                ) {
-                    $new_types []= new TLiteralFloat(-$type_part->value);
+                    $new_types []= UnaryPlusMinusAnalyzer::negate($type_part, $may_overflow);
                 } else {
                     $new_types []= $type_part;
                 }
             }
-            return new Union($new_types);
+
+            // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
+            return new Union(
+                $new_types,
+                ['from_calculation' => $type_to_invert->from_calculation || $may_overflow],
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -697,14 +715,10 @@ final class SimpleTypeInferer
                 } elseif ($key_type->isSingleIntLiteral()) {
                     $item_key_value = $key_type->getSingleIntLiteral()->value;
 
-                    if ($item_key_value <= PHP_INT_MAX
-                        && $item_key_value > $array_creation_info->int_offset
-                    ) {
-                        if ($item_key_value - 1 === $array_creation_info->int_offset) {
-                            $item_is_list_item = true;
-                        }
-                        $array_creation_info->int_offset = $item_key_value;
-                    }
+                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
+                        $item_key_value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
                 }
             }
         } else {
@@ -712,6 +726,7 @@ final class SimpleTypeInferer
                 return false;
             }
             $item_is_list_item = true;
+            $array_creation_info->int_key_seen = true;
             $item_key_value = ++$array_creation_info->int_offset;
             $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
         }
@@ -743,6 +758,10 @@ final class SimpleTypeInferer
             ) {
                 $array_creation_info->property_types[$item_key_value] = $single_item_value_type;
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
             }
         } else {
@@ -756,6 +775,12 @@ final class SimpleTypeInferer
                 || $dim_type->hasMixed()
                 || count($array_creation_info->property_types) > $config->max_shaped_array_size
             ) {
+                if ($array_creation_info->can_create_objectlike
+                    && count($array_creation_info->property_types) > $config->max_shaped_array_size
+                ) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
             } else {
                 $atomic_type = $dim_type->getSingleAtomic();
@@ -793,6 +818,7 @@ final class SimpleTypeInferer
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
+                        $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }
@@ -838,5 +864,23 @@ final class SimpleTypeInferer
             }
         }
         return true;
+    }
+
+    /**
+     * Whether a scanned file declares the namespaced constant
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isNamespaceConstantDeclared(string $fq_const_name): bool
+    {
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if (isset($file_storage->constants[$fq_const_name])
+                || isset($file_storage->unresolved_constants[$fq_const_name])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

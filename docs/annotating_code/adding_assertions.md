@@ -86,6 +86,29 @@ function takesA(A $a) : void {
 }
 ```
 
+Combined, each side gets its own assertions:
+
+```php
+<?php
+/**
+ * @psalm-assert-if-true string $s
+ * @psalm-assert-if-true null $i
+ * @psalm-assert-if-false null $s
+ * @psalm-assert-if-false int $i
+ */
+function hasString(?string $s, ?int $i): bool {
+    return $s !== null;
+}
+
+function f(?string $s, ?int $i): int {
+    if (hasString($s, $i)) {
+        return strlen($s); // $s is string
+    }
+
+    return $i; // $i is int
+}
+```
+
 As well as getting Psalm to understand that the given data must be a certain type, you can also show that a variable must be not null:
 
 ```php
@@ -139,7 +162,7 @@ function f(array $array, int $key): void {
 `PHP_SAPI` (or `php_sapi_name()`) can be the target of an assertion, so a function guarding the SAPI works like the
 check in it. Code after `requireCli()`, or inside `if (isCli())`, runs from the command line: it can call
 [`@psalm-cli-only`](../running_psalm/issues/CliOnlyCall.md) code, and what it prints
-[isn't HTML](../security_analysis/avoiding_false_positives.md#output-of-command-line-code):
+[isn't HTML](../security_analysis/index.md#command-line-code):
 
 ```php
 <?php
