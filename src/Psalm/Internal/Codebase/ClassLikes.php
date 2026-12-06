@@ -87,6 +87,7 @@ use function token_get_all;
 use function trim;
 
 use const PHP_EOL;
+use const T_ATTRIBUTE;
 use const T_CLASS;
 use const T_COMMENT;
 use const T_CONST;
@@ -1274,6 +1275,22 @@ final class ClassLikes
             if ($in_statement && is_array($token) && $token[0] === T_DOC_COMMENT) {
                 $statement_start = $offset + $text_end;
                 break;
+            }
+
+            // an attribute group
+            if ($in_statement && $token === ']') {
+                for ($depth = 1; $depth > 0 && $i > 0;) {
+                    $inner = $tokens[--$i];
+                    $text_end -= strlen(is_array($inner) ? $inner[1] : $inner);
+
+                    if ($inner === ']') {
+                        $depth++;
+                    } elseif ($inner === '[' || (is_array($inner) && $inner[0] === T_ATTRIBUTE)) {
+                        $depth--;
+                    }
+                }
+                $statement_start = $offset + $text_end;
+                continue;
             }
 
             if (is_array($token) && self::isTriviaToken($token[0])) {

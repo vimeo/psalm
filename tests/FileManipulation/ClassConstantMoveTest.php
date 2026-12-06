@@ -206,6 +206,23 @@ final public const FOO_BAR = 15;
                     'Ns\A::FOO' => 'Ns\B::FOO_BAR',
                 ],
             ],
+            'moveClassConstantWithAttributesOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { #[\Deprecated] #[\Foo([1, 2])] public const FOO = 15; const Y = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  const Y = 2; }
+                    final class B {
+#[\Deprecated] #[\Foo([1, 2])] public const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
             'moveClassConstantFetchedOnACallResultLeavesTheCall' => [
                 'input' => '<?php
                     namespace Ns;
