@@ -162,7 +162,12 @@ final class IfAnalyzer
                                 $var_id,
                             )
                         ) {
-                            $if_context->removePossibleReference($var_id);
+                            Reconciler::updateDependentVarOfBranch(
+                                $statements_analyzer->getCodebase(),
+                                $if_context,
+                                $var_id,
+                                $changed_var_id,
+                            );
                         }
                     }
                 }
@@ -420,7 +425,7 @@ final class IfAnalyzer
 
         // if there was no assignment in the first expression it's safe to proceed
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        IssueBuffer::startRecording(is_trial: true);
 
         try {
             foreach ($exprs as $expr) {
