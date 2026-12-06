@@ -663,7 +663,7 @@ final class FilterUtils
                      * @var non-falsy-string $regexp
                      */
                     $regexp = $option_value->getSingleStringLiteral()->value;
-                } elseif ($option_value->isString()) {
+                } else {
                     $regexp = true;
                 }
             }

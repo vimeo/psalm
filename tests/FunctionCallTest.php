@@ -214,6 +214,30 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'filterVarWithMixedRegexpOptionIsNotNever' => [
+                'code' => '<?php
+                    /** @param mixed $pattern */
+                    function f(string $value, $pattern): bool {
+                        $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
+
+                        return $match !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'filterVarWithStringOrIntRegexpOptionIsNotNever' => [
+                'code' => '<?php
+                    /** @param string|int $pattern */
+                    function f(string $value, $pattern): bool {
+                        $match = filter_var($value, FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => $pattern]]);
+
+                        return $match !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
             'ignoredNullableReturnInAnExtraEntryOfAnUnsealedShape' => [
                 'code' => '<?php
                     /** @psalm-ignore-nullable-return */
@@ -5364,6 +5388,15 @@ final class FunctionCallTest extends TestCase
                     takesString(maybeString());',
                 'error_message' => 'PossiblyFalseArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - '
                     . 'Argument 1 of takesString cannot be false, possibly false value provided',
+            ],
+            'filterVarInvalidMinRangeIsStillReported' => [
+                'code' => '<?php
+                    function f(string $value): mixed {
+                        return filter_var($value, FILTER_VALIDATE_INT, ["options" => ["min_range" => "abc"]]);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'falseArgumentMessageNamesTheFalseValue' => [
                 'code' => '<?php
