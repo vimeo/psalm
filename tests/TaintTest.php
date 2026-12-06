@@ -6800,6 +6800,34 @@ final class TaintTest extends TestCase
                         echo $other->title . (string) $other->$name;
                     }',
             ],
+            'propertyOfASpecializedObjectAssignedUnderOneOfSeveralNamesIsNoOther' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                        public string $name = "";
+
+                        /** @param "title"|"text" $name */
+                        public function __construct(string $name) {
+                            $this->$name = (string) $_GET["x"];
+                        }
+                    }
+
+                    /** @param "title"|"text" $name */
+                    function show(string $name): void {
+                        $row = new Row($name);
+                        echo $row->name;
+                    }',
+            ],
+            'propertyOfAStdClassAssignedUnderOneOfSeveralNamesIsNoOther' => [
+                'code' => '<?php
+                    /** @param "title"|"text" $name */
+                    function show(stdClass $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                        echo (string) $row->name;
+                    }',
+            ],
             'propertiesAssignedFromAnArrayUnderItsKeysAreNotTheOthers' => [
                 'code' => '<?php
                     final class Row {

@@ -3670,6 +3670,22 @@ final class AssignmentAnalyzer
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
             }
 
+            $possible_prop_names = InstancePropertyAssignmentAnalyzer::getPossiblePropertyNames(
+                $statements_analyzer,
+                $assign_var,
+            );
+
+            if ($possible_prop_names !== []) {
+                InstancePropertyAssignmentAnalyzer::analyzeUnderPossibleNames(
+                    $statements_analyzer,
+                    $assign_var,
+                    $possible_prop_names,
+                    $assign_value,
+                    $assign_value_type,
+                    $context,
+                );
+            }
+
             if (!$assign_var->name instanceof PhpParser\Node\Identifier
                 && ($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
             ) {

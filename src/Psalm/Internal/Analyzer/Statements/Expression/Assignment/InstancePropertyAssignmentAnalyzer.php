@@ -64,7 +64,10 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
@@ -78,6 +81,8 @@ use function array_all;
 use function array_any;
 use function array_merge;
 use function array_pop;
+use function array_unique;
+use function array_values;
 use function count;
 use function explode;
 use function in_array;
@@ -209,9 +214,139 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        if (!$assigned_properties) {
+        if (!$assigned_properties || $assignment_value_type->hasMixed()) {
             return;
         }
+
+        if ($codebase->store_node_types
+            && !$context->collect_initializations
+            && count($assigned_properties) === 1
+        ) {
+            $codebase->analyzer->addNodeType(
+                $statements_analyzer->getFilePath(),
+                $stmt->name,
+                $assigned_properties[0]->property_type->getId(),
+            );
+        }
+
+        self::checkAssignedProperties(
+            $statements_analyzer,
+            $stmt,
+            $assignment_value,
+            $assignment_value_type,
+            $context,
+            $assigned_properties,
+            $var_id,
+        );
+    }
+
+    /**
+     * Checks an assignment under a name that can be one of several (`$object->$name = ...`, with `$name` of a type
+     * like `'a'|'b'` or `int`) against each property of those names. $stmt->var is already analysed. The flows are
+     * those of a property of any name (DynamicPropertyTaints), and no property is narrowed to the value.
+     *
+     * @param non-empty-list<string> $prop_names
+     */
+    public static function analyzeUnderPossibleNames(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        array $prop_names,
+        ?PhpParser\Node\Expr $assignment_value,
+        Union $assignment_value_type,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $modifies_value = $assignment_value instanceof PhpParser\Node\Expr\BinaryOp
+            && !$assignment_value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && $assignment_value->left === $stmt;
+
+        $assigned_properties = [];
+
+        foreach ($prop_names as $prop_name) {
+            $var_id = null;
+
+            $assigned_properties = [
+                ...$assigned_properties,
+                ...self::analyzeRegularAssignment(
+                    $statements_analyzer,
+                    $stmt,
+                    $assignment_value,
+                    $context,
+                    true,
+                    $codebase,
+                    $assignment_value_type,
+                    $prop_name,
+                    $var_id,
+                    $modifies_value,
+                    true,
+                ),
+            ];
+        }
+
+        if ($assigned_properties) {
+            self::checkAssignedProperties(
+                $statements_analyzer,
+                $stmt,
+                $assignment_value,
+                $assignment_value_type,
+                $context,
+                $assigned_properties,
+                null,
+            );
+        }
+    }
+
+    /**
+     * The names a property fetch whose name isn't an identifier can have: a name of int type is that of no declared
+     * property, and is given as `{int}`. Empty if the name can be any string.
+     *
+     * @return list<string>
+     */
+    public static function getPossiblePropertyNames(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+    ): array {
+        if ($stmt->name instanceof PhpParser\Node\Identifier
+            || !($name_type = $statements_analyzer->node_data->getType($stmt->name))
+        ) {
+            return [];
+        }
+
+        $names = [];
+
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString) {
+                $names[] = $atomic_type->value;
+            } elseif ($atomic_type instanceof TLiteralInt) {
+                $names[] = (string)$atomic_type->value;
+            } elseif ($atomic_type instanceof TInt) {
+                $names[] = '{' . $atomic_type->getId() . '}';
+            } else {
+                return [];
+            }
+        }
+
+        $names = array_values(array_unique($names));
+
+        return count($names) > self::MAX_POSSIBLE_PROPERTY_NAMES ? [] : $names;
+    }
+
+    private const MAX_POSSIBLE_PROPERTY_NAMES = 8;
+
+    /**
+     * @param non-empty-list<AssignedProperty> $assigned_properties
+     */
+    private static function checkAssignedProperties(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch|PropertyItem $stmt,
+        ?PhpParser\Node\Expr $assignment_value,
+        Union $assignment_value_type,
+        Context $context,
+        array $assigned_properties,
+        ?string $var_id,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
 
         if ($assignment_value_type->hasMixed()) {
             return;
@@ -226,17 +361,6 @@ final class InstancePropertyAssignmentAnalyzer
             $assignment_value ?? $stmt,
             $context->include_location,
         );
-
-        if ($codebase->store_node_types
-            && !$context->collect_initializations
-            && count($assigned_properties) === 1
-        ) {
-            $codebase->analyzer->addNodeType(
-                $statements_analyzer->getFilePath(),
-                $stmt->name,
-                $assigned_properties[0]->property_type->getId(),
-            );
-        }
 
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
@@ -1001,13 +1125,16 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
         ?string &$var_id,
         bool $modifies_value,
+        bool $possible_name = false,
     ): array {
-        $was_inside_general_use = $context->inside_general_use;
-        $context->inside_general_use = true;
+        if (!$possible_name) {
+            $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
 
-        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
+            ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
 
-        $context->inside_general_use = $was_inside_general_use;
+            $context->inside_general_use = $was_inside_general_use;
+        }
 
         $lhs_type = $statements_analyzer->node_data->getType($stmt->var);
 
@@ -1031,6 +1158,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // `$this->$name = ...` and `$this->{'name'} = ...` assign the property their literal name resolves to
         if ($var_id === null
+            && !$possible_name
             && $lhs_var_id !== null
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ExpressionIdentifier::isLiteralPropertyNameOfVarId($prop_name)
@@ -1141,6 +1269,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $has_valid_assignment_type,
                 $has_regular_setter,
                 $modifies_value,
+                $possible_name,
             );
 
             if ($assigned_property) {
@@ -1227,6 +1356,7 @@ final class InstancePropertyAssignmentAnalyzer
         bool &$has_valid_assignment_type,
         bool &$has_regular_setter,
         bool $modifies_value,
+        bool $possible_name,
     ): ?AssignedProperty {
         if ($lhs_type_part instanceof TNull) {
             return null;
@@ -1501,7 +1631,7 @@ final class InstancePropertyAssignmentAnalyzer
             $has_magic_setter = true;
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-            if ($var_id) {
+            if ($var_id || $possible_name) {
                 if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
                     $class_property_type = TypeExpander::expandUnion(
                         $codebase,
@@ -1533,7 +1663,7 @@ final class InstancePropertyAssignmentAnalyzer
 
                     $has_regular_setter = true;
 
-                    if (!$context->collect_initializations) {
+                    if (!$context->collect_initializations && !$possible_name) {
                         self::taintProperty(
                             $statements_analyzer,
                             $stmt,
@@ -1606,8 +1736,8 @@ final class InstancePropertyAssignmentAnalyzer
              * If we have an explicit list of all allowed magic properties on the class, and we're
              * not in that list, fall through
              */
-            if ($var_id === null || !$class_storage->hasSealedProperties($codebase->config)) {
-                if (!$context->collect_initializations) {
+            if (($var_id === null && !$possible_name) || !$class_storage->hasSealedProperties($codebase->config)) {
+                if (!$context->collect_initializations && !$possible_name) {
                     self::taintProperty(
                         $statements_analyzer,
                         $stmt,
@@ -1677,6 +1807,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($statements_analyzer->data_flow_graph
             && !$context->collect_initializations
+            && !$possible_name
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
@@ -1743,7 +1874,9 @@ final class InstancePropertyAssignmentAnalyzer
             false,
         );
 
-        PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
+        if (!$possible_name) {
+            PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
+        }
 
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
 
