@@ -109,6 +109,30 @@ final class PowReturnTypeProviderTest extends TestCase
                 '$h===' => 'float|int',
             ],
         ];
+        yield 'intPowerMayOverflowToFloat' => [
+            'code' => '<?php
+                /** @param positive-int $exponent */
+                function variables(int $base, int $exponent): int {
+                    $p = pow($base, $exponent);
+                    if (is_float($p)) {
+                        return 0;
+                    }
+                    return $p;
+                }
+
+                function phpIntMax(): int {
+                    $p = pow(PHP_INT_MAX, 2);
+                    if (is_float($p)) {
+                        return 0;
+                    }
+                    return $p;
+                }
+
+                function cast(int $base): int {
+                    return (int) pow($base, 2);
+                }
+            ',
+        ];
         yield 'zeroToANegativePowerIsAFloat' => [
             'code' => '<?php
                 $a = pow(0, -1);

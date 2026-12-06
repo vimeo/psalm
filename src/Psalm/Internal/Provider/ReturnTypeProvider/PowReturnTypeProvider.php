@@ -156,7 +156,8 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
                 return Type::getFloat();
             }
 
-            return $second_arg_can_be_negative ? new Union([new TInt(), new TFloat()]) : Type::getInt();
+            // the power may leave the int range and be a float
+            return $second_arg_can_be_negative ? new Union([new TInt(), new TFloat()]) : Type::getInt(true);
         }
         if ($first_arg_is_float || $second_arg_is_float) {
             return Type::getFloat();

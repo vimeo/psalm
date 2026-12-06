@@ -3007,6 +3007,185 @@ final class ConstantTest extends TestCase
                     '$neg===' => '-9223372036854775807',
                 ],
             ],
+            'negatedPhpIntMinInClassConstantMayBeAFloat' => [
+                'code' => '<?php
+                    final class C {
+                        public const M = PHP_INT_MIN;
+                        public const N = -self::M;
+                    }
+
+                    function f(): int {
+                        $n = C::N;
+                        if (is_float($n)) {
+                            return 0;
+                        }
+                        return $n;
+                    }',
+            ],
+            'negatedIntRangeInClassConstantIsNegated' => [
+                'code' => '<?php
+                    final class A {
+                        public const MAX = PHP_INT_MAX;
+                        public const NEG = -self::MAX;
+                        public const POS = -self::NEG;
+                        public const SIZE = -PHP_INT_SIZE;
+                        public const PLUS = +self::NEG;
+                    }
+                    $neg = A::NEG;
+                    $pos = A::POS;
+                    $size = A::SIZE;
+                    $plus = A::PLUS;',
+                'assertions' => [
+                    '$neg===' => 'int<min, -1>',
+                    '$pos===' => 'int<1, max>',
+                    '$size===' => 'int<min, -1>',
+                    '$plus===' => 'int<min, -1>',
+                ],
+            ],
+            'overflowingOperationInClassConstantMayBeAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const ADD = PHP_INT_MAX + 1;
+                        public const SUB = PHP_INT_MIN - 1;
+                        public const MUL = PHP_INT_MAX * 2;
+                        public const POW = PHP_INT_MAX ** 2;
+                        public const COPY = self::ADD;
+                        public const int|float TYPED = PHP_INT_MAX + 1;
+                    }
+
+                    function add(): int {
+                        $a = A::ADD;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function sub(): int {
+                        $a = A::SUB;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function mul(): int {
+                        $a = A::MUL;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function power(): int {
+                        $a = A::POW;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function copied(): int {
+                        $a = A::COPY;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function typed(): int {
+                        $a = A::TYPED;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function cast(): int {
+                        return (int) A::ADD;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overflowingOperationInInheritedClassConstantMayBeAFloat' => [
+                'code' => '<?php
+                    interface I {
+                        public const ADD = PHP_INT_MAX + 1;
+                    }
+
+                    trait T {
+                        public const MUL = PHP_INT_MAX * 2;
+
+                        public function fromTrait(): int {
+                            $a = self::MUL;
+                            if (is_float($a)) {
+                                return 0;
+                            }
+                            return $a;
+                        }
+                    }
+
+                    class P {
+                        public const SUB = PHP_INT_MIN - 1;
+                    }
+
+                    final class A extends P implements I {
+                        use T;
+
+                        public function fromInterface(): int {
+                            $a = self::ADD;
+                            if (is_float($a)) {
+                                return 0;
+                            }
+                            return $a;
+                        }
+
+                        public function fromParent(): int {
+                            $a = parent::SUB;
+                            if (is_float($a)) {
+                                return 0;
+                            }
+                            return $a;
+                        }
+                    }
+
+                    function fromOutside(): int {
+                        $a = A::SUB;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'literalArithmeticInClassConstantStaysExact' => [
+                'code' => '<?php
+                    final class A {
+                        public const MAX = 9223372036854775806 + 1;
+                        public const MIN = -self::MAX - 1;
+                        public const MUL = 4611686018427387903 * 2;
+                        public const ADD_OVERFLOW = self::MAX + 1;
+                        public const SUB_OVERFLOW = self::MIN - 1;
+                        public const MUL_OVERFLOW = self::MAX * 2;
+                    }
+                    $max = A::MAX;
+                    $min = A::MIN;
+                    $mul = A::MUL;
+                    $addOverflow = A::ADD_OVERFLOW;
+                    $subOverflow = A::SUB_OVERFLOW;
+                    $mulOverflow = A::MUL_OVERFLOW;',
+                'assertions' => [
+                    '$max===' => '9223372036854775807',
+                    '$min===' => '-9223372036854775808',
+                    '$mul===' => '9223372036854775806',
+                    '$addOverflow===' => 'float(9.223372036854776E+18)',
+                    '$subOverflow===' => 'float(-9.223372036854776E+18)',
+                    '$mulOverflow===' => 'float(1.8446744073709552E+19)',
+                ],
+            ],
             'classConstantReferencingEnumCase' => [
                 'code' => '<?php
                     enum E {
@@ -3874,6 +4053,51 @@ final class ConstantTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'operationWithoutOverflowInClassConstantIsNotAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const ALMOST_MAX = PHP_INT_MAX - 1;
+                    }
+
+                    function f(): int {
+                        $a = A::ALMOST_MAX;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'moduloOfAnOverflowingOperationInClassConstantIsNotAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const MOD = (PHP_INT_MAX + 1) % 5;
+                    }
+
+                    function f(): int {
+                        $a = A::MOD;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negatedIntRangeInClassConstantWithALowerBoundIsNotAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const NEG = -PHP_INT_MAX;
+                    }
+
+                    function f(): int {
+                        $a = A::NEG;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'overrideOfAConstantWithMoreConstantsOfItsClass' => [
                 'code' => '<?php
                     class P {

@@ -57,46 +57,8 @@ final class UnaryPlusMinusAnalyzer
                         $acceptable_types []= $type_part;
                         continue;
                     }
-                    if ($type_part instanceof TLiteralInt) {
-                        /** @var int|float $value */
-                        $value = -$type_part->value;
-                        $type_part = is_int($value) ? new TLiteralInt($value) : new TLiteralFloat($value);
-                    } elseif ($type_part instanceof TLiteralFloat) {
-                        $type_part = new TLiteralFloat(-$type_part->value);
-                    } elseif ($type_part instanceof TIntRange && $type_part->max_bound === PHP_INT_MIN) {
-                        // the range only holds PHP_INT_MIN, and -PHP_INT_MIN is a float
-                        $type_part = new TLiteralFloat(-(float) PHP_INT_MIN);
-                    } elseif ($type_part instanceof TIntRange) {
-                        //we'll have to inverse min and max bound and negate any literal
-                        $old_min_bound = $type_part->min_bound;
-                        $old_max_bound = $type_part->max_bound;
-                        if ($old_min_bound === null || $old_min_bound === PHP_INT_MIN) {
-                            //min bound is null, max bound will be null
-                            $new_max_bound = null;
-                            $may_overflow = true;
-                        } elseif ($old_min_bound === 0) {
-                            $new_max_bound = 0;
-                        } else {
-                            $new_max_bound = -$old_min_bound;
-                        }
 
-                        if ($old_max_bound === null) {
-                            //max bound is null, min bound will be null
-                            $new_min_bound = null;
-                        } elseif ($old_max_bound === 0) {
-                            $new_min_bound = 0;
-                        } else {
-                            $new_min_bound = -$old_max_bound;
-                        }
-
-                        $type_part = new TIntRange($new_min_bound, $new_max_bound);
-                    } elseif ($type_part::class === TInt::class
-                        || $type_part instanceof TNonspecificLiteralInt
-                    ) {
-                        $may_overflow = true;
-                    }
-
-                    $acceptable_types[] = $type_part;
+                    $acceptable_types[] = self::negate($type_part, $may_overflow);
                 } elseif ($type_part instanceof TString) {
                     $acceptable_types[] = new TInt;
                     $acceptable_types[] = new TFloat;
@@ -124,6 +86,62 @@ final class UnaryPlusMinusAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * The type of the negation of an int or a float
+     *
+     * @param bool $may_overflow set when the operand may be PHP_INT_MIN, whose negation is a float
+     */
+    public static function negate(TInt|TFloat $type_part, bool &$may_overflow): TInt|TFloat
+    {
+        if ($type_part instanceof TLiteralInt) {
+            /** @var int|float $value */
+            $value = -$type_part->value;
+
+            return is_int($value) ? new TLiteralInt($value) : new TLiteralFloat($value);
+        }
+
+        if ($type_part instanceof TLiteralFloat) {
+            return new TLiteralFloat(-$type_part->value);
+        }
+
+        if ($type_part instanceof TIntRange && $type_part->max_bound === PHP_INT_MIN) {
+            // the range only holds PHP_INT_MIN, and -PHP_INT_MIN is a float
+            return new TLiteralFloat(-(float) PHP_INT_MIN);
+        }
+
+        if ($type_part instanceof TIntRange) {
+            //we'll have to inverse min and max bound and negate any literal
+            $old_min_bound = $type_part->min_bound;
+            $old_max_bound = $type_part->max_bound;
+            if ($old_min_bound === null || $old_min_bound === PHP_INT_MIN) {
+                //min bound is null, max bound will be null
+                $new_max_bound = null;
+                $may_overflow = true;
+            } elseif ($old_min_bound === 0) {
+                $new_max_bound = 0;
+            } else {
+                $new_max_bound = -$old_min_bound;
+            }
+
+            if ($old_max_bound === null) {
+                //max bound is null, min bound will be null
+                $new_min_bound = null;
+            } elseif ($old_max_bound === 0) {
+                $new_min_bound = 0;
+            } else {
+                $new_min_bound = -$old_max_bound;
+            }
+
+            return new TIntRange($new_min_bound, $new_max_bound);
+        }
+
+        if ($type_part::class === TInt::class || $type_part instanceof TNonspecificLiteralInt) {
+            $may_overflow = true;
+        }
+
+        return $type_part;
     }
 
     private static function addDataFlow(
