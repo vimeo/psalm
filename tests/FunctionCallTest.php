@@ -4341,6 +4341,18 @@ final class FunctionCallTest extends TestCase
                     '$d===' => 'float(1.3)',
                 ],
             ],
+            'roundWithAnInvalidModeFallsBackToFloat' => [
+                'code' => '<?php
+                    $a = round(1.5, 0, 0);
+                    $b = round(1.5, 0, 99);
+                    $c = round(1.5, 0, PHP_ROUND_HALF_EVEN);
+                ',
+                'assertions' => [
+                    '$a===' => 'float',
+                    '$b===' => 'float',
+                    '$c===' => 'float(2)',
+                ],
+            ],
             'randWithAUnionOfIntLiteralsAsMinimum' => [
                 'code' => '<?php
                     $a = rand(rand(0, 1) ? 5 : 1, 10);
