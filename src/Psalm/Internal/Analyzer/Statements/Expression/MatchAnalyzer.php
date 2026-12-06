@@ -11,6 +11,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -139,6 +140,17 @@ final class MatchAnalyzer
                     substr($switch_var_id, 1),
                     $stmt->cond->getAttributes(),
                 );
+
+                // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
+                if ($condition_type->isBool()) {
+                    AssignmentAnalyzer::addClausesOfBoolCondition(
+                        $statements_analyzer,
+                        $context,
+                        $switch_var_id,
+                        spl_object_id($match_condition),
+                        $stmt->cond,
+                    );
+                }
             }
         }
 
@@ -184,10 +196,6 @@ final class MatchAnalyzer
 
             return false;
         }
-
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
         if ($last_arm->conds === null || $last_arm->conds === []) {
             $ternary = $last_arm->body;
@@ -275,6 +283,10 @@ final class MatchAnalyzer
             // an array of more values than the config allows is not a shape, and `in_array()` over it
             // says nothing of the values left out by its negation
             $all_match_condition_is_a_chain = count($all_conds) > $codebase->config->max_shaped_array_size;
+
+            if ($all_match_condition_is_a_chain) {
+                Perf\Collector::cap('match.chain');
+            }
 
             $chained_conditions = [];
 
@@ -435,9 +447,7 @@ final class MatchAnalyzer
 
         $stmt_expr_type = $statements_analyzer->node_data->getType($ternary);
 
-        $old_node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
-
-        $statements_analyzer->node_data = $old_node_data;
+        $statements_analyzer->node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
 
         $context->inside_call = $was_inside_call;
 

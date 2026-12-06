@@ -5,9 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests\Template;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -63,6 +68,207 @@ final class CallSiteVarianceTest extends TestCase
         final class SubBox extends Box {}
         ';
 
+    public function testAStarArgumentOfABoundedTemplateStandsForItsBound(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                interface Animal {}
+                /** @template T of Animal */
+                class Box {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }
+
+                /** @extends Box<*> */
+                final class StarBounded extends Box {}
+
+                /**
+                 * @template K of array-key
+                 * @template V of list<K>
+                 */
+                class Pair {
+                    /** @return V */
+                    public function values() { throw new Exception(); }
+                }
+
+                /** @extends Pair<int, *> */
+                final class StarDependent extends Pair {}
+
+                function f(StarBounded $box, StarDependent $pair): void {
+                    $animal = $box->get();
+                    /** @psalm-check-type-exact $animal = Animal */;
+                    $values = $pair->values();
+                    /** @psalm-check-type-exact $values = list<int> */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                'InvalidDocblock: The * type argument of Box<*> is not allowed in @template-extends',
+                'InvalidDocblock: The * type argument of Pair<int, *> is not allowed in @template-extends',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAStarArgumentStandsForItsBoundWithTheEarlierStarsApplied(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                /**
+                 * @template K of int
+                 * @template V of list<K>
+                 */
+                class Pair {
+                    /** @return V */
+                    public function values() { throw new Exception(); }
+                }
+
+                /** @extends Pair<*, *> */
+                final class StarBoth extends Pair {}
+
+                function f(StarBoth $pair): void {
+                    $values = $pair->values();
+                    /** @psalm-check-type-exact $values = list<int> */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['InvalidDocblock: The * type argument of Pair<*, *> is not allowed in @template-extends'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAParentWrittenAgainWithoutAStarKeepsItsArguments(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                /** @template T */
+                class Box {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }
+
+                /**
+                 * @template-extends Box<*>
+                 * @extends Box<int>
+                 */
+                final class IntBox extends Box {}
+
+                function f(IntBox $box): void {
+                    $value = $box->get();
+                    /** @psalm-check-type-exact $value = int */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['InvalidDocblock: The * type argument of Box<*> is not allowed in @template-extends'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testARejectedArgumentOfAParentIsNotAMissingTemplateParam(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                /** @template T */
+                class Box {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }
+                /** @template T */
+                interface Sink {}
+                /** @template T */
+                trait Holder {}
+
+                /** @extends Box<covariant stdClass> */
+                final class A extends Box {}
+
+                /** @extends Box<*> */
+                final class B extends Box {}
+
+                /** @implements Sink<contravariant stdClass> */
+                final class C implements Sink {}
+
+                /** @implements Sink<*> */
+                final class D implements Sink {}
+
+                final class E {
+                    /** @use Holder<covariant stdClass> */
+                    use Holder;
+                }
+
+                final class F {
+                    /** @use Holder<*> */
+                    use Holder;
+                }
+
+                function f(A $a): void {
+                    $x = $a->get();
+                    /** @psalm-check-type-exact $x = stdClass */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                'InvalidDocblock: The variance of a type argument of Box<covariant stdClass> is not allowed in '
+                    . '@template-extends',
+                'InvalidDocblock: The * type argument of Box<*> is not allowed in @template-extends',
+                'InvalidDocblock: The variance of a type argument of Sink<contravariant stdClass> is not allowed in '
+                    . '@template-implements',
+                'InvalidDocblock: The * type argument of Sink<*> is not allowed in @template-implements',
+                'InvalidDocblock: The variance of a type argument of Holder<covariant stdClass> is not allowed in '
+                    . '@template-use',
+                'InvalidDocblock: The * type argument of Holder<*> is not allowed in @template-use',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -70,6 +276,231 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'boundReturningACovariantSiblingReadsItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(): T
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function maker(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(): Dog> $p */
+                    function a(Pair $p): void {
+                        $m = $p->maker();
+                        /** @psalm-check-type-exact $m = callable():Dog */;
+                    }',
+            ],
+            'boundTakingACallableOfACovariantSiblingTakesACallableOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(callable(T): void): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(callable(Dog): void): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(function (Dog $_d): void {});
+                    }',
+            ],
+            'boundReturningACovariantSiblingAfterABoundCallingItReadsItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     * @template V of callable(): T
+                     */
+                    final class Triple {
+                        /** @return V */
+                        public function maker(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Triple<covariant Dog, contravariant callable(Animal): void, contravariant callable(): Dog> $p */
+                    function a(Triple $p): void {
+                        $m = $p->maker();
+                        /** @psalm-check-type-exact $m = callable():Dog */;
+                    }',
+            ],
+            'boundTakingACallableOfAContravariantSiblingReadsItsLowerBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<contravariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        /** @psalm-check-type-exact $h = callable(Dog): void */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundTakingACallableOfAStarSiblingTakesNever' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<*, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        /** @psalm-check-type-exact $h = callable(never): void */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundReturningTheCovariantSiblingItTakesKeepsTheReturnedType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): T
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(Dog): Dog> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        /** @psalm-check-type-exact $h = callable(never): Dog */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundListingCallablesOfAContravariantSiblingReadsItsLowerBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of list<callable(T): void>
+                     */
+                    final class ListPair {
+                        /** @return U */
+                        public function handlers(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ListPair<contravariant Dog, contravariant list<callable(Animal): void>> $p */
+                    function a(ListPair $p): void {
+                        $h = $p->handlers();
+                        /** @psalm-check-type-exact $h = list<callable(Dog): void> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boundNamingAContravariantSiblingReadsTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template U of Animal
+                     * @template T of U
+                     */
+                    final class Pair2 {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair2<contravariant Dog, contravariant Dog> $p */
+                    function b(Pair2 $p): void {
+                        $g = $p->get();
+                        /** @psalm-check-type-exact $g = Animal */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantNeverAcceptsEveryArgument' => [
+                'code' => '<?php
+                    class Cat {}
+                    class Dog {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template-contravariant T */
+                    final class Sink {}
+
+                    /** @param Box<contravariant never> $b */
+                    function takesNever(Box $b): void {}
+
+                    /** @param Sink<never> $s */
+                    function takesNeverSink(Sink $s): void {}
+
+                    /**
+                     * @param Box<*> $star
+                     * @param Box<covariant Cat> $cov
+                     * @param Box<contravariant Dog> $contra
+                     * @param Box<Cat> $inv
+                     * @param Sink<contravariant Cat> $sinkCov
+                     * @param Sink<Cat> $sink
+                     */
+                    function test(Box $star, Box $cov, Box $contra, Box $inv, Sink $sinkCov, Sink $sink): void {
+                        takesNever($star);
+                        takesNever($cov);
+                        takesNever($contra);
+                        takesNever($inv);
+                        takesNeverSink($sinkCov);
+                        takesNeverSink($sink);
+                    }',
+            ],
             'covariantArgumentAcceptsAnImplementationOfASubtype' => [
                 'code' => '<?php
                     class Node {}
@@ -171,6 +602,84 @@ final class CallSiteVarianceTest extends TestCase
                     '$copy===' => 'Box<covariant Node>',
                     '$mapped===' => 'Node',
                 ],
+            ],
+            'firstClassCallableGivenToAContravariantArgumentTakesTheBound' => [
+                'code' => '<?php
+                    class Node {}
+                    class LeafNode extends Node {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return T
+                     */
+                    function identity($v) { return $v; }
+
+                    /** @template T of Node */
+                    final class Checker
+                    {
+                        /**
+                         * @template U
+                         * @param callable(T): U $f
+                         * @return list<U>
+                         */
+                        public function map(callable $f): array { return []; }
+                    }
+
+                    /**
+                     * @param Checker<contravariant LeafNode> $c
+                     * @param Checker<*> $s
+                     */
+                    function test(Checker $c, Checker $s): void {
+                        $a = $c->map(identity(...));
+                        /** @psalm-check-type-exact $a = list<Node> */
+                        $b = $s->map(identity(...));
+                        /** @psalm-check-type-exact $b = list<Node> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
+            'contravariantArgumentHoldingTheBoundOfTheTemplateIsExactlyIt' => [
+                'code' => '<?php
+                    class Node {}
+                    class LeafNode extends Node { public int $x = 0; }
+
+                    /** @template T of LeafNode */
+                    final class Holder
+                    {
+                        /** @param (T is Node ? int : string) $c */
+                        public function cond(mixed $c): void {}
+
+                        /**
+                         * @param properties-of<T> $p
+                         * @psalm-suppress MismatchingDocblockParamType
+                         */
+                        public function props(array $p): void {}
+                    }
+
+                    /** @template T of array{a: int, b: int} */
+                    final class Keys
+                    {
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $k
+                         */
+                        public function key(string $k): void {}
+                    }
+
+                    /**
+                     * @param Holder<contravariant LeafNode> $contra
+                     * @param Keys<contravariant array{a: int, b: int}> $kcontra
+                     */
+                    function test(Holder $contra, Keys $kcontra): void {
+                        $contra->cond(1);
+                        $contra->props(["x" => 1]);
+                        $kcontra->key("a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
             ],
             'contravariantArgumentReadsTheBound' => [
                 'code' => self::BOX . '
@@ -619,6 +1128,126 @@ final class CallSiteVarianceTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:31',
                 'error_levels' => ['MixedAssignment'],
             ],
+            'boundTakingACallableOfAContravariantSiblingTakesNoWiderValue' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @param U $u */
+                        public function __construct(private $u) {}
+
+                        /** @return U */
+                        public function handler(): callable {
+                            return $this->u;
+                        }
+                    }
+
+                    /** @param Pair<contravariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Animal());
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:28',
+            ],
+            'boundTakingACallableOfAStarSiblingTakesNoValue' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<*, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
+            ],
+            'boundTakingACallableOfACovariantSiblingTakesNoCallableOfAnotherType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+                    class Cat extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(callable(T): void): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(callable(Dog): void): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(function (Cat $_c): void {});
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:28',
+            ],
+            'boundReturningACallableOfACovariantSiblingTakesNoValueOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(): callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(): callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $f = $h();
+                        $f(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:28',
+            ],
+            'boundCallingACovariantSiblingTakesNoValueOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
+            ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -749,6 +1378,23 @@ final class CallSiteVarianceTest extends TestCase
                     }',
                 'error_message' => 'Argument 1 of take expects Box<LeafNode>, but parent type Box<contravariant LeafNode> provided',
             ],
+            'covariantArgumentIsNotAContravariantOneOfAnotherType' => [
+                'code' => '<?php
+                    class Cat {}
+                    class Dog {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @param Box<contravariant Dog> $b */
+                    function takesDog(Box $b): void {}
+
+                    /** @param Box<covariant Cat> $cov */
+                    function test(Box $cov): void {
+                        takesDog($cov);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'covariantArgumentIsNotAContravariantOne' => [
                 'code' => self::BOX . '
                     /** @param Box<contravariant Node> $box */
@@ -853,6 +1499,25 @@ final class CallSiteVarianceTest extends TestCase
                         use Box;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - The variance of a type argument of Box<covariant stdClass> is not allowed in @template-use',
+            ],
+            'projectedArgumentOfAList' => [
+                'code' => '<?php
+                    final class Leaf {}
+
+                    /** @param list<contravariant Leaf> $a */
+                    function f(array $a): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The covariant and contravariant keywords are only for the type arguments of a class, not of list',
+            ],
+            'projectedMemberOfAUnionArgument' => [
+                'code' => '<?php
+                    final class Dog {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @param Box<int|covariant Dog> $c */
+                    function f(Box $c): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Unexpected covariant: it only comes once, before a type argument',
             ],
         ];
     }

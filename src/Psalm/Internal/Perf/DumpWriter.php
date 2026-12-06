@@ -189,6 +189,19 @@ final class DumpWriter
             $measurements['parser']['cache_hits'],
         );
 
+        if ($measurements['caps'] !== []) {
+            $out .= "\n" . 'Caps hit (analyses cut short to bound their cost)' . "\n";
+        }
+
+        foreach ($measurements['caps'] as $cap) {
+            $out .= sprintf(
+                "  %9d  %s%s\n",
+                $cap['count'],
+                $cap['name'],
+                $cap['places'] === [] ? '' : ', most in ' . $cap['places'][0]['path'],
+            );
+        }
+
         $analysis_us = 0;
         foreach ($measurements['files'] as $file) {
             $analysis_us += $file['op'] === 'analysis' ? $file['wall_us'] : 0;

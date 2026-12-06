@@ -12,9 +12,15 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Union;
 
 use function array_map;
 use function function_exists;
+use function implode;
+use function range;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -183,6 +189,53 @@ final class ArrayFunctionCallTest extends TestCase
         self::assertSame(['DeprecatedConstant 8:40', 'InvalidArgument 8:30'], $issues);
     }
 
+    public function testArrayFunctionsKeepUpToTheLiteralLimit(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var array{a?: ' . implode('|', range(0, 299)) . '} */
+                $optional = $GLOBALS["optional"];
+                /** @var array{a: ' . implode('|', range(300, 509)) . '} */
+                $shape = $GLOBALS["shape"];
+                /** @var array{a: ' . implode('|', range(0, 299)) . ', ...<string, ' . implode('|', range(300, 509)) . '>} */
+                $unsealed = $GLOBALS["unsealed"];
+                /** @var ' . implode('|', range(300, 509)) . ' */
+                $a = $GLOBALS["a"];
+
+                $merged = array_merge(...[$shape, $optional]);
+                $values = array_values($unsealed);
+                extract($optional);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $merged = $context->vars_in_scope['$merged']->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $merged);
+        $values = $context->vars_in_scope['$values']->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $values);
+
+        $expected = implode('|', range(0, 509));
+        $this->assertSame($expected, self::sortedIntLiterals($merged->properties['a']));
+        $this->assertSame($expected, self::sortedIntLiterals($values->fallback_params[1] ?? Type::getNever()));
+        $this->assertSame($expected, self::sortedIntLiterals($context->vars_in_scope['$a']));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function sortedIntLiterals(Union $type): string
+    {
+        $values = [];
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $values[] = $atomic instanceof TLiteralInt ? $atomic->value : $atomic->getId();
+        }
+        sort($values);
+
+        return implode('|', $values);
+    }
+
     /**
      * @psalm-pure
      */
@@ -190,6 +243,264 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeUnderTheFirstOrLastKeyOfAListGivenInlineKeepsAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $list
+                     * @return non-empty-list<int>
+                     */
+                    function last(array $list): array {
+                        $list[array_key_last($list)] = 4;
+                        return $list;
+                    }
+
+                    /**
+                     * @param non-empty-list<int> $list
+                     * @return non-empty-list<int>
+                     */
+                    function first(array $list): array {
+                        $list[array_key_first($list)] = 4;
+                        return $list;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'arrayDiffKeyWithASealedShapeRemovesItsKeysFromTheShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string, c: bool} $x
+                     * @return array{a: int, b: string}
+                     */
+                    function strip(array $x): array {
+                        return array_diff_key($x, ["c" => true]);
+                    }
+
+                    /**
+                     * @param array{a: int, b?: string} $x
+                     * @param array{a?: true} $o
+                     */
+                    function optional(array $x, array $o): void {
+                        $y = array_diff_key($x, $o, ["b" => 1]);
+                        /** @psalm-check-type-exact $y = array{a?: int} */;
+                    }
+
+                    /** @param list{int, string} $l */
+                    function fromAList(array $l): void {
+                        $y = array_diff_key($l, [0 => 1]);
+                        /** @psalm-check-type-exact $y = array{1: string} */;
+                    }
+
+                    /** @param array{a: int, ...<string, int>} $x */
+                    function unsealed(array $x): void {
+                        $y = array_diff_key($x, ["a" => 1]);
+                        /** @psalm-check-type-exact $y = array<string, int> */;
+                    }',
+            ],
+            'arrayDiffKeyLeavingOutTheLastKeysOfAListKeepsAList' => [
+                'code' => '<?php
+                    /** @param list{int, string, bool} $l */
+                    function lastKey(array $l): void {
+                        $y = array_diff_key($l, [2 => 1]);
+                        /** @psalm-check-type-exact $y = list{int, string} */;
+                    }
+
+                    /**
+                     * @param list{int, string, bool} $l
+                     * @param array{2?: true} $o
+                     */
+                    function possiblyTheLastKey(array $l, array $o): void {
+                        $y = array_diff_key($l, $o);
+                        /** @psalm-check-type-exact $y = list{0: int, 1: string, 2?: bool} */;
+                    }
+
+                    /** @param list{int, string, ...<bool>} $l */
+                    function beforeTheRest(array $l): void {
+                        $y = array_diff_key($l, [1 => 1]);
+                        /** @psalm-check-type-exact $y = array{0: int, ...<int<0, max>, bool>} */;
+                    }',
+            ],
+            'arrayDiffKeyPossiblyLeavingOutAKeyBeforeOthersOfAListMakesAGap' => [
+                'code' => '<?php
+                    /** @return list{0: int, 1?: string, 2?: bool} */
+                    function optionalKeys(): array {
+                        return [0];
+                    }
+
+                    /** @return list{0: int, 1?: string, ...<string>} */
+                    function optionalKeyAndRest(): array {
+                        return [0];
+                    }
+
+                    /** @return list{int, string, bool} */
+                    function threeKeys(): array {
+                        return [0, "a", true];
+                    }
+
+                    /** @return array{1?: true} */
+                    function maybeOne(): array {
+                        return [];
+                    }
+
+                    /** @return array{1?: true, 2?: true} */
+                    function maybeOneMaybeTwo(): array {
+                        return [];
+                    }
+
+                    /** @return array{1?: true, 2: true} */
+                    function maybeOneSurelyTwo(): array {
+                        return [2 => true];
+                    }
+
+                    $a = array_diff_key(optionalKeys(), maybeOne());
+                    $b = array_diff_key(optionalKeyAndRest(), maybeOne());
+                    $c = array_diff_key(threeKeys(), maybeOneMaybeTwo());
+                    $d = array_diff_key(threeKeys(), maybeOneSurelyTwo());
+                    $e = array_diff_key(optionalKeys(), [2 => true]);',
+                'assertions' => [
+                    '$a===' => 'array{0: int, 1?: string, 2?: bool}',
+                    '$b===' => 'array{0: int, 1?: string, ...<int<0, max>, string>}',
+                    '$c===' => 'array{0: int, 1?: string, 2?: bool}',
+                    '$d===' => 'list{0: int, 1?: string}',
+                    '$e===' => 'list{0: int, 1?: string}',
+                ],
+            ],
+            'arrayDiffKeyKeepsTheClassStringKeysOfTheShape' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @return array<class-string, int> */
+                    function f(): array {
+                        return array_diff_key([Foo::class => 1, Bar::class => 2], ["x" => 1]);
+                    }',
+            ],
+            'arrayDiffKeyWithAGenericArrayKeepsTheGenericType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $x
+                     * @param array<string, int> $o
+                     */
+                    function f(array $x, array $o): void {
+                        $y = array_diff_key($x, $o);
+                        /** @psalm-check-type-exact $y = array<\'a\'|\'b\', int|string> */;
+                    }',
+            ],
+            'arrayMapWithAnInvokableObjectOrACallableTakingTheElements' => [
+                'code' => '<?php
+                    final class Upper
+                    {
+                        public function __invoke(string $value): string
+                        {
+                            return strtoupper($value);
+                        }
+                    }
+
+                    final class Sum
+                    {
+                        public function __invoke(int ...$values): int
+                        {
+                            return array_sum($values);
+                        }
+                    }
+
+                    /**
+                     * @param callable(string): string $typed
+                     * @return array{list<string>, list<string>, list<int>, list<mixed>}
+                     */
+                    function f(Upper $upper, callable $typed, callable $untyped): array {
+                        return [
+                            array_map($upper, ["a", "b"]),
+                            array_map($typed, ["a", "b"]),
+                            array_map(new Sum(), [1, 2], [3, 4]),
+                            array_map($untyped, [1, 2]),
+                        ];
+                    }',
+            ],
+            'namedAndUnpackedArguments' => [
+                'code' => '<?php
+                    /** @param list<int> $ints */
+                    function f(string $s, array $ints): void {
+                        $combined = array_combine(...[["k"], [$s]]);
+                        $combinedNamed = array_combine(values: ["x"], keys: [$s]);
+                        $padded = array_pad(array: ["a"], value: $s, length: 3);
+                        $args = [["a", $s]];
+                        $reversed = array_reverse(...$args);
+                        $named = ["separator" => ",", "array" => [$s]];
+                        $imploded = implode(...$named);
+                        $mapped = array_map(array: $ints, callback: fn($int) => $int . "a");
+                        /** @psalm-check-type-exact $combined = array{k: string} */;
+                        /** @psalm-check-type-exact $combinedNamed = non-empty-array<string, "x"> */;
+                        /** @psalm-check-type-exact $padded = non-empty-list<string> */;
+                        /** @psalm-check-type-exact $reversed = list{string, "a"} */;
+                        /** @psalm-check-type-exact $imploded = string */;
+                        /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayMultisortMovesTheValuesOfAllItsArrays' => [
+                'code' => '<?php
+                    $a = ["b", rand()];
+                    $b = ["x", rand()];
+                    $c = ["k" => "x", "l" => rand()];
+                    $d = ["k" => "x", 3 => rand()];
+                    array_multisort($a, SORT_DESC, $b);
+                    array_multisort($c, $d);',
+                'assertions' => [
+                    '$a===' => "non-empty-list<'b'|int>",
+                    '$b===' => "non-empty-list<'x'|int>",
+                    '$c===' => "array{k: 'x', l: int}",
+                    '$d===' => "non-empty-array<'k'|int, 'x'|int>",
+                ],
+            ],
+            'arrayMapClosureParamsOfSeveralArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $strings
+                     * @param list<int> $ints
+                     * @param non-empty-list<list<int>> $lists
+                     */
+                    function f(array $strings, array $ints, array $lists): void {
+                        $ofTwo = array_map(fn(...$values) => $values[0], $strings, $ints);
+                        $ofOne = array_map(fn(...$values) => $values[0], $strings);
+                        $ofUnpacked = array_map(fn($value) => $value, ...$lists);
+                        $ofTyped = array_map(fn(int $a, int $b): int => $a + $b, ...$lists);
+                        /** @psalm-check-type-exact $ofTwo = list<int|string> */;
+                        /** @psalm-check-type-exact $ofOne = list<string> */;
+                        /** @psalm-check-type-exact $ofUnpacked = list<int> */;
+                        /** @psalm-check-type-exact $ofTyped = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
+            ],
+            'arrayMapOfUnpackedArrays' => [
+                'code' => '<?php
+                    /** @return non-empty-list<list<string>> */
+                    function lists(): array { return [["a"]]; }
+
+                    /** @return non-empty-list<array<string, string>> */
+                    function maps(): array { return [["a" => "b"]]; }
+
+                    $join = fn(mixed ...$values): string => json_encode($values, JSON_THROW_ON_ERROR);
+                    $ofLists = array_map($join, ...lists());
+                    $ofMaps = array_map($join, ...maps());
+                    $ofAListAndLists = array_map($join, ["a"], ...lists());
+                    $ofListsAndMaps = array_map($join, ...lists(), ...maps());
+                    $ofTwoMapsAndLists = array_map($join, maps()[0], maps()[0], ...lists());
+                    $ofAMapAndLists = array_map($join, maps()[0], ...lists());',
+                'assertions' => [
+                    '$ofLists===' => 'list<non-empty-string>',
+                    '$ofMaps===' => 'array<int|string, non-empty-string>',
+                    '$ofAListAndLists===' => 'non-empty-list<non-empty-string>',
+                    '$ofListsAndMaps===' => 'array<array-key, non-empty-string>',
+                    '$ofTwoMapsAndLists===' => 'list<non-empty-string>',
+                    '$ofAMapAndLists===' => 'array<int|string, non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
                 'code' => '<?php
                     /** @param list<mixed> $args */
@@ -794,6 +1105,19 @@ final class ArrayFunctionCallTest extends TestCase
                     '$fromUntyped===' => 'array<array-key, mixed>',
                 ],
                 'ignored_issues' => ['MixedArgumentTypeCoercion', 'MixedArgument'],
+            ],
+            'arrayFunctionsWithUnpackedArgumentsAreNotTooFewArguments' => [
+                'code' => '<?php
+                    /** @param list<mixed> $args */
+                    function f(array $args): void {
+                        array_map(...$args);
+                        array_filter(...$args);
+                        array_find(...$args);
+                        array_any(...$args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.4',
             ],
             'arrayFindNullableResultIsIgnoredByDefaultInTests' => [
                 'code' => '<?php
@@ -1908,6 +2232,23 @@ final class ArrayFunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'upperCaseArrayShiftReturnsTheFirstElement' => [
+                'code' => '<?php
+                    $arr = [1, "a"];
+                    $a = ARRAY_SHIFT($arr);',
+                'assertions' => [
+                    '$a===' => '1',
+                ],
+            ],
+            'upperCaseArrayFilterTakesAMode' => [
+                'code' => '<?php
+                    /** @param array<string, int> $arr */
+                    function f(array $arr): array {
+                        return ARRAY_FILTER($arr, fn(int $v, string $k): bool => $v > 0 && $k !== "", ARRAY_FILTER_USE_BOTH);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'arrayShiftFunkyTKeyedArrayList' => [
                 'code' => '<?php
                     /**
@@ -2558,6 +2899,39 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayFillAboveMaxShapedArraySize' => [
+                'code' => '<?php
+                    $a = array_fill(0, 101, 0);
+                    $b = array_fill(5, 101, 0);
+                ',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<0>',
+                    '$b===' => 'non-empty-array<int<5, 105>, 0>',
+                ],
+            ],
+            'arrayFillAboveMaxShapedArraySizeBoundary' => [
+                'code' => '<?php
+                    $a = array_fill(1, 100, 0);
+                    $b = array_fill(1, 101, 0);
+                    $c = array_fill(PHP_INT_MAX, 101, 0);
+                    $d = array_fill(9223372036854775707, 101, 0);
+                ',
+                'assertions' => [
+                    '$d===' => 'non-empty-array<int<9223372036854775707, 9223372036854775807>, 0>',
+                    '$b===' => 'non-empty-array<int<1, 101>, 0>',
+                    '$c===' => 'non-empty-array<int, 0>',
+                ],
+            ],
+            'arrayFillAboveMaxShapedArraySizeNegativeStartPhp7' => [
+                'code' => '<?php
+                    $a = array_fill(-5, 101, 0);
+                ',
+                'assertions' => [
+                    '$a===' => 'non-empty-array<int, 0>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayReduceOverElementsThatAreMixedOrString' => [
                 'code' => '<?php
                     function join_all(mixed $other): string {
@@ -2657,6 +3031,19 @@ final class ArrayFunctionCallTest extends TestCase
                             return $carry . $value["tags"];
                         }, "");
                     }',
+            ],
+            'arrayReducePossiblyInvalidItemTypeKeepsTheResultType' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Child extends Base {}
+
+                    /** @param list<Base|int> $l */
+                    function f(array $l): int {
+                        $r = array_reduce($l, fn(int $c, Child $x): int => $c, 0);
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument', 'UnusedClosureParam'],
             ],
             'implodeMultiDimensionalArray' => [
                 'code' => '<?php
@@ -3163,6 +3550,54 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b' => 'false|int',
                 ],
             ],
+            'arrayColumnOfRowsTypedAsGenericArraysOrUnsealedShapesTakesTheirValues' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, string|null>> $rows
+                     * @return list<string|null>
+                     */
+                    function getNames(array $rows): array {
+                        return array_column($rows, "name");
+                    }
+
+                    /**
+                     * @param list<array{id: int, ...<string, string>}> $rows
+                     * @return list<string>
+                     */
+                    function getOtherNames(array $rows): array {
+                        return array_column($rows, "name");
+                    }',
+            ],
+            'arrayColumnOfGenericRowsByAColumnThatMayBeNullKeepsMixed' => [
+                'code' => '<?php
+                    /** @return list<array<string, string|null>> */
+                    function rows(): array {
+                        return [];
+                    }
+
+                    function nullableColumn(): ?string {
+                        return null;
+                    }
+
+                    function mixedColumn(): mixed {
+                        return null;
+                    }
+
+                    function column(): string {
+                        return "name";
+                    }
+
+                    $a = array_column(rows(), nullableColumn());
+                    $b = array_column(rows(), mixedColumn());
+                    $c = array_column(rows(), column());',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<null|string>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayColumnInference' => [
                 'code' => '<?php
                     function makeMixedArray(): array { return []; }
@@ -3204,7 +3639,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$h' => 'list<mixed>',
                     '$i' => 'array<array-key, mixed>',
                     '$j' => 'list<mixed>',
-                    '$k' => 'list<mixed>',
+                    '$k' => 'list<bool>',
                     '$l' => 'list<string>',
                     '$m' => 'list<mixed>',
                     '$n' => 'list{string}',
@@ -3534,13 +3969,19 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var list<mixed> $mixed */
                     $mixed = [];
 
+                    /** @var non-empty-array<string, int> $nonEmptyNamed */
+                    $nonEmptyNamed = ["a" => 1];
+                    $shaped = ["a" => 1, "b" => 2];
+
                     $a = array_splice($shapes, 0, 1);
                     $b = array_splice($bools, 0, 1);
                     $c = array_splice($floats, 0, 1);
                     $d = array_splice($literals, 0, 1);
                     $e = array_splice($named, 0, 1);
                     $f = array_splice($keys, 0, 1);
-                    $g = array_splice($mixed, 0, 1);',
+                    $g = array_splice($mixed, 0, 1);
+                    $h = array_splice($nonEmptyNamed, 5);
+                    $i = array_splice($shaped, 1, 0, ["x"]);',
                 'assertions' => [
                     '$a===' => 'list<array{id: int}>',
                     '$b===' => 'list<bool>',
@@ -3549,7 +3990,37 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'array<string, int>',
                     '$f===' => 'array<array-key, int>',
                     '$g===' => 'list<mixed>',
+                    '$h===' => 'array<string, int>',
+                    '$i===' => 'array<\'a\'|\'b\', 1|2>',
                 ],
+            ],
+            'arraySpliceReturnKeepsTemplateKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @param non-empty-array<TKey, T> $arr
+                     * @return array<TKey, T>
+                     */
+                    function takeGenericKey(array $arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = array<TKey, T> */
+                        return $removed;
+                    }
+
+                    /**
+                     * @template TIntKey of int
+                     * @template T
+                     * @param non-empty-array<TIntKey, T> $arr
+                     * @return list<T>
+                     */
+                    function takeIntTemplateKey(array $arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = list<T> */
+                        return $removed;
+                    }',
             ],
             'arraySpliceReturnIsAcceptedWhereTheElementsAreExpected' => [
                 'code' => '<?php
@@ -3673,6 +4144,26 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a' => 'list<string>',
                 ],
             ],
+            'arraySpliceWithLengthZeroOrFive' => [
+                'code' => '<?php
+                    $a = [1, 2, 3];
+                    /** @var 0|5 $length */
+                    $length = 0;
+                    array_splice($a, 0, $length);',
+                'assertions' => [
+                    '$a===' => 'list<1|2|3>',
+                ],
+            ],
+            'arraySpliceWithLengthZeroOrFiveAndEmptyReplacement' => [
+                'code' => '<?php
+                    $a = [1, 2, 3];
+                    /** @var 0|5 $length */
+                    $length = 0;
+                    array_splice($a, 0, $length, []);',
+                'assertions' => [
+                    '$a===' => 'list<1|2|3>',
+                ],
+            ],
             'ksortPreserveShape' => [
                 'code' => '<?php
                     $a = ["a" => 3, "b" => 4];
@@ -3707,6 +4198,35 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c' => 'list<string>',
                     '$d' => 'list<string>',
                 ],
+            ],
+            'arraySliceNamedPreserveKeys' => [
+                'code' => '<?php
+                    $a = [1 => "a", 4 => "b", 3 => "c"];
+                    $b = array_slice($a, 1, preserve_keys: true);
+                    $c = array_slice($a, 1, preserve_keys: false);
+                    $d = array_slice(offset: 1, array: $a, preserve_keys: true);',
+                'assertions' => [
+                    '$b' => 'array<int, string>',
+                    '$c' => 'list<string>',
+                    '$d' => 'array<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arraySliceUnpackedArguments' => [
+                'code' => '<?php
+                    /** @var array<int, string> $a */
+                    $a = [];
+                    /** @var list<int> $rest */
+                    $rest = [];
+                    $b = array_slice($a, ...$rest);
+                    $c = array_slice($a, ...$rest, preserve_keys: true);',
+                'assertions' => [
+                    '$b' => 'list<string>',
+                    '$c' => 'array<int, string>',
+                ],
+                'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.1',
             ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
@@ -3903,10 +4423,10 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_map("intval", $strings);
                     }',
             ],
-            'SKIPPED-arrayMapZip' => [ // #13932
+            'arrayMapZipOfStrSplit' => [
                 'code' => '<?php
                     /**
-                     * @return array<int, array{string,?string}>
+                     * @return array<int, array{?string,?string}>
                      */
                     function getCharPairs(string $line) : array {
                         $chars = str_split($line);
@@ -4145,6 +4665,64 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'arrayMapZipNonSealed' => [
+                'code' => '<?php
+                    /** @var list<int> */
+                    $a = [];
+                    /** @var list<string> */
+                    $b = [];
+                    /** @var non-empty-list<float> */
+                    $c = [1.0];
+                    /** @var array<string, bool> */
+                    $d = [];
+                    /** @var list<int>|list<string> */
+                    $e = [];
+                    $lists = array_map(null, $a, $b);
+                    $non_empty = array_map(null, $a, $c);
+                    $map = array_map(null, $d, [1, 2]);
+                    $union = array_map(null, $e, $a);
+                    $empty = array_map(null, [], $b);',
+                'assertions' => [
+                    '$lists===' => 'list<list{int|null, null|string}>',
+                    '$non_empty===' => 'non-empty-list<list{int|null, float|null}>',
+                    '$map===' => 'non-empty-list<list{bool|null, 1|2|null}>',
+                    '$union===' => 'list<list{int|null|string, int|null}>',
+                    '$empty===' => 'list<list{null, null|string}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'arrayMapZipOptionalElements' => [
+                'code' => '<?php
+                    $list = random_int(0, 1) ? [1] : [1, 2];
+                    $a = array_map(null, $list, ["a", "b"]);
+                    $b = array_map(null, $list, ["a"]);
+
+                    /** @var array{a?: int, b: string} $shape */
+                    $c = array_map(null, $shape, [1]);',
+                'assertions' => [
+                    '$a===' => "list{list{1, 'a'}, list{2|null, 'b'}}",
+                    '$b===' => "list{0: list{1, 'a'}, 1?: list{2|null, null}}",
+                    '$c===' => 'non-empty-list<list{int|null|string, 1|null}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'arrayMapNullUnpackedOrSingleArray' => [
+                'code' => '<?php
+                    /** @var list{list<int>, list<string>} */
+                    $pair = [[], []];
+                    /** @var array<string, int> */
+                    $map = [];
+                    $unpacked = array_map(null, ...$pair);
+                    $single = array_map(null, $map);',
+                'assertions' => [
+                    '$unpacked===' => 'list<list{int|null, null|string}>',
+                    '$single===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayMapExplicitZip' => [
                 'code' => '<?php
                     $as = ["key"];
@@ -4321,7 +4899,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $a = [3, 1];
                     array_multisort($a, SORT_DESC);',
                 'assertions' => [
-                    '$a===' => 'list{3, 1}',
+                    '$a===' => 'non-empty-list<1|3>',
                 ],
             ],
             'arrayMultisortSortOrderNotLiteral' => [
@@ -5025,7 +5603,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $others = [['x' => 1]];
                     $r = array_intersect_key($a, ...$others);
 
-                    /** @psalm-check-type-exact $r = array<string, int> */
+                    /** @psalm-check-type-exact $r = array<'x', int> */
                     PHP,
                 'assertions' => [],
             ],
@@ -5199,7 +5777,7 @@ final class ArrayFunctionCallTest extends TestCase
                      * @param array<string, int> $strings
                      * @param array<array-key, int> $keys
                      * @param list<int>|array<string, int> $either
-                     * @param array{a: int} $shape
+                     * @param array{a: int, ...} $shape
                      */
                     function f(array $list, array $ints, array $strings, array $keys, array $either, array $shape, array $any, string $s): bool {
                         return array_key_exists("5", $list)
@@ -5516,6 +6094,83 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'arrayWalkGivesUntypedClosureParametersTheValueAndTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $array
+                     * @param array{x: int, y: list<string>} $shape
+                     */
+                    function f(array $array, array $shape): int {
+                        $total = 0;
+
+                        array_walk($array, function ($value, $key) use (&$total): void {
+                            $total += $value + strlen($key);
+                        });
+
+                        array_walk($array, fn($value, $key) => print($key . ":" . $value));
+
+                        array_walk_recursive($shape, function ($value, $key) use (&$total): void {
+                            $total += is_int($value) ? $value : strlen($value);
+                            $total += is_int($key) ? $key : strlen($key);
+                        });
+
+                        return $total;
+                    }',
+            ],
+            'arrayWalkWithAClosureTakingNoParameter' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): int {
+                        $calls = 0;
+
+                        array_walk($array, function () use (&$calls): void {
+                            $calls++;
+                        });
+                        array_walk($array, static fn(): string => "x");
+
+                        return $calls;
+                    }',
+            ],
+            'arrayWalkLeavesAnUntypedParameterTakenByReferenceMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $array
+                     * @return array<string, mixed>
+                     */
+                    function f(array $array): array {
+                        array_walk($array, function (&$value, $key): void {
+                            $value = $key . ":" . (string) $value;
+                        });
+
+                        return $array;
+                    }',
+            ],
+            'arrayWalkGivesNoTypeToAVariadicClosureParameter' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): void {
+                        array_walk($array, function (...$args): void {
+                            echo count($args);
+                        });
+
+                        array_walk($array, function ($value, ...$rest): void {
+                            echo $value, count($rest);
+                        }, 42);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+            ],
+            'arrayMergeShapeWithUnpackedListOfShapesKeepsRequiredKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $shape
+                     * @param list<array{a: int}> $list
+                     */
+                    function f(array $shape, array $list): void {
+                        $merged = array_merge($shape, ...$list);
+                        /** @psalm-check-type-exact $merged = array{a: int, b: string} */
+                    }',
+            ],
         ];
     }
 
@@ -5526,6 +6181,28 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'usortCallbackOfASubtypeOfAMemberOfTheValueUnionIsPossiblyInvalid' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Child extends Base {}
+
+                    /** @param list<Base|int> $l */
+                    function f(array $l): void {
+                        usort($l, fn(Child $a, Child $b): int => 0);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type Base|int should be a subtype of Child',
+            ],
+            'usortCallbackOfAnUnrelatedTypeIsInvalid' => [
+                'code' => '<?php
+                    final class Child {}
+                    final class Other {}
+
+                    /** @param list<Other|int> $l */
+                    function f(array $l): void {
+                        usort($l, fn(Child $a, Child $b): int => 0);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type Other|int should be a subtype of Child',
+            ],
             'arrayKeyExistsOfAKeyTheArrayCantHaveIsNeverTrue' => [
                 'code' => '<?php
                     /** @param array<"a"|"b", int> $data */
@@ -5614,6 +6291,21 @@ final class ArrayFunctionCallTest extends TestCase
                         $b[$k] = 1;
 
                         return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'writeUnderAnInlineKeyOfAnotherListIsNoListAnyMore' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param non-empty-list<int> $b
+                     * @return non-empty-list<int>
+                     */
+                    function other(array $a, array $b): array {
+                        $a[array_key_last($b)] = 4;
+                        return $a;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],
@@ -5833,6 +6525,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'arrayColumnOfGenericRowsByATemplateColumnThatMayBeNullReturnsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param list<array<string, string|null>> $rows
+                     * @param T $column
+                     * @return list<string|null>
+                     */
+                    function f(array $rows, $column): array {
+                        return array_column($rows, $column);
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
+            ],
             'arrayFilterUseMethodOnInferableInt' => [
                 'code' => '<?php
                     $a = array_filter([1, 2, 3, 4], function ($i) { return $i->foo(); });',
@@ -5941,6 +6646,46 @@ final class ArrayFunctionCallTest extends TestCase
                     array_map("foo", ["hello"]);',
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'arrayFindWithoutACallbackIsTooFewArguments' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        array_find($list);
+                    }',
+                'error_message' => 'Too few arguments for array_find',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayAnyWithoutACallbackIsTooFewArguments' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        array_any($list);
+                    }',
+                'error_message' => 'Too few arguments for array_any',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayAllWithoutACallbackIsTooFewArguments' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        array_all($list);
+                    }',
+                'error_message' => 'Too few arguments for array_all',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeyWithoutACallbackIsTooFewArguments' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        array_find_key($list);
+                    }',
+                'error_message' => 'Too few arguments for array_find_key',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'arrayFilterWithOnlyANamedCallbackIsTooFewArguments' => [
                 'code' => '<?php
                     function f(): void {
@@ -6018,6 +6763,19 @@ final class ArrayFunctionCallTest extends TestCase
                         1
                     );',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayReduceCarryTypeOnlyPartOfTheResultUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @return int|string
+                     */
+                    function f(array $l) {
+                        /** @return int|string */
+                        $fn = fn(int $c, int $x) => $x ? $c : "a";
+                        return array_reduce($l, $fn, 0);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'arrayPopNotNull' => [
                 'code' => '<?php
@@ -6515,7 +7273,7 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arrayFirstOfUnpackedArgumentStaysMixed' => [
                 'code' => '<?php
-                    /** @param list{list<int>} $lists */
+                    /** @param non-empty-list<list<int>> $lists */
                     function f(array $lists): int {
                         return array_first(...$lists) ?? 0;
                     }',
@@ -6573,7 +7331,7 @@ final class ArrayFunctionCallTest extends TestCase
                     function sums(array $x, array $y): array {
                         return array_map(static fn (int ...$values): int => array_sum($values), $x, $y);
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Parameter 2 of closure passed to function array_map expects int',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Parameter 2 of closure passed to function array_map expects int',
             ],
             'arrayMapWithATypedVariadicCallbackChecksTheThirdArray' => [
                 'code' => '<?php
@@ -6585,7 +7343,45 @@ final class ArrayFunctionCallTest extends TestCase
                     function sums(array $x, array $y, array $z): array {
                         return array_map(static fn (int $first, int ...$rest): int => $first + array_sum($rest), $x, $y, $z);
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:42 - Parameter 3 of closure passed to function array_map expects int',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:42 - Parameter 3 of closure passed to function array_map expects int',
+            ],
+            'arrayMapWithAnInvokableObjectChecksTheElements' => [
+                'code' => '<?php
+                    final class Upper
+                    {
+                        public function __invoke(string $value): string
+                        {
+                            return strtoupper($value);
+                        }
+                    }
+
+                    function f(Upper $upper): void {
+                        $_mapped = array_map($upper, [1, 2]);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:46 - Parameter 1 of closure passed to function array_map expects string, but 1|2 provided',
+            ],
+            'arrayMapWithACallableOfATypeChecksTheElements' => [
+                'code' => '<?php
+                    /** @param callable(string): string $callback */
+                    function f(callable $callback): void {
+                        $_mapped = array_map($callback, [1, 2]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:46 - Parameter 1 of closure passed to function array_map expects string, but 1|2 provided',
+            ],
+            'arrayMapWithAnInvokableObjectChecksTheNumberOfArrays' => [
+                'code' => '<?php
+                    final class Pair
+                    {
+                        public function __invoke(int $a, int $b): int
+                        {
+                            return $a + $b;
+                        }
+                    }
+
+                    function f(Pair $pair): void {
+                        $_mapped = array_map($pair, [1, 2]);
+                    }',
+                'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:46 - The callable passed to array_map will be called with one argument, expecting 2',
             ],
             'arrayMapWithACallbackTakingFewerParametersThanArrays' => [
                 'code' => '<?php
@@ -6725,6 +7521,16 @@ final class ArrayFunctionCallTest extends TestCase
                     function test($source): void { array_keys($source); }
                     PHP,
                 'error_message' => 'MixedArgument',
+            ],
+            'arrayWalkUntypedClosureParameterIsTheKeyType' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): void {
+                        array_walk($array, function ($value, $key): void {
+                            echo $key + $value;
+                        });
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
             ],
         ];
     }

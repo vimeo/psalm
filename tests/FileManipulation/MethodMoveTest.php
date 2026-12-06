@@ -6,6 +6,7 @@ namespace Psalm\Tests\FileManipulation;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\RefactorException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Tests\DeferredAnalyzerTestCase;
@@ -102,6 +103,105 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
 
         $this->assertNotSame($input, $codebase->getFileContents($file_path));
         $this->assertSame(1, $codebase->analyzer->getChangedFilesCount());
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedRefactorings(): iterable
+    {
+        $count_to_total = ['Ns\A::count' => 'Ns\A::total'];
+
+        yield 'implements a method outside the project' => [
+            'class A implements \Countable {
+                public function foo(): int { return $this->count(); }
+                public function count(): int { return 0; }
+            }',
+            $count_to_total,
+            'Cannot rename Ns\A::count: Countable::count, which is not in the project files, has to be renamed with it',
+        ];
+        yield 'an inherited method' => [
+            'class Base { public function count(): int { return 0; } }
+            class A extends Base {}',
+            $count_to_total,
+            'Ns\A::count is declared in Ns\Base: refactor it there',
+        ];
+        yield 'an inherited static method to another class' => [
+            'class Base { public static function count(): int { return 0; } }
+            class A extends Base {}
+            class B {}',
+            ['Ns\A::count' => 'Ns\B::count'],
+            'Ns\A::count is declared in Ns\Base: refactor it there',
+        ];
+        yield 'an inherited property' => [
+            'class Base { public int $count = 0; }
+            class A extends Base {}',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Ns\A::$count is declared in Ns\Base: refactor it there',
+        ];
+        yield 'an inherited constant' => [
+            'interface I { const COUNT = 0; }
+            class A implements I {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Ns\A::COUNT is declared in Ns\I: refactor it there',
+        ];
+        yield 'an override has the new name' => [
+            'class A { public function count(): int { return 0; } }
+            class B extends A {
+                public function count(): int { return 1; }
+                public function total(): int { return 2; }
+            }',
+            $count_to_total,
+            'Destination method Ns\B::total already exists',
+        ];
+        yield 'a class outside the project' => [
+            'echo \count(new \ArrayObject());',
+            ['ArrayObject' => 'Ns\Items'],
+            'Class ArrayObject is not in the project files',
+        ];
+        yield 'a method of a class outside the project' => [
+            'class A {}
+            echo \DateTime::createFromFormat("Y", "2026");',
+            ['DateTime::createFromFormat' => 'Ns\A::createFromFormat'],
+            'Class DateTime is not in the project files',
+        ];
+        yield 'a constant of a class outside the project' => [
+            'class A {}
+            echo \DateTime::ATOM;',
+            ['DateTime::ATOM' => 'Ns\A::ATOM'],
+            'Class DateTime is not in the project files',
+        ];
+        yield 'a method into a class outside the project' => [
+            'class A { public static function count(): int { return 0; } }
+            echo \count(new \ArrayObject());',
+            ['Ns\A::count' => 'ArrayObject::total'],
+            'Class ArrayObject is not in the project files',
+        ];
+    }
+
+    /**
+     * @param array<string, string> $refactorings
+     */
+    #[DataProvider('providerRefusedRefactorings')]
+    public function testRefactoringIsRefused(string $code, array $refactorings, string $message): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php namespace Ns; ' . $code);
+        $this->project_analyzer->refactorCodeAfterCompletion($refactorings);
+
+        $this->expectException(RefactorException::class);
+        $this->expectExceptionMessage($message);
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     /**
@@ -320,6 +420,101 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\A::Foo' => 'Ns\B::Fedcba',
+                ],
+            ],
+            'moveMethodOutOfAClassDeclaredOnOneLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { public static function foo() : int { return 1; } }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodOutOfAClassWithOtherMembersOnTheSameLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const C = 1; public static function foo() : int { return 1; } public $p = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A { const C = 1;  public $p = 2; }
+                    final class B {
+public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodWithADocblockOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** @return int */ public static function foo() : int { return 1; } public $p = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  public $p = 2; }
+                    final class B {
+/** @return int */ public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodWithADocblockStartingOnTheClassLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** doc
+                     * more */
+                    public static function foo() : int { return 1; } }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+/** doc
+                     * more */
+                    public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodWithATrailingComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A {
+                        public static function foo() : int { return 1; } // the foo
+                        public $p = 2;
+                    }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {
+
+                        public $p = 2;
+                    }
+                    final class B {
+                        public static function bar() : int { return 1; } // the foo
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
                 ],
             ],
             'moveStaticMethodOnly' => [
@@ -810,6 +1005,185 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\A::foo' => 'Ns\A::Fedcba',
+                ],
+            ],
+            'renameMethodWithItsOverrides' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public function foo(): string;
+                    }
+
+                    class A implements I {
+                        public function foo(): string { return "a"; }
+                    }
+
+                    final class B extends A {
+                        public function foo(): string { return parent::foo(); }
+                    }
+
+                    final class Other {
+                        public function foo(): string { return "other"; }
+                    }
+
+                    function bar(I $i, A $a, B $b, Other $other): string {
+                        return $i->foo() . $a->foo() . $b->foo() . $other->foo();
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public function renamed(): string;
+                    }
+
+                    class A implements I {
+                        public function renamed(): string { return "a"; }
+                    }
+
+                    final class B extends A {
+                        public function renamed(): string { return parent::renamed(); }
+                    }
+
+                    final class Other {
+                        public function foo(): string { return "other"; }
+                    }
+
+                    function bar(I $i, A $a, B $b, Other $other): string {
+                        return $i->renamed() . $a->renamed() . $b->renamed() . $other->foo();
+                    }',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\A::renamed',
+                ],
+            ],
+            'renameStaticMethodWithItsOverrides' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public static function foo(): string { return "a"; }
+                    }
+
+                    final class B extends A {
+                        public static function foo(): string { return "b" . parent::foo(); }
+                    }
+
+                    echo A::foo() . B::foo();',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public static function renamed(): string { return "a"; }
+                    }
+
+                    final class B extends A {
+                        public static function renamed(): string { return "b" . parent::renamed(); }
+                    }
+
+                    echo A::renamed() . B::renamed();',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\A::renamed',
+                ],
+            ],
+            'renameMethodThatAnInheritedMethodImplements' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public function foo(): string;
+                    }
+
+                    class A {
+                        public function foo(): string { return "a"; }
+                    }
+
+                    final class B extends A implements I {
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public function renamed(): string;
+                    }
+
+                    class A {
+                        public function renamed(): string { return "a"; }
+                    }
+
+                    final class B extends A implements I {
+                    }',
+                'migrations' => [
+                    'Ns\I::foo' => 'Ns\I::renamed',
+                ],
+            ],
+            'renamePrivateMethodWithoutTheMethodsOfItsName' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private function foo(): string { return "a"; }
+
+                        public function bar(): string { return $this->foo(); }
+                    }
+
+                    final class B extends A {
+                        public function foo(): string { return "b"; }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private function renamed(): string { return "a"; }
+
+                        public function bar(): string { return $this->renamed(); }
+                    }
+
+                    final class B extends A {
+                        public function foo(): string { return "b"; }
+                    }',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\A::renamed',
+                ],
+            ],
+            'renameMethodThatATraitImplements' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public function foo(): string;
+                    }
+
+                    trait T {
+                        public function foo(): string { return "t"; }
+                    }
+
+                    final class A implements I {
+                        use T;
+                    }
+
+                    function bar(I $i, A $a): string {
+                        return $i->foo() . $a->foo();
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        public function renamed(): string;
+                    }
+
+                    trait T {
+                        public function renamed(): string { return "t"; }
+                    }
+
+                    final class A implements I {
+                        use T;
+                    }
+
+                    function bar(I $i, A $a): string {
+                        return $i->renamed() . $a->renamed();
+                    }',
+                'migrations' => [
+                    'Ns\I::foo' => 'Ns\I::renamed',
                 ],
             ],
             'renameMethodsLeavesCallsByAVariableName' => [
