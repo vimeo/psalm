@@ -106,10 +106,15 @@ final class MethodCallProhibitionAnalyzer
             return;
         }
 
-        $forbidden_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
+        // the class the method is called on, then the one that declares it
+        $forbidden_id = strtolower((string) $method_id);
 
         if (!isset($config->forbidden_functions[$forbidden_id])) {
-            return;
+            $forbidden_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
+
+            if (!isset($config->forbidden_functions[$forbidden_id])) {
+                return;
+            }
         }
 
         IssueBuffer::maybeAdd(

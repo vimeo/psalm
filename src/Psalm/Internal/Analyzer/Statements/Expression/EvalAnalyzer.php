@@ -80,7 +80,8 @@ final class EvalAnalyzer
         if (isset($codebase->config->forbidden_functions['eval'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of eval',
+                    $codebase->config->forbidden_function_messages['eval']
+                        ?? 'You have forbidden the use of eval',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),

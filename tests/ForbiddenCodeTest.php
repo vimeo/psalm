@@ -523,6 +523,46 @@ final class ForbiddenCodeTest extends TestCase
                 '<?php strrev("a");',
                 'You have forbidden the use of strrev',
             ],
+            'inheritedMethodForbiddenOnSubclass' => [
+                '<function name="Lib\Child::evil" message="Banned." />',
+                $class . '(new Child)->evil();',
+                'Banned.',
+            ],
+            'baseCallAllowedWhenSubclassForbidden' => [
+                '<function name="Lib\Child::evil" />',
+                $class . '(new Base)->evil();',
+                null,
+            ],
+            'echo' => [
+                '<function name="echo" message="No echo." />',
+                '<?php echo "a";',
+                'No echo.',
+            ],
+            'print' => [
+                '<function name="print" message="No print." />',
+                '<?php print "a";',
+                'No print.',
+            ],
+            'eval' => [
+                '<function name="eval" message="No eval." />',
+                '<?php eval("1;");',
+                'No eval.',
+            ],
+            'empty' => [
+                '<function name="empty" message="No empty." />',
+                '<?php $a = []; if (empty($a)) {}',
+                'No empty.',
+            ],
+            'exit' => [
+                '<function name="exit" message="No exit." />',
+                '<?php exit(1);',
+                'No exit.',
+            ],
+            'die' => [
+                '<function name="die" message="No die." />',
+                '<?php die(1);',
+                'No die.',
+            ],
             'otherMethodOfSameClassAllowed' => [
                 '<function name="Lib\Base::evil" />',
                 $class . '(new Base)->good();',
