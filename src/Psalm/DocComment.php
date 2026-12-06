@@ -47,14 +47,32 @@ final class DocComment
     ];
 
     /**
+     * The scanners parse the docblock of a node several times in a row; remembering only the last one keeps memory
+     * flat
+     */
+    private static ?Doc $last_docblock = null;
+
+    private static ?ParsedDocblock $last_parsed_docblock = null;
+
+    /**
      * Parse a docblock comment into its parts.
      */
     public static function parsePreservingLength(Doc $docblock, bool $no_psalm_error = false): ParsedDocblock
     {
-        $parsed_docblock = DocblockParser::parse(
-            $docblock->getText(),
-            $docblock->getStartFilePos(),
-        );
+        $parsed = self::$last_docblock === $docblock ? self::$last_parsed_docblock : null;
+
+        if ($parsed === null) {
+            $parsed = DocblockParser::parse(
+                $docblock->getText(),
+                $docblock->getStartFilePos(),
+            );
+
+            self::$last_docblock = $docblock;
+            self::$last_parsed_docblock = $parsed;
+        }
+
+        // callers change the result (the docblock manipulators do), so each gets its own copy
+        $parsed_docblock = clone $parsed;
 
         if ($no_psalm_error) {
             return $parsed_docblock;

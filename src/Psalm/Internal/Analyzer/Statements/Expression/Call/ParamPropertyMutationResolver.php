@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
+use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Union;
 use WeakMap;
 
+use function array_intersect_key;
 use function explode;
 use function is_int;
 use function str_starts_with;
@@ -74,6 +79,63 @@ final class ParamPropertyMutationResolver
     }
 
     /**
+     * The properties of the objects held by the variables a closure captures that its body writes, by variable name,
+     * as getParamPropertyMutations() gives them. The class of a captured variable is only known where the closure is
+     * called, so the methods called on one are those of what it holds there.
+     *
+     * @return array<string, array<string, bool>>
+     */
+    public static function getCapturedPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionStorage $storage,
+        Context $context,
+    ): array {
+        $mutations = array_intersect_key(
+            self::getParamPropertyMutations($statements_analyzer, $storage),
+            $storage->captured_vars,
+        );
+
+        foreach ($storage->param_calls as [$var_name, $callee_id, $arg]) {
+            if (!isset($storage->captured_vars[$var_name]) || !str_starts_with($callee_id, '$')) {
+                continue;
+            }
+
+            [$receiver_name, $method_name] = explode('::', substr($callee_id, 1), 2) + [1 => ''];
+
+            foreach ($storage->captured_vars as $captured_name => $_) {
+                if (strtolower($captured_name) !== $receiver_name) {
+                    continue;
+                }
+
+                foreach (self::getMethodStorages(
+                    $statements_analyzer->getCodebase(),
+                    $context->vars_in_scope['$' . $captured_name] ?? null,
+                    $method_name,
+                ) as $method_storage) {
+                    /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
+                    $resolved = new WeakMap();
+                    /** @var WeakMap<FunctionLikeStorage, true> */
+                    $in_progress = new WeakMap();
+
+                    $written = self::getWrittenByCall(
+                        $statements_analyzer,
+                        $method_storage,
+                        $arg,
+                        $resolved,
+                        $in_progress,
+                    );
+
+                    foreach ($written as $name => $writes_property) {
+                        $mutations[$var_name][$name] = $writes_property || ($mutations[$var_name][$name] ?? false);
+                    }
+                }
+            }
+        }
+
+        return $mutations;
+    }
+
+    /**
      * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
      * @param WeakMap<FunctionLikeStorage, true> $in_progress
      * @return array<string, array<string, bool>>
@@ -100,29 +162,13 @@ final class ParamPropertyMutationResolver
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
             foreach (self::getCalleeStorages($statements_analyzer, $storage, $callee_id) as $callee_storage) {
-                if ($arg === null) {
-                    $written = $callee_storage instanceof MethodStorage
-                        ? $callee_storage->this_property_mutations ?? []
-                        : [];
-                } else {
-                    $callee_param_name = null;
-
-                    foreach ($callee_storage->params as $offset => $callee_param) {
-                        if (is_int($arg) ? $offset === $arg : $callee_param->name === $arg) {
-                            $callee_param_name = $callee_param->is_variadic ? null : $callee_param->name;
-                            break;
-                        }
-                    }
-
-                    $written = $callee_param_name === null
-                        ? []
-                        : self::resolve(
-                            $statements_analyzer,
-                            $callee_storage,
-                            $resolved,
-                            $in_progress,
-                        )[$callee_param_name] ?? [];
-                }
+                $written = self::getWrittenByCall(
+                    $statements_analyzer,
+                    $callee_storage,
+                    $arg,
+                    $resolved,
+                    $in_progress,
+                );
 
                 foreach ($written as $name => $writes_property) {
                     $mutations[$param_name][$name] = $writes_property || ($mutations[$param_name][$name] ?? false);
@@ -133,6 +179,41 @@ final class ParamPropertyMutationResolver
         unset($in_progress[$storage]);
 
         return $resolved[$storage] = $mutations;
+    }
+
+    /**
+     * What a call writes of the object passed as the argument at offset or name $arg, or of the object the method is
+     * called on when $arg is null
+     *
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
+     * @param WeakMap<FunctionLikeStorage, true> $in_progress
+     * @return array<string, bool>
+     */
+    private static function getWrittenByCall(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $callee_storage,
+        int|string|null $arg,
+        WeakMap $resolved,
+        WeakMap $in_progress,
+    ): array {
+        if ($arg === null) {
+            return $callee_storage instanceof MethodStorage ? $callee_storage->this_property_mutations ?? [] : [];
+        }
+
+        foreach ($callee_storage->params as $offset => $callee_param) {
+            if (is_int($arg) ? $offset === $arg : $callee_param->name === $arg) {
+                return $callee_param->is_variadic
+                    ? []
+                    : self::resolve(
+                        $statements_analyzer,
+                        $callee_storage,
+                        $resolved,
+                        $in_progress,
+                    )[$callee_param->name] ?? [];
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -169,9 +250,20 @@ final class ParamPropertyMutationResolver
             }
         }
 
-        $callee_storages = [];
+        return self::getMethodStorages($codebase, $param_type, $method_name);
+    }
 
-        foreach ($param_type?->getAtomicTypes() ?? [] as $atomic_type) {
+    /**
+     * The method of each class a variable of type $type may hold
+     *
+     * @return list<MethodStorage>
+     * @psalm-capabilities read-props
+     */
+    private static function getMethodStorages(Codebase $codebase, ?Union $type, string $method_name): array
+    {
+        $method_storages = [];
+
+        foreach ($type?->getAtomicTypes() ?? [] as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classlike_storage_provider->has($atomic_type->value)
             ) {
@@ -183,10 +275,10 @@ final class ParamPropertyMutationResolver
             );
 
             if ($declaring_method_id !== null) {
-                $callee_storages[] = $codebase->methods->getStorage($declaring_method_id);
+                $method_storages[] = $codebase->methods->getStorage($declaring_method_id);
             }
         }
 
-        return $callee_storages;
+        return $method_storages;
     }
 }

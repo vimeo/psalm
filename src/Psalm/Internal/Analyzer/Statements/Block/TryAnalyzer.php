@@ -600,15 +600,16 @@ final class TryAnalyzer
                 }
 
                 if ($partially_assigned_var_ids !== []) {
-                    $old_node_data = $statements_analyzer->node_data;
-                    $statements_analyzer->node_data = clone $old_node_data;
-
+                    $statements_analyzer->node_data->startTrial();
                     IssueBuffer::startRecording();
-                    $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
-                    IssueBuffer::clearRecordingLevel();
-                    IssueBuffer::stopRecording();
 
-                    $statements_analyzer->node_data = $old_node_data;
+                    try {
+                        $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
+                    } finally {
+                        IssueBuffer::clearRecordingLevel();
+                        IssueBuffer::stopRecording();
+                        $statements_analyzer->node_data->rollbackTrial();
+                    }
                 }
 
                 // the code after the try runs after the finally

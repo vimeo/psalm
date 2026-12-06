@@ -17,8 +17,9 @@ use function strtolower;
 
 /**
  * A call that __call() or __callStatic() implements, which is analyzed as a call of something else (a `@method`, a
- * method the caller can't access, a method nothing declares): its arguments are elements of the array given to
- * __call(), and it returns what the body of __call() returns.
+ * method the caller can't access, a method nothing declares, a method named by a value): its name is the first argument
+ * of __call(), its arguments are elements of the array given as the second, and it returns what the body of __call()
+ * returns.
  *
  * @internal
  */
@@ -80,7 +81,9 @@ final class MagicCallTaints
             }
         }
 
-        $name_type = $stmt->name instanceof PhpParser\Node\Identifier ? Type::getString($stmt->name->name) : null;
+        $name_type = $stmt->name instanceof PhpParser\Node\Identifier
+            ? Type::getString($stmt->name->name)
+            : $statements_analyzer->node_data->getType($stmt->name);
 
         foreach (self::getClasses($statements_analyzer, $fq_class_name, $magic_method_name) as $class_name) {
             $magic_method_id = $class_name . '::' . $magic_method_name;
@@ -97,7 +100,7 @@ final class MagicCallTaints
 
             $node = $codebase->addTaintedCall(
                 $magic_method_id,
-                [[], [$arguments_node]],
+                [array_values($name_type->parent_nodes ?? []), [$arguments_node]],
                 $name_type ? [0 => $name_type] : [],
                 $location,
                 $statements_analyzer,
