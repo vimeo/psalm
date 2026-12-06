@@ -1272,6 +1272,7 @@ final class PreloaderList {
         \Psalm\Issue\ConstantDeclarationInTrait::class,
         \Psalm\Issue\ConstructorSignatureMismatch::class,
         \Psalm\Issue\ContinueOutsideLoop::class,
+        \Psalm\Issue\ContinueTargetingSwitch::class,
         \Psalm\Issue\DeprecatedClass::class,
         \Psalm\Issue\DeprecatedConstant::class,
         \Psalm\Issue\DeprecatedFunction::class,

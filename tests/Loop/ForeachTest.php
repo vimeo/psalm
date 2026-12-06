@@ -5074,6 +5074,7 @@ final class ForeachTest extends TestCase
                         $moo = $foo;
                     }',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => ['ContinueTargetingSwitch'],
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php
