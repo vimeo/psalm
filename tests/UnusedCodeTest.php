@@ -2571,6 +2571,62 @@ final class UnusedCodeTest extends TestCase
 
                     createFoo(Foo::class)->baz();',
             ],
+            'usedInterfaceConstructorInstantiatedFromClassString' => [
+                'code' => '<?php
+                    interface I {
+                        public function __construct(int $a);
+                    }
+
+                    abstract class AbstractImpl implements I {
+                        public function __construct(protected int $a) {}
+                    }
+
+                    interface J extends I {
+                        public function get(): int;
+                    }
+
+                    final class Impl extends AbstractImpl implements J {
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }
+
+                    /** @param class-string<J> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->get();
+                    }
+
+                    echo make(Impl::class);',
+            ],
+            'usedAbstractConstructorInstantiatedFromClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public function __construct(private int $a) {}
+
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    /** @param class-string<Base> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->get();
+                    }
+
+                    echo make(Child::class);',
+            ],
+            'usedConstructorInstantiatedFromLiteralClassString' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public int $a) {}
+                    }
+
+                    $class = A::class;
+                    echo (new $class(1))->a;',
+            ],
             'usedMethodReferencedByString' => [
                 'code' => '<?php
                     final class A {

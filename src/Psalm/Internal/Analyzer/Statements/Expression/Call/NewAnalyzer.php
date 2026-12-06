@@ -1880,6 +1880,21 @@ final class NewAnalyzer extends CallAnalyzer
                     $new_types []= new Union([$generated_type]);
                 }
 
+                $instantiated_class = $lhs_type_part instanceof TLiteralClassString
+                    ? $lhs_type_part->value
+                    : ($lhs_type_part instanceof TClassString ? $lhs_type_part->as_type?->value : null);
+
+                if ($instantiated_class !== null) {
+                    $codebase->methodExists(
+                        new MethodIdentifier($instantiated_class, '__construct'),
+                        $context->calling_method_id,
+                        $codebase->collect_locations
+                            ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
+                        $statements_analyzer,
+                        $statements_analyzer->getFilePath(),
+                    );
+                }
+
                 continue;
             }
 
