@@ -28,10 +28,10 @@ use function assert;
 final class ObjectShapeIntersection
 {
     /**
-     * Intersects the types in their order, except that a class or template takes the place of a leading object
-     * shape (`object{a: int}&Foo` is `Foo&object{a: int}`), and that all object shapes merge into one: the
-     * primary type if there is nothing else to lead, else the last intersection type. Intersection types are keyed
-     * by `getKey()`, which is `object` for every shape.
+     * Intersects the types in their order, except that a class, template, iterable or callable object takes the
+     * place of a leading object shape (`object{a: int}&Foo` is `Foo&object{a: int}`), and that all object shapes
+     * merge into one: the primary type if there is nothing else to lead, else the last intersection type.
+     * Intersection types are keyed by `getKey()`, which is `object` for every shape.
      *
      * @param non-empty-list<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $types
      * @psalm-pure
@@ -52,17 +52,7 @@ final class ObjectShapeIntersection
             }
         }
 
-        $primary = null;
-
-        foreach ($other_types as $other_type) {
-            if (!$types[0] instanceof TObjectWithProperties
-                || $other_type instanceof TNamedObject
-                || $other_type instanceof TTemplateParam
-            ) {
-                $primary = $other_type;
-                break;
-            }
-        }
+        $primary = $other_types[0] ?? null;
 
         if ($primary === null) {
             assert($shape !== null);

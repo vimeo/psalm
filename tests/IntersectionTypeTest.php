@@ -143,6 +143,24 @@ final class IntersectionTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidClass'],
             ],
+            'iterableLedByObjectShapeIsIterableFirst' => [
+                'code' => '<?php
+                    /** @param object{a: int}&iterable<int, string> $x */
+                    function f($x): void {
+                        foreach ($x as $k => $v) {
+                            echo $k, $v;
+                        }
+                    }
+
+                    /** @param object{a: int}&iterable<int, string> $x */
+                    function g($x): void {
+                        foreach ($x as $v) {
+                            $value = $v;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'iterableIntersectionAcceptsObjectsOfEachType' => [
                 'code' => '<?php
                     /** @param iterable<int, string>&Countable $x */
