@@ -302,6 +302,12 @@ final class AlgebraAnalyzer
         array $new_assigned_var_ids,
         bool $formula_2_is_of_stmt = true,
     ): void {
+        // implications hold whatever the condition is
+        $formula_2 = array_values(array_filter(
+            $formula_2,
+            static fn(Clause $clause): bool => $clause->premise_var_id === null,
+        ));
+
         $formula_1_hashes = [];
 
         foreach ($formula_1 as $formula_1_clause) {
