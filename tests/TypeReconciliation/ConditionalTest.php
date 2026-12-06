@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -17,6 +19,8 @@ use function implode;
 use function range;
 use function sort;
 use function str_ends_with;
+use function str_pad;
+use function strpos;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -152,6 +156,173 @@ final class ConditionalTest extends TestCase
                     echo $value;
                 }'),
         );
+    }
+
+    public function testMixedVarNarrowedInANestedForeachIsNotReportedWhereItIsAssigned(): void
+    {
+        self::assertSame(
+            [],
+            $this->getMixedAssignmentLines('<?php
+                /** @param list<callable> $providers */
+                function collect(array $providers): array {
+                    $result = [];
+
+                    foreach ($providers as $provider) {
+                        $data = $provider();
+
+                        if (!is_iterable($data)) {
+                            throw new RuntimeException();
+                        }
+
+                        foreach ($data as $key => $value) {
+                            if (!is_int($key) && !is_string($key)) {
+                                throw new RuntimeException();
+                            }
+
+                            if (!is_array($value)) {
+                                throw new RuntimeException();
+                            }
+
+                            $result[$key] = $value;
+                        }
+                    }
+
+                    return $result;
+                }'),
+        );
+    }
+
+    public function testMixedVarIsStillReportedInANestedForeachWhenTheIfBranchDoesNotLeave(): void
+    {
+        self::assertSame(
+            [5],
+            $this->getMixedAssignmentLines('<?php
+                /** @param list<iterable<mixed>> $lists */
+                function collect(array $lists): void {
+                    foreach ($lists as $list) {
+                        foreach ($list as $value) {
+                            if (!is_int($value)) {
+                                echo "not an int";
+                            }
+                        }
+                    }
+                }'),
+        );
+    }
+
+    #[DataProvider('providerChecksOfANestedForeachValue')]
+    public function testMixedVarCheckedInANestedForeachIsNotReportedWhereItIsAssigned(string $check): void
+    {
+        self::assertSame(
+            [],
+            $this->getMixedAssignmentLines('<?php
+                /** @psalm-assert array $value */
+                function assertArray(mixed $value): void {
+                    if (!is_array($value)) {
+                        throw new RuntimeException();
+                    }
+                }
+
+                /** @param list<iterable<mixed>> $lists */
+                function collect(array $lists): void {
+                    foreach ($lists as $list) {
+                        foreach ($list as $value) {
+                            ' . $check . '
+                        }
+                    }
+                }'),
+        );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerChecksOfANestedForeachValue(): array
+    {
+        return [
+            'typedFallback' => ['if (!is_int($value)) { $value = 0; }'],
+            'assert' => ['assert(is_array($value));'],
+            'psalmAssert' => ['assertArray($value);'],
+            'leavingGuardAssigningInItsCondition' => [
+                'if (!is_int($value) || ($seen = rand()) === 1) { continue; }',
+            ],
+            'everyBranchLeaves' => ['if (is_string($value)) { continue; } elseif (!is_int($value)) { continue; }'],
+        ];
+    }
+
+    public function testMixedVarNarrowedInANestedForeachAfterAConditionWritingAPropertyIsNotReported(): void
+    {
+        self::assertSame(
+            [],
+            $this->getMixedAssignmentLines('<?php
+                final class Writer {
+                    private bool $used = false;
+
+                    private function write(): bool {
+                        $this->used = true;
+                        return $this->used;
+                    }
+
+                    /** @param list<iterable<mixed>> $lists */
+                    public function collect(array $lists): void {
+                        if ($this->write()) {}
+
+                        foreach ($lists as $list) {
+                            foreach ($list as $value) {
+                                if (!is_int($value)) {
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }'),
+        );
+    }
+
+    public function testCheckInAnIncludedFileKeepsTheMixedAssignmentOfItsIncluder(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $main = self::$src_dir_path . 'somefile.php';
+        $included = self::$src_dir_path . 'included.php';
+
+        $main_code = '<?php
+            /** @param list<mixed> $list */
+            function collect(array $list): void {
+                $previous = 0;
+                foreach ($list as $value) {
+                    $item = $value;
+                    require __DIR__ . "/included.php";
+                    $copy = $previous;
+                    $previous = 1;
+                }
+            }';
+        // the variable of the included file is assigned at the offset of $item in the including one
+        $offset = (int) strpos($main_code, '$item');
+
+        $this->addFile(
+            $included,
+            str_pad('<?php', $offset) . '$other = $GLOBALS["other"]; if (!is_int($other)) { exit; }',
+        );
+        $this->addFile($main, $main_code);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToShallowScan([$included => $included]);
+        $codebase->addFilesToAnalyze([$main => $main]);
+        $codebase->scanFiles();
+
+        (new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main)))->analyze();
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($main) as $issue) {
+            if ($issue->type === 'MixedAssignment') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        sort($lines);
+
+        self::assertSame([5, 6], $lines);
     }
 
     public function testConditionOfTheMostFormulaClausesKeepsTheirCorrelations(): void
@@ -7986,6 +8157,38 @@ final class ConditionalTest extends TestCase
                 'assertions' => [
                     '$value' => 'int<1, max>',
                 ],
+            ],
+            'intRangeNotIdenticalToMaxIntLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @param positive-int $x */
+                    function f(int $x): void {
+                        if ($x !== 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int<1, 9223372036854775806> */;
+                        } else {
+                            /** @psalm-check-type-exact $x = 9223372036854775807 */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'intRangeNotIdenticalToMinIntLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @param int<min, 0> $x */
+                    function f(int $x): void {
+                        if ($x !== -9223372036854775807 - 1) {
+                            /** @psalm-check-type-exact $x = int<-9223372036854775807, 0> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'intRangeBoundedBelowNotIdenticalToMaxIntLiteral' => [
+                'code' => '<?php
+                    /** @param int<-5, max> $x */
+                    function f(int $x): void {
+                        if ($x !== 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int<-5, 9223372036854775806> */;
+                        }
+                    }',
+                'assertions' => [],
             ],
             'variableAssignedByAnOperandOfFiveOredOnesIsDefinedWhereTheyAreFalse' => [
                 'code' => '<?php
