@@ -3373,6 +3373,33 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'tracedOffsetOfAMixedValueKeepsItsSiblingsAfterAConditionOnIt' => [
+                'code' => '<?php
+                    final class R {
+                        public function render(array $a): string { return ""; }
+                    }
+
+                    function f(array $form, string $key, R $r): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if (!empty($module["#requires"])) {
+                            $module["requires"] = $r->render(["#items" => $module["#requires"]]);
+                        }
+
+                        $rb = $module["#required_by"];
+                        /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedAssignment',
+                    'MixedArrayAccess',
+                    'MixedArrayAssignment',
+                    'MixedArgument',
+                ],
+                'php_version' => '8.0',
+            ],
             'instanceofOfAnOffsetOfAMixedValueCheckedWithIssetNarrowsIt' => [
                 'code' => '<?php
                     interface D {}

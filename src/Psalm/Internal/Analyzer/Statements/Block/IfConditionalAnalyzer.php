@@ -352,8 +352,6 @@ final class IfConditionalAnalyzer
      * @param list<Clause> $pre_cond_clauses the clauses of the context before the condition
      * @param list<string|int> $pre_cond_reconciled_clauses
      * @param array<string, int> $pre_cond_remove_vars
-     * @param array<string, int> $assigned_in_conditional_var_ids
-     * @param array<string, Union> $pre_condition_vars_in_scope
      */
     public static function applyConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -365,9 +363,9 @@ final class IfConditionalAnalyzer
         array $pre_cond_clauses,
         array $pre_cond_reconciled_clauses,
         array $pre_cond_remove_vars,
-        array $assigned_in_conditional_var_ids,
-        array $pre_condition_vars_in_scope,
+        IfConditionalScope $if_conditional_scope,
     ): void {
+        $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         $cond_object_id = spl_object_id($cond);
 
         [$if_clauses, $get_negated_clauses] = self::getConditionClauses(
@@ -378,7 +376,7 @@ final class IfConditionalAnalyzer
             $context,
             $codebase,
             true,
-            $pre_condition_vars_in_scope,
+            $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
         $entry_clauses = $context->clauses;

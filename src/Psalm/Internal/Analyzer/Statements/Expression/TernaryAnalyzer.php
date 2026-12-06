@@ -91,8 +91,7 @@ final class TernaryAnalyzer
             $pre_cond_clauses,
             $pre_cond_reconciled_clauses,
             $pre_cond_remove_vars,
-            $assigned_in_conditional_var_ids,
-            $if_conditional_scope->pre_condition_vars_in_scope,
+            $if_conditional_scope,
         );
 
         $active_if_types = [];

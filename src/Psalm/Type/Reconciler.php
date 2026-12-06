@@ -1214,7 +1214,14 @@ class Reconciler
 
                             $new_base_key = $base_key . '[' . $array_key . ']';
 
-                            if (is_string($array_key) && str_contains($array_key, '\'')) {
+                            // an offset of a mixed array that is tracked already says nothing new of the array, and
+                            // narrowing it would forget what is known of its other offsets
+                            if (isset($existing_types[$new_base_key])
+                                && isset($existing_types[$base_key])
+                                && $existing_types[$base_key]->hasMixed()
+                            ) {
+                                // left as it is
+                            } elseif (is_string($array_key) && str_contains($array_key, '\'')) {
                                 $new_types[$base_key][] = [new HasStringArrayAccess()];
                             } else {
                                 $new_types[$base_key][] = [new HasIntOrStringArrayAccess()];
