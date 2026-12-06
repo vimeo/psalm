@@ -523,6 +523,40 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testAnInstanceofCheckBetweenTwoMissingClassesIsNotImpossible(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Holder {
+                    private ?MissingIface $hub = null;
+
+                    public function f(): void {
+                        if ($this->hub instanceof MissingImpl) {}
+                    }
+
+                    public function g(MissingIface $a): void {
+                        if ($a instanceof MissingImpl) {
+                            echo 1;
+                        }
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['UndefinedClass', 'UndefinedClass', 'UndefinedClass'],
+            array_values(array_filter(
+                array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+                static fn(string $type): bool => $type !== 'UnusedClass',
+            )),
+        );
+    }
+
     public function testAVariableAssignedInTheArgumentsOfACallOfAMissingClassIsDefinedAfterIt(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
