@@ -50,6 +50,7 @@ use UnexpectedValueException;
 
 use function array_pop;
 use function array_values;
+use function is_numeric;
 use function strlen;
 use function strtolower;
 
@@ -318,52 +319,68 @@ final class BinaryOpAnalyzer
                     $string_length = $length_type->getSingleIntLiteral()->value;
                 }
 
-                if ($string_length > 0) {
+                $impossible_length = $string_length > 0;
+
+                if ($impossible_length) {
+                    $is_loose = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                        || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual;
+
+                    foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
+                        // numeric strings compare equal whatever their length ("1e3" == "1000")
+                        if (!$atomic_right_type instanceof TLiteralString
+                            || strlen($atomic_right_type->value) <= $string_length
+                            || ($is_loose && is_numeric($atomic_right_type->value))
+                        ) {
+                            $impossible_length = false;
+                            break;
+                        }
+                    }
+                }
+
+                if ($impossible_length) {
                     foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
                         if ($atomic_right_type instanceof TLiteralString) {
-                            if (strlen($atomic_right_type->value) > $string_length) {
-                                if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                                    || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                                ) {
-                                    if ($atomic_right_type->from_docblock) {
-                                        IssueBuffer::maybeAdd(
-                                            new DocblockTypeContradiction(
-                                                $atomic_right_type . ' string is longer than ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) > $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    } else {
-                                        IssueBuffer::maybeAdd(
-                                            new TypeDoesNotContainType(
-                                                $atomic_right_type . ' string is longer than ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) > $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    }
+                            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                            ) {
+                                if ($atomic_right_type->from_docblock) {
+                                    IssueBuffer::maybeAdd(
+                                        new DocblockTypeContradiction(
+                                            $atomic_right_type . ' string is longer than ' . $string_length,
+                                            new CodeLocation($statements_analyzer, $stmt),
+                                            "strlen($atomic_right_type) > $string_length",
+                                        ),
+                                        $statements_analyzer->getSuppressedIssues(),
+                                    );
                                 } else {
-                                    if ($atomic_right_type->from_docblock) {
-                                        IssueBuffer::maybeAdd(
-                                            new RedundantConditionGivenDocblockType(
-                                                $atomic_right_type . ' string is always longer than ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) > $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    } else {
-                                        IssueBuffer::maybeAdd(
-                                            new RedundantCondition(
-                                                $atomic_right_type . ' string is always longer than ' . $string_length,
-                                                new CodeLocation($statements_analyzer, $stmt),
-                                                "strlen($atomic_right_type) > $string_length",
-                                            ),
-                                            $statements_analyzer->getSuppressedIssues(),
-                                        );
-                                    }
+                                    IssueBuffer::maybeAdd(
+                                        new TypeDoesNotContainType(
+                                            $atomic_right_type . ' string is longer than ' . $string_length,
+                                            new CodeLocation($statements_analyzer, $stmt),
+                                            "strlen($atomic_right_type) > $string_length",
+                                        ),
+                                        $statements_analyzer->getSuppressedIssues(),
+                                    );
+                                }
+                            } else {
+                                if ($atomic_right_type->from_docblock) {
+                                    IssueBuffer::maybeAdd(
+                                        new RedundantConditionGivenDocblockType(
+                                            $atomic_right_type . ' string is always longer than ' . $string_length,
+                                            new CodeLocation($statements_analyzer, $stmt),
+                                            "strlen($atomic_right_type) > $string_length",
+                                        ),
+                                        $statements_analyzer->getSuppressedIssues(),
+                                    );
+                                } else {
+                                    IssueBuffer::maybeAdd(
+                                        new RedundantCondition(
+                                            $atomic_right_type . ' string is always longer than ' . $string_length,
+                                            new CodeLocation($statements_analyzer, $stmt),
+                                            "strlen($atomic_right_type) > $string_length",
+                                        ),
+                                        $statements_analyzer->getSuppressedIssues(),
+                                    );
                                 }
                             }
                         }
