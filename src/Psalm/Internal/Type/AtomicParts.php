@@ -32,8 +32,11 @@ use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
+
+use function array_values;
 
 /**
  * The disjoint types that a type standing for values of several kinds is made of, so that it can be intersected with
@@ -95,6 +98,27 @@ final class AtomicParts
                 new TNumericString($from_docblock),
             ],
             TArrayKey::class => [new TInt($from_docblock), new TString($from_docblock)],
+            TEmptyNumeric::class => [
+                new TLiteralInt(0, $from_docblock),
+                new TLiteralFloat(0.0, $from_docblock),
+                TLiteralString::make('0', $from_docblock),
+            ],
+            default => self::getScalarParts($type),
+        };
+    }
+
+    /**
+     * The parts of a scalar, of a non-empty-scalar (what is not falsy) and of an empty-scalar (what is falsy, or the
+     * string '0')
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    public static function getScalarParts(Atomic $type): ?array
+    {
+        $from_docblock = $type->from_docblock;
+
+        return match ($type::class) {
             TScalar::class => [
                 new TInt($from_docblock),
                 new TFloat($from_docblock),
@@ -115,13 +139,28 @@ final class AtomicParts
                 TLiteralString::make('0', $from_docblock),
                 new TFalse($from_docblock),
             ],
-            TEmptyNumeric::class => [
-                new TLiteralInt(0, $from_docblock),
-                new TLiteralFloat(0.0, $from_docblock),
-                TLiteralString::make('0', $from_docblock),
-            ],
             default => null,
         };
+    }
+
+    /**
+     * The parts of a scalar that are of one kind, as a runtime check proves them (not docblock-only)
+     *
+     * @param class-string<TInt>|class-string<TFloat>|class-string<TString>|class-string<TBool> $kind
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    public static function getScalarPartsOfKind(TScalar $type, string $kind): array
+    {
+        $parts = [];
+
+        foreach (self::getScalarParts($type) ?? [] as $part) {
+            if ($part instanceof $kind) {
+                $parts[] = $part->setFromDocblock(false);
+            }
+        }
+
+        return $parts;
     }
 
     /**
@@ -153,20 +192,80 @@ final class AtomicParts
     }
 
     /**
+     * The types of a union, with each iterable replaced by the array and the Traversable it may be
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     */
+    public static function splitIterables(array $types, Codebase $codebase): array
+    {
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TIterable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitIterable($type, $codebase) as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The array and the Traversable an iterable may be
+     *
      * @return non-empty-list<Atomic>
      */
-    private static function splitIterable(TIterable $type, Codebase $codebase): array
+    public static function splitIterable(TIterable $type, Codebase $codebase): array
     {
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);
 
-        $array_key = Type::intersectUnionTypes($type->type_params[0], Type::getArrayKey(), $codebase);
-
         // an iterable intersected with another type is an object
-        if ($type->extra_types || $array_key === null || $array_key->isNever()) {
+        if ($type->extra_types) {
             return [$traversable];
         }
 
+        $array_key = self::getArrayKeys($type->type_params[0], $codebase);
+
+        // an iterable whose keys can't be array keys may still be the empty array
+        if ($array_key === null) {
+            return [Type::getEmptyArrayAtomic(), $traversable];
+        }
+
         return [new TArray([$array_key, $type->type_params[1]], $from_docblock), $traversable];
+    }
+
+    /**
+     * The keys of a type that can be array keys, a template keeping its name, or null if there are none
+     */
+    private static function getArrayKeys(Union $key, Codebase $codebase): ?Union
+    {
+        $array_keys = [];
+
+        foreach ($key->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                $as = self::getArrayKeys($atomic->as, $codebase);
+
+                if ($as !== null) {
+                    $array_keys[] = $atomic->replaceAs($as);
+                }
+
+                continue;
+            }
+
+            $atomic_array_keys = Type::intersectUnionTypes(new Union([$atomic]), Type::getArrayKey(), $codebase);
+
+            if ($atomic_array_keys !== null && !$atomic_array_keys->isNever()) {
+                $array_keys = [...$array_keys, ...array_values($atomic_array_keys->getAtomicTypes())];
+            }
+        }
+
+        return $array_keys ? TypeCombiner::combine($array_keys) : null;
     }
 }

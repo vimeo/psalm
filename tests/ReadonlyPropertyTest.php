@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -15,6 +20,58 @@ final class ReadonlyPropertyTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testReadonlyPropertyWithoutANativeTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final readonly class InAReadonlyClass {
+                    /** @var string */
+                    public $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }
+
+                final class Documented {
+                    /** @var string */
+                    public readonly $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }
+
+                final class Undocumented {
+                    public readonly $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'Properties of readonly classes must have a type',
+                'Readonly property Documented::$foo must have a type',
+                'Property Undocumented::$foo does not have a declared type - consider string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -22,6 +79,56 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'readonlyPropertyRedeclaredWhereItIsAllowed' => [ // #7767
+                'code' => '<?php
+                    class A {
+                        private int $private = 1;
+                        /** @readonly */
+                        public int $documented = 1;
+
+                        public function __construct(private readonly int $privateReadonly) {}
+
+                        public function sum(): int {
+                            return $this->private + $this->privateReadonly;
+                        }
+                    }
+
+                    final class B extends A {
+                        public int $privateReadonly = 1;
+                        public int $documented = 2;
+
+                        public function __construct(public readonly int $private) {
+                            parent::__construct(1);
+                        }
+                    }
+
+                    class P {
+                        public function __construct(public readonly int $both) {}
+                    }
+
+                    final class Q extends P {
+                        public function __construct(public readonly int $both) {}
+                    }
+
+                    abstract class AbstractHooked {
+                        abstract public int $x { get; }
+                    }
+
+                    final class ReadonlyImpl extends AbstractHooked {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    interface HasY {
+                        public int $y { get; }
+                    }
+
+                    final class ReadonlyInterfaceImpl implements HasY {
+                        public function __construct(public readonly int $y) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'promotedPropertyOfReadonlyClassSetInConstructorAndNormalClassUntouched' => [
                 'code' => '<?php
                     readonly class Service
@@ -250,6 +357,9 @@ final class ReadonlyPropertyTest extends TestCase
                     }
 
                     echo (new A)->bar;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'readonlyPublicConstructorPropertySetInAnotherMethod' => [
                 'code' => '<?php
@@ -267,6 +377,9 @@ final class ReadonlyPropertyTest extends TestCase
                     }
 
                     echo (new A)->bar;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'readonlyPropertySetChildClass' => [
                 'code' => '<?php
@@ -379,6 +492,68 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readonlyPropertyRedeclaresANonReadonlyOne' => [ // #7767
+                'code' => '<?php
+                    class A {
+                        public int $prop = 1;
+                    }
+
+                    final class B extends A {
+                        public readonly int $prop;
+
+                        public function __construct() {
+                            $this->prop = 2;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:45'
+                    . ' - Property B::$prop cannot redeclare the non-readonly property A::$prop as readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonReadonlyPropertyRedeclaresAReadonlyOne' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public readonly int $prop) {}
+                    }
+
+                    final class B extends A {
+                        public function __construct(public int $prop) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:64'
+                    . ' - Property B::$prop cannot redeclare the readonly property A::$prop as non-readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithOnlyADocblockType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public readonly $foo;
+
+                        public function __construct() {
+                            $this->foo = "";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41'
+                    . ' - Readonly property A::$foo must have a type',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyAttributeOnAPromotedProperty' => [
+                'code' => '<?php
+                    final class C {
+                        public function __construct(
+                            #[\Psalm\Readonly]
+                            public int $foo = 0,
+                        ) {}
+                    }
+
+                    $c = new C();
+                    $c->foo = 1;',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'unsetOfAReadonlyPropertyAfterAFetch' => [
                 'code' => '<?php
                     final class C {

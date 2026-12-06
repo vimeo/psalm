@@ -8,6 +8,7 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -52,6 +53,345 @@ final class ReferenceConstraintTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'foreachByReferenceOverAPropertyMayWriteItsItemType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int> */
+                        public array $ints = [];
+
+                        /** @param list<string> $strings */
+                        public function f(array $strings): array {
+                            foreach ($this->ints as &$v) {
+                                $v = $v + 1;
+                            }
+                            foreach ($strings as &$v) {
+                                $v = "s";
+                            }
+                            return $strings;
+                        }
+                    }',
+            ],
+            'paramOutOfAByRefParamBindsTheTemplateOfAVariableThatIsNotDefinedYetToNull' => [
+                'code' => '<?php
+                    exec("ls", $output);
+                    $lines = $output;',
+                'assertions' => [
+                    '$lines===' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'paramOutOfAByRefParamWhoseTemplateItsOwnArgumentBindsIsNotHandledAgain' => [
+                'code' => '<?php
+                    function run(string $command): string {
+                        exec($command, $output, $exitCode);
+
+                        return implode(" ", $output) . $exitCode;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'paramOutOfAByRefParamBeforeTheArgumentThatBindsItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function before(mixed &$matches = [], int $flags = 0): void {}
+
+                    before($m, 256);',
+                'assertions' => [
+                    '$m===' => "'M256'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefParamOfATemplateThatALaterArgumentBindsToo' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @param T $item
+                     */
+                    function push(array &$list, $item): void {
+                        $list[] = $item;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function swap(&$a, &$b): void {
+                        $c = $a;
+                        $a = $b;
+                        $b = $c;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T ...$items
+                     */
+                    function rotate(&...$items): void {}
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @param-out list<T> $item
+                     * @param T $other
+                     */
+                    function wrap(&$item, $other): void {
+                        $item = [$item, $other];
+                    }
+
+                    $positional = ["a"];
+                    push($positional, 1);
+                    $named = ["a"];
+                    push(list: $named, item: 1);
+                    $reordered = ["a"];
+                    push(item: 1, list: $reordered);
+                    $a = "a";
+                    $b = 1;
+                    swap($a, $b);
+                    $c = "c";
+                    $d = 2;
+                    rotate($c, $d);
+                    $wrapped = "a";
+                    wrap($wrapped, 1);',
+                'assertions' => [
+                    '$positional===' => "list<'a'|1>",
+                    '$named===' => "list<'a'|1>",
+                    '$reordered===' => "list<'a'|1>",
+                    '$a===' => "'a'|1",
+                    '$b===' => "'a'|1",
+                    '$c===' => "'c'|2",
+                    '$d===' => "'c'|2",
+                    '$wrapped===' => "list<'a'|1>",
+                ],
+            ],
+            'paramOutOfAByRefParamOfAStaticMethodBeforeTheArgumentThatBindsItsTemplate' => [
+                'code' => '<?php
+                    final class C {
+                        /**
+                         * @template T
+                         * @param mixed $out
+                         * @param T $v
+                         * @param-out list<T> $out
+                         */
+                        public static function s(&$out, $v): void {
+                            $out = [$v];
+                        }
+
+                        /**
+                         * @template T
+                         * @param mixed $out
+                         * @param T $v
+                         * @param-out list<T> $out
+                         */
+                        public function m(&$out, $v): void {
+                            $out = [$v];
+                        }
+                    }
+
+                    C::s($static, "x");
+                    (new C())->m($instance, "x");',
+                'assertions' => [
+                    '$static===' => "list<'x'>",
+                    '$instance===' => "list<'x'>",
+                ],
+            ],
+            'paramOutOfAByRefParamAfterTheArgumentThatBindsItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function after(int $flags, mixed &$matches = []): void {}
+
+                    after(0, $m);',
+                'assertions' => [
+                    '$m===' => "'M0'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamBeforeAnArgumentGivenByName' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function before(mixed &$matches = [], int $flags = 0): void {}
+
+                    before(matches: $m, flags: 256);',
+                'assertions' => [
+                    '$m===' => "'M256'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamBeforeAnUnpackedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function before(mixed &$matches = [], int $flags = 0): void {}
+
+                    before($m, ...[256]);',
+                'assertions' => [
+                    '$m===' => "'M256'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamBeforeANestedMaskArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int-mask<256, 512>
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : (TFlags is 768 ? "M768" : "M0")) $matches
+                     */
+                    function pmatch(mixed &$matches = [], int $flags = 0): void {}
+
+                    pmatch($m, 256);
+                    pmatch($n, 768);',
+                'assertions' => [
+                    '$m===' => "'M256'",
+                    '$n===' => "'M768'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfTwoByRefParamsBeforeTheArgumentsThatBindThem' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T $a
+                     * @param U $b
+                     * @param-out T $x
+                     * @param-out U $y
+                     */
+                    function two(mixed &$x, mixed &$y, mixed $a, mixed $b): void {}
+
+                    two($x, $y, 1, "s");',
+                'assertions' => [
+                    '$x===' => '1',
+                    '$y===' => "'s'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamBetweenTheArgumentsThatBindItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T $a
+                     * @param U $b
+                     * @param-out T|U $r
+                     */
+                    function mid(mixed $a, mixed &$r, mixed $b): void {}
+
+                    mid(1, $r, "s");',
+                'assertions' => [
+                    '$r===' => "'s'|1",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamWithTheTemplateOfALaterArgumentInATypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param-out list<T> $r
+                     */
+                    function wrap(mixed &$r, mixed $a): void {}
+
+                    wrap($r, 5);',
+                'assertions' => [
+                    '$r===' => 'list<5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamWithAValueOfTheTemplateOfALaterArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param-out value-of<T> $r
+                     */
+                    function vo(mixed &$r, array $a): void {}
+
+                    vo($r, ["x" => 1, "y" => 2]);',
+                'assertions' => [
+                    '$r===' => '1|2',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefParamBeforeAClosureThatBindsItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(): T $f
+                     * @param-out T $r
+                     */
+                    function viaClosure(mixed &$r, callable $f): void {}
+
+                    viaClosure($r, fn() => 42);',
+                'assertions' => [
+                    '$r===' => '42',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefPropertyBeforeTheArgumentThatBindsItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function before(mixed &$matches = [], int $flags = 0): void {}
+
+                    final class Holder {
+                        public mixed $p = null;
+
+                        public function go(): void {
+                            before($this->p, 256);
+                            /** @psalm-check-type-exact $this->p = \'M256\' */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfAByRefArrayElementBeforeTheArgumentThatBindsItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function before(mixed &$matches = [], int $flags = 0): void {}
+
+                    $arr = [];
+                    before($arr["k"], 256);',
+                'assertions' => [
+                    '$arr===' => "array{k: 'M256'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramOutOfAClassTemplateReplacesAMixedVariable' => [
                 'code' => '<?php
                     /** @template T of int */
@@ -593,6 +933,63 @@ final class ReferenceConstraintTest extends TestCase
                         echo $x;
                     }',
             ],
+            'staticVariableThatIsNeverWrittenHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function make(): stdClass {
+                        return new stdClass;
+                    }
+
+                    function memoized(): stdClass {
+                        static $value = make();
+                        /** @psalm-check-type-exact $value = stdClass */
+
+                        return $value;
+                    }
+
+                    function readInAnArrowFunction(): int {
+                        static $base = 5;
+                        $add = fn(int $i): int => $i + $base;
+
+                        return $add(1);
+                    }
+
+                    final class Lazy {
+                        /** @param Closure(): string $callable */
+                        public function __construct(private Closure $callable) {}
+
+                        public function get(): string {
+                            static $value = ($this->callable)();
+                            /** @psalm-check-type-exact $value = string */
+
+                            return $value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseNameIsWrittenInANestedScopeHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function memoized(): int {
+                        static $value = 1;
+
+                        $f = function (): void { $value = "a"; echo $value; };
+                        $g = function () use ($value): void { $value = "a"; echo $value; };
+                        $h = fn(): string => $value = "a";
+                        $f(); $g(); echo $h();
+                        echo array_sum(array_map(fn(int $i): int => $i + $value, [1, 2]));
+
+                        function inner(): void { $value = "a"; echo $value; }
+
+                        $o = new class { public function m(): void { $value = "a"; echo $value; } };
+                        $o->m();
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
@@ -678,6 +1075,253 @@ final class ReferenceConstraintTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticVariableThatIsAssignedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $value = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsIncrementedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $value++;
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsGivenToACallIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        settype($value, "string");
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsCapturedByReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $f = function () use (&$value): void { $value = "a"; }; $f();
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsBoundToAReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $other = &$value; $other = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsExtractedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        extract(["value" => "a"]);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableOfAFunctionReturningByReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function &batch_get(): int {
+                        static $batch = 1;
+
+                        return $batch;
+                    }
+
+                    function batch_set(): void {
+                        $b = &batch_get();
+                        $b = 2;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithATemplateOfTheClassIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class LazyValue {
+                        /** @param Closure(): T $callable */
+                        public function __construct(private Closure $callable) {}
+
+                        /** @return T */
+                        public function getValue(): mixed {
+                            static $value = ($this->callable)();
+
+                            return $value;
+                        }
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithATemplateOfTheFunctionIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function first(mixed $x): mixed {
+                        static $value = $x;
+
+                        return $value;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithANestedTemplateIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return list<T>
+                     */
+                    function first(mixed $x): array {
+                        static $value = [$x];
+
+                        return $value;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithStaticIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Base {
+                        public static function instance(): static {
+                            static $instance = new static();
+
+                            return $instance;
+                        }
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsWrittenByEvalIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        eval(\'$value = "a";\');
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'foreachByReferenceOverAPropertyChecksItsItemType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int> */
+                        public array $ints = [];
+
+                        public function f(): void {
+                            foreach ($this->ints as &$v) {
+                                $v = "s";
+                            }
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'foreachByReferenceOverAnItemOfAStaticPropertyChecksItsItemType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, list<int>> */
+                        public static array $nested = ["k" => []];
+
+                        public static function f(): void {
+                            foreach (self::$nested["k"] as &$v) {
+                                $v = "s";
+                            }
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'paramOutOfAByRefPropertyBeforeTheArgumentThatBindsItsTemplateIsCheckedAgainstItsDeclaredType' => [
+                'code' => '<?php
+                    /**
+                     * @template TFlags as int
+                     * @param TFlags $flags
+                     * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                     */
+                    function before2(mixed &$matches = [], int $flags = 0): void {}
+
+                    final class D {
+                        public int $i = 0;
+
+                        public function go(): void {
+                            before2($this->i, 256);
+                        }
+                    }',
+                'error_message' => "cannot be assigned type ''M256",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'paramOutOnMethodWithBodyThatDoesNotMatchIt' => [
                 'code' => '<?php
                     class B {
@@ -933,6 +1577,77 @@ final class ReferenceConstraintTest extends TestCase
                     }',
                 'error_message' => 'ReferenceConstraintViolation',
             ],
+            'constraintFromAnIfInAnElseifAfterAnEarlierBranchBoundTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+                    }
+
+                    function takesInt(int &$i): void {}
+
+                    function f(A $a, bool $b, bool $c): void {
+                        $x = 0;
+                        if ($b) {
+                            $x = &$a->i;
+                        } elseif (rand(0, 1)) {
+                            if ($c) {
+                                takesInt($x);
+                            }
+                            $x = [];
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29',
+            ],
+            'constraintFromAnIfInALoopInAnElseAfterAnEarlierBranchBoundTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+                    }
+
+                    function takesInt(int &$i): void {}
+
+                    /** @param list<int> $list */
+                    function f(A $a, bool $b, array $list): void {
+                        $x = 0;
+                        if ($b) {
+                            $x = &$a->i;
+                        } else {
+                            foreach ($list as $item) {
+                                $x = 0;
+                                if ($item > 0) {
+                                    takesInt($x);
+                                }
+                                $x = [];
+                            }
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33',
+            ],
+            'constraintFromAnIfInAClosureInAnElseAfterAnEarlierBranchBoundTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+                    }
+
+                    function takesInt(int &$i): void {}
+
+                    function f(A $a, bool $b): void {
+                        $x = 0;
+                        if ($b) {
+                            $x = &$a->i;
+                        } else {
+                            $fn = function (bool $c): void {
+                                $x = 0;
+                                if ($c) {
+                                    takesInt($x);
+                                }
+                                $x = [];
+                            };
+                            $fn(true);
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:33',
+            ],
             'referenceToPropertyReboundToTheSamePropertyInNestedBranchesNamesItOnce' => [
                 'code' => '<?php
                     final class A {
@@ -981,5 +1696,39 @@ final class ReferenceConstraintTest extends TestCase
                 'error_message' => 'ReferenceConstraintViolation',
             ],
         ];
+    }
+
+    public function testAByRefParamWhoseOutTypeReadsALaterParamIsCheckedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template TFlags as int
+                 * @param TFlags $flags
+                 * @param-out (TFlags is 256 ? "M256" : "M0") $matches
+                 */
+                function before2(mixed &$matches = [], int $flags = 0): void {}
+
+                final class D {
+                    public int $i = 0;
+
+                    public function go(): void {
+                        before2($this->i, 256);
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $types[] = $issue->type;
+        }
+
+        $this->assertSame(['InvalidPropertyAssignmentValue'], $types);
     }
 }

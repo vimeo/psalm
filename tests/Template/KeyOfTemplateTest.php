@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class KeyOfTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -21,6 +23,30 @@ final class KeyOfTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
+                'code' => '<?php
+                    /** @template T of array<int|string, mixed> */
+                    final class Keys {
+                        /** @param T $values */
+                        public function __construct(private array $values) {}
+
+                        /** @psalm-assert-if-true key-of<T> $key */
+                        public function has(mixed $key): bool {
+                            return (is_int($key) || is_string($key)) && array_key_exists($key, $this->values);
+                        }
+
+                        /** @return key-of<T> */
+                        public function key(int|string $key): int|string {
+                            if ($this->has($key)) {
+                                return $key;
+                            }
+                            throw new RuntimeException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'acceptsArrayKeysFn' => [
                 'code' => '<?php
                     /**
@@ -80,6 +106,46 @@ final class KeyOfTemplateTest extends TestCase
                             return $key;
                         }
                         return null;
+                    }
+                ',
+            ],
+            'issetOfAnOffsetOfATemplateArrayNarrowsTheKeyToKeyOf' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $array
+                     * @return key-of<T>|null
+                     */
+                    function getKey(string $key, $array) {
+                        if (isset($array[$key])) {
+                            return $key;
+                        }
+                        return null;
+                    }
+
+                    /**
+                     * @template T of array<string, array>
+                     * @param T $array
+                     * @return key-of<T>|null
+                     */
+                    function getKeyOfNested(string $key, $array) {
+                        if (isset($array[$key]["x"])) {
+                            return $key;
+                        }
+                        return null;
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $array
+                     * @param key-of<T> $key
+                     * @return key-of<T>
+                     */
+                    function notSetMayStillBeAKey($array, $key) {
+                        if (!isset($array[$key])) {
+                            return $key;
+                        }
+                        return $key;
                     }
                 ',
             ],
@@ -510,6 +576,94 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayKeyExistsOnTemplateKeepsADecimalIntStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = (string) rand();
+                            if (array_key_exists($k, $array)) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayKeyExistsOnTemplateKeepsALiteralDecimalStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = \'5\';
+                            if (array_key_exists($k, $array)) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOnTemplateKeepsADecimalIntStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = (string) rand();
+                            if (isset($array[$k])) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOnTemplateKeepsALiteralDecimalStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = \'5\';
+                            if (isset($array[$k])) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'arrayKeyExistsOnTemplateKeepsUnionKey' => [
                 'code' => '<?php

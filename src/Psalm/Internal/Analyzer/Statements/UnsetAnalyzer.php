@@ -10,11 +10,13 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureVariable;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
@@ -84,6 +86,14 @@ final class UnsetAnalyzer
         $context->inside_unset = true;
 
         foreach ($stmt->vars as $var) {
+            AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
+
+            // unsetting an element of a variable captured by reference changes the array the reference shares, while
+            // unsetting the variable only drops the closure's binding
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $context, $var);
+            }
+
             $node = $var;
             $is_target = true;
 
@@ -154,6 +164,10 @@ final class UnsetAnalyzer
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
+                // unsetting `$o->{$p}` unsets one of the properties `$p` names
+                $context->forgetPropertiesAliasedBy($var_id);
+                // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
+                $context->possibly_assigned_var_ids[$var_id] = true;
                 unset($context->references_possibly_from_confusing_scope[$var_id]);
             }
 
@@ -171,11 +185,16 @@ final class UnsetAnalyzer
                         $var,
                         $root_var_id,
                         $context->vars_in_scope[$root_var_id],
-                        new Union(self::removeOffset($context->vars_in_scope[$root_var_id], $key_type)),
+                        new Union(self::removeOffset(
+                            $statements_analyzer->getCodebase(),
+                            $context->vars_in_scope[$root_var_id],
+                            $key_type,
+                        )),
                         $key_type,
                     );
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
+                    $context->releaseKeysBoundToList($root_var_id);
                     $context->removeVarFromConflictingClauses(
                         $root_var_id,
                         $context->vars_in_scope[$root_var_id],
@@ -200,14 +219,28 @@ final class UnsetAnalyzer
      * The atomic types of $array_type once its element under $key_type is unset
      *
      * @return non-empty-list<Atomic>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
-    private static function removeOffset(Union $array_type, Union $key_type): array
+    private static function removeOffset(Codebase $codebase, Union $array_type, Union $key_type): array
     {
         $root_types = [];
 
         foreach ($array_type->getAtomicTypes() as $atomic_root_type) {
-            if ($atomic_root_type instanceof TKeyedArray) {
+            if ($atomic_root_type instanceof TKeyedArray
+                && $atomic_root_type->disjoint_shapes !== null
+                && ($key_type->isSingleIntLiteral() || $key_type->isSingleStringLiteral())
+            ) {
+                // each shape loses its own item under the key
+                $shapes_left = [];
+                foreach ($atomic_root_type->disjoint_shapes as $shape) {
+                    foreach (self::removeOffset($codebase, new Union([$shape]), $key_type) as $shape_left) {
+                        $shapes_left[] = $shape_left;
+                    }
+                }
+                foreach (TypeCombiner::combine($shapes_left, $codebase)->getAtomicTypes() as $shape_left) {
+                    $root_types[] = $shape_left;
+                }
+            } elseif ($atomic_root_type instanceof TKeyedArray) {
                 $key_value = null;
                 if ($key_type->isSingleIntLiteral()) {
                     $key_value = $key_type->getSingleIntLiteral()->value;
@@ -338,6 +371,7 @@ final class UnsetAnalyzer
 
             $context->vars_in_scope[$parent_var_id] = $parent_type;
             $context->possibly_assigned_var_ids[$parent_var_id] = true;
+            $context->releaseKeysBoundToList($parent_var_id);
             $context->removeVarFromConflictingClauses($parent_var_id, $parent_type, $statements_analyzer);
 
             $child_expr = $child_expr->var;
@@ -375,7 +409,20 @@ final class UnsetAnalyzer
         $atomic_types = [];
         $changed = false;
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TKeyedArray) {
+            if ($atomic_type instanceof TKeyedArray && $atomic_type->disjoint_shapes !== null && $key !== null) {
+                $changed = true;
+                $replaced_shapes = [];
+                foreach ($atomic_type->disjoint_shapes as $shape) {
+                    $replaced = self::replaceElement($codebase, new Union([$shape]), $key_type, $element_type, $path);
+                    foreach (($replaced ?? new Union([$shape]))->getAtomicTypes() as $replaced_shape) {
+                        $replaced_shapes[] = $replaced_shape;
+                    }
+                }
+                foreach (TypeCombiner::combine($replaced_shapes, $codebase)->getAtomicTypes() as $replaced_type) {
+                    $atomic_types[] = $replaced_type;
+                }
+                continue;
+            } elseif ($atomic_type instanceof TKeyedArray) {
                 $changed = true;
                 $properties = $atomic_type->properties;
                 $fallback_params = $atomic_type->fallback_params;
@@ -465,7 +512,7 @@ final class UnsetAnalyzer
         $key_type = array_shift($path);
 
         if ($path === []) {
-            return $type->getBuilder()->setTypes(self::removeOffset($type, $key_type))->freeze();
+            return $type->getBuilder()->setTypes(self::removeOffset($codebase, $type, $key_type))->freeze();
         }
 
         return self::replaceElement($codebase, $type, $key_type, null, $path) ?? $type;

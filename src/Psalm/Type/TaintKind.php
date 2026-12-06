@@ -35,17 +35,51 @@ final class TaintKind
     public const INPUT_NOSQL = (1 << 17);
     public const INPUT_URL_COMPONENT = (1 << 18);
     public const INPUT_URL_PATH = (1 << 19);
-    public const USER_SECRET = (1 << 20);
-    public const SYSTEM_SECRET = (1 << 21);
+    public const INPUT_REDIRECT = (1 << 20);
+    /** SQL syntax outside of quotes, which escaping a value for SQL quotes doesn't remove */
+    public const INPUT_SQL_UNQUOTED = (1 << 21);
+    /** What ends an unquoted HTML attribute value, which escaping a value for HTML doesn't remove */
+    public const INPUT_HTML_ATTRIBUTE = (1 << 22);
+    /** A URL scheme running code (`javascript:`), which escaping a value for HTML doesn't remove */
+    public const INPUT_URL_SCHEME = (1 << 23);
+    /** What can end a string literal of an XPath query: a quote */
+    public const INPUT_XPATH_LITERAL = (1 << 24);
+    public const USER_SECRET = (1 << 25);
+    public const SYSTEM_SECRET = (1 << 26);
+    /**
+     * @internal What a flow had of `ssrf`, `file`, `url_path`, `redirect` and `url_scheme` before the place of a value
+     * in a string removed it (see TaintShadows)
+     */
+    public const SHADOW_SSRF = (1 << 27);
+    /** @internal */
+    public const SHADOW_FILE = (1 << 28);
+    /** @internal */
+    public const SHADOW_URL_PATH = (1 << 29);
+    /** @internal */
+    public const SHADOW_REDIRECT = (1 << 30);
+    /** @internal */
+    public const SHADOW_REDIRECT_HOST = (1 << 31);
+    /**
+     * @internal User input encoded as hexadecimal digits (bin2hex()), which a builtin decoding them gives back (see
+     * DataFlowGraph::HEX_DECODING_PATH_TYPE): never a sink
+     */
+    public const ENCODED_INPUT = (1 << 32);
+    /** @internal */
+    public const SHADOW_URL_SCHEME = (1 << 33);
+    /**
+     * A value an attacker must not be able to guess, such as a random token or a hash of data and a secret key:
+     * comparing it takes a time that depends on how much of it the other value matches
+     */
+    public const SECRET_KEY = (1 << 34);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
      * user-controlled sources (e.g. $_GET, $_POST) so they propagate to any
      * input sink.
-     * Excludes USER_SECRET and SYSTEM_SECRET, which represent
+     * Excludes USER_SECRET, SYSTEM_SECRET and SECRET_KEY, which represent
      * sensitive data leaking out rather than untrusted data flowing in.
      */
-    public const ALL_INPUT = (1 << 20) - 1;
+    public const ALL_INPUT = (1 << 25) - 1;
 
     /** @internal */
     public const NUMERIC_ONLY = self::INPUT_SLEEP;
@@ -65,7 +99,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 22;
+    public const BUILTIN_TAINT_COUNT = 35;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
@@ -75,22 +109,32 @@ final class TaintKind
         'include' => self::INPUT_INCLUDE,
         'eval' => self::INPUT_EVAL,
         'ldap' => self::INPUT_LDAP,
-        'sql' => self::INPUT_SQL,
+        // SQL syntax wherever the value is: what breaks out of SQL quotes, and what is SQL syntax outside of them
+        'sql' => self::INPUT_SQL | self::INPUT_SQL_UNQUOTED,
+        'sql_in_quotes' => self::INPUT_SQL,
+        'sql_unquoted' => self::INPUT_SQL_UNQUOTED,
         'nosql' => self::INPUT_NOSQL,
         'html' => self::INPUT_HTML,
         'has_quotes' => self::INPUT_HAS_QUOTES,
+        'html_attribute' => self::INPUT_HTML_ATTRIBUTE,
+        'url_scheme' => self::INPUT_URL_SCHEME,
         'shell' => self::INPUT_SHELL,
         'ssrf' => self::INPUT_SSRF,
         'url_component' => self::INPUT_URL_COMPONENT,
         'url_path' => self::INPUT_URL_PATH,
+        'redirect' => self::INPUT_REDIRECT,
         'file' => self::INPUT_FILE,
         'cookie' => self::INPUT_COOKIE,
         'header' => self::INPUT_HEADER,
-        'xpath' => self::INPUT_XPATH,
+        // an XPath query is injected through a value outside a string literal, or one ending it
+        'xpath' => self::INPUT_XPATH | self::INPUT_XPATH_LITERAL,
+        'xpath_query' => self::INPUT_XPATH,
+        'xpath_literal' => self::INPUT_XPATH_LITERAL,
         'sleep' => self::INPUT_SLEEP,
         'extract' => self::INPUT_EXTRACT,
         'user_secret' => self::USER_SECRET,
         'system_secret' => self::SYSTEM_SECRET,
+        'secret_key' => self::SECRET_KEY,
         'llm_prompt' => self::INPUT_LLM_PROMPT,
 
         'input_except_sleep' => self::ALL_INPUT & ~self::INPUT_SLEEP,
