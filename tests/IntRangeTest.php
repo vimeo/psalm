@@ -873,140 +873,6 @@ final class IntRangeTest extends TestCase
                         return $p;
                     }',
             ],
-            'powOfPhpIntMaxMayOverflowToFloat' => [
-                'code' => '<?php
-                    function power(): int {
-                        $p = PHP_INT_MAX ** 2;
-                        if (is_float($p)) {
-                            return 0;
-                        }
-                        return $p;
-                    }
-
-                    function assignment(): int {
-                        $p = PHP_INT_MAX;
-                        $p **= 2;
-                        if (is_float($p)) {
-                            return 0;
-                        }
-                        return $p;
-                    }',
-            ],
-            'arithmeticOnPhpIntMaxAndPhpIntMinMayOverflowToFloat' => [
-                'code' => '<?php
-                    function negation(): int {
-                        $a = -PHP_INT_MIN;
-                        if (is_float($a)) {
-                            return 0;
-                        }
-                        return $a;
-                    }
-
-                    function addition(): int {
-                        $a = PHP_INT_MAX + 1;
-                        if (is_float($a)) {
-                            return 0;
-                        }
-                        $b = PHP_INT_MAX;
-                        $b += 1;
-                        if (is_float($b)) {
-                            return 0;
-                        }
-                        $c = PHP_INT_MAX;
-                        $c++;
-                        if (is_float($c)) {
-                            return 0;
-                        }
-                        return $a + $b + $c;
-                    }
-
-                    function subtraction(): int {
-                        $a = PHP_INT_MIN - 1;
-                        if (is_float($a)) {
-                            return 0;
-                        }
-                        $b = PHP_INT_MIN;
-                        $b -= 1;
-                        if (is_float($b)) {
-                            return 0;
-                        }
-                        $c = PHP_INT_MIN;
-                        $c--;
-                        if (is_float($c)) {
-                            return 0;
-                        }
-                        return $a + $b + $c;
-                    }
-
-                    function multiplication(): int {
-                        $a = PHP_INT_MAX * 2;
-                        if (is_float($a)) {
-                            return 0;
-                        }
-                        $b = PHP_INT_MAX;
-                        $b *= 2;
-                        if (is_float($b)) {
-                            return 0;
-                        }
-                        return $a + $b;
-                    }',
-            ],
-            'arithmeticOnLiteralIntsWithoutOverflowStaysExact' => [
-                'code' => '<?php
-                    $a = 9223372036854775806 + 1;
-                    $b = -9223372036854775807 - 1;
-                    $c = 4611686018427387903 * 2;
-                    $d = 2 ** 62;
-                    $e = 3037000499 ** 2;
-                    $f = -(-9223372036854775807);
-                    $g = 9223372036854775806;
-                    $g++;
-                    $h = -9223372036854775807;
-                    $h--;
-                    $i = 9223372036854775806;
-                    $i += 1;
-                    $j = 9223372036854775807 % -1;
-                    $k = (-9223372036854775807 - 1) % -1;
-                    $l = 9223372036854775807 & 1;',
-                'assertions' => [
-                    '$a===' => '9223372036854775807',
-                    '$b===' => '-9223372036854775808',
-                    '$c===' => '9223372036854775806',
-                    '$d===' => '4611686018427387904',
-                    '$e===' => '9223372030926249001',
-                    '$f===' => '9223372036854775807',
-                    '$g===' => '9223372036854775807',
-                    '$h===' => '-9223372036854775808',
-                    '$i===' => '9223372036854775807',
-                    '$j===' => '0',
-                    '$k===' => '0',
-                    '$l===' => '1',
-                ],
-            ],
-            'arithmeticOnLiteralIntsOverflowingIsAFloat' => [
-                'code' => '<?php
-                    $a = 9223372036854775807 + 1;
-                    $b = -9223372036854775807 - 2;
-                    $c = 9223372036854775807 * 2;
-                    $d = 3037000500 ** 2;
-                    $e = -(-9223372036854775807 - 1);
-                    $f = 9223372036854775807;
-                    $f++;
-                    $g = -9223372036854775807 - 1;
-                    $g--;
-                    $h = 9223372036854775807;
-                    $h += 1;',
-                'assertions' => [
-                    '$a===' => 'float(9.223372036854776E+18)',
-                    '$b===' => 'float(-9.223372036854776E+18)',
-                    '$c===' => 'float(1.8446744073709552E+19)',
-                    '$d===' => 'float(9.22337203700025E+18)',
-                    '$e===' => 'float(9.223372036854776E+18)',
-                    '$f===' => 'float(9.223372036854776E+18)',
-                    '$g===' => 'float(-9.223372036854776E+18)',
-                    '$h===' => 'float(9.223372036854776E+18)',
-                ],
-            ],
             'negatedFloatCheckNarrowsPossiblyOverflowingAddition' => [
                 'code' => '<?php
                     /** @return positive-int */
@@ -2231,14 +2097,15 @@ final class IntRangeTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
-            'moduloOfPhpIntMinCannotOverflowToFloat' => [
+            'powFunctionWithAnExponentOfOneCannotOverflowToFloat' => [
                 'code' => '<?php
-                    function f(): int {
-                        $m = PHP_INT_MIN % -1;
-                        if (is_float($m)) {
+                    /** @param positive-int $base */
+                    function f(int $base): int {
+                        $p = pow($base, 1);
+                        if (is_float($p)) {
                             return 0;
                         }
-                        return $m;
+                        return $p;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],

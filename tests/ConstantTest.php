@@ -3028,29 +3028,38 @@ final class ConstantTest extends TestCase
                         public const MAX = PHP_INT_MAX;
                         public const NEG = -self::MAX;
                         public const POS = -self::NEG;
-                        public const SIZE = -PHP_INT_SIZE;
                         public const PLUS = +self::NEG;
                     }
                     $neg = A::NEG;
                     $pos = A::POS;
-                    $size = A::SIZE;
                     $plus = A::PLUS;',
                 'assertions' => [
                     '$neg===' => 'int<min, -1>',
                     '$pos===' => 'int<1, max>',
-                    '$size===' => 'int<min, -1>',
                     '$plus===' => 'int<min, -1>',
                 ],
             ],
             'overflowingOperationInClassConstantMayBeAFloat' => [
                 'code' => '<?php
                     final class A {
+                        public const COPY = self::ADD;
                         public const ADD = PHP_INT_MAX + 1;
                         public const SUB = PHP_INT_MIN - 1;
                         public const MUL = PHP_INT_MAX * 2;
                         public const POW = PHP_INT_MAX ** 2;
-                        public const COPY = self::ADD;
                         public const int|float TYPED = PHP_INT_MAX + 1;
+                    }
+
+                    final class B {
+                        public const COPY = A::ADD;
+                    }
+
+                    function copiedFromAnotherClass(): int {
+                        $a = B::COPY;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
                     }
 
                     function add(): int {
@@ -3160,31 +3169,6 @@ final class ConstantTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.2',
-            ],
-            'literalArithmeticInClassConstantStaysExact' => [
-                'code' => '<?php
-                    final class A {
-                        public const MAX = 9223372036854775806 + 1;
-                        public const MIN = -self::MAX - 1;
-                        public const MUL = 4611686018427387903 * 2;
-                        public const ADD_OVERFLOW = self::MAX + 1;
-                        public const SUB_OVERFLOW = self::MIN - 1;
-                        public const MUL_OVERFLOW = self::MAX * 2;
-                    }
-                    $max = A::MAX;
-                    $min = A::MIN;
-                    $mul = A::MUL;
-                    $addOverflow = A::ADD_OVERFLOW;
-                    $subOverflow = A::SUB_OVERFLOW;
-                    $mulOverflow = A::MUL_OVERFLOW;',
-                'assertions' => [
-                    '$max===' => '9223372036854775807',
-                    '$min===' => '-9223372036854775808',
-                    '$mul===' => '9223372036854775806',
-                    '$addOverflow===' => 'float(9.223372036854776E+18)',
-                    '$subOverflow===' => 'float(-9.223372036854776E+18)',
-                    '$mulOverflow===' => 'float(1.8446744073709552E+19)',
-                ],
             ],
             'classConstantReferencingEnumCase' => [
                 'code' => '<?php

@@ -1835,6 +1835,26 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * Whether a power of ints in these ranges may leave the int range and be a float
+     *
+     * @psalm-pure
+     */
+    public static function powOfIntRangesMayOverflow(TIntRange $base, TIntRange $exponent): bool
+    {
+        // a positive power is the furthest from zero at a bound of the base, for the highest exponent; an unbounded
+        // operand side is at most PHP_INT_MAX or at least PHP_INT_MIN
+        $max_exponent = $exponent->max_bound ?? PHP_INT_MAX;
+        if ($max_exponent <= 0) {
+            return false;
+        }
+
+        $min_bound_power = ($base->min_bound ?? PHP_INT_MIN) ** $max_exponent;
+        $max_bound_power = ($base->max_bound ?? PHP_INT_MAX) ** $max_exponent;
+
+        return !is_int($min_bound_power) || !is_int($max_bound_power);
+    }
+
+    /**
      * Multiplies two range bounds, a null bound being the infinity of the given sign.
      * Returns INF or -INF for an infinite or overflowing product.
      *
@@ -1875,15 +1895,7 @@ final class ArithmeticOpAnalyzer
         //If Pow first operand is negative, the result could be positive or negative, else it will be positive
         //If Pow second operand is negative, the result will be float, if it's 0, it will be 1, else positive
 
-        // a positive power is the furthest from zero at a bound of the base, for the highest exponent; an unbounded
-        // operand side is at most PHP_INT_MAX or at least PHP_INT_MIN
-        $max_exponent = $right_type_part->max_bound ?? PHP_INT_MAX;
-        $may_overflow = false;
-        if ($max_exponent > 0) {
-            $min_bound_power = ($left_type_part->min_bound ?? PHP_INT_MIN) ** $max_exponent;
-            $max_bound_power = ($left_type_part->max_bound ?? PHP_INT_MAX) ** $max_exponent;
-            $may_overflow = !is_int($min_bound_power) || !is_int($max_bound_power);
-        }
+        $may_overflow = self::powOfIntRangesMayOverflow($left_type_part, $right_type_part);
 
         if ($left_type_part->isPositive()) {
             if ($right_type_part->isPositive()) {

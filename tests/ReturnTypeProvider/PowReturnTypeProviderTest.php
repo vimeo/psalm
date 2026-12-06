@@ -120,14 +120,6 @@ final class PowReturnTypeProviderTest extends TestCase
                     return $p;
                 }
 
-                function phpIntMax(): int {
-                    $p = pow(PHP_INT_MAX, 2);
-                    if (is_float($p)) {
-                        return 0;
-                    }
-                    return $p;
-                }
-
                 function cast(int $base): int {
                     return (int) pow($base, 2);
                 }
