@@ -33945,7 +33945,7 @@ return array (
   ),
   'hash_pbkdf2' => 
   array (
-    0 => 'non-empty-string',
+    0 => 'false|non-empty-string',
     'algo' => 'string',
     'password' => 'string',
     'salt' => 'string',
