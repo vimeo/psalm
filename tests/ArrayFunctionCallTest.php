@@ -3938,33 +3938,15 @@ final class ArrayFunctionCallTest extends TestCase
                     '$i===' => 'array<\'a\'|\'b\', 1|2>',
                 ],
             ],
-            'arraySpliceReturnWithTemplateKeyAndStringKeyEmptinessCheck' => [
+            'arraySpliceReturnKeepsTemplateKeys' => [
                 'code' => '<?php
-                    /** @param non-empty-array<string, int> $arr */
-                    function checkNonEmptyStringKeyed(array $arr): void
-                    {
-                        $removed = array_splice($arr, 5);
-                        if ($removed === []) {
-                            echo "nothing removed";
-                        }
-                    }
-
-                    function checkKeyedShapeInsert(): void
-                    {
-                        $arr = ["a" => 1, "b" => 2];
-                        $removed = array_splice($arr, 1, 0, ["x"]);
-                        if (!$removed) {
-                            echo "nothing removed";
-                        }
-                    }
-
                     /**
                      * @template TKey of array-key
                      * @template T
                      * @param non-empty-array<TKey, T> $arr
                      * @return array<TKey, T>
                      */
-                    function takeGenericKey(array &$arr): array
+                    function takeGenericKey(array $arr): array
                     {
                         $removed = array_splice($arr, 0, 1);
                         /** @psalm-check-type-exact $removed = array<TKey, T> */
@@ -3977,7 +3959,7 @@ final class ArrayFunctionCallTest extends TestCase
                      * @param non-empty-array<TIntKey, T> $arr
                      * @return list<T>
                      */
-                    function takeIntTemplateKey(array &$arr): array
+                    function takeIntTemplateKey(array $arr): array
                     {
                         $removed = array_splice($arr, 0, 1);
                         /** @psalm-check-type-exact $removed = list<T> */

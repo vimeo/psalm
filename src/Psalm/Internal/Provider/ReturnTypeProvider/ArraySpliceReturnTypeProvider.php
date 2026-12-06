@@ -11,6 +11,7 @@ use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 /**
@@ -56,9 +57,9 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         // the removed elements are renumbered only when all keys are int
-        if (!$array_type->type_params[0]->isNever() && $array_type->type_params[0]->isInt(true)) {
+        if ($array_type->type_params[0]->isInt(true)) {
             $array_type = Type::getListAtomic($array_type->type_params[1]);
-        } else {
+        } elseif ($array_type instanceof TNonEmptyArray) {
             $array_type = new TArray($array_type->type_params, $array_type->from_docblock);
         }
 
