@@ -32095,6 +32095,17 @@ final class TaintTest extends TestCase
                     runCommand(command: (string) $_GET["c"]);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintFlowProxyOfANamedArgumentAfterAnUnpackedOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix, string $command): void {}
+
+                    runCommand(...["safe"], command: (string) $_GET["c"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
             'taintFlowProxyOfTwoParametersGivenByName' => [
                 'code' => '<?php
                     function sink(string $a, string $b): void {
