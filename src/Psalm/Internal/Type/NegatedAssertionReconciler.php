@@ -54,6 +54,9 @@ use function count;
 use function is_nan;
 use function strtolower;
 
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
+
 /**
  * @internal
  */
@@ -473,16 +476,18 @@ final class NegatedAssertionReconciler extends Reconciler
                         if ($literal_type->contains($assertion_type->value)) {
                             $redundant = false;
                             $existing_var_type->removeType($int_key);
-                            if ($literal_type->min_bound === null
-                                || $literal_type->min_bound <= $assertion_type->value - 1
+                            if ($assertion_type->value > PHP_INT_MIN
+                                && ($literal_type->min_bound === null
+                                    || $literal_type->min_bound <= $assertion_type->value - 1)
                             ) {
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $literal_type->min_bound,
                                     $assertion_type->value - 1,
                                 ));
                             }
-                            if ($literal_type->max_bound === null
-                                || $literal_type->max_bound >= $assertion_type->value + 1
+                            if ($assertion_type->value < PHP_INT_MAX
+                                && ($literal_type->max_bound === null
+                                    || $literal_type->max_bound >= $assertion_type->value + 1)
                             ) {
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $assertion_type->value + 1,

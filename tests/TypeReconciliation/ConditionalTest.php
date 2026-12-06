@@ -8158,6 +8158,38 @@ final class ConditionalTest extends TestCase
                     '$value' => 'int<1, max>',
                 ],
             ],
+            'intRangeNotIdenticalToMaxIntLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @param positive-int $x */
+                    function f(int $x): void {
+                        if ($x !== 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int<1, 9223372036854775806> */;
+                        } else {
+                            /** @psalm-check-type-exact $x = 9223372036854775807 */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'intRangeNotIdenticalToMinIntLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @param int<min, 0> $x */
+                    function f(int $x): void {
+                        if ($x !== -9223372036854775807 - 1) {
+                            /** @psalm-check-type-exact $x = int<-9223372036854775807, 0> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'intRangeBoundedBelowNotIdenticalToMaxIntLiteral' => [
+                'code' => '<?php
+                    /** @param int<-5, max> $x */
+                    function f(int $x): void {
+                        if ($x !== 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int<-5, 9223372036854775806> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'variableAssignedByAnOperandOfFiveOredOnesIsDefinedWhereTheyAreFalse' => [
                 'code' => '<?php
                     /** @return int|false */
