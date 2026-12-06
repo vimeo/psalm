@@ -1923,7 +1923,8 @@ final class ArithmeticOpAnalyzer
                 if ($right_type_part->min_bound === $right_type_part->max_bound
                     && $right_type_part->max_bound % 2 === 0
                 ) {
-                    $new_result_type = Type::getIntRange(1, null);
+                    // an even power is never negative, and is 0 when the left operand is
+                    $new_result_type = Type::getIntRange(0, null);
                 } else {
                     $new_result_type = Type::getInt(true);
                 }
