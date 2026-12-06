@@ -1878,6 +1878,26 @@ final class ArrayFunctionCallTest extends TestCase
                     '$r===' => "array{a: 1, b: 'x'}",
                 ],
             ],
+            'arrayReplaceKeepsIntKeysOfGenericArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $a
+                     * @param array<int, string> $b
+                     */
+                    function f(array $a, array $b): void {
+                        $r = array_replace($a, $b);
+                        /** @psalm-check-type-exact $r = array<int, string> */
+                    }
+
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     */
+                    function g(array $a, array $b): void {
+                        $r = array_replace($a, $b);
+                        /** @psalm-check-type-exact $r = list<string> */
+                    }',
+            ],
             'arrayReplaceRecursiveMergesNestedArrays' => [
                 'code' => '<?php
                     $r = array_replace_recursive(["x" => ["a" => 1]], ["x" => ["b" => "y"]]);',
@@ -2006,11 +2026,11 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_replace(["host" => 5], $opts);
                     }',
             ],
-            'arrayReplaceListResultWithArray' => [
+            'arrayReplaceIntKeyedArrayResultWithArray' => [
                 'code' => '<?php
                     /**
                      * @param array<int, string> $list
-                     * @return list<string>
+                     * @return array<int, string>
                      */
                     function bar(array $list) : array {
                         return array_replace($list, ["test"]);
