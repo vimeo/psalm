@@ -12,9 +12,14 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\StringContext;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Issue\DeprecatedSyntax;
+use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic\TIntRange;
@@ -28,6 +33,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function count;
+use function substr;
 
 /**
  * @internal
@@ -60,10 +66,20 @@ final class EncapsulatedStringAnalyzer
         $literal_prefixes = [''];
         $literal_prefixes_extendable = true;
 
+        // where the parts so far end, for the parts embedded after them (see StringContext)
+        $tracks_contexts = $statements_analyzer->taint_flow_graph !== null;
+        $string_context = null;
+
         $single_part_type = null;
+        $from_type_variable = false;
+
+        // those that don't depend on a part that may be something else than its type says
+        $known_prefixes = null;
 
         foreach ($stmt->parts as $part) {
             if ($part instanceof Expr) {
+                self::checkDollarBraceInterpolation($statements_analyzer, $part);
+
                 if (ExpressionAnalyzer::analyze($statements_analyzer, $part, $context) === false) {
                     return false;
                 }
@@ -76,6 +92,11 @@ final class EncapsulatedStringAnalyzer
                 if ($literal_prefixes_extendable) {
                     $literal_prefixes = ConcatAnalyzer::concatLiterals($literal_prefixes, [$part->value])
                         ?? $literal_prefixes;
+                }
+                if ($tracks_contexts) {
+                    $string_context = $string_context === null
+                        ? StringContext::getForLiterals([$part->value])
+                        : $string_context->afterLiterals([$part->value]);
                 }
                 $non_empty = $non_empty || $part->value !== "";
                 $non_falsy = $non_falsy || ($part->value !== "" && $part->value !== "0");
@@ -106,6 +127,7 @@ final class EncapsulatedStringAnalyzer
 
                 $non_empty = $non_empty || $non_falsy || self::isNonEmpty($casted_part_type);
                 $has_never_part = $has_never_part || $casted_part_type->isNever();
+                $from_type_variable = $from_type_variable || $casted_part_type->isFromTypeVariable();
 
                 if ($literal_string !== null) {
                     if ($casted_part_type->isSingleLiteral()) {
@@ -136,8 +158,21 @@ final class EncapsulatedStringAnalyzer
                     }
 
                     if ($casted_part_type->parent_nodes) {
-                        // after the start of a URL fixing its server, the part can't choose it
-                        $removed_taints |= ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes);
+                        // After the start of a URL fixing its server, the part can't choose it. What the part's own
+                        // start fixed holds only if nothing is before it (see TaintShadows).
+                        $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins(
+                            $known_prefixes ?? $literal_prefixes,
+                        );
+                        $restored_taints = TaintShadows::restoredBy(
+                            $known_prefixes ?? $literal_prefixes,
+                            $known_prefixes === null && $literal_prefixes_extendable,
+                        );
+
+                        if ($string_context !== null) {
+                            $removed_taints |= $string_context->getRemovedTaints();
+                            $position_removed_taints |= $string_context->getPositionRemovedTaints();
+                            ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $string_context, $part);
+                        }
 
                         foreach ($casted_part_type->parent_nodes as $parent_node) {
                             $graph->addPath(
@@ -146,9 +181,15 @@ final class EncapsulatedStringAnalyzer
                                 'concat',
                                 $added_taints,
                                 $removed_taints,
+                                $position_removed_taints,
+                                $restored_taints,
                             );
                         }
                     }
+                }
+
+                if ($from_type_variable) {
+                    $known_prefixes ??= $literal_prefixes;
                 }
 
                 if ($literal_prefixes_extendable) {
@@ -163,6 +204,12 @@ final class EncapsulatedStringAnalyzer
                     $literal_prefixes = $extended_prefixes ?? $literal_prefixes;
                 }
 
+                if ($tracks_contexts) {
+                    $string_context = $string_context === null
+                        ? StringContext::getForExpression($statements_analyzer, $part)
+                        : $string_context->afterExpression($statements_analyzer, $part);
+                }
+
                 $single_part_type = $casted_part_type;
             } else {
                 $all_literals = false;
@@ -172,7 +219,11 @@ final class EncapsulatedStringAnalyzer
         }
 
         if ($statements_analyzer->getDataFlowGraphWithSuppressed()) {
-            $statements_analyzer->node_data->setLiteralPrefixes($stmt, $literal_prefixes);
+            $statements_analyzer->node_data->setLiteralPrefixes($stmt, $known_prefixes ?? $literal_prefixes);
+        }
+
+        if ($tracks_contexts) {
+            $statements_analyzer->node_data->setStringContext($stmt, $string_context ?? StringContext::getUnknown());
         }
 
         if ($has_never_part) {
@@ -216,6 +267,10 @@ final class EncapsulatedStringAnalyzer
             );
         }
 
+        if ($from_type_variable) {
+            $stmt_type = $stmt_type->setFromTypeVariable(true);
+        }
+
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return true;
@@ -256,5 +311,29 @@ final class EncapsulatedStringAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Reports `"${var}"` and `"${expr}"`, which PHP deprecates whatever PHP version is analysed
+     */
+    private static function checkDollarBraceInterpolation(StatementsAnalyzer $statements_analyzer, Expr $part): void
+    {
+        $start = (int) $part->getAttribute('startFilePos');
+        $contents = $statements_analyzer->getCodebase()->getFileContents($statements_analyzer->getFilePath());
+
+        // `"{${expr}}"` is still allowed
+        if (substr($contents, $start, 2) === '${' && ($start === 0 || $contents[$start - 1] !== '{')) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedSyntax(
+                    PhpDeprecations::getDeprecatedSinceMessage(
+                        'Interpolating "${var}" in a string',
+                        8_02_00,
+                        '"{$var}"',
+                    ),
+                    new CodeLocation($statements_analyzer, $part),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 }

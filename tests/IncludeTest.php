@@ -11,6 +11,7 @@ use PhpParser\Node\Name;
 use Psalm\Config;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -20,10 +21,12 @@ use ReflectionProperty;
 
 use function array_combine;
 use function array_keys;
+use function array_map;
 use function getcwd;
 use function preg_quote;
 use function set_time_limit;
 use function sort;
+use function str_replace;
 use function strpos;
 
 use const DIRECTORY_SEPARATOR;
@@ -119,6 +122,75 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * The globals `callWriter()` writes are those of the `writeGlobal()` the calling file includes, whichever file
+     * is analyzed first
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerGlobalWriteScopesInEntryOrders')]
+    public function testGlobalsWrittenThroughAnotherFunctionAreThoseTheCallingFileSees(
+        string $calls,
+        array $file_names,
+    ): void {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+
+        $this->addFile($dir . 'helpers.php', '<?php
+            function writeGlobal(): void {
+                global $x;
+                $x = "written";
+            }
+        ');
+        $this->addFile($dir . 'noop_helpers.php', '<?php
+            function writeGlobal(): void {
+            }
+        ');
+        $this->addFile($dir . 'lib.php', '<?php
+            function callWriter(): void {
+                writeGlobal();
+            }
+        ');
+        $this->addFile($dir . 'entry.php', '<?php
+            require_once "helpers.php";
+            require_once "lib.php";
+            ' . str_replace('{expected}', 'mixed', $calls));
+        $this->addFile($dir . 'other_entry.php', '<?php
+            require_once "noop_helpers.php";
+            require_once "lib.php";
+            ' . str_replace('{expected}', '\'safe\'', $calls));
+
+        $this->assertSame([], $this->analyzeFilesInOrder($file_names));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerGlobalWriteScopesInEntryOrders(): iterable
+    {
+        $scopes = [
+            'file scope, called twice' => '
+                $x = "safe";
+                callWriter();
+                /** @psalm-check-type-exact $x = {expected} */;
+                $x = "safe";
+                callWriter();
+                /** @psalm-check-type-exact $x = {expected} */;',
+            'global in a function' => '
+                function f(): void {
+                    global $x;
+                    $x = "safe";
+                    callWriter();
+                    /** @psalm-check-type-exact $x = {expected} */;
+                }',
+        ];
+
+        foreach ($scopes as $scope => $calls) {
+            yield $scope . ', writing entry first' => [$calls, ['entry.php', 'other_entry.php']];
+            yield $scope . ', no-op entry first' => [$calls, ['other_entry.php', 'entry.php']];
+        }
+    }
+
+    /**
      * @return array<string,array{files:array<string,string>,files_to_check:array<int,string>,hoist_constants?:bool,ignored_issues?:list<string>,php_version?:string}>
      */
     public static function providerTestValidIncludes(): array
@@ -206,6 +278,23 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
                 ],
                 'hoist_constants' => false,
+            ],
+            'hoistedConstantUsedBeforeItsDeclaration' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        class B {
+                            const C = A;
+                        }
+
+                        echo A;
+                        new B;
+
+                        const A = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => true,
             ],
             'includedCodeCheckingThisDoesNotChangeIt' => [
                 'files' => [
@@ -571,6 +660,23 @@ final class IncludeTest extends TestCase
                 ],
                 'hoist_constants' => true,
             ],
+            'hoistedNamespacedConstantDoesNotShadowTheGlobalConstant' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        namespace Lib {
+                            const PHP_INT_SIZE = 2;
+                        }
+
+                        namespace Other {
+                            /** @psalm-check-type-exact $size = int<1, max> */
+                            $size = PHP_INT_SIZE;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => true,
+            ],
             'hoistConstantsSkipsFirstClassCallableDefine' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
@@ -685,6 +791,264 @@ final class IncludeTest extends TestCase
                                 throw new RuntimeException("Endpoint list not found");
                             }
                             include $listFile;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'emptyArrayAfterAnUnresolvableIncludeMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function config(string $dir): mixed {
+                            $cfg = [];
+                            /** @psalm-suppress UnresolvableInclude */
+                            require $dir . "/config.php";
+                            if (isset($cfg["app"])) {
+                                return $cfg["app"];
+                            }
+                            return null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnIncludeOfAMissingFileMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function config(): mixed {
+                            $cfg = [];
+                            /** @psalm-suppress MissingFile */
+                            require "doesnotexist.php";
+                            if (isset($cfg["app"])) {
+                                return $cfg["app"];
+                            }
+                            return null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnIncludeOfAFileCheckedWithFileExistsMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function config(string $file): mixed {
+                            $cfg = [];
+                            if (!file_exists($file)) {
+                                return null;
+                            }
+                            require $file;
+                            if (isset($cfg["app"])) {
+                                return $cfg["app"];
+                            }
+                            return null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'appendingToAnEmptyArrayAfterAnUnresolvableIncludeBuildsAList' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /**
+                         * @param list<non-empty-string> $files
+                         * @return list<string>
+                         */
+                        function loadAll(array $files): array {
+                            $loaded = [];
+                            foreach ($files as $file) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                require $file;
+                                $loaded[] = $file;
+                            }
+                            return $loaded;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'superglobalNarrowedToAnEmptyArrayGetsItsTypeBackAfterAnUnresolvableInclude' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function field(): string {
+                            if (empty($_POST)) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                require (string) getenv("ROOT") . "/maintenance.php";
+                            }
+                            $v = $_POST["a"] ?? "";
+                            return is_string($v) ? $v : "";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'emptyArrayAfterAnIncludeOfAnIgnoredFileMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function config(): mixed {
+                            $cfg = [];
+                            require __DIR__ . "/src/Psalm/Internal/Stubs/config.php";
+                            if (isset($cfg["app"])) {
+                                return $cfg["app"];
+                            }
+                            return null;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Psalm'
+                        . DIRECTORY_SEPARATOR . 'Internal' . DIRECTORY_SEPARATOR . 'Stubs' . DIRECTORY_SEPARATOR
+                        . 'config.php' => '<?php
+                        $cfg = ["app" => 1];',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnUnresolvableIncludeInABranchMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function config(string $dir, bool $load): mixed {
+                            $cfg = [];
+                            if ($load) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                require $dir . "/config.php";
+                            }
+                            return $cfg["app"] ?? null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnUnresolvableIncludeInAForeachMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @param list<string> $files */
+                        function load(array $files): mixed {
+                            $config = [];
+                            foreach ($files as $file) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                include $file;
+                            }
+                            return $config["db"] ?? null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnUnresolvableIncludeInAWhileMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @param list<string> $files */
+                        function load(array $files): mixed {
+                            $config = [];
+                            while (($file = array_shift($files)) !== null) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                include $file;
+                            }
+                            return $config["db"] ?? null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnUnresolvableIncludeInAForMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @param list<string> $files */
+                        function load(array $files): mixed {
+                            $config = [];
+                            for ($i = 0; $i < count($files); $i++) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                include $files[$i];
+                            }
+                            return $config["db"] ?? null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayAfterAnUnresolvableIncludeInADoWhileMayBeFilled' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function load(string $dir): mixed {
+                            $config = [];
+                            $i = 0;
+                            do {
+                                /** @psalm-suppress UnresolvableInclude */
+                                include $dir . "/config" . $i . ".php";
+                                $i++;
+                            } while ($i < 3);
+                            return $config["db"] ?? null;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => false,
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'appendingToAnEmptyArrayAfterAnUnresolvableIncludeInAWhileBuildsAList' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /**
+                         * @param list<non-empty-string> $files
+                         * @return list<string>
+                         */
+                        function loadAll(array $files): array {
+                            $loaded = [];
+                            while (($file = array_shift($files)) !== null) {
+                                /** @psalm-suppress UnresolvableInclude */
+                                require $file;
+                                $loaded[] = $file;
+                            }
+                            return $loaded;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
+            'otherVariablesKeepTheirTypeAfterAnUnresolvableInclude' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        /** @param non-empty-list<string> $names */
+                        function load(string $dir, array $names): int {
+                            $loaded = ["first"];
+                            /** @psalm-suppress UnresolvableInclude */
+                            require $dir . "/config.php";
+                            return strlen($dir) + strlen($names[0]) + strlen($loaded[0]);
                         }',
                 ],
                 'files_to_check' => [
@@ -817,6 +1181,69 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'limit.php',
                 ],
             ],
+            'requireOfATernaryBetweenTwoFiles' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        require PHP_VERSION_ID < 80200 ? __DIR__ . "/old.php" : __DIR__ . "/new.php";
+                        libfn();
+                        echo $version;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'old.php' => '<?php
+                        function libfn(): void {}
+                        $version = "old";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        function libfn(): void {}
+                        $version = "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'requireOfANestedTernary' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        require PHP_VERSION_ID < 80000
+                            ? __DIR__ . "/old.php"
+                            : (PHP_VERSION_ID < 80200 ? __DIR__ . "/mid.php" : __DIR__ . "/new.php");
+                        echo $version;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'old.php' => '<?php
+                        $version = "old";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'mid.php' => '<?php
+                        $version = "mid";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        $version = "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'requireOfAShortTernary' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        $file = PHP_VERSION_ID < 80200 ? __DIR__ . "/old.php" : "";
+                        require $file ?: __DIR__ . "/new.php";
+                        echo $version;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'old.php' => '<?php
+                        $version = "old";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        $version = "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'old.php',
+                ],
+            ],
+            'requireOfATernaryWithABranchCheckedByFileExists' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        $file = (string) getenv("CONFIG_FILE");
+                        require file_exists($file) ? $file : __DIR__ . "/default.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'default.php' => '<?php
+                        echo "default";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
         ];
     }
 
@@ -831,6 +1258,41 @@ final class IncludeTest extends TestCase
     public static function providerTestInvalidIncludes(): array
     {
         return [
+            'emptyArrayAssignedAgainAfterAnUnresolvableIncludeIsEmpty' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        function config(string $dir): void {
+                            $cfg = [];
+                            /** @psalm-suppress UnresolvableInclude */
+                            require $dir . "/config.php";
+                            $cfg = [];
+                            echo (string) $cfg["app"];
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'error_message' => 'EmptyArrayAccess',
+            ],
+            'includedFileUnsetsAPropertyTheConstructorAssignedFirst' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        final class A {
+                            private int $p;
+
+                            public function __construct() {
+                                $this->p = 1;
+                                require __DIR__ . "/file2.php";
+                            }
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        unset($this->p);',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php' => '<?php
@@ -1133,7 +1595,93 @@ final class IncludeTest extends TestCase
                 'error_message' => 'MissingFile',
                 'directories' => [(string) getcwd() . DIRECTORY_SEPARATOR],
             ],
+            'requireOfATernaryAnalyzesTheIncludedFiles' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        require PHP_VERSION_ID < 80200 ? __DIR__ . "/old.php" : __DIR__ . "/new.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'old.php' => '<?php
+                        echo $undefined;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        echo "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+                'error_message' => 'UndefinedGlobalVariable',
+            ],
+            'requireOfATernaryReturnsWhatEitherFileReturns' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function takesInt(int $i): void {}
+                        $value = require PHP_VERSION_ID < 80200 ? __DIR__ . "/old.php" : __DIR__ . "/new.php";
+                        takesInt($value);',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'old.php' => '<?php
+                        return 1;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        return "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+                'error_message' => 'InvalidScalarArgument - main.php:4:34 - Argument 1 of takesInt expects int, but \'new\'|1 provided',
+            ],
+            'requireOfATernaryWithABranchToAMissingFile' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        require PHP_VERSION_ID < 80200 ? __DIR__ . "/missing.php" : __DIR__ . "/new.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        echo "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+                'error_message' => 'MissingFile',
+            ],
+            'requireOfATernaryWithAnUnresolvableBranch' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        require (string) getenv("FILE") ?: __DIR__ . "/new.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'new.php' => '<?php
+                        echo "new";',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+                'error_message' => 'UnresolvableInclude',
+            ],
         ];
+    }
+
+    public function testCallWhoseArgumentRequiresAFileThatReturnsIsStillReturned(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'one.php';
+        $included = (string) getcwd() . DIRECTORY_SEPARATOR . 'two.php';
+
+        $this->addFile($main, '<?php
+            function foo(): array {
+                return array_merge([1], require __DIR__ . "/two.php");
+            }');
+        $this->addFile($included, '<?php
+            return [2];');
+
+        $codebase->scanner->addFilesToShallowScan([$included => $included]);
+        $codebase->addFilesToAnalyze([$main => $main]);
+        $codebase->scanFiles();
+
+        $file_analyzer = new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main));
+        $file_analyzer->analyze();
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($main),
+            ),
+        );
     }
 
     /**
@@ -1614,6 +2162,186 @@ final class IncludeTest extends TestCase
         }
 
         return $issues;
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerStrictTypesOfIncludedFiles')]
+    public function testStrictTypesAppliesPerFile(string $includer, string $included, array $expected_issues): void
+    {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', $includer);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', $included);
+
+        $this->assertSame($expected_issues, $this->analyzeFilesInOrder(['main.php', 'inc.php']));
+    }
+
+    /**
+     * @return iterable<string, array{includer: string, included: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerStrictTypesOfIncludedFiles(): iterable
+    {
+        yield 'strict includer, non-strict included file' => [
+            'includer' => '<?php
+                declare(strict_types=1);
+
+                require __DIR__ . "/inc.php";',
+            'included' => '<?php
+                strlen(5);',
+            'expected_issues' => ['inc.php: InvalidScalarArgument@2'],
+        ];
+
+        yield 'non-strict includer, strict included file' => [
+            'includer' => '<?php
+                require __DIR__ . "/inc.php";',
+            'included' => '<?php
+                declare(strict_types=1);
+
+                strlen(5);',
+            'expected_issues' => ['inc.php: InvalidArgument@4'],
+        ];
+
+        yield 'non-strict includer stays non-strict after a strict included file' => [
+            'includer' => '<?php
+                require __DIR__ . "/inc.php";
+
+                strlen(5);',
+            'included' => '<?php
+                declare(strict_types=1);',
+            'expected_issues' => ['main.php: InvalidScalarArgument@4'],
+        ];
+
+        yield 'strict includer stays strict after a non-strict included file' => [
+            'includer' => '<?php
+                declare(strict_types=1);
+
+                require __DIR__ . "/inc.php";
+
+                strlen(5);',
+            'included' => '<?php
+                echo 1;',
+            'expected_issues' => ['main.php: InvalidArgument@6'],
+        ];
+    }
+
+    /**
+     * Psalm scans the files that a dependency's file requires, including each branch of a ternary. A class
+     * declared in several of them, or also in the project, has one declaration and its subclasses are analysed.
+     *
+     * @param array<string, string> $required_files the files beside the dependency's file
+     * @param 'before'|'after'|null $project_base whether the project declares the class too, before or after the
+     *                                           dependency is registered
+     */
+    #[DataProvider('providerFilesRequiredByADependency')]
+    public function testFilesRequiredByADependencyAreScanned(
+        string $require,
+        array $required_files,
+        ?string $project_base = null,
+    ): void {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR;
+        $src = 'src' . DIRECTORY_SEPARATOR;
+        $files_to_analyze = [$src . 'Mine.php'];
+
+        if ($project_base !== null) {
+            $files_to_analyze[] = $src . 'Base.php';
+        }
+
+        $add_project_base = function () use ($src): void {
+            $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . $src . 'Base.php', '<?php
+                namespace Lib;
+                class Base { public function both(): void {} }');
+        };
+
+        if ($project_base === 'before') {
+            $add_project_base();
+        }
+
+        foreach ($required_files as $file_name => $contents) {
+            $this->file_provider->registerFile($dir . $file_name, $contents);
+        }
+
+        $this->addFile($dir . 'A.php', '<?php
+            namespace Lib;
+            ' . $require . '
+            class A extends Base {}');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Mine.php', '<?php
+            final class Mine extends Lib\A {
+                public function f(): int {
+                    $this->both();
+                    return "not an int";
+                }
+            }');
+
+        if ($project_base === 'after') {
+            $add_project_base();
+        }
+
+        $this->assertSame(
+            [$src . 'Mine.php: InvalidReturnStatement@5', $src . 'Mine.php: InvalidReturnType@3'],
+            $this->analyzeFilesInOrder($files_to_analyze),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     require: string,
+     *     required_files: array<string, string>,
+     *     project_base?: 'before'|'after',
+     * }>
+     * @psalm-pure
+     */
+    public static function providerFilesRequiredByADependency(): iterable
+    {
+        $base = '<?php
+            namespace Lib;
+            if (!class_exists(Base::class, false)) {
+                class Base { public function both(): void {} }
+            }';
+
+        yield 'ternary' => [
+            'require' => 'require PHP_VERSION_ID < 80200 ? __DIR__ . "/Old.php" : __DIR__ . "/New.php";',
+            'required_files' => ['Old.php' => $base, 'New.php' => $base],
+        ];
+
+        yield 'short ternary' => [
+            'require' => 'require getenv("BASE_FILE") ?: __DIR__ . "/New.php";',
+            'required_files' => ['New.php' => $base],
+        ];
+
+        yield 'nested ternary' => [
+            'require' => 'require PHP_VERSION_ID < 80000
+                ? __DIR__ . "/Old.php"
+                : (PHP_VERSION_ID < 80200 ? __DIR__ . "/Mid.php" : __DIR__ . "/New.php");',
+            'required_files' => ['Old.php' => $base, 'Mid.php' => $base, 'New.php' => $base],
+        ];
+
+        yield 'ternary with a branch to a missing file' => [
+            'require' => 'require PHP_VERSION_ID < 80200 ? __DIR__ . "/Missing.php" : __DIR__ . "/New.php";',
+            'required_files' => ['New.php' => $base],
+        ];
+
+        yield 'if and else requiring a file each' => [
+            'require' => 'if (PHP_VERSION_ID < 80200) {
+                require __DIR__ . "/Old.php";
+            } else {
+                require __DIR__ . "/New.php";
+            }',
+            'required_files' => ['Old.php' => $base, 'New.php' => $base],
+        ];
+
+        yield 'one file' => [
+            'require' => 'require __DIR__ . "/New.php";',
+            'required_files' => ['New.php' => $base],
+        ];
+
+        foreach (['before', 'after'] as $project_base) {
+            yield "ternary, and the project declaring the class $project_base" => [
+                'require' => 'require PHP_VERSION_ID < 80200 ? __DIR__ . "/Old.php" : __DIR__ . "/New.php";',
+                'required_files' => ['Old.php' => $base, 'New.php' => $base],
+                'project_base' => $project_base,
+            ];
+        }
     }
 
     /**

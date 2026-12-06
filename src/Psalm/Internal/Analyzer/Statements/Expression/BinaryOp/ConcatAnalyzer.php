@@ -9,11 +9,14 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\StringContext;
+use Psalm\Internal\Codebase\TaintStore;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -54,11 +57,16 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
+use function array_values;
 use function count;
+use function in_array;
 use function preg_match;
 use function reset;
 use function strlen;
 use function strpbrk;
+use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -70,34 +78,123 @@ final class ConcatAnalyzer
     /**
      * The taints a value can't have once appended to $prefix, if $prefix is the start of a URL fixing its origin: a
      * network scheme or `//`, a host and the `/`, `?` or `#` ending it. What follows such a prefix can only change the
-     * path, the query or the fragment of the URL, never the server it is sent to (`ssrf` taint). With a network scheme
-     * it can't make the URL a local file either (`file` taint), unlike with no scheme. After any other scheme, a
-     * stream wrapper (`php://filter/resource=`, `compress.zlib://https://`...), it can still be the URL of any server.
-     * In the query or the fragment, it can't be a `..` segment of the path either (`url_path` taint).
+     * path, the query or the fragment of the URL, never the server it is sent to (`ssrf` taint) or redirects the
+     * client to (`redirect` taint). With a network scheme it can't make the URL a local file either (`file` taint),
+     * unlike with no scheme. After any other scheme, a stream wrapper (`php://filter/resource=`,
+     * `compress.zlib://https://`...), it can still be the URL of any server. In the query or the fragment, it can't be
+     * a `..` segment of the path either (`url_path` taint).
      *
      * A path from the root (`/` followed by anything but another `/` or a backslash) is resolved against the server of
-     * the base URL it is sent with, or is a local file: what follows it can't choose a server either.
+     * the base URL it is sent with, or is a local file: what follows it can't choose a server either. After a `/` put
+     * before that path, its first segment is a host: a value continuing that segment chooses where a client is
+     * redirected to again, so it keeps the shadow of that (see TaintShadows), which one after the host of a URL or the
+     * first segment doesn't.
+     *
+     * After a prefix fixing the scheme of a URL to one that doesn't run code (see StringContext::fixesUrlScheme()), a
+     * path, a query or `https:`, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
      *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
+        $scheme_removed_taints = StringContext::fixesUrlScheme($prefix) ? TaintKind::INPUT_URL_SCHEME : 0;
+
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
-            return TaintKind::INPUT_SSRF;
+            $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
+                ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
+                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
+            $after_origin = $prefix;
+        } elseif (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) === 1) {
+            $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
+
+            if (($matches[1] ?? '') !== '') {
+                $removed_taints |= TaintKind::INPUT_FILE;
+            }
+
+            // from the `/`, `?` or `#` ending the host
+            $after_origin = $matches[2] ?? '';
+        } else {
+            return $scheme_removed_taints;
         }
 
-        if (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) !== 1) {
-            return 0;
+        return $scheme_removed_taints | (
+            strpbrk($after_origin, '?#') === false
+                ? $removed_taints
+                : $removed_taints | TaintKind::INPUT_URL_PATH
+        );
+    }
+
+    /**
+     * Whether the left operand of the concatenation is a value in a string literal: a literal leaving a string
+     * literal open (`"[@id='" . $id`, not `"[@a='x'" . $id`), followed by a value that isn't built here from other
+     * parts, which could hold quotes of their own, and doesn't start with one. A string the concatenation is put after
+     * is assumed to leave no literal open, and a value a quote of the code is in the middle of isn't told apart.
+     */
+    public static function isQuotedOperand(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp\Concat $stmt,
+    ): bool {
+        $left = $stmt->left;
+
+        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            || $left->right instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            || $left->right instanceof PhpParser\Node\Scalar\InterpolatedString
+            || ($left->right instanceof PhpParser\Node\Expr\FuncCall
+                && $left->right->name instanceof PhpParser\Node\Name
+                && in_array(
+                    strtolower($left->right->name->toString()),
+                    ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
+                    true,
+                ))
+        ) {
+            return false;
         }
 
-        $removed_taints = ($matches[1] ?? '') === ''
-            ? TaintKind::INPUT_SSRF
-            : TaintKind::INPUT_SSRF | TaintKind::INPUT_FILE;
+        $opening_type = $statements_analyzer->node_data->getType($left->left);
+        $value_type = $statements_analyzer->node_data->getType($left->right);
 
-        // from the `/`, `?` or `#` ending the host
-        return strpbrk($matches[2] ?? '', '?#') === false
-            ? $removed_taints
-            : $removed_taints | TaintKind::INPUT_URL_PATH;
+        if (!$opening_type
+            || !$opening_type->allStringLiterals()
+            || $opening_type->isFromTypeVariable()
+            || !$value_type
+            || $value_type->allStringLiterals()
+        ) {
+            return false;
+        }
+
+        foreach (self::getLiteralValues($opening_type) as $opening) {
+            if (self::getOpenLiteralQuote($opening) === null) {
+                return false;
+            }
+        }
+
+        // a value starting with a quote of its own (`$value = "' or @b=" . $id`) ends the literal
+        $start = TaintStore::getKnownStart($statements_analyzer, $left->right);
+
+        return $start === null || strpbrk($start, '\'"') === false;
+    }
+
+    /**
+     * The quote of the string literal the text leaves open, if any
+     *
+     * @psalm-pure
+     */
+    private static function getOpenLiteralQuote(string $text): ?string
+    {
+        $quote = null;
+        $length = strlen($text);
+
+        for ($offset = 0; $offset < $length; $offset++) {
+            $character = $text[$offset];
+
+            if ($quote === null && ($character === '\'' || $character === '"')) {
+                $quote = $character;
+            } elseif ($character === $quote) {
+                $quote = null;
+            }
+        }
+
+        return $quote;
     }
 
     /**
@@ -155,6 +252,63 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Adds the sinks of position $context (see StringContext) for a value with $parent_nodes at $location, a part of
+     * the string being built, which can't carry $removed_taints
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     */
+    public static function addPositionSinks(
+        StatementsAnalyzer $statements_analyzer,
+        StringContext $context,
+        array $parent_nodes,
+        int $removed_taints,
+        CodeLocation $location,
+    ): void {
+        $sink_taints = $context->getSinkTaints() & ~$removed_taints;
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($sink_taints === 0 || $graph === null || $parent_nodes === []) {
+            return;
+        }
+
+        $sink = DataFlowNode::getForTaint(
+            (($sink_taints & TaintKind::INPUT_URL_SCHEME) !== 0 ? 'URL' : 'unquoted value')
+                . ' of attribute ' . $context->getAttribute(),
+            $location,
+            $sink_taints,
+        );
+
+        $graph->addSink($sink);
+
+        foreach ($parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $context->getPositionRestoredTaints());
+        }
+    }
+
+    /**
+     * Adds the sinks of position $context for the value of $expr, already analyzed, a part of the string being built
+     */
+    public static function addPositionSinksForExpression(
+        StatementsAnalyzer $statements_analyzer,
+        StringContext $context,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null || $context->getSinkTaints() === 0) {
+            return;
+        }
+
+        self::addPositionSinks(
+            $statements_analyzer,
+            $context,
+            $type->parent_nodes,
+            $type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()),
+            new CodeLocation($statements_analyzer, $expr),
+        );
+    }
+
+    /**
      * The literal strings $expr, already analyzed, can start with as far as they are known: none if it can start with
      * anything
      *
@@ -166,7 +320,7 @@ final class ConcatAnalyzer
         $type = $statements_analyzer->node_data->getType($expr);
 
         if ($type && $type->allStringLiterals()) {
-            return self::getLiteralValues($type);
+            return $type->isFromTypeVariable() ? [] : self::getLiteralValues($type);
         }
 
         // the start of a concatenation or of an interpolated string, recorded when it was analyzed
@@ -186,7 +340,7 @@ final class ConcatAnalyzer
     ): array {
         $left_type = $statements_analyzer->node_data->getType($left);
 
-        if (!$left_type || !$left_type->allStringLiterals()) {
+        if (!$left_type || !$left_type->allStringLiterals() || $left_type->isFromTypeVariable()) {
             return self::getLiteralPrefixes($statements_analyzer, $left);
         }
 
@@ -208,6 +362,8 @@ final class ConcatAnalyzer
     public static function concatLiterals(array $prefixes, array $suffixes): ?array
     {
         if (count($prefixes) * count($suffixes) > self::MAX_LITERALS) {
+            Perf\Collector::cap('concat.literal_combinations');
+
             return null;
         }
 
@@ -256,71 +412,38 @@ final class ConcatAnalyzer
             $result_type = Type::getString();
 
             if ($left_type->hasMixed() || $right_type->hasMixed()) {
-                if (!$context->collect_initializations
-                    && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                    && (!(($parent_source = $statements_analyzer->getSource())
-                            instanceof FunctionLikeAnalyzer)
-                        || !$parent_source->getSource() instanceof TraitAnalyzer)
-                ) {
-                    $codebase->analyzer->incrementMixedCount($statements_analyzer->getFilePath());
+                $statements_analyzer->countMixed($context, true);
+
+                [$side, $operand, $operand_type] = $left_type->hasMixed()
+                    ? ['Left', $left, $left_type]
+                    : ['Right', $right, $right_type];
+
+                $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
+                $origin_locations = [];
+
+                if ($statements_analyzer->variable_use_graph) {
+                    foreach ($operand_type->parent_nodes as $parent_node) {
+                        $origin_locations = [
+                            ...$origin_locations,
+                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
+                        ];
+                    }
                 }
 
-                if ($left_type->hasMixed()) {
-                    $arg_location = new CodeLocation($statements_analyzer->getSource(), $left);
+                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
 
-                    $origin_locations = [];
-
-                    if ($statements_analyzer->variable_use_graph) {
-                        foreach ($left_type->parent_nodes as $parent_node) {
-                            $origin_locations = [
-                                ...$origin_locations,
-                                ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                            ];
-                        }
-                    }
-
-                    $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-                    if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-                        $origin_location = null;
-                    }
-
-                    IssueBuffer::maybeAdd(
-                        new MixedOperand(
-                            'Left operand cannot be mixed',
-                            $arg_location,
-                            $origin_location,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    $arg_location = new CodeLocation($statements_analyzer->getSource(), $right);
-                    $origin_locations = [];
-
-                    if ($statements_analyzer->variable_use_graph) {
-                        foreach ($right_type->parent_nodes as $parent_node) {
-                            $origin_locations = [
-                                ...$origin_locations,
-                                ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                            ];
-                        }
-                    }
-
-                    $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-                    if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-                        $origin_location = null;
-                    }
-
-                    IssueBuffer::maybeAdd(
-                        new MixedOperand(
-                            'Right operand cannot be mixed',
-                            $arg_location,
-                            $origin_location,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
+                if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
+                    $origin_location = null;
                 }
+
+                IssueBuffer::maybeAdd(
+                    new MixedOperand(
+                        $side . ' operand cannot be mixed',
+                        $arg_location,
+                        $origin_location,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
 
                 $result_type = self::getResultTypeFromKnownOperand($left_type->hasMixed() ? $right_type : $left_type)
                     ?? $result_type;
@@ -328,14 +451,7 @@ final class ConcatAnalyzer
                 return;
             }
 
-            if (!$context->collect_initializations
-                && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                && (!(($parent_source = $statements_analyzer->getSource())
-                        instanceof FunctionLikeAnalyzer)
-                    || !$parent_source->getSource() instanceof TraitAnalyzer)
-            ) {
-                $codebase->analyzer->incrementNonMixedCount($statements_analyzer->getFilePath());
-            }
+            $statements_analyzer->countMixed($context, false);
 
             self::analyzeOperand($statements_analyzer, $left, $left_type, 'Left', $context);
             self::analyzeOperand($statements_analyzer, $right, $right_type, 'Right', $context);
@@ -350,6 +466,10 @@ final class ConcatAnalyzer
                 $left_type_parts = $left_literals->getAtomicTypes();
                 $right_type_parts = $right_literals->getAtomicTypes();
                 $combinations = count($left_type_parts) * count($right_type_parts);
+                if ($combinations >= self::MAX_LITERALS) {
+                    Perf\Collector::cap('concat.literal_combinations');
+                }
+
                 if ($combinations < self::MAX_LITERALS) {
                     $literal_concat = true;
                     $result_type_parts = [];
@@ -360,6 +480,7 @@ final class ConcatAnalyzer
                                 . LiteralCast::toString($right_type_part->value);
                             if (strlen($literal) >= $config->max_string_length) {
                                 // Literal too long, use non-literal type instead
+                                Perf\Collector::cap('literal_string.length');
                                 $literal_concat = false;
                                 break 2;
                             }
@@ -488,6 +609,10 @@ final class ConcatAnalyzer
 
             $result_type = self::getResultTypeFromKnownOperand($known_operand) ?? $result_type;
         }
+
+        if ($left_type?->isFromTypeVariable() === true || $right_type?->isFromTypeVariable() === true) {
+            $result_type = $result_type?->setFromTypeVariable(true);
+        }
     }
 
     /**
@@ -497,30 +622,51 @@ final class ConcatAnalyzer
      */
     private static function getResultTypeFromKnownOperand(Union $known_operand): ?Union
     {
-        if (!$known_operand->isSingle()) {
+        if ($known_operand->isUnionEmpty()) {
             return null;
         }
 
-        $known_operands_atomic = $known_operand->getSingleAtomic();
-        $result_type = null;
-
-        if ($known_operand->isNonEmptyString()) {
-            $result_type = Type::getNonEmptyString();
+        if (array_all(
+            $known_operand->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNonFalsyString
+                || ($atomic instanceof TLiteralString && $atomic->value),
+        )) {
+            return Type::getNonFalsyString();
         }
 
-        if ($known_operands_atomic instanceof TNonFalsyString) {
-            $result_type = Type::getNonFalsyString();
-        }
+        return $known_operand->isNonEmptyString() ? Type::getNonEmptyString() : null;
+    }
 
-        if ($known_operands_atomic instanceof TLiteralString) {
-            if ($known_operands_atomic->value) {
-                $result_type = Type::getNonFalsyString();
-            } elseif ($known_operands_atomic->value !== '') {
-                $result_type = Type::getNonEmptyString();
+    /**
+     * The types of an operand, where a template that a class bounds is read as its bound and the classes it is
+     * intersected with (`T of Stringable`, `T&Stringable`): such a value concatenates through __toString()
+     *
+     * @param list<Atomic> $atomic_types
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getAtomicTypesOfTemplatesWithABound(array $atomic_types): array
+    {
+        $result = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && !$atomic_type->as->isString()
+                && !$atomic_type->as->hasMixed()
+            ) {
+                foreach (self::getAtomicTypesOfTemplatesWithABound(
+                    CastAnalyzer::getTemplateBoundAtomics($atomic_type),
+                ) as $bound_atomic_type) {
+                    $result[] = $bound_atomic_type;
+                }
+
+                continue;
             }
+
+            $result[] = $atomic_type;
         }
 
-        return $result_type;
+        return $result;
     }
 
     private static function analyzeOperand(
@@ -582,7 +728,11 @@ final class ConcatAnalyzer
         $has_valid_operand = false;
         $comparison_result = new TypeComparisonResult();
 
-        foreach ($operand_type->getAtomicTypes() as $operand_type_part) {
+        $operand_atomic_types = self::getAtomicTypesOfTemplatesWithABound(
+            array_values($operand_type->getAtomicTypes()),
+        );
+
+        foreach ($operand_atomic_types as $operand_type_part) {
             if ($operand_type_part instanceof TTypeVariable) {
                 // a type variable concatenates, constrained from above to array-key
                 $statements_analyzer->type_variable_tracker->addBounds(
@@ -642,7 +792,7 @@ final class ConcatAnalyzer
                 );
             }
 
-            foreach ($operand_type->getAtomicTypes() as $atomic_type) {
+            foreach ($operand_atomic_types as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject) {
                     $to_string_method_id = new MethodIdentifier(
                         $atomic_type->value,
