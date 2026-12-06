@@ -287,6 +287,20 @@ final class CallableTypeComparator
             if (!$input_type_part->type_params[1]->hasString()) {
                 return false;
             }
+
+            // a generic array is never a callable array (those are keyed arrays); only int keys could be coerced
+            $key_type = $input_type_part->type_params[0];
+
+            if ($atomic_comparison_result
+                && ($key_type->hasInt()
+                    || $key_type->hasArrayKey()
+                    || $key_type->hasMixed()
+                    || $key_type->hasTemplate())
+            ) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
         } elseif ($input_type_part instanceof TKeyedArray) {
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 

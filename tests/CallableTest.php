@@ -6130,6 +6130,53 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'stringKeyedGenericArrayIsNotCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param array<string, string> $headers */
+                    function test(array $headers): void {
+                        run($headers);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'stringKeyedGenericArrayIsNotCallableReturn' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $headers
+                     * @return callable(int): bool
+                     */
+                    function ret(array $headers): callable {
+                        return $headers;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonEmptyStringKeyedGenericArrayIsNotCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param non-empty-array<string, string|int> $options */
+                    function test(array $options): void {
+                        run($options);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'intKeyedGenericArrayOfStringsIsCoercedToCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        run($names);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
             'arrayCallableOfAMethodTemplateCalledOutsideItsBound' => [
                 'code' => '<?php
                     final class Formatter
