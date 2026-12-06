@@ -136,7 +136,8 @@ return [
         // the phar doesn't ship, and from everything inside string literals, which name analysed code
         // (bin/ci/build-phar.sh checks the result).
         function (string $filePath, string $prefix, string $contents) use ($isShipped): string {
-            $plugin = str_starts_with($filePath, 'vendor/psalm/plugin-');
+            $plugin = str_starts_with($filePath, 'vendor/psalm/plugin-')
+                || str_starts_with($filePath, 'vendor/weirdan/doctrine-psalm-plugin/');
             if (!$plugin && !str_starts_with($filePath, 'src/Psalm/')) {
                 return $contents;
             }

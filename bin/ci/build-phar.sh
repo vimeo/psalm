@@ -106,9 +106,12 @@ PHAR="$PWD/build/psalm.phar" php <<'PHP'
 $phar = 'phar://' . realpath(getenv('PHAR'));
 $tools = ['phpparser', 'composer\installedversions', 'composer\semver', 'sebastianbergmann\diff', 'webmozart\assert'];
 $found = [];
-foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($phar . '/vendor/psalm', FilesystemIterator::SKIP_DOTS)) as $file) {
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($phar . '/vendor', FilesystemIterator::SKIP_DOTS)) as $file) {
     $path = substr($file->getPathname(), strlen($phar) + 1);
-    if (!str_starts_with($path, 'vendor/psalm/plugin-') || $file->getExtension() !== 'php') {
+    if (
+        !(str_starts_with($path, 'vendor/psalm/plugin-') || str_starts_with($path, 'vendor/weirdan/doctrine-psalm-plugin/'))
+        || $file->getExtension() !== 'php'
+    ) {
         continue;
     }
     preg_match_all('/PsalmPhar\\\\{1,2}([A-Za-z_][A-Za-z0-9_\\\\]*)/', file_get_contents($file->getPathname()), $names);
