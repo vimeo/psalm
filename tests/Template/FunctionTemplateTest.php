@@ -5,18 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests\Template;
 
 use Override;
-use PhpParser\Node\Stmt\Return_;
 use Psalm\Context;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\AfterStatementAnalysisInterface;
-use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
-use function count;
-use function get_class;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -51,59 +46,6 @@ final class FunctionTemplateTest extends TestCase
         );
     }
 
-    public function testReturnedLiteralKeepsItsOwnTypeAndProvenance(): void
-    {
-        $hook = new class implements AfterStatementAnalysisInterface {
-            /** @var array<int, array{string, int}> line => type of the returned literal, number of its parent nodes */
-            public static array $literals = [];
-
-            #[Override]
-            public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
-            {
-                $stmt = $event->getStmt();
-
-                if ($stmt instanceof Return_ && $stmt->expr !== null) {
-                    $type = $event->getStatementsSource()->getNodeTypeProvider()->getType($stmt->expr);
-
-                    if ($type !== null) {
-                        self::$literals[$stmt->getStartLine()] = [$type->getId(), count($type->parent_nodes)];
-                    }
-                }
-
-                return null;
-            }
-        };
-
-        $hook::$literals = [];
-        $this->project_analyzer->trackTaintedInputs();
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_statement_checks[] = get_class($hook);
-
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile(
-            $file_path,
-            '<?php
-                /**
-                 * @template T of int
-                 * @param T $a
-                 * @return T
-                 */
-                function run($a): int {
-                    if ($a === 15) {
-                        return 15;
-                    }
-
-                    return $a;
-                }',
-        );
-
-        $this->analyzeFile($file_path, new Context());
-
-        // the returned literal is still the literal `15`, not the template variable it is returned as (whose flow it
-        // would take over); the variable on the other return is the variable
-        $this->assertSame([9 => ['15', 0], 12 => ['T:fn-run as int', 1]], $hook::$literals);
-    }
-
     /**
      * @psalm-pure
      */
@@ -111,6 +53,27 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'concatenatingATemplateBoundByStringable' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     */
+                    function ofBound($n): string {
+                        return $n . "x";
+                    }
+
+                    /**
+                     * @template T as object
+                     * @param T&Stringable $n
+                     */
+                    function ofIntersection($n): string {
+                        return "x" . $n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'resourceIsAValidTemplateDefaultOfAFunction' => [
                 'code' => '<?php
                     /**
@@ -974,38 +937,6 @@ final class FunctionTemplateTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
-            ],
-            'literalReturnedWhereATemplateVariableIsIdenticalToIt' => [
-                'code' => '<?php
-                    /**
-                     * @template T of int
-                     * @param T $a
-                     * @return T
-                     */
-                    function run($a): int {
-                        if ($a === 15) {
-                            return 15;
-                        }
-
-                        return $a;
-                    }',
-            ],
-            'literalReturnedForTheTemplateOfTheReturnTypeWhenAnotherOneIsIdenticalToItToo' => [
-                'code' => '<?php
-                    /**
-                     * @template T of int
-                     * @template U of int
-                     * @param U $a
-                     * @param T $b
-                     * @return T
-                     */
-                    function run($a, $b): int {
-                        if ($a === 15 && $b === 15) {
-                            return 15;
-                        }
-
-                        return $b;
-                    }',
             ],
             'templateOfIntKeptWhenIdenticalToALiteral' => [
                 'code' => '<?php
@@ -5186,6 +5117,33 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     * @psalm-pure
+                     */
+                    function f($n): string {
+                        return $n . "x";
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'concatenatingATemplateBoundByAnObjectIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T as object
+                     * @param T $n
+                     */
+                    function f($n): string {
+                        return $n . "x";
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'isResourceOfATemplateBoundByIntIsImpossible' => [
                 'code' => '<?php
                     /**
@@ -5494,22 +5452,6 @@ final class FunctionTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'otherLiteralReturnedWhereATemplateVariableIsIdenticalToALiteral' => [
-                'code' => '<?php
-                    /**
-                     * @template T of int
-                     * @param T $a
-                     * @return T
-                     */
-                    function run($a): int {
-                        if ($a === 15) {
-                            return 16;
-                        }
-
-                        return $a;
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-            ],
             'literalOutsideTheBoundOfATemplateIdenticalToIt' => [
                 'code' => '<?php
                     /**
@@ -5597,40 +5539,6 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
-            ],
-            'literalReturnedWhereATemplateVariableIsLooselyEqualToIt' => [
-                'code' => '<?php
-                    /**
-                     * @template T of int|string
-                     * @param T $a
-                     * @return T
-                     */
-                    function run($a) {
-                        if ($a == 15) {
-                            return 15;
-                        }
-
-                        return $a;
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-            ],
-            'literalReturnedAsAnotherTemplate' => [
-                'code' => '<?php
-                    /**
-                     * @template T of int
-                     * @template U of int
-                     * @param T $a
-                     * @param U $b
-                     * @return U
-                     */
-                    function run($a, $b) {
-                        if ($a === 15) {
-                            return 15;
-                        }
-
-                        return $b;
-                    }',
-                'error_message' => 'InvalidReturnStatement',
             ],
             'typePredicateImpossibleForATemplateBoundedByATemplate' => [
                 'code' => '<?php

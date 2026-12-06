@@ -243,6 +243,29 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeUnderTheFirstOrLastKeyOfAListGivenInlineKeepsAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $list
+                     * @return non-empty-list<int>
+                     */
+                    function last(array $list): array {
+                        $list[array_key_last($list)] = 4;
+                        return $list;
+                    }
+
+                    /**
+                     * @param non-empty-list<int> $list
+                     * @return non-empty-list<int>
+                     */
+                    function first(array $list): array {
+                        $list[array_key_first($list)] = 4;
+                        return $list;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'arrayDiffKeyWithASealedShapeRemovesItsKeysFromTheShape' => [
                 'code' => '<?php
                     /**
@@ -2876,6 +2899,39 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayFillAboveMaxShapedArraySize' => [
+                'code' => '<?php
+                    $a = array_fill(0, 101, 0);
+                    $b = array_fill(5, 101, 0);
+                ',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<0>',
+                    '$b===' => 'non-empty-array<int<5, 105>, 0>',
+                ],
+            ],
+            'arrayFillAboveMaxShapedArraySizeBoundary' => [
+                'code' => '<?php
+                    $a = array_fill(1, 100, 0);
+                    $b = array_fill(1, 101, 0);
+                    $c = array_fill(PHP_INT_MAX, 101, 0);
+                    $d = array_fill(9223372036854775707, 101, 0);
+                ',
+                'assertions' => [
+                    '$d===' => 'non-empty-array<int<9223372036854775707, 9223372036854775807>, 0>',
+                    '$b===' => 'non-empty-array<int<1, 101>, 0>',
+                    '$c===' => 'non-empty-array<int, 0>',
+                ],
+            ],
+            'arrayFillAboveMaxShapedArraySizeNegativeStartPhp7' => [
+                'code' => '<?php
+                    $a = array_fill(-5, 101, 0);
+                ',
+                'assertions' => [
+                    '$a===' => 'non-empty-array<int, 0>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayReduceOverElementsThatAreMixedOrString' => [
                 'code' => '<?php
                     function join_all(mixed $other): string {
@@ -3913,13 +3969,19 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var list<mixed> $mixed */
                     $mixed = [];
 
+                    /** @var non-empty-array<string, int> $nonEmptyNamed */
+                    $nonEmptyNamed = ["a" => 1];
+                    $shaped = ["a" => 1, "b" => 2];
+
                     $a = array_splice($shapes, 0, 1);
                     $b = array_splice($bools, 0, 1);
                     $c = array_splice($floats, 0, 1);
                     $d = array_splice($literals, 0, 1);
                     $e = array_splice($named, 0, 1);
                     $f = array_splice($keys, 0, 1);
-                    $g = array_splice($mixed, 0, 1);',
+                    $g = array_splice($mixed, 0, 1);
+                    $h = array_splice($nonEmptyNamed, 5);
+                    $i = array_splice($shaped, 1, 0, ["x"]);',
                 'assertions' => [
                     '$a===' => 'list<array{id: int}>',
                     '$b===' => 'list<bool>',
@@ -3928,7 +3990,37 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'array<string, int>',
                     '$f===' => 'array<array-key, int>',
                     '$g===' => 'list<mixed>',
+                    '$h===' => 'array<string, int>',
+                    '$i===' => 'array<\'a\'|\'b\', 1|2>',
                 ],
+            ],
+            'arraySpliceReturnKeepsTemplateKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @param non-empty-array<TKey, T> $arr
+                     * @return array<TKey, T>
+                     */
+                    function takeGenericKey(array $arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = array<TKey, T> */
+                        return $removed;
+                    }
+
+                    /**
+                     * @template TIntKey of int
+                     * @template T
+                     * @param non-empty-array<TIntKey, T> $arr
+                     * @return list<T>
+                     */
+                    function takeIntTemplateKey(array $arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = list<T> */
+                        return $removed;
+                    }',
             ],
             'arraySpliceReturnIsAcceptedWhereTheElementsAreExpected' => [
                 'code' => '<?php
@@ -4106,6 +4198,35 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c' => 'list<string>',
                     '$d' => 'list<string>',
                 ],
+            ],
+            'arraySliceNamedPreserveKeys' => [
+                'code' => '<?php
+                    $a = [1 => "a", 4 => "b", 3 => "c"];
+                    $b = array_slice($a, 1, preserve_keys: true);
+                    $c = array_slice($a, 1, preserve_keys: false);
+                    $d = array_slice(offset: 1, array: $a, preserve_keys: true);',
+                'assertions' => [
+                    '$b' => 'array<int, string>',
+                    '$c' => 'list<string>',
+                    '$d' => 'array<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arraySliceUnpackedArguments' => [
+                'code' => '<?php
+                    /** @var array<int, string> $a */
+                    $a = [];
+                    /** @var list<int> $rest */
+                    $rest = [];
+                    $b = array_slice($a, ...$rest);
+                    $c = array_slice($a, ...$rest, preserve_keys: true);',
+                'assertions' => [
+                    '$b' => 'list<string>',
+                    '$c' => 'array<int, string>',
+                ],
+                'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.1',
             ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
@@ -6039,6 +6160,17 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureParamType'],
             ],
+            'arrayMergeShapeWithUnpackedListOfShapesKeepsRequiredKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $shape
+                     * @param list<array{a: int}> $list
+                     */
+                    function f(array $shape, array $list): void {
+                        $merged = array_merge($shape, ...$list);
+                        /** @psalm-check-type-exact $merged = array{a: int, b: string} */
+                    }',
+            ],
         ];
     }
 
@@ -6159,6 +6291,21 @@ final class ArrayFunctionCallTest extends TestCase
                         $b[$k] = 1;
 
                         return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'writeUnderAnInlineKeyOfAnotherListIsNoListAnyMore' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param non-empty-list<int> $b
+                     * @return non-empty-list<int>
+                     */
+                    function other(array $a, array $b): array {
+                        $a[array_key_last($b)] = 4;
+                        return $a;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],

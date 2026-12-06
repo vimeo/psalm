@@ -466,12 +466,40 @@ final class TypeParseTest extends TestCase
 
     public function testIntersectionOfTwoDifferentArrays(): void
     {
-        $this->assertSame('array{a: int, ...<string, string>}', Type::parseString('array{a: int}&array<string, string>')->getId());
+        $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array{a: int}&array<string, int>')->getId());
     }
 
     public function testIntersectionOfTwoDifferentArraysReversed(): void
     {
-        $this->assertSame('array{a: int, ...<string, string>}', Type::parseString('array<string, string>&array{a: int}')->getId());
+        $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array<string, int>&array{a: int}')->getId());
+    }
+
+    public function testIntersectionOfAGenericArrayAndAShapeWithAKeyItDoesNotAllow(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array<int, string>&array{user_id: int}');
+    }
+
+    public function testIntersectionOfAGenericArrayAndAShapeWithAValueItDoesNotAllow(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array<string, string>&array{id: int}');
+    }
+
+    public function testIntersectionOfAGenericListAndAShapeWithAStringKey(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('list<int>&array{user_id: int}');
+    }
+
+    public function testIntersectionOfAGenericListAndAShapeWithAStringKeyReversed(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array{user_id: int}&list<int>');
     }
 
     public function testIntersectionOfTKeyedArrayWithMergedProperties(): void
@@ -976,6 +1004,34 @@ final class TypeParseTest extends TestCase
 
             $this->assertInstanceOf(TKeyedArray::class, $type);
             $this->assertSame([$key], array_keys($type->properties), $printed);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function endOfDocblockKeyProvider(): iterable
+    {
+        yield 'glob' => ['/api/*/items'];
+        yield 'only the marker' => ['*/'];
+        yield 'marker at the end' => ['a*/'];
+        yield 'marker with backslash' => ['a\\*/b'];
+        yield 'marker with dollar and quotes' => ['$x"*/\'y'];
+        yield 'two markers' => ['*/*/'];
+    }
+
+    #[DataProvider('endOfDocblockKeyProvider')]
+    public function testTKeyedArrayKeyWithEndOfDocblockReadsBackAndDoesNotEndTheDocblock(string $key): void
+    {
+        $type = TKeyedArray::make([$key => Type::getInt()]);
+
+        foreach ([$type->getId(), $type->toNamespacedString(null, [], null, false)] as $printed) {
+            $this->assertStringNotContainsString('*/', $printed);
+
+            $from_printed = Type::parseString($printed)->getSingleAtomic();
+            $this->assertInstanceOf(TKeyedArray::class, $from_printed);
+            $this->assertSame([$key], array_keys($from_printed->properties), $printed);
         }
     }
 
