@@ -5,16 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
-use Psalm\Internal\Type\TemplateInferredTypeReplacer;
-use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
-use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
@@ -147,11 +145,31 @@ final class GenericTypeComparator
                     // a `*` is one unknown type, compared as for an invariant param, but whatever it is fits `never`
                     continue;
                 }
-            } elseif (isset($container_type_params_contravariant[$i])
-                && !$input_is_star
-                && self::fitsForEveryUnboundTemplate($codebase, $input_type_part, $input_param, $container_param)
-            ) {
-                continue;
+            } elseif (isset($container_type_params_contravariant[$i]) && !$input_is_star) {
+                if (self::fitsForEveryUnboundTemplate(
+                    $codebase,
+                    $input_type_part,
+                    $input_param,
+                    $container_param,
+                    $atomic_comparison_result,
+                )) {
+                    continue;
+                }
+
+                // some type of the input's templates fits: as for an input whose param is the template alone, the
+                // argument given is not known to fit
+                if (self::fitsForSomeUnboundTemplate($codebase, $input_type_part, $input_param, $container_param)) {
+                    $all_types_contain = false;
+
+                    if ($atomic_comparison_result) {
+                        $some_comparison_result = new TypeComparisonResult();
+                        $some_comparison_result->type_coerced = true;
+                        $some_comparison_result->type_coerced_from_mixed = true;
+                        $atomic_comparison_result->mergeFailedPart($some_comparison_result);
+                    }
+
+                    continue;
+                }
             }
 
             // a param standing for `never` (an empty construction's type
@@ -347,41 +365,95 @@ final class GenericTypeComparator
 
     /**
      * Whether a param of an input without type arguments (`Impl` for `@implements Sink<T|int>`) fits a contravariant
-     * param for every type of the input's own templates: it does when it fits with them `never`
+     * param for every type of the input's own templates: it does when it fits an arm of the input's param that
+     * names none of them (`int`), as that arm is part of the param whatever they are
      */
     private static function fitsForEveryUnboundTemplate(
         Codebase $codebase,
         Atomic $input_type_part,
         Union $input_param,
         Union $container_param,
+        ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        if (!$input_type_part instanceof TNamedObject
-            || !$codebase->classlike_storage_provider->has($input_type_part->value)
-        ) {
+        if (self::getOwnTemplates($codebase, $input_type_part, $input_param) === []) {
             return false;
         }
 
-        $never_bounds = [];
+        $arms = [];
 
-        foreach ($input_param->getTemplateTypes() as $template_type) {
-            if (isset($codebase->classlike_storage_provider->get($input_type_part->value)
-                ->template_types[$template_type->param_name][$template_type->defining_class])
-            ) {
-                $never_bounds[$template_type->param_name][$template_type->defining_class] = Type::getNever();
+        foreach ($input_param->getAtomicTypes() as $arm) {
+            if (self::getOwnTemplates($codebase, $input_type_part, new Union([$arm])) === []) {
+                $arms[] = $arm;
             }
         }
 
-        if ($never_bounds === []) {
+        if ($arms === []) {
             return false;
         }
 
-        $input_param_of_never = TemplateInferredTypeReplacer::replace(
-            $input_param,
-            new TemplateResult([], $never_bounds),
-            $codebase,
-        );
+        $arms_comparison_result = new TypeComparisonResult();
 
-        return !$input_param_of_never->isNever()
-            && UnionTypeComparator::isContainedBy($codebase, $container_param, $input_param_of_never);
+        if (!UnionTypeComparator::isContainedBy(
+            $codebase,
+            $container_param,
+            new Union($arms),
+            false,
+            false,
+            $arms_comparison_result,
+        )) {
+            return false;
+        }
+
+        $atomic_comparison_result?->addTypeVariableBounds($arms_comparison_result);
+
+        return true;
+    }
+
+    /**
+     * Whether a param of an input without type arguments (`Impl` for `@implements Sink<T|int>`) fits a contravariant
+     * param for some type of the input's own templates: the container's param is a type one of them may be
+     */
+    private static function fitsForSomeUnboundTemplate(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Union $input_param,
+        Union $container_param,
+    ): bool {
+        foreach ($input_param->getAtomicTypes() as $arm) {
+            if ($arm instanceof TTemplateParam
+                && self::getOwnTemplates($codebase, $input_type_part, new Union([$arm])) !== []
+                && UnionTypeComparator::isContainedBy($codebase, $container_param, $arm->as)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The templates of the class of the input that $param names
+     *
+     * @return list<TTemplateParam>
+     * @psalm-capabilities read-props
+     */
+    private static function getOwnTemplates(Codebase $codebase, Atomic $input_type_part, Union $param): array
+    {
+        if (!$input_type_part instanceof TNamedObject
+            || !$codebase->classlike_storage_provider->has($input_type_part->value)
+        ) {
+            return [];
+        }
+
+        $template_types = $codebase->classlike_storage_provider->get($input_type_part->value)->template_types;
+        $own = [];
+
+        foreach ($param->getTemplateTypes() as $template_type) {
+            if (isset($template_types[$template_type->param_name][$template_type->defining_class])) {
+                $own[] = $template_type;
+            }
+        }
+
+        return $own;
     }
 }

@@ -854,6 +854,121 @@ final class ClassTemplateContravarianceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'rawImplementationOfANestedSinkDoesNotFitASinkOfASinkOfInt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<Sink<T>|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<Sink<int>> $_sink */
+                    function accepts(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        accepts($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rawImplementationOfASinkOfAShapeWithARequiredKeyDoesNotFitASinkOfAnEmptyShape' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<array{v: T}>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<array{}> $_sink */
+                    function accepts(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        accepts($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rawImplementationOfASinkOfItsTemplateOrAnIntIsACoercionFromMixedForASinkOfString' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<T|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<string> $_sink */
+                    function accepts(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        accepts($x);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rawImplementationGivesTheTypeVariableOfAContainerParamItsBound' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<T|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @template T */
+                    final class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+                        /** @param Sink<T> $sink */
+                        public function drainInto(Sink $sink): void {}
+                    }
+
+                    function example(Impl $impl): void {
+                        $coll = new Coll();
+                        $coll->drainInto($impl);
+                        $coll->add("a");
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'subclassOfASinkWithoutTypeArgsIsACoercionFromMixed' => [
                 'code' => self::SINK . '
                     /**
