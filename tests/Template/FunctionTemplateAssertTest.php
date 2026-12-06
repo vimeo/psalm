@@ -1207,7 +1207,7 @@ final class FunctionTemplateAssertTest extends TestCase
                     }',
                 'error_message' => 'string, string',
             ],
-            'SKIPPED-noCrashWhenOnUnparsableTemplatedAssertion' => [ // #13929
+            'noCrashWhenOnUnparsableTemplatedAssertion' => [
                 'code' => '<?php
                     /**
                      * @template TCandidateKey as array-key

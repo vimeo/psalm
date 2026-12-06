@@ -13,16 +13,23 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_keys;
 use function in_array;
+use function is_string;
 
 use const SORT_ASC;
 use const SORT_DESC;
@@ -75,6 +82,45 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
 
         return self::getArgumentParams($event, $statements_source, $call_args)
             ?? self::getFallbackParams($event, $statements_source, $call_args[0]);
+    }
+
+    /**
+     * The type of an array once it is sorted: the values under integer keys are under others
+     */
+    private static function getSortedType(Union $type): Union
+    {
+        $sorted_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray) {
+                $sorted_types[] = $atomic_type;
+
+                continue;
+            }
+
+            if ($atomic_type->is_list) {
+                $value_type = $atomic_type->getGenericValueType();
+                $sorted_types[] = $atomic_type->isNonEmpty()
+                    ? Type::getNonEmptyListAtomic($value_type)
+                    : Type::getListAtomic($value_type);
+
+                continue;
+            }
+
+            if (array_all(array_keys($atomic_type->properties), static fn(int|string $key): bool => is_string($key))) {
+                $sorted_types[] = $atomic_type;
+
+                continue;
+            }
+
+            $type_params = [
+                Type::combineUnionTypes($atomic_type->getGenericKeyType(), Type::getInt()),
+                $atomic_type->getGenericValueType(),
+            ];
+            $sorted_types[] = $atomic_type->isNonEmpty() ? new TNonEmptyArray($type_params) : new TArray($type_params);
+        }
+
+        return TypeCombiner::combine($sorted_types)->setParentNodes($type->parent_nodes);
     }
 
     /**
@@ -162,12 +208,14 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
                 $last_by_ref_index = $key;
                 $last_array_index = $key;
                 $previous_param = 'array';
-                $params[] = new FunctionLikeParameter(
+                $param = new FunctionLikeParameter(
                     'array' . ($last_array_index + 1),
                     true,
                     $param_type,
                     $key === 0 ? Type::getArray() : null,
                 );
+                $param->out_type = self::getSortedType($param_type);
+                $params[] = $param;
 
                 continue;
             }

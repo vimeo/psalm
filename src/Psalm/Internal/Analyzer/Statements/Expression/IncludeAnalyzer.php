@@ -396,10 +396,6 @@ final class IncludeAnalyzer
             $path_expr->getAttributes(),
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $was_inside_call = $context->inside_call;
 
         $context->inside_call = true;
@@ -409,8 +405,6 @@ final class IncludeAnalyzer
         $context->inside_call = $was_inside_call;
 
         $ternary_type = $statements_analyzer->node_data->getType($ternary);
-
-        $statements_analyzer->node_data = $old_node_data;
 
         if ($ternary_type) {
             $statements_analyzer->node_data->setType($stmt, $ternary_type);
