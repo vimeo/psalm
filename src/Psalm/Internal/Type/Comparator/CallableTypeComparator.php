@@ -259,6 +259,20 @@ final class CallableTypeComparator
         );
     }
 
+    /**
+     * Whether a generic array could hold the keys 0 and 1 of a callable array
+     *
+     * @psalm-pure
+     */
+    public static function canKeysBeCallableArrayKeys(TArray $array): bool
+    {
+        $key_type = $array->type_params[0];
+
+        return $key_type->hasInt()
+            || $key_type->hasArrayKey()
+            || $key_type->hasMixed()
+            || $key_type->hasTemplate();
+    }
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -287,6 +301,13 @@ final class CallableTypeComparator
             if (!$input_type_part->type_params[1]->hasString()) {
                 return false;
             }
+
+            // a generic array is never a callable array (those are keyed arrays)
+            if ($atomic_comparison_result && self::canKeysBeCallableArrayKeys($input_type_part)) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
         } elseif ($input_type_part instanceof TKeyedArray) {
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 

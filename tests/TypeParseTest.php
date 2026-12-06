@@ -18,6 +18,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
@@ -465,12 +466,40 @@ final class TypeParseTest extends TestCase
 
     public function testIntersectionOfTwoDifferentArrays(): void
     {
-        $this->assertSame('array{a: int, ...<string, string>}', Type::parseString('array{a: int}&array<string, string>')->getId());
+        $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array{a: int}&array<string, int>')->getId());
     }
 
     public function testIntersectionOfTwoDifferentArraysReversed(): void
     {
-        $this->assertSame('array{a: int, ...<string, string>}', Type::parseString('array<string, string>&array{a: int}')->getId());
+        $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array<string, int>&array{a: int}')->getId());
+    }
+
+    public function testIntersectionOfAGenericArrayAndAShapeWithAKeyItDoesNotAllow(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array<int, string>&array{user_id: int}');
+    }
+
+    public function testIntersectionOfAGenericArrayAndAShapeWithAValueItDoesNotAllow(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array<string, string>&array{id: int}');
+    }
+
+    public function testIntersectionOfAGenericListAndAShapeWithAStringKey(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('list<int>&array{user_id: int}');
+    }
+
+    public function testIntersectionOfAGenericListAndAShapeWithAStringKeyReversed(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array{user_id: int}&list<int>');
     }
 
     public function testIntersectionOfTKeyedArrayWithMergedProperties(): void
@@ -978,6 +1007,34 @@ final class TypeParseTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function endOfDocblockKeyProvider(): iterable
+    {
+        yield 'glob' => ['/api/*/items'];
+        yield 'only the marker' => ['*/'];
+        yield 'marker at the end' => ['a*/'];
+        yield 'marker with backslash' => ['a\\*/b'];
+        yield 'marker with dollar and quotes' => ['$x"*/\'y'];
+        yield 'two markers' => ['*/*/'];
+    }
+
+    #[DataProvider('endOfDocblockKeyProvider')]
+    public function testTKeyedArrayKeyWithEndOfDocblockReadsBackAndDoesNotEndTheDocblock(string $key): void
+    {
+        $type = TKeyedArray::make([$key => Type::getInt()]);
+
+        foreach ([$type->getId(), $type->toNamespacedString(null, [], null, false)] as $printed) {
+            $this->assertStringNotContainsString('*/', $printed);
+
+            $from_printed = Type::parseString($printed)->getSingleAtomic();
+            $this->assertInstanceOf(TKeyedArray::class, $from_printed);
+            $this->assertSame([$key], array_keys($from_printed->properties), $printed);
+        }
+    }
+
     public function testTKeyedArrayWithEscapeSequencesInKeys(): void
     {
         $type = Type::parseString('array{"a\\r\\nb": int, \'c\\nd\': string}')->getSingleAtomic();
@@ -1236,6 +1293,50 @@ final class TypeParseTest extends TestCase
         $this->assertSame(
             'callable[impure](string, int &...$_):void',
             Type::parseString('callable(string $bar, int &...$baz) : void')->toNamespacedString(null, [], null, false),
+        );
+    }
+
+    public function testCallableWithOptionalByReferenceVariadicParamRoundTrips(): void
+    {
+        $closure = new Union([new TClosure([
+            new FunctionLikeParameter('a', true, Type::getInt(), is_optional: false),
+            new FunctionLikeParameter('b', true, Type::parseString('int|string'), is_variadic: true),
+        ], Type::getVoid())]);
+
+        $expected = 'Closure[impure](int &$_, int|string &...$_):void';
+        $this->assertSame($expected, $closure->getId());
+        $this->assertSame($expected, $closure->toNamespacedString(null, [], null, false));
+        $this->assertSame($expected, Type::parseString($closure->toNamespacedString(null, [], null, false))->getId());
+    }
+
+    public function testCallableWithOptionalVariadicParamRoundTrips(): void
+    {
+        $param = new FunctionLikeParameter('a', false, Type::getString(), is_variadic: true);
+        $closure = new Union([new TClosure([$param], Type::getVoid())]);
+
+        $expected = 'Closure[impure](string...):void';
+        $this->assertSame('string...', $param->getId());
+        $this->assertSame($expected, $closure->getId());
+        $this->assertSame($expected, $closure->toNamespacedString(null, [], null, false));
+        $this->assertSame($expected, Type::parseString($closure->toNamespacedString(null, [], null, false))->getId());
+    }
+
+    public function testCallableWithOptionalParamsKeepsTheOptionalMarkerInANamespace(): void
+    {
+        $type = Type::parseString('callable(int=, NS\Foo &$b=, NS\Foo ...$c): NS\Bar');
+
+        $this->assertSame('callable[impure](int=, NS\Foo &$_=, NS\Foo...):NS\Bar', $type->getId());
+        $this->assertSame(
+            'callable[impure](int=, Foo &$_=, Foo...):Bar',
+            $type->toNamespacedString('NS', [], null, false),
+        );
+        $this->assertSame(
+            'callable[impure](int=, \NS\Foo &$_=, \NS\Foo...):\NS\Bar',
+            $type->toNamespacedString(null, [], null, false),
+        );
+        $this->assertSame(
+            $type->getId(),
+            Type::parseString($type->toNamespacedString(null, [], null, false))->getId(),
         );
     }
 

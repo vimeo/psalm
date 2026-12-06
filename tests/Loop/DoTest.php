@@ -44,6 +44,32 @@ final class DoTest extends TestCase
                         }
                     }',
             ],
+            'doWhileConditionSeesWhatTheBodyNarrowed' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            if ($a === null) {
+                                return;
+                            }
+                        } while ($a->n < 5);
+                    }',
+            ],
+            'doWhileConditionAfterAContinueThroughAFinallySeesWhatTheFinallyAssigned' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            try {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                            } finally {
+                                $a = new A();
+                            }
+                        } while ($a->n < 5);
+                    }',
+            ],
             'doWhileInsideADoWhileKeepsWhatItsVariablesEndWith' => [
                 'code' => '<?php
                     function f(): void {
@@ -1552,6 +1578,19 @@ final class DoTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'doWhileConditionReadingAVariableUnsetBeforeAContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        do {
+                            if (rand(0, 1)) {
+                                unset($x);
+                                continue;
+                            }
+                        } while ($x < 5);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'doWhilePropertyFetchOnAVariableNullOnlyInTheFirstIteration' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1731,6 +1770,38 @@ final class DoTest extends TestCase
 
                     echo $worked;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'doWhileConditionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        } while ($a->n < 5);
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'doWhileConditionAfterAContinueTheBodyDidNotNarrowAPropertyBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public ?string $s = null; }
+                    function f(A $a, int $i): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a->s === null) {
+                                return;
+                            }
+                        } while (strlen($a->s) > $i);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'possiblyUndefinedArrayInDo' => [
                 'code' => '<?php

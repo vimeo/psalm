@@ -720,7 +720,7 @@ final class ExpressionAnalyzer
             null,
             $context,
             $stmt->getDocComment() ?? $from_stmt?->getDocComment(),
-            [],
+            null,
             !$from_stmt ? $stmt : null,
         );
 
