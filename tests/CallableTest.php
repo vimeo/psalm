@@ -8102,7 +8102,6 @@ final class CallableTest extends TestCase
                         takesIntCallback($suit);
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:42 - Argument 1 of takesIntCallback expects callable[impure](int):int, but callable[impure](string):int provided',
-                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:42',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
