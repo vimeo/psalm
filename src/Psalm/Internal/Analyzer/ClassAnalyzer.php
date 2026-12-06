@@ -3309,7 +3309,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             if ($parent_class_storage->deprecated) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedClass(
-                        $parent_fq_class_name . ' is marked deprecated',
+                        'Class ' . $parent_fq_class_name . ' is marked as deprecated',
                         $code_location,
                         $parent_fq_class_name,
                     ),

@@ -570,41 +570,31 @@ final class IssueBuffer
     /**
      * @psalm-external-mutation-free
      */
-    private static function removeRecordedIssue(string $issue_type, int $file_offset, bool $outer_levels): void
+    private static function removeRecordedIssue(string $issue_type, int $file_offset): void
     {
-        // the issue may have been recorded by an outer loop: the one the statement removing it is in is a level deeper
-        $lowest_level = $outer_levels ? 1 : self::$recording_level;
+        $recorded_issues = self::$recorded_issues[self::$recording_level];
+        $filtered_issues = [];
 
-        for ($level = self::$recording_level; $level >= $lowest_level; --$level) {
-            $filtered_issues = [];
+        foreach ($recorded_issues as $issue) {
+            [$from] = $issue->code_location->getSelectionBounds();
 
-            foreach (self::$recorded_issues[$level] as $issue) {
-                [$from] = $issue->code_location->getSelectionBounds();
-
-                if ($issue::getIssueType() !== $issue_type || $from !== $file_offset) {
-                    $filtered_issues[] = $issue;
-                }
+            if ($issue::getIssueType() !== $issue_type || $from !== $file_offset) {
+                $filtered_issues[] = $issue;
             }
-
-            self::$recorded_issues[$level] = $filtered_issues;
         }
+
+        self::$recorded_issues[self::$recording_level] = $filtered_issues;
     }
 
     /**
      * This will try to remove an issue that has been added for emission
      *
-     * @param bool $outer_levels whether the issue may also be one an enclosing loop recorded, which only holds when
-     *                           the statement removing it really runs after it (not a speculative analysis)
      * @psalm-external-mutation-free
      */
-    public static function remove(
-        string $file_path,
-        string $issue_type,
-        int $file_offset,
-        bool $outer_levels = false,
-    ): void {
+    public static function remove(string $file_path, string $issue_type, int $file_offset): void
+    {
         if (self::$recording_level > 0) {
-            self::removeRecordedIssue($issue_type, $file_offset, $outer_levels);
+            self::removeRecordedIssue($issue_type, $file_offset);
         }
 
         if (!isset(self::$issues_data[$file_path])) {

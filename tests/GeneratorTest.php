@@ -404,6 +404,19 @@ final class GeneratorTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnnecessaryVarAnnotation'],
             ],
+            'varAnnotationOfAYieldDropsKnownElementsOfPreviousType' => [
+                'code' => '<?php
+                    /** @return Generator<int, mixed, mixed, void> */
+                    function gen(): Generator {
+                        $a = [];
+                        $a["i"] = [1, 2];
+                        /** @psalm-suppress MixedAssignment */
+                        $x = /** @var array{i: list<string>} $a */ yield 1;
+                        $b = $a["i"];
+                        /** @psalm-check-type-exact $b = list<string> */;
+                        echo (int) $x;
+                    }',
+            ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneSentNull' => [
                 'code' => '<?php
                     /** @return Generator<int, string, null, void> */
