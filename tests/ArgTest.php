@@ -1430,6 +1430,14 @@ final class ArgTest extends TestCase
                 'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of'
                     . ' f cannot be mixed, expecting numeric-string',
             ],
+            'nonNumericStringInListOfScalarsWithNumericString' => [
+                'code' => '<?php
+                    /** @param list<int|float|bool|numeric-string> $a */
+                    function d(array $a): void {}
+                    d(["a42"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of d'
+                    . ' expects list<bool|float|int|numeric-string>, but list{\'a42\'} provided',
+            ],
             'mixedArgumentFromUntypedExpressionShowsBoundOfGeneratedTemplate' => [
                 'code' => '<?php
                     class A {}
