@@ -74,6 +74,7 @@ use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
+use function assert;
 use function count;
 use function explode;
 use function implode;
@@ -1443,6 +1444,21 @@ abstract class Type
             );
         }
 
+        if ($type_1_atomic instanceof TKeyedArray
+            && $type_2_atomic instanceof TKeyedArray
+            && $type_1_atomic->isGenericList()
+            && $type_2_atomic->isGenericList()
+        ) {
+            // e.g. non-empty-list<string> and list<non-empty-string> are non-empty-list<non-empty-string>
+            return self::intersectGenericLists(
+                $type_1_atomic,
+                $type_2_atomic,
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+        }
+
         $array_iterable_intersection = self::intersectArrayWithIterable(
             $codebase,
             $type_1_atomic,
@@ -1483,6 +1499,38 @@ abstract class Type
         }
 
         return null;
+    }
+
+    /**
+     * The list of the values two generic lists have in common, non-empty if one of them is; the empty list when
+     * they have no value in common and both can be empty
+     */
+    private static function intersectGenericLists(
+        TKeyedArray $type_1_atomic,
+        TKeyedArray $type_2_atomic,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): ?Atomic {
+        assert($type_1_atomic->fallback_params !== null && $type_2_atomic->fallback_params !== null);
+
+        $value_intersection = self::intersectUnionTypes(
+            $type_1_atomic->fallback_params[1],
+            $type_2_atomic->fallback_params[1],
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+        $is_non_empty = $type_1_atomic->isNonEmpty() || $type_2_atomic->isNonEmpty();
+        $from_docblock = $type_1_atomic->from_docblock && $type_2_atomic->from_docblock;
+
+        if ($value_intersection === null || $value_intersection->isNever()) {
+            return $is_non_empty ? null : self::getEmptyArrayAtomic();
+        }
+
+        return $is_non_empty
+            ? self::getNonEmptyListAtomic($value_intersection, $from_docblock)
+            : self::getListAtomic($value_intersection, $from_docblock);
     }
 
     private static function intersectAtomicTypes(
