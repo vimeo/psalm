@@ -20,8 +20,6 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Union;
 
-use function array_column;
-use function array_fill_keys;
 use function array_key_first;
 use function count;
 use function explode;
@@ -297,15 +295,12 @@ final class ClassLikeDocblockParser
                 $info->sealed_methods = true;
             }
             // the purity templates of the class, for `Closure[P]` in a signature: only their names
-            // matter here, the types are printed back into the docblock of a pseudo-method
+            // matter here, the types are written as they are into the docblock of a pseudo-method
             $purity_template_map = [];
 
             foreach ($info->purity_templates as $purity_template) {
                 $purity_template_map[$purity_template] = ['' => new Union([new TCapabilities(Capabilities::ALL)])];
             }
-
-            // the class's other templates, for its parameter types
-            $param_template_map = $purity_template_map + array_fill_keys(array_column($info->templates, 0), true);
 
             $comment_lines = explode("\n", $comment->getText());
 
@@ -323,7 +318,6 @@ final class ClassLikeDocblockParser
                     $method_entry,
                     $offset,
                     $purity_template_map,
-                    $param_template_map,
                 );
 
                 $method_node->setAttribute(
