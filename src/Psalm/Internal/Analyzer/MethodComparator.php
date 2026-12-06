@@ -204,7 +204,7 @@ final class MethodComparator
             IssueBuffer::maybeAdd(
                 new InvalidAttribute(
                     'ReturnTypeWillChange has no effect on ' . $cased_implementer_method_id
-                        . ', which overrides ' . $cased_guide_method_id . ', a method that is not native',
+                        . ', which overrides a method that is not native',
                     $return_type_will_change->location,
                 ),
                 $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
