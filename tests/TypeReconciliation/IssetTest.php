@@ -123,6 +123,14 @@ final class IssetTest extends TestCase
 
             function plainFetch(?Foo $foo): ?string {
                 return $foo?->bar;
+            }
+
+            function rootIsNotAChainLink(?Foo $foo, Foo $d): string {
+                $a = ($x = $foo?->next)->bar ?? "d";
+                $b = ($foo?->next ?: $d)->bar ?? "d";
+                $c = [$foo?->bar][0] ?? "d";
+
+                return $a . $b . $c . isset(($foo?->next ?: $d)->bar);
             }');
 
         $this->analyzeFile($file_path, new Context());

@@ -32,6 +32,8 @@ use function is_string;
  */
 final class NullsafeAnalyzer
 {
+    private const ISSET_CHAIN_ATTRIBUTE = 'issetChain';
+
     /**
      * Whether the receiver is a place that keeps its value: a property, a static property or an item of an array.
      * Other receivers (an assignment, a call, an item of an ArrayAccess object) are evaluated once into the
@@ -194,6 +196,24 @@ final class NullsafeAnalyzer
     }
 
     /**
+     * Marks the nullsafe fetches that isset(), empty() and `??` read in isset mode: the links of the chain of fetches
+     * above its root, which is read as anywhere else (`($a = $b?->c)->d ?? 1` needs the `?->`)
+     */
+    public static function markIssetChain(PhpParser\Node\Expr $expr): void
+    {
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
+                $expr->setAttribute(self::ISSET_CHAIN_ATTRIBUTE, true);
+            }
+
+            $expr = $expr->var;
+        }
+    }
+
+    /**
      * @param PhpParser\Node\Expr\NullsafePropertyFetch|PhpParser\Node\Expr\NullsafeMethodCall $stmt
      */
     public static function analyze(
@@ -335,7 +355,10 @@ final class NullsafeAnalyzer
         }
 
         // isset(), empty() and `??` give null for a null receiver, with or without the nullsafe operator
-        if ($stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch && $context->inside_isset) {
+        if ($stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            && $context->inside_isset
+            && $stmt->getAttribute(self::ISSET_CHAIN_ATTRIBUTE) === true
+        ) {
             $issue = new RedundantNullsafeOperator(
                 'The nullsafe operator is redundant: isset(), empty() and ?? already give null for a null receiver',
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
