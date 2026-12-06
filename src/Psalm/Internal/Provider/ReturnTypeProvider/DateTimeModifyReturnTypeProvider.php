@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
-use DateMalformedStringException;
 use DateTime;
+use Exception;
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -56,7 +56,7 @@ final class DateTimeModifyReturnTypeProvider implements MethodReturnTypeProvider
 
             try {
                 $modified = @(new DateTime())->modify($type_part->value);
-            } catch (DateMalformedStringException) {
+            } catch (Exception) {
                 // PHP 8.3+ throws instead of returning false
                 $modified = false;
             }
