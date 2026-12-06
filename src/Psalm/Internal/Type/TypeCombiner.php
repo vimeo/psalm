@@ -966,7 +966,10 @@ final class TypeCombiner
             if (!$type instanceof TGenericObject) {
                 $type = new TGenericObject($type->value, [Type::getMixed(), Type::getMixed()]);
             }
-        } elseif ($type instanceof TNamedObject && ($type->value === 'Traversable' || $type->value === 'Generator')) {
+        } elseif ($type instanceof TNamedObject
+            && ($type instanceof TGenericObject || !$type->extra_types)
+            && ($type->value === 'Traversable' || $type->value === 'Generator')
+        ) {
             $type_key = $type->value;
         } else {
             $type_key = $type->getKey();
