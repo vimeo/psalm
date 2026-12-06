@@ -484,6 +484,43 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testAMethodOfAnInterfaceOutsideACircularInheritanceIsReferencedThroughTheCycle(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface K { public function k(): int; }
+                interface J2 extends I2 {}
+                interface I2 extends J2, K {}
+
+                final class Caller {
+                    public function f(J2 $j): int {
+                        return $j->k();
+                    }
+                }
+
+                /** @var J2 $j */
+                $j = null;
+                echo (new Caller())->f($j);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['CircularReference'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+
+        $references = $this->project_analyzer->getCodebase()->code_use_graph->getAllReferences();
+
+        foreach (['j2', 'i2', 'k'] as $interface) {
+            $this->assertSame(['func caller::f' => true], $references['return ' . $interface . '::k'] ?? null);
+        }
+    }
+
     public function testDeadDirectCallDoesNotTriggerUnusedReturnOnLiveOverride(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -3775,6 +3812,30 @@ final class UnusedCodeTest extends TestCase
                         private function compute(): string { return "a"; }
                     }
                     echo (new Foo())->name;',
+            ],
+            'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
+                'code' => '<?php
+                    class P {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+                    final class C extends P {}
+
+                    echo (new C())->foo();',
+            ],
+            'traitMethodOfAParentClassCalledThroughTheChild' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+                    class P {
+                        use T;
+                    }
+                    class C extends P {}
+                    final class D extends C {}
+
+                    (new D())->foo();',
             ],
             'methodsNamedByCallablesGivenToAClosureParamAreUsed' => [
                 'code' => '<?php
