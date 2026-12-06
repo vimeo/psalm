@@ -43,6 +43,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidNamedArgument;
@@ -3295,6 +3296,10 @@ final class ArgumentsAnalyzer
             $template_result->template_types = $template_types;
         }
 
+        // a template the receiver binds to a type is checked through each argument against that type: what the
+        // parameter of a closure argument takes does not bound it again
+        $upper_bounds_before = $template_result->upper_bounds;
+
         foreach ($args as $argument_offset => $arg) {
             $function_param = null;
 
@@ -3345,6 +3350,30 @@ final class ArgumentsAnalyzer
                 $context->calling_method_id ?: $context->calling_function_id,
                 false,
             );
+        }
+
+        foreach ($class_generic_params as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $bound_type) {
+                // a type variable is still taking the bounds of what the object is used with, and a mixed param of a
+                // callable is not compared with what the argument takes
+                if ($bound_type->hasMixed()) {
+                    continue;
+                }
+
+                $type_variable_visitor = new ContainsTypeVariableVisitor();
+                $type_variable_visitor->traverse($bound_type);
+
+                if ($type_variable_visitor->matches()) {
+                    continue;
+                }
+
+                if (isset($upper_bounds_before[$template_name][$defining_id])) {
+                    $template_result->upper_bounds[$template_name][$defining_id]
+                        = $upper_bounds_before[$template_name][$defining_id];
+                } else {
+                    unset($template_result->upper_bounds[$template_name][$defining_id]);
+                }
+            }
         }
 
         return $template_result;
