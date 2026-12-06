@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class KeyOfTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -574,6 +576,94 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayKeyExistsOnTemplateKeepsADecimalIntStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = (string) rand();
+                            if (array_key_exists($k, $array)) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayKeyExistsOnTemplateKeepsALiteralDecimalStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = \'5\';
+                            if (array_key_exists($k, $array)) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOnTemplateKeepsADecimalIntStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = (string) rand();
+                            if (isset($array[$k])) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOnTemplateKeepsALiteralDecimalStringKey' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $p = [];
+
+                        /**
+                         * @template T of array
+                         * @param T $array
+                         */
+                        public function f($array): void {
+                            $k = \'5\';
+                            if (isset($array[$k])) {
+                                echo $this->p[$k];
+                            }
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'arrayKeyExistsOnTemplateKeepsUnionKey' => [
                 'code' => '<?php
