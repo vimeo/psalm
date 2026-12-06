@@ -3623,12 +3623,12 @@ final class ClassTemplateExtendsTest extends TestCase
                     class ArrayCollection implements Collection
                     {
                         /**
-                         * @psalm-var T[]
+                         * @psalm-var array<TKey, T>
                          */
                         private $elements;
 
                         /**
-                         * @psalm-param array<T> $elements
+                         * @psalm-param array<TKey, T> $elements
                          */
                         public function __construct(array $elements = [])
                         {
