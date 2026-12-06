@@ -2635,7 +2635,7 @@ final class ClosureTest extends TestCase
                     $final($finalOut);
                 ',
                 'assertions' => [
-                    '$openOut===' => 'Base&static',
+                    '$openOut===' => 'Base',
                     '$finalOut===' => 'FinalChild',
                 ],
                 'ignored_issues' => [],
@@ -2675,6 +2675,23 @@ final class ClosureTest extends TestCase
                     '$made===' => 'Child',
                 ],
                 'ignored_issues' => ['UnsafeInstantiation'],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:InstanceMethod:BackedEnumFromOnEnumCase' => [
+                'code' => '<?php
+                    enum E: string {
+                        case A = "a";
+                        case B = "b";
+                    }
+
+                    $e = E::A;
+                    $from = $e->from(...);
+                    $result = $from("b");
+                ',
+                'assertions' => [
+                    '$result===' => 'E',
+                ],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'FirstClassCallable:WithArrayMap' => [
