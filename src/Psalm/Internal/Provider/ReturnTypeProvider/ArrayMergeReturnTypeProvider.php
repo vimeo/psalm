@@ -288,6 +288,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
                         if (!$unpacked_type_part->is_list) {
                             $all_nonempty_lists = false;
+
+                            // array_replace() keeps the keys, so a shape that is not a list stays unlisted
+                            if ($is_replace) {
+                                $all_int_offsets = false;
+                            }
                         }
 
                         if ($added_inner_values) {
