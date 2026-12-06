@@ -1332,7 +1332,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * @param array{int, int} $bounds
+     * @param array{0: int, 1: int} $bounds
      */
     private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
     {
@@ -1356,7 +1356,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $semicolon,
                         0,
                         $bounds[1],
-                    )
+                    ) === 1
+                    && isset($semicolon[0])
                 ) {
                     return new FileManipulation(
                         $stmt->getStartFilePos(),
