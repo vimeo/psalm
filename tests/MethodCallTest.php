@@ -1324,6 +1324,86 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeChainWithTwoHopsComparedToNullNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function notNull(?Holder $h): void {
+                        if ($h?->box?->get() !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->get();
+                        }
+                    }
+
+                    function nullLeaves(?Holder $h): void {
+                        if (null === $h?->box?->get()) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $h = Holder */;
+                        $h->box->get();
+                    }
+
+                    function withAPlainLinkAfter(?Holder $h): void {
+                        if ($h?->box?->get()->get() !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsAndArgumentsWithoutAnIdNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public function find(string $_k): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function literal(?Holder $h): void {
+                        if ($h?->box?->find("x") !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->find("y");
+                        }
+                    }
+
+                    function call(?Holder $h, string $k): void {
+                        if ($h?->box?->find(strtolower($k)) !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->find($k);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsEndingInAFirstClassCallableIsAnalysed' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get(...) !== null) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullsafePropertyComparedToNullNarrowsTheReceiverAndTheProperty' => [
                 'code' => '<?php
                     final class B {
@@ -3275,12 +3355,12 @@ final class MethodCallTest extends TestCase
                     '$c' => 'false|object',
                     '$d' => 'list<object>',
                     '$e' => 'list<B>',
-                    '$f' => 'array<string, null|scalar>|false',
-                    '$g' => 'list<array<string, null|scalar>>',
+                    '$f' => 'array<string, null|resource|scalar>|false',
+                    '$g' => 'list<array<string, null|resource|scalar>>',
                     '$h' => 'mixed',
                     '$i' => 'array<array-key, mixed>|false',
-                    '$j' => 'array<array-key, null|scalar>|false',
-                    '$k' => 'list<array<array-key, null|scalar>>',
+                    '$j' => 'array<array-key, null|resource|scalar>|false',
+                    '$k' => 'list<array<array-key, null|resource|scalar>>',
                     '$l' => 'mixed',
                 ],
             ],
@@ -3397,7 +3477,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchColumn' => [
                 'code' => '<?php
-                    /** @return scalar|null|false */
+                    /** @return scalar|null|resource|false */
                     function fetch_column() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3405,9 +3485,33 @@ final class MethodCallTest extends TestCase
                         return $sth->fetch(PDO::FETCH_COLUMN);
                     }',
             ],
+            'pdoErrorInfoReturnsItsCallMapShape' => [
+                'code' => '<?php
+                    $pdo = new PDO("sqlite::memory:");
+                    $info = $pdo->errorInfo();',
+                'assertions' => [
+                    '$info===' => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed}',
+                ],
+            ],
+            'simpleXmlElementGetNamespacesReturnsItsCallMapType' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement("<a/>");
+                    $namespaces = $xml->getNamespaces(true);',
+                'assertions' => [
+                    '$namespaces===' => 'array<string, string>',
+                ],
+            ],
+            'simpleXmlElementGetDocNamespacesReturnsItsCallMapType' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement("<a/>");
+                    $namespaces = $xml->getDocNamespaces(true);',
+                'assertions' => [
+                    '$namespaces===' => 'array<string, string>|false',
+                ],
+            ],
             'pdoStatementFetchAllColumn' => [
                 'code' => '<?php
-                    /** @return list<scalar|null> */
+                    /** @return list<scalar|null|resource> */
                     function fetch_column() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3417,7 +3521,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchKeyPair' => [
                 'code' => '<?php
-                    /** @return array<array-key,scalar|null> */
+                    /** @return array<array-key,scalar|null|resource> */
                     function fetch_column() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3427,7 +3531,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchAllKeyPair' => [
                 'code' => '<?php
-                    /** @return array<array-key,scalar|null> */
+                    /** @return array<array-key,scalar|null|resource> */
                     function fetch_column() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3437,7 +3541,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchAssoc' => [
                 'code' => '<?php
-                    /** @return array<string,null|scalar>|false */
+                    /** @return array<string,null|scalar|resource>|false */
                     function fetch_assoc() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3447,7 +3551,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchAllAssoc' => [
                 'code' => '<?php
-                    /** @return list<array<string,null|scalar>> */
+                    /** @return list<array<string,null|scalar|resource>> */
                     function fetch_assoc() : array {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3457,7 +3561,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchBoth' => [
                 'code' => '<?php
-                    /** @return array<null|scalar>|false */
+                    /** @return array<null|scalar|resource>|false */
                     function fetch_both() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3467,7 +3571,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchAllBoth' => [
                 'code' => '<?php
-                    /** @return list<array<null|scalar>> */
+                    /** @return list<array<null|scalar|resource>> */
                     function fetch_both() : array {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3539,7 +3643,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchNamed' => [
                 'code' => '<?php
-                    /** @return array<string,scalar|null|list<scalar|null>>|false */
+                    /** @return array<string,scalar|null|resource|list<scalar|null|resource>>|false */
                     function fetch_named() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3549,7 +3653,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchAllNamed' => [
                 'code' => '<?php
-                    /** @return list<array<string,scalar|null|list<scalar|null>>> */
+                    /** @return list<array<string,scalar|null|resource|list<scalar|null|resource>>> */
                     function fetch_named() : array {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3559,7 +3663,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchNum' => [
                 'code' => '<?php
-                    /** @return list<null|scalar>|false */
+                    /** @return list<null|scalar|resource>|false */
                     function fetch_named() {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3569,7 +3673,7 @@ final class MethodCallTest extends TestCase
             ],
             'pdoStatementFetchAllNum' => [
                 'code' => '<?php
-                    /** @return list<list<null|scalar>> */
+                    /** @return list<list<null|scalar|resource>> */
                     function fetch_named() : array {
                         $p = new PDO("sqlite::memory:");
                         $sth = $p->prepare("SELECT 1");
@@ -3595,6 +3699,64 @@ final class MethodCallTest extends TestCase
                         $sth = $p->prepare("SELECT 1");
                         $sth->execute();
                         return $sth->fetchAll(PDO::FETCH_OBJ);
+                    }',
+            ],
+            'pdoGetAttributeOfAnAttributePdoAnswersItself' => [
+                'code' => '<?php
+                    $pdo = new PDO("sqlite::memory:");
+                    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+                    $errmode = $pdo->getAttribute(PDO::ATTR_ERRMODE);
+                    $case = $pdo->getAttribute(PDO::ATTR_CASE);
+                    $nulls = $pdo->getAttribute(PDO::ATTR_ORACLE_NULLS);
+                    $fetch_mode = $pdo->getAttribute(PDO::ATTR_DEFAULT_FETCH_MODE);
+                    $persistent = $pdo->getAttribute(PDO::ATTR_PERSISTENT);
+                    $statement_class = $pdo->getAttribute(PDO::ATTR_STATEMENT_CLASS);
+                    $server_version = $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+                    $any = $pdo->getAttribute(random_int(0, 20));',
+                'assertions' => [
+                    '$driver===' => 'non-empty-string',
+                    '$errmode===' => 'int<0, 2>',
+                    '$case===' => 'int<0, 2>',
+                    '$nulls===' => 'int<0, 2>',
+                    '$fetch_mode===' => 'int',
+                    '$persistent===' => 'bool',
+                    '$statement_class===' => 'array<array-key, mixed>',
+                    '$server_version===' => 'array<array-key, mixed>|bool|int|null|string',
+                    '$any===' => 'array<array-key, mixed>|bool|int|null|string',
+                ],
+            ],
+            'pdoGetAttributeDriverNameIsAString' => [
+                'code' => '<?php
+                    final class C {
+                        private ?string $driver = null;
+                        public function __construct(private \PDO $pdo) {}
+                        public function driver(): string {
+                            return $this->driver ??= $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pdoStatementFetchedValuesCanBeLobResources' => [
+                'code' => '<?php
+                    function read(\PDOStatement $stmt): string {
+                        $rows = $stmt->fetchAll(\PDO::FETCH_NUM);
+                        $data = $rows[0][0] ?? "";
+                        return is_resource($data) ? (string) stream_get_contents($data) : (string) $data;
+                    }
+
+                    function f(\PDOStatement $stmt): void {
+                        $num = $stmt->fetchAll(\PDO::FETCH_NUM);
+                        $assoc = $stmt->fetch(\PDO::FETCH_ASSOC);
+                        $column = $stmt->fetch(\PDO::FETCH_COLUMN);
+                        $named = $stmt->fetch(\PDO::FETCH_NAMED);
+                        $pairs = $stmt->fetchAll(\PDO::FETCH_KEY_PAIR);
+                        /** @psalm-check-type-exact $num = list<list<null|resource|scalar>> */
+                        /** @psalm-check-type-exact $assoc = array<string, null|resource|scalar>|false */
+                        /** @psalm-check-type-exact $column = false|null|resource|scalar */
+                        /** @psalm-check-type-exact $named = array<string, list<null|resource|scalar>|null|resource|scalar>|false */
+                        /** @psalm-check-type-exact $pairs = array<array-key, null|resource|scalar> */
                     }',
             ],
             'dateTimeSecondArg' => [
@@ -5044,6 +5206,15 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'pdoStatementLobStreamContentsCanBeFalse' => [
+                'code' => '<?php
+                    function read(\PDOStatement $stmt): string {
+                        $rows = $stmt->fetchAll(\PDO::FETCH_NUM);
+                        $data = $rows[0][0] ?? "";
+                        return is_resource($data) ? stream_get_contents($data) : (string) $data;
+                    }',
+                'error_message' => 'FalsableReturnStatement',
+            ],
             'offsetGetAmongLiteralNamesInIssetOnANullableReceiverIsACallOnNull' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5597,6 +5768,67 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeChainWithTwoHopsNotIdenticalToNullDoesNotNarrowTheElseBranch' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get() !== null) {
+                            return;
+                        }
+
+                        echo $h->box === null ? "none" : "box";
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsAndAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(mixed $_x): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get($h = null) !== null) {
+                            echo $h->box === null ? "none" : "box";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsAndAnInnerArgumentWritingTheRootByReferenceDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                        public function foo(mixed $_x): self { return $this; }
+                    }
+
+                    function setNull(?Box &$x): int {
+                        $x = null;
+                        return 1;
+                    }
+
+                    function f(?Box $h): void {
+                        if ($h?->foo(setNull($h))?->get() !== null) {
+                            $h->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeChainWithSeveralLinksNotIdenticalToNullDoesNotNarrowElseBranch' => [
                 'code' => '<?php
                     final class P {
@@ -5789,6 +6021,56 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'TooFewArguments',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'domDocumentLoadXmlTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(string $body): bool {
+                        return (new DOMDocument())->loadXML($body);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:61 - Argument 1 of DOMDocument::loadXML expects non-empty-string, but parent type string provided',
+            ],
+            'domDocumentLoadHtmlTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(string $body): bool {
+                        return (new DOMDocument())->loadHTML($body);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:62 - Argument 1 of DOMDocument::loadHTML expects non-empty-string, but parent type string provided',
+            ],
+            'mysqliExecuteQueryTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(mysqli $db, string $query): void {
+                        $db->execute_query($query);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:44 - Argument 1 of mysqli::execute_query expects non-empty-string, but parent type string provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'mysqliExecuteQueryTakesListParams' => [
+                'code' => '<?php
+                    function f(mysqli $db, array $params): void {
+                        $db->execute_query("SELECT ?", $params);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:56 - Argument 2 of mysqli::execute_query expects list<mixed>|null, but parent type array<array-key, mixed> provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'mysqliExecuteQueryFunctionTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(mysqli $db, string $query): void {
+                        mysqli_execute_query($db, $query);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:51 - Argument 2 of mysqli_execute_query expects non-empty-string, but parent type string provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'mysqliExecuteQueryFunctionTakesListParams' => [
+                'code' => '<?php
+                    function f(mysqli $db, array $params): void {
+                        mysqli_execute_query($db, "SELECT ?", $params);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:63 - Argument 3 of mysqli_execute_query expects list<mixed>|null, but parent type array<array-key, mixed> provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'dateTimeInterfaceMicrosecondBeforeEightFour' => [
                 'code' => '<?php

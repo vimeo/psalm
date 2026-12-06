@@ -676,7 +676,8 @@ function renderReport(array $summary, ?string $runUrl): string
     }
 
     $out .= totalRow($projects, $deadCode) ?? '';
-    $out .= "\n" . TABLE_LEGEND . "\n" . renderHotFiles($summary['hot_files']);
+    $out .= "\n" . TABLE_LEGEND . "\n" . renderHotFiles($summary['hot_files'])
+        . renderCaps($summary['hot_files']['caps'] ?? []);
 
     $footer = $summary['deps_changed']
         ? "\ncomposer.json changed in this PR, so head dependencies were re-resolved; "

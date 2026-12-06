@@ -128,8 +128,10 @@ class mysqli
     public int|string $affected_rows;
 
     /**
-    * @psalm-taint-sink sql $query
-    */
+     * @param non-empty-string $query
+     * @param list<mixed>|null $params
+     * @psalm-taint-sink sql $query
+     */
     public function execute_query(string $query, ?array $params = null): mysqli_result|bool {}
 }
 
@@ -196,6 +198,8 @@ class mysqli_stmt
 }
 
 /**
+ * @param non-empty-string $query
+ * @param list<mixed>|null $params
  * @psalm-taint-sink sql $query
  */
 function mysqli_execute_query(mysqli $mysql, string $query, ?array $params = null): mysqli_result|bool {}

@@ -22,6 +22,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DeprecatedFunction;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -440,14 +441,10 @@ final class NamedFunctionCallHandler
 
             if ($all_args_string_literals) {
                 $arr = new VirtualArray($new_items, $stmt->getAttributes());
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
                 ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
 
                 $arr_type = $statements_analyzer->node_data->getType($arr);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($arr_type) {
                     $statements_analyzer->node_data->setType($stmt, $arr_type);
@@ -869,7 +866,7 @@ final class NamedFunctionCallHandler
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 false,
                             );
                         }
