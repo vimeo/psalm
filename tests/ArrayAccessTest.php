@@ -1725,10 +1725,97 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'listReadByARangeOnlyPartlyWithinItsKeysGivesItsValues' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ranked
+                     * @param int<-4, max> $i
+                     */
+                    function read(array $ranked, int $i): int {
+                        /** @psalm-suppress PossiblyInvalidArrayOffset */
+                        return $ranked[$i];
+                    }
+
+                    /**
+                     * @param array<int, bool> $kept
+                     * @param list<int> $ranked
+                     * @return array<int, bool>
+                     */
+                    function keep(array $kept, array $ranked, int $count, int $limit): array {
+                        while ($limit > 1) {
+                            $next = max(1, $limit - $count);
+                            for ($i = $limit - 1; $i >= $next; --$i) {
+                                $kept[$ranked[$i]] = false;
+                                if ($count > 5) {
+                                    --$count;
+                                }
+                            }
+                            $limit = $next;
+                        }
+
+                        return $kept;
+                    }',
+            ],
+            'stringOffsetCombinedWithOtherNonEmptyStrings' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-string $non_empty
+                     * @param non-falsy-string $non_falsy
+                     * @param numeric-string $numeric
+                     */
+                    function f(string $s, string $non_empty, string $non_falsy, string $numeric): void {
+                        if ($s === "") {
+                            return;
+                        }
+
+                        $letter = $s[0];
+                        $with_non_empty = rand(0, 1) ? $letter : $non_empty;
+                        $non_empty_first = rand(0, 1) ? $non_empty : $letter;
+                        $with_non_falsy = rand(0, 1) ? $letter : $non_falsy;
+                        $with_numeric = rand(0, 1) ? $numeric : $letter;
+                        $with_empty = rand(0, 1) ? $letter : "";
+
+                        /** @psalm-check-type-exact $with_non_empty = non-empty-string */;
+                        /** @psalm-check-type-exact $non_empty_first = non-empty-string */;
+                        /** @psalm-check-type-exact $with_non_falsy = non-empty-string */;
+                        /** @psalm-check-type-exact $with_numeric = non-empty-string */;
+                        /** @psalm-check-type-exact $with_empty = string */;
+                    }',
+            ],
             'offsetOfADomNamedNodeMapOfEitherKindIsRead' => [
                 'code' => '<?php
                     function either(DOMNamedNodeMap $attributes, int|string $key): ?DOMNode {
                         return $attributes[$key];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function tplCoalesce($p): int {
+                        return $p["a"] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetThenReadOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplIsset($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["a"];
+                        }
+
+                        return null;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -4601,6 +4688,23 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'otherOffsetOfATemplateBoundedByAnObjectAndAShapeIsStillReportedAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplOther($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["b"];
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'offsetOfATemplateBoundedByLiteralsOutsideIssetIsStillReported' => [
                 'code' => '<?php

@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -40,6 +41,7 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
@@ -105,6 +107,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
@@ -251,6 +254,8 @@ final class AssignmentAnalyzer
 
     /**
      * @param  PhpParser\Node\Expr|null $assign_value  This has to be null to support list destructuring
+     * @param ?array<string, true> $not_ignored_docblock_var_ids the variables whose @var can be reported as
+     *                                                       unnecessary, all of them when null
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -259,7 +264,7 @@ final class AssignmentAnalyzer
         ?Union $assign_value_type,
         Context $context,
         ?PhpParser\Comment\Doc $doc_comment,
-        array $not_ignored_docblock_var_ids = [],
+        ?array $not_ignored_docblock_var_ids = null,
         ?PhpParser\Node\Expr $assign_expr = null,
     ): ?Union {
         self::checkConstantObjectWrite($statements_analyzer, $assign_var);
@@ -312,7 +317,6 @@ final class AssignmentAnalyzer
 
         self::analyzeDocComment(
             $statements_analyzer,
-            $statements_analyzer->getCodebase(),
             $context,
             $assign_var,
             ExpressionIdentifier::getVarId($assign_var, $statements_analyzer->getFQCLN(), $statements_analyzer),
@@ -410,7 +414,7 @@ final class AssignmentAnalyzer
         ?Union $assign_value_type,
         Context $context,
         ?PhpParser\Comment\Doc $doc_comment,
-        array $not_ignored_docblock_var_ids,
+        ?array $not_ignored_docblock_var_ids,
         ?PhpParser\Node\Expr $assign_expr,
         ?array $doc_comment_analysis = null,
     ): ?Union {
@@ -456,7 +460,6 @@ final class AssignmentAnalyzer
         } else {
             self::analyzeDocComment(
                 $statements_analyzer,
-                $codebase,
                 $context,
                 $assign_var,
                 $var_id,
@@ -653,7 +656,7 @@ final class AssignmentAnalyzer
             if ($codebase->find_unused_variables
                 && $temp_assign_value_type
                 && $extended_var_id
-                && (!$not_ignored_docblock_var_ids || isset($not_ignored_docblock_var_ids[$extended_var_id]))
+                && ($not_ignored_docblock_var_ids === null || isset($not_ignored_docblock_var_ids[$extended_var_id]))
                 && $temp_assign_value_type->getId() === $comment_type->getId()
                 && !$comment_type->isMixed(true)
                 && !self::isTypeFromPhpstanVar($var_comments, $var_id)
@@ -1063,23 +1066,13 @@ final class AssignmentAnalyzer
                 $var_id,
             );
         } elseif ($assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write
-            $capabilities = $context->capabilities;
-            $context->capabilities |= Capabilities::READ_GLOBALS;
-            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $assign_var, $context);
-            $context->capabilities = $capabilities;
-
-            if ($analyzed === false) {
-                return false;
-            }
-
-            if (StaticPropertyAssignmentAnalyzer::analyze(
+            if (!self::analyzeStaticPropertyTarget(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
                 $assign_value_type,
                 $context,
-            ) === false) {
+            )) {
                 return false;
             }
 
@@ -1091,11 +1084,43 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Collects the ids of the variables written by a (possibly nested) destructuring target.
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    public static function getDestructuredVarIds(PhpParser\Node $target): array
+    {
+        $var_ids = [];
+
+        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
+            return $var_ids;
+        }
+
+        $stack = [$target];
+
+        while ($list = array_pop($stack)) {
+            foreach ($list->items as $item) {
+                $value = $item?->value;
+
+                if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                    $var_ids['$' . $value->name] = true;
+                } elseif ($value instanceof PhpParser\Node\Expr\List_
+                    || $value instanceof PhpParser\Node\Expr\Array_
+                ) {
+                    $stack[] = $value;
+                }
+            }
+        }
+
+        return $var_ids;
+    }
+
+    /**
      * @param list<VarDocblockComment> $var_comments
      */
     private static function analyzeDocComment(
         StatementsAnalyzer $statements_analyzer,
-        Codebase $codebase,
         Context $context,
         PhpParser\Node $assign_var,
         ?string $var_id,
@@ -1104,54 +1129,14 @@ final class AssignmentAnalyzer
         array &$var_comments,
         ?Union &$comment_type,
         ?DocblockTypeLocation &$comment_type_location,
-        array $not_ignored_docblock_var_ids,
+        ?array $not_ignored_docblock_var_ids,
         int &$removed_taints,
     ): void {
         if (!$doc_comment) {
             return;
         }
 
-        // the type aliases of the file the docblock is in, which an inherited method is not analysed as part of
-        $file_path = $statements_analyzer->getFilePath();
-
-        $file_storage_provider = $codebase->file_storage_provider;
-
-        $file_storage = $file_storage_provider->get($file_path);
-
-        $template_type_map = $statements_analyzer->getTemplateTypeMap();
-
-        try {
-            $var_comments = $codebase->config->disable_var_parsing
-                ? []
-                : CommentAnalyzer::getTypeFromComment(
-                    $codebase,
-                    $doc_comment,
-                    $statements_analyzer->getSource(),
-                    $statements_analyzer->getAliases(),
-                    $template_type_map,
-                    $file_storage->type_aliases,
-                );
-        } catch (IncorrectDocblockException $e) {
-            IssueBuffer::maybeAdd(
-                new MissingDocblockType(
-                    $e->getMessage(),
-                    new CodeLocation($statements_analyzer->getSource(), $assign_var),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return;
-        } catch (DocblockParseException $e) {
-            IssueBuffer::maybeAdd(
-                new InvalidDocblock(
-                    $e->getMessage(),
-                    new CodeLocation($statements_analyzer->getSource(), $assign_var),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return;
-        }
+        $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $assign_var);
 
         foreach ($var_comments as $var_comment) {
             if ($var_comment->removed_taints) {
@@ -1171,6 +1156,149 @@ final class AssignmentAnalyzer
                     && $assign_value_type && $comment_type && $assign_value_type->by_ref,
             );
         }
+    }
+
+    /**
+     * @param PhpParser\Node $issue_node where a docblock that cannot be parsed is reported
+     * @return list<VarDocblockComment>
+     */
+    public static function getVarComments(
+        StatementsAnalyzer $statements_analyzer,
+        Doc $doc_comment,
+        PhpParser\Node $issue_node,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($codebase->config->disable_var_parsing) {
+            return [];
+        }
+
+        try {
+            return CommentAnalyzer::getTypeFromComment(
+                $codebase,
+                $doc_comment,
+                $statements_analyzer->getSource(),
+                $statements_analyzer->getAliases(),
+                $statements_analyzer->getTemplateTypeMap(),
+                // the type aliases of the file the docblock is in, which an inherited method is not analysed as part of
+                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
+            );
+        } catch (DocblockParseException $e) {
+            $location = new CodeLocation($statements_analyzer->getSource(), $issue_node);
+
+            IssueBuffer::maybeAdd(
+                $e instanceof IncorrectDocblockException
+                    ? new MissingDocblockType($e->getMessage(), $location)
+                    : new InvalidDocblock($e->getMessage(), $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            return [];
+        }
+    }
+
+    /**
+     * Expands the type of a @var, and returns it with its location
+     *
+     * @return array{Union, ?DocblockTypeLocation}
+     */
+    public static function getVarDocblockType(
+        StatementsAnalyzer $statements_analyzer,
+        VarDocblockComment $var_comment,
+        Union $type,
+        Context $context,
+        bool $by_ref = false,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $var_comment_type = TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $context->self,
+            $context->self,
+            $statements_analyzer->getParentFQCLN(),
+        );
+
+        $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)->setProperties([
+            'from_docblock' => true,
+            'by_ref' => $by_ref,
+        ]);
+
+        $type_location = null;
+
+        if ($var_comment->type_start
+            && $var_comment->type_end
+            && $var_comment->line_number
+        ) {
+            $type_location = new DocblockTypeLocation(
+                $statements_analyzer,
+                $var_comment->type_start,
+                $var_comment->type_end,
+                $var_comment->line_number,
+            );
+
+            if ($codebase->alter_code) {
+                $codebase->classlikes->handleDocblockTypeInMigration(
+                    $codebase,
+                    $statements_analyzer,
+                    $var_comment_type,
+                    $type_location,
+                    $context->calling_method_id,
+                );
+            }
+        }
+
+        return [$var_comment_type, $type_location];
+    }
+
+    /**
+     * Gives a variable that is not assigned by the statement the type its @var declares
+     */
+    public static function setVarTypeFromDocblock(
+        StatementsAnalyzer $statements_analyzer,
+        VarDocblockComment $var_comment,
+        string $var_id,
+        Union $var_comment_type,
+        ?DocblockTypeLocation $type_location,
+        Context $context,
+        bool $can_be_unnecessary,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $existing_var_type = $context->vars_in_scope[$var_id] ?? null;
+
+        if ($can_be_unnecessary
+            && $codebase->find_unused_variables
+            && $type_location
+            && !$var_comment->from_phpstan
+            && $existing_var_type !== null
+            // a possibly undefined variable is defined by the annotation
+            && !$existing_var_type->possibly_undefined
+            && $existing_var_type->getId() === $var_comment_type->getId()
+            && !$var_comment_type->isMixed(true)
+        ) {
+            if ($codebase->alter_code
+                && isset($statements_analyzer->getProjectAnalyzer()->getIssuesToFix()['UnnecessaryVarAnnotation'])
+            ) {
+                FileManipulationBuffer::addVarAnnotationToRemove($type_location);
+            } else {
+                IssueBuffer::maybeAdd(
+                    new UnnecessaryVarAnnotation(
+                        'The @var ' . $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
+                        $type_location,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                    true,
+                );
+            }
+        }
+
+        // what was known about the elements of the previous type doesn't hold for the declared one
+        if ($existing_var_type !== null && $existing_var_type->getId() !== $var_comment_type->getId()) {
+            $context->removeDescendents($var_id, $existing_var_type, $var_comment_type);
+        }
+
+        $context->vars_in_scope[$var_id] = $var_comment_type->setParentNodes($existing_var_type->parent_nodes ?? []);
     }
 
     /**
@@ -1198,14 +1326,12 @@ final class AssignmentAnalyzer
         ?string $var_id = null,
         ?Union &$comment_type = null,
         ?DocblockTypeLocation &$comment_type_location = null,
-        array $not_ignored_docblock_var_ids = [],
+        ?array $not_ignored_docblock_var_ids = null,
         bool $by_ref = false,
     ): void {
         if (!$var_comment->type) {
             return;
         }
-
-        $codebase = $statements_analyzer->getCodebase();
 
         try {
             TypeChecker::checkDeferredIntersections(
@@ -1216,32 +1342,13 @@ final class AssignmentAnalyzer
                 $context,
             );
 
-            $var_comment_type = TypeExpander::expandUnion(
-                $codebase,
+            [$var_comment_type, $type_location] = self::getVarDocblockType(
+                $statements_analyzer,
+                $var_comment,
                 $var_comment->type,
-                $context->self,
-                $context->self,
-                $statements_analyzer->getParentFQCLN(),
+                $context,
+                $by_ref,
             );
-
-            $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)->setProperties([
-                'from_docblock' => true,
-                'by_ref' => $by_ref,
-            ]);
-
-            $type_location = null;
-
-            if ($var_comment->type_start
-                && $var_comment->type_end
-                && $var_comment->line_number
-            ) {
-                $type_location = new DocblockTypeLocation(
-                    $statements_analyzer,
-                    $var_comment->type_start,
-                    $var_comment->type_end,
-                    $var_comment->line_number,
-                );
-            }
 
             /** @psalm-suppress UnusedMethodCall This actually has the side effect of generating issues */
             $var_comment_type->check(
@@ -1255,60 +1362,23 @@ final class AssignmentAnalyzer
                 $context,
             );
 
-            if ($type_location && $codebase->alter_code) {
-                $codebase->classlikes->handleDocblockTypeInMigration(
-                    $codebase,
-                    $statements_analyzer,
-                    $var_comment_type,
-                    $type_location,
-                    $context->calling_method_id,
-                );
-            }
-
             if (!$var_comment->var_id || $var_comment->var_id === $var_id) {
                 $comment_type = $var_comment_type;
                 $comment_type_location = $type_location;
                 return;
             }
 
-            $project_analyzer = $statements_analyzer->getProjectAnalyzer();
-
-            if ($codebase->find_unused_variables
-                && $type_location
-                && !$var_comment->from_phpstan
-                && (!$not_ignored_docblock_var_ids || isset($not_ignored_docblock_var_ids[$var_comment->var_id]))
-                && isset($context->vars_in_scope[$var_comment->var_id])
-                && $context->vars_in_scope[$var_comment->var_id]->getId() === $var_comment_type->getId()
-                && !$var_comment_type->isMixed()
-            ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['UnnecessaryVarAnnotation'])
-                ) {
-                    FileManipulationBuffer::addVarAnnotationToRemove($type_location);
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new UnnecessaryVarAnnotation(
-                            'The @var ' . $var_comment_type . ' annotation for '
-                            . $var_comment->var_id . ' is unnecessary',
-                            $type_location,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                        true,
-                    );
-                }
-            }
-
-            $existing_var_type = $context->vars_in_scope[$var_comment->var_id] ?? null;
-
-            // what was known about the elements of the previous type doesn't hold for the declared one
-            if ($existing_var_type !== null && $existing_var_type->getId() !== $var_comment_type->getId()) {
-                $context->removeDescendents($var_comment->var_id, $existing_var_type, $var_comment_type);
-            }
-
-            $parent_nodes = $existing_var_type->parent_nodes ?? [];
-            $var_comment_type = $var_comment_type->setParentNodes($parent_nodes);
-
-            $context->vars_in_scope[$var_comment->var_id] = $var_comment_type;
+            self::setVarTypeFromDocblock(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->var_id,
+                $var_comment_type,
+                $type_location,
+                $context,
+                ($not_ignored_docblock_var_ids === null || isset($not_ignored_docblock_var_ids[$var_comment->var_id]))
+                    // a destructuring assignment overwrites its targets, so the @var narrows the earlier type
+                    && !isset(self::getDestructuredVarIds($stmt)[$var_comment->var_id]),
+            );
         } catch (UnexpectedValueException $e) {
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
@@ -1417,10 +1487,6 @@ final class AssignmentAnalyzer
             $stmt->getAttributes(),
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         // `$a += $b` with an array `$a` keeps the offsets it had, whatever `$b` is
         $union_var_id = $stmt instanceof PhpParser\Node\Expr\AssignOp\Plus
             ? ExpressionIdentifier::getExtendedVarId(
@@ -1452,14 +1518,66 @@ final class AssignmentAnalyzer
             }
         }
 
-        $old_node_data->setType(
+        $statements_analyzer->node_data->setType(
             $stmt,
             $statements_analyzer->node_data->getType($operation) ?? Type::getMixed(),
         );
 
-        $statements_analyzer->node_data = $old_node_data;
-
         return true;
+    }
+
+    /**
+     * Analyzes a static property that is written, by a regular assignment or by binding a reference to it.
+     */
+    private static function analyzeStaticPropertyTarget(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $assign_var,
+        ?PhpParser\Node\Expr $assign_value,
+        Union $assign_value_type,
+        Context $context,
+    ): bool {
+        // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
+        // property that is not defined
+        $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
+        $capabilities = $context->capabilities;
+        $context->capabilities |= Capabilities::READ_GLOBALS;
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $assign_var, $context);
+        $context->capabilities = $capabilities;
+        $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, false);
+
+        return $analyzed !== false && StaticPropertyAssignmentAnalyzer::analyze(
+            $statements_analyzer,
+            $assign_var,
+            $assign_value,
+            $assign_value_type,
+            $context,
+        ) !== false;
+    }
+
+    /**
+     * Checks a static property that a reference is bound to like one that is written. What the reference holds
+     * is not checked against the declared type.
+     */
+    private static function analyzeStaticPropertyReferenceTarget(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $assign_var,
+        Context $context,
+    ): bool {
+        $var_id = ExpressionIdentifier::getExtendedVarId($assign_var, $context->self, $statements_analyzer);
+
+        // a property bound by reference, or referenced, shares its type with another variable, which rebinding
+        // leaves as it is: released first, so that the check does not write through to it
+        if ($var_id !== null) {
+            $context->removePossibleReference($var_id);
+        }
+
+        return self::analyzeStaticPropertyTarget(
+            $statements_analyzer,
+            $assign_var,
+            null,
+            Type::getMixed(),
+            $context,
+        );
     }
 
     public static function analyzeAssignmentRef(
@@ -1502,6 +1620,12 @@ final class AssignmentAnalyzer
             self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context);
         }
 
+        if ($stmt->var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            && !self::analyzeStaticPropertyReferenceTarget($statements_analyzer, $stmt->var, $context)
+        ) {
+            return false;
+        }
+
         $lhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
             $statements_analyzer->getFQCLN(),
@@ -1516,30 +1640,8 @@ final class AssignmentAnalyzer
 
         $doc_comment = $stmt->getDocComment() ?? $from_stmt?->getDocComment();
         if ($doc_comment) {
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $statements_analyzer->getCodebase(),
-                    $doc_comment,
-                    $statements_analyzer->getSource(),
-                    $statements_analyzer->getAliases(),
-                );
-            } catch (IncorrectDocblockException $e) {
-                IssueBuffer::maybeAdd(
-                    new MissingDocblockType(
-                        $e->getMessage(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } catch (DocblockParseException $e) {
-                IssueBuffer::maybeAdd(
-                    new InvalidDocblock(
-                        $e->getMessage(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $stmt);
+
             if (!empty($var_comments) && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
                 IssueBuffer::maybeAdd(
                     new InvalidDocblock(
@@ -1603,7 +1705,7 @@ final class AssignmentAnalyzer
                 $return_type,
                 $context,
                 $doc_comment,
-                [],
+                null,
                 $from_stmt === null ? $stmt : null,
             );
 
@@ -2251,6 +2353,21 @@ final class AssignmentAnalyzer
             return;
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
+            && !$stmt->name instanceof PhpParser\Node\Identifier
+            && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
+        ) {
+            DynamicPropertyTaints::taintAssignment(
+                $statements_analyzer,
+                $stmt,
+                $stmt->name,
+                $object_type,
+                null,
+                $by_ref_out_type,
+                $context,
+            );
+        }
+
         $var_id = ExpressionIdentifier::getVarId(
             $stmt,
             $statements_analyzer->getFQCLN(),
@@ -2679,6 +2796,41 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The @var of a variable other than the target is applied by the assignment of the whole destructuring, so
+     * the target only reports its own as unnecessary
+     */
+    private static function analyzeDestructuringTarget(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $var,
+        ?PhpParser\Node\Expr $assign_value,
+        ?Union $assign_value_type,
+        Context $context,
+        ?PhpParser\Comment\Doc $doc_comment,
+    ): void {
+        self::analyze(
+            $statements_analyzer,
+            $var,
+            $assign_value,
+            $assign_value_type,
+            $context,
+            $doc_comment,
+            self::getTargetVarIds($statements_analyzer, $var),
+        );
+    }
+
+    /**
+     * The variables an assignment target assigns
+     *
+     * @return array<string, true>
+     */
+    public static function getTargetVarIds(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $var): array
+    {
+        $var_id = ExpressionIdentifier::getExtendedVarId($var, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        return $var_id !== null ? [$var_id => true] : self::getDestructuredVarIds($var);
+    }
+
+    /**
      * Assigns the item of $array_type at $offset_value to a variable of a destructuring. A value that can be
      * anything gives the item no type to carry what it takes, so the item is fetched from the value here.
      */
@@ -2726,7 +2878,7 @@ final class AssignmentAnalyzer
             }
 
             try {
-                self::analyze(
+                self::analyzeDestructuringTarget(
                     $statements_analyzer,
                     $var,
                     null,
@@ -2771,7 +2923,7 @@ final class AssignmentAnalyzer
             return;
         }
 
-        if ($array_type->hasMixed()) {
+        if ($array_type->hasMixed() || $array_type->isFromTypeVariable()) {
             $var_type = $var_type->addParentNodes(self::taintDestructuredItem(
                 $statements_analyzer,
                 $array,
@@ -2970,6 +3122,31 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The type of the item a nested destructuring takes from one of the types of the destructured value
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
+    {
+        if ($atomic_type instanceof TKeyedArray) {
+            $atomic_type = $atomic_type->getGenericArrayType();
+        }
+
+        if ($atomic_type instanceof TArray) {
+            $item_type = $atomic_type->type_params[1];
+        } elseif ($atomic_type->hasArrayAccessInterface($codebase)) {
+            $item_type = self::getArrayAccessItemType($atomic_type, $codebase);
+        } elseif ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
+            // PHP gives null for any item of a value that is not an array
+            return Type::getNull();
+        } else {
+            return Type::getMixed();
+        }
+
+        return TypeVariableResolver::resolveTopLevel($item_type, $codebase);
+    }
+
+    /**
      * A variable that a destructuring may assign
      */
     private static function registerDestructuredVar(
@@ -3032,7 +3209,7 @@ final class AssignmentAnalyzer
         }
 
         if (!$assign_value_type->hasArray()
-            && !$assign_value_type->isMixed()
+            && !$assign_value_type->hasMixed()
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
             IssueBuffer::maybeAdd(
@@ -3067,7 +3244,7 @@ final class AssignmentAnalyzer
             if ($assign_value instanceof PhpParser\Node\Expr\Array_
                 && $statements_analyzer->node_data->getType($assign_var_item->value)
             ) {
-                self::analyze(
+                self::analyzeDestructuringTarget(
                     $statements_analyzer,
                     $var,
                     $assign_var_item->value,
@@ -3091,6 +3268,8 @@ final class AssignmentAnalyzer
             $assigned = false;
             $has_null = false;
             $has_shape_with_key = false;
+            // the item taken from each type the value may be, assigned once all of them are known
+            $item_value_type = null;
 
             foreach ($assign_value_type->getAtomicTypes() as $assign_value_atomic_type) {
                 // like for the items of a list, a null value is no issue when a shape has the key for sure
@@ -3137,15 +3316,18 @@ final class AssignmentAnalyzer
                             $value_type,
                         );
 
-                        self::analyze(
-                            $statements_analyzer,
-                            $var,
-                            null,
-                            $value_type,
-                            $context,
-                            $doc_comment,
-                        );
+                        // like below: null in the item's array too, not only in the item's id
+                        if ($assign_value_type->isNullable()
+                            || ($context->error_suppressing && ($offset || $can_be_empty))
+                        ) {
+                            $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
+                        }
 
+                        $item_value_type = Type::combineUnionTypes(
+                            $value_type,
+                            $item_value_type,
+                            allow_mixed_union: false,
+                        );
                         $assigned = true;
 
                         continue;
@@ -3166,28 +3348,17 @@ final class AssignmentAnalyzer
                 if ($var instanceof PhpParser\Node\Expr\List_
                     || $var instanceof PhpParser\Node\Expr\Array_
                 ) {
-                    if ($assign_value_atomic_type instanceof TKeyedArray) {
-                        $assign_value_atomic_type = $assign_value_atomic_type->getGenericArrayType();
-                    }
-
-                    $array_value_type = self::taintDestructuredItem(
-                        $statements_analyzer,
-                        $array,
-                        $array_id,
-                        $assign_value_type,
-                        $offset_value,
-                        $assign_value_atomic_type instanceof TArray
-                            ? $assign_value_atomic_type->type_params[1]
-                            : Type::getMixed(),
-                    );
-
-                    self::analyze(
-                        $statements_analyzer,
-                        $var,
-                        null,
-                        $array_value_type,
-                        $context,
-                        $doc_comment,
+                    $item_value_type = Type::combineUnionTypes(
+                        self::taintDestructuredItem(
+                            $statements_analyzer,
+                            $array,
+                            $array_id,
+                            $assign_value_type,
+                            $offset_value,
+                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
+                        ),
+                        $item_value_type,
+                        allow_mixed_union: false,
                     );
 
                     continue;
@@ -3228,7 +3399,16 @@ final class AssignmentAnalyzer
                 }
             }
 
-
+            if ($item_value_type !== null) {
+                self::analyzeDestructuringTarget(
+                    $statements_analyzer,
+                    $var,
+                    null,
+                    $item_value_type,
+                    $context,
+                    $doc_comment,
+                );
+            }
 
             if (!$assigned && $has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(
@@ -3277,6 +3457,14 @@ final class AssignmentAnalyzer
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }
+                }
+
+                // PHP assigns null to every target of a destructured null; adding it before the assignment also
+                // updates the array holding an offset target
+                if ($new_assign_type !== null
+                    && ($has_null || ($context->error_suppressing && ($offset || $can_be_empty)))
+                ) {
+                    $new_assign_type = $new_assign_type->getBuilder()->addType(new TNull)->freeze();
                 }
 
                 self::assignDestructuredItem(
@@ -3368,6 +3556,20 @@ final class AssignmentAnalyzer
             if ($assigned_var_id !== null) {
                 $context->remove($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
+            }
+
+            if (!$assign_var->name instanceof PhpParser\Node\Identifier
+                && ($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
+            ) {
+                DynamicPropertyTaints::taintAssignment(
+                    $statements_analyzer,
+                    $assign_var,
+                    $assign_var->name,
+                    $assign_var_type,
+                    $assign_value,
+                    $assign_value_type,
+                    $context,
+                );
             }
 
             if (($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
