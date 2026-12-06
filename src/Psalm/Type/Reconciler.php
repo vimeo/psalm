@@ -64,6 +64,7 @@ use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
@@ -358,8 +359,8 @@ class Reconciler
                 }
             }
 
-            // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed
-            // (`isset($a?->b)` sets `$a`): the property is null where the receiver was
+            // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed to not
+            // null (`isset($a?->b)` sets `$a`): the property is null where the receiver was
             if ($has_isset
                 && !$did_type_exist
                 && $result_type
@@ -367,8 +368,7 @@ class Reconciler
                 && !$result_type->hasMixed()
                 && ($receiver_end = strrpos($key, '->')) !== false
                 && strpbrk(substr($key, $receiver_end), '[]') === false
-                && (!isset($types_before_reconciling[substr($key, 0, $receiver_end)])
-                    || $types_before_reconciling[substr($key, 0, $receiver_end)]->isNullable())
+                && self::isOnlyNarrowedToNotNull($new_types[substr($key, 0, $receiver_end)] ?? [])
             ) {
                 $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
             }
@@ -1879,6 +1879,30 @@ class Reconciler
         );
     }
 
+    /**
+     * @param array<array<Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isOnlyNarrowedToNotNull(array $assertions): bool
+    {
+        if ($assertions === []) {
+            return false;
+        }
+
+        foreach ($assertions as $alternatives) {
+            $assertion = reset($alternatives);
+
+            if (count($alternatives) !== 1
+                || !($assertion instanceof IsIsset
+                    || $assertion instanceof IsEqualIsset
+                    || ($assertion instanceof IsNotType && $assertion->type instanceof TNull))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
     /**
      * Gets the type for a given (non-existent key) based on the passed keys
      *

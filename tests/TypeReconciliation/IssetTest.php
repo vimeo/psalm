@@ -5262,6 +5262,23 @@ final class IssetTest extends TestCase
                 'error_levels' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
+            'issetOfADocblockPropertyOfANarrowedReceiverIsStillContradictory' => [
+                'code' => '<?php
+                    final class Post {
+                        /** @var string */
+                        public $filter = "";
+                    }
+
+                    /** @param Post|string|null $post */
+                    function f($post = null): void {
+                        if (!$post instanceof Post || !isset($post->filter)) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 }
