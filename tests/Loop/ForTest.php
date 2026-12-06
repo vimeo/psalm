@@ -993,6 +993,8 @@ final class ForTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'forToAnEndItsStartMayExceedMayNotBeEntered' => [
                 'code' => '<?php
