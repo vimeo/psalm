@@ -129,7 +129,7 @@ final class ArrayAnalyzer
     }
 
     /**
-     * The type once for each of the shapes kept apart in it, with the other types it has
+     * The type once for each of the shapes kept apart in it, the empty array included, with the other types it has
      *
      * @return non-empty-list<Union>
      * @psalm-pure
@@ -139,12 +139,12 @@ final class ArrayAnalyzer
         $atomic_types = $type->getAtomicTypes();
         $array_type = $atomic_types['array'] ?? null;
 
-        if (!$array_type instanceof TKeyedArray || $array_type->disjoint_shapes === null) {
+        if (!$array_type instanceof TKeyedArray || !$array_type->hasDisjointMembers()) {
             return [$type];
         }
 
         $types = [];
-        foreach ($array_type->disjoint_shapes as $shape) {
+        foreach ($array_type->getDisjointMembers() as $shape) {
             $types[] = $type->setTypes([...$atomic_types, 'array' => $shape]);
         }
 
