@@ -13027,7 +13027,7 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $document = new DOMDocument();
                     $document->loadXML((string) $_GET["x"]);
-                    echo $document->documentElement?->textContent ?? "";',
+                    echo $document->documentElement->textContent ?? "";',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedDomAttribute' => [

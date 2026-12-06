@@ -371,10 +371,13 @@ class Reconciler
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
                 $may_stay_unset = false;
+                // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed
+                // (`isset($a?->b)` sets `$a`): that the receiver is not null says nothing about the property
                 $report_location = $code_location
                     && isset($referenced_var_ids[$key])
                     && isset($active_new_types[$key][$offset])
                     && !Context::isSymbolCheckVarId($key)
+                    && !($has_isset && !$did_type_exist && str_contains($key, '->'))
                     ? $code_location
                     : null;
                 // of several alternatives, one that cannot be the value is only a problem when none can
@@ -3931,7 +3934,7 @@ class Reconciler
      */
     private static function getTaintsRemovedByPatterns(array $new_type_parts, ?Union $existing_type): int
     {
-        $existing_node_ids = array_keys($existing_type?->parent_nodes ?? []);
+        $existing_node_ids = array_keys($existing_type->parent_nodes ?? []);
         sort($existing_node_ids);
 
         $removed_taints = 0;

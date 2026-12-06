@@ -706,7 +706,7 @@ final class MethodCallReturnTypeFetcher
 
         return (($var_id !== null && isset($context->vars_in_scope[$var_id])
             ? $context->vars_in_scope[$var_id]
-            : $statements_analyzer->node_data->getType($var_expr))?->parent_nodes ?? []);
+            : $statements_analyzer->node_data->getType($var_expr))->parent_nodes ?? []);
     }
 
     /**

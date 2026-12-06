@@ -1364,8 +1364,8 @@ final class ForeachAnalyzer
             : null;
 
         return implode(':', [
-            $function_location?->raw_file_start ?? $stmt->getStartFilePos(),
-            $function_location?->raw_file_end ?? $stmt->getEndFilePos(),
+            $function_location->raw_file_start ?? $stmt->getStartFilePos(),
+            $function_location->raw_file_end ?? $stmt->getEndFilePos(),
             $stmt->getStartFilePos(),
             $stmt->getEndFilePos(),
             $stmt->stmts[0]->getStartFilePos(),
@@ -1531,7 +1531,7 @@ final class ForeachAnalyzer
                 $invalid_iterator_messages[] = 'Cannot iterate over ' . $iterator_atomic_type->getId(false);
 
                 // what the other types of the iterated value hold is still iterated
-                $value_type = Type::getMixed()->setParentNodes($value_type?->parent_nodes ?? []);
+                $value_type = Type::getMixed()->setParentNodes($value_type->parent_nodes ?? []);
             } elseif ($iterator_atomic_type instanceof TObject ||
                 $iterator_atomic_type instanceof TMixed ||
                 $iterator_atomic_type instanceof TNever

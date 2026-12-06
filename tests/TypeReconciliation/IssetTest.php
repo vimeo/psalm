@@ -63,6 +63,93 @@ final class IssetTest extends TestCase
         );
     }
 
+    public function testNullsafeFetchesOfAnIssetChainAreRedundantOnlyAsFetches(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Foo {
+                public string $bar = "";
+                public ?Foo $next = null;
+                public function m(): ?Foo {
+                    return null;
+                }
+            }
+
+            function f(): ?Foo {
+                return null;
+            }
+
+            function inIsset(?Foo $foo): bool {
+                return isset($foo?->bar) ? true : false;
+            }
+
+            function inCoalesce(?Foo $foo): string {
+                return $foo?->bar ?? "d";
+            }
+
+            function inEmpty(?Foo $foo): bool {
+                return empty($foo?->next);
+            }
+
+            function twoLinks(?Foo $foo): string {
+                return $foo?->next?->bar ?? "d";
+            }
+
+            function afterAFetch(?Foo $foo): bool {
+                return isset($foo->next?->bar);
+            }
+
+            function afterACall(?Foo $foo): string {
+                return $foo?->m()?->bar ?? "d";
+            }
+
+            function onACallResult(): string {
+                return f()?->bar ?? "d";
+            }
+
+            function nullsafeCallAtTheRoot(?Foo $foo): ?Foo {
+                return $foo?->m() ?? null;
+            }
+
+            function nullsafeCallInTheChain(?Foo $foo): bool {
+                return isset($foo?->m()->bar);
+            }
+
+            function offsetOfTheChain(?Foo $foo, array $arr): bool {
+                return isset($arr[(string) $foo?->bar]);
+            }
+
+            function plainFetch(?Foo $foo): ?string {
+                return $foo?->bar;
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . '-' . $issue->column_to;
+        }
+
+        sort($issues);
+
+        self::assertSame(
+            [
+                'RedundantNullsafeOperator 15:30-40',
+                'RedundantNullsafeOperator 19:24-34',
+                'RedundantNullsafeOperator 23:30-41',
+                'RedundantNullsafeOperator 27:24-35',
+                'RedundantNullsafeOperator 27:24-41',
+                'RedundantNullsafeOperator 31:30-46',
+                'RedundantNullsafeOperator 35:24-40',
+                'RedundantNullsafeOperator 39:24-33',
+            ],
+            $issues,
+        );
+    }
+
     public function testIssetOfSeveralNonNullableVariablesIsOneRedundantConditionEach(): void
     {
         $this->testConfig->throw_exception = false;
@@ -435,7 +522,7 @@ final class IssetTest extends TestCase
                         return $value_type?->parent_nodes ?? [];
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'negatedIssetAlternativeAddsOptionalOffset' => [
@@ -694,7 +781,7 @@ final class IssetTest extends TestCase
                         return $r?->p ?? [];
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'nullsafeFetchOnTheLeftOfCoalesceStaysInIssetMode' => [
@@ -718,7 +805,7 @@ final class IssetTest extends TestCase
                         return $arr["a"]?->w ?? -1;
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetInALoopOverLiteralKeysOfAnIntersectionShape' => [
@@ -1143,7 +1230,7 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.1',
             ],
             'nullsafeCallCoalescedWithAnEmptyStringOrAZeroKeepsTheReceiverNullableWhereItIsFalsy' => [
@@ -3881,7 +3968,7 @@ final class IssetTest extends TestCase
                         return $box->items["k"];
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafeChainOfAPossiblyUndefinedReceiverIsNotRedundant' => [
@@ -3910,7 +3997,7 @@ final class IssetTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable'],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafeMethodChainNarrowsANullableVariableReceiver' => [
@@ -3968,7 +4055,7 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
         ];
@@ -5089,7 +5176,7 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
-                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'error_levels' => ['RiskyTruthyFalsyComparison', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafePropertyOffsetDoesNotNarrowTheReceiverElsewhere' => [
@@ -5107,7 +5194,7 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
-                'error_levels' => [],
+                'error_levels' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
         ];

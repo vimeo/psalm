@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Issue\RedundantNullsafeOperator;
+use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -329,6 +332,18 @@ final class NullsafeAnalyzer
             $statements_analyzer->node_data->setType($stmt, $call_type);
 
             return true;
+        }
+
+        // isset(), empty() and `??` give null for a null receiver, with or without the nullsafe operator
+        if ($stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch && $context->inside_isset) {
+            $issue = new RedundantNullsafeOperator(
+                'The nullsafe operator is redundant: isset(), empty() and ?? already give null for a null receiver',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
+            // the links of a chain start at the same place
+            $issue->dupe_key = (string) $stmt->getEndFilePos();
+
+            IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
         }
 
         // the null branch is the short-circuit, so any null the call/fetch on the non-null receiver adds is a real one

@@ -5564,7 +5564,7 @@ final class PropertyTypeTest extends TestCase
                         return $bar?->a ?? "default";
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'possiblyNullOnFunctionCallCoalesced' => [
@@ -9496,7 +9496,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
-                'error_levels' => [],
+                'error_levels' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'mixedObjectOfPropertyAssignmentIsNamed' => [
