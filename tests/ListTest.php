@@ -169,6 +169,61 @@ final class ListTest extends TestCase
 
                     echo $name . implode(",", $tags);',
             ],
+            'keyedDestructuringWithVariableKeys' => [
+                'code' => '<?php
+                    final class K {
+                        const B = "b";
+                    }
+
+                    /** @var array{a: int, b: string, 1: float} $arr */
+                    $arr = ["a" => 1, "b" => "x", 1 => 1.0];
+                    $ak = "a";
+                    $one = "1";
+                    [$ak => $a, K::B => $b, $one => $c] = $arr;
+
+                    /** @var string $any */
+                    $any = "a";
+                    [$any => $d] = $arr;
+
+                    ["k" => $k, $k => $v] = ["k" => "x", "x" => 5];
+
+                    $i = 0;
+                    [$i++ => $e] = [7];',
+                'assertions' => [
+                    '$e===' => '7',
+                    '$i===' => '1',
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'float',
+                    '$d===' => 'float|int|string',
+                    '$v===' => '5',
+                ],
+            ],
+            'foreachKeyedDestructuringWithAVariableKey' => [
+                'code' => '<?php
+                    /** @param list<array{id: int, name: string}> $rows */
+                    function ids(array $rows): int {
+                        $key = "id";
+                        $sum = 0;
+                        foreach ($rows as [$key => $id]) {
+                            $sum += $id;
+                        }
+
+                        return $sum;
+                    }',
+            ],
+            'destructuringWithAVariableKeyInAConditionLeavesOutTheNullOfANullValue' => [
+                'code' => '<?php
+                    /** @return array{x: int}|null */
+                    function point(int $c): ?array {
+                        return $c ? ["x" => $c] : null;
+                    }
+
+                    $key = "x";
+                    if ([$key => $x] = point(1)) {
+                        echo $x + 1;
+                    }',
+            ],
             'destructureAKeyFromEachTypeOfAUnion' => [
                 'code' => '<?php
                     /** @return array{author: int}|ArrayObject<string, string> */
@@ -600,6 +655,18 @@ final class ListTest extends TestCase
                     $source = ["a" => 1, "b" => 2];
                     ["a" => $a, "c" => $c] = $source;',
                 'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:3:40 - Cannot access value with offset",
+            ],
+            'destructuringAVariableKeyMissingFromASealedShape' => [
+                'code' => '<?php
+                    $source = ["a" => 1, "b" => 2];
+                    $ck = "c";
+                    ["a" => $a, $ck => $c] = $source;',
+                'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:4:40 - Cannot access value with offset 'c",
+            ],
+            'destructuringWithAnUndefinedKey' => [
+                'code' => '<?php
+                    ["a" => $a, $undefined => $b] = ["a" => 1];',
+                'error_message' => 'UndefinedGlobalVariable',
             ],
             'destructuringAnEmptyArray' => [
                 'code' => '<?php

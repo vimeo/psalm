@@ -2716,12 +2716,15 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The literal key, or the position, of a destructured item, null if it has another key
+     * The key of a destructured item when it is a single literal, or its position, null if it has another key
      *
      * @psalm-capabilities read-props
      */
-    public static function getDestructuredOffsetValue(PhpParser\Node\ArrayItem $item, int $offset): string|int|null
-    {
+    public static function getDestructuredOffsetValue(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\ArrayItem $item,
+        int $offset,
+    ): string|int|null {
         if (!$item->key) {
             return $offset;
         }
@@ -2730,13 +2733,29 @@ final class AssignmentAnalyzer
             return $item->key->value;
         }
 
-        if (!$item->key instanceof PhpParser\Node\Scalar\String_) {
-            return null;
+        if ($item->key instanceof PhpParser\Node\Scalar\String_) {
+            $key_value = $item->key->value;
+        } else {
+            $key_type = $statements_analyzer->node_data->getType($item->key);
+
+            if ($key_type === null) {
+                return null;
+            }
+
+            if ($key_type->isSingleIntLiteral()) {
+                return $key_type->getSingleIntLiteral()->value;
+            }
+
+            if (!$key_type->isSingleStringLiteral()) {
+                return null;
+            }
+
+            $key_value = $key_type->getSingleStringLiteral()->value;
         }
 
-        $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($item->key->value);
+        $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value);
 
-        return $string_to_int !== false ? $string_to_int : $item->key->value;
+        return $string_to_int !== false ? $string_to_int : $key_value;
     }
 
     /**
@@ -2828,6 +2847,11 @@ final class AssignmentAnalyzer
             );
 
             return $item_type->setPossiblyUndefined(false);
+        }
+
+        // a key of no single literal value may be any key of the shape
+        if ($offset_value === null) {
+            return $array->getGenericValueType();
         }
 
         if (!$array->fallback_params || ($array->is_list && is_string($offset_value))) {
@@ -3351,6 +3375,16 @@ final class AssignmentAnalyzer
                 continue;
             }
 
+            // PHP evaluates each key when it assigns its item, after the items before it
+            if ($assign_var_item->key) {
+                $was_inside_general_use = $context->inside_general_use;
+                $context->inside_general_use = true;
+
+                ExpressionAnalyzer::analyze($statements_analyzer, $assign_var_item->key, $context);
+
+                $context->inside_general_use = $was_inside_general_use;
+            }
+
             $var = $assign_var_item->value;
 
             if ($assign_value instanceof PhpParser\Node\Expr\Array_
@@ -3368,7 +3402,7 @@ final class AssignmentAnalyzer
                 continue;
             }
 
-            $offset_value = self::getDestructuredOffsetValue($assign_var_item, $offset);
+            $offset_value = self::getDestructuredOffsetValue($statements_analyzer, $assign_var_item, $offset);
 
             $list_var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,
