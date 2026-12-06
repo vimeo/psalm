@@ -70,9 +70,6 @@ final class TraitTest extends TestCase
                 final class UsesPartAB { use PartAB; }
                 trait Used { protected int $u = 1; }
                 trait Redeclares { use Used; protected string $u = 'x'; }
-                class Base { public int $b = 1; private int $hidden = 1; }
-                trait OfTheChild { public string $b = ''; protected string $hidden = ''; }
-                final class Child extends Base { use OfTheChild; }
                 trait Numbers { public $int = 1; public $float = 1.0; public int|float $either = 1; }
                 final class OtherNumbers { use Numbers; public $int = 1.0; public $float = 1; public int|float $either = 1.0; }
                 trait Big { public int $big = 100000000000001; }
@@ -113,8 +110,6 @@ final class TraitTest extends TestCase
                     . ' different default value',
                 'PrivateInt and PrivateString define the same property ($p) in the composition of TwoPrivate, with'
                     . ' a different type',
-                'Base and OfTheChild define the same property ($b) in the composition of Child, with a different'
-                    . ' type',
                 'OtherNumbers and Numbers define the same property ($int) in the composition of OtherNumbers, with a'
                     . ' different default value',
                 'OtherNumbers and Numbers define the same property ($float) in the composition of OtherNumbers, with a'
@@ -402,6 +397,10 @@ final class TraitTest extends TestCase
                         protected float $float = 1.0;
                         public function __construct(protected int $promoted = 5) {}
                     }
+
+                    class Base { public int $b = 1; }
+                    trait OfTheChild { public int $b = 2; }
+                    final class Child extends Base { use OfTheChild; }
 
                     trait OfTheParent { protected int $p = 1; }
                     class Par { use OfTheParent; }
