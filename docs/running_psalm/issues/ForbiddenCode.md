@@ -18,7 +18,6 @@ This functions list can be extended by configuring `forbiddenFunctions` or `forb
     <forbiddenFunctions>
         <function name="dd"/>
         <function name="var_dump"/>
-        <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead."/>
     </forbiddenFunctions>
     
     <forbiddenConstants>

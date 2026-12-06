@@ -54,6 +54,21 @@ anyway.
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
 
+## Forbidden functions and methods
+
+`<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written
+`Class::method`; it matches calls on that class and on subclasses that inherit the method, `new` for
+`Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. `message`
+replaces the default issue message. Calls Psalm cannot resolve to a declared method (`__call`, `call_user_func()`,
+`[$object, 'method']()`) are not reported.
+
+```xml
+<forbiddenFunctions>
+    <function name="dd" message="Remove debugging calls."/>
+    <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead."/>
+</forbiddenFunctions>
+```
+
 ## Notable attributes of `<psalm>`
 
 | Attribute | Default | Effect |

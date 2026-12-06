@@ -666,6 +666,17 @@ final class NewAnalyzer extends CallAnalyzer
         );
 
         CliOutput::checkInstantiation($statements_analyzer, $context, $storage, $stmt);
+
+        $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
+
+        if ($statements_analyzer->getCodebase()->methods->getDeclaringMethodId($constructor_id) !== null) {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
@@ -773,13 +784,6 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $statements_analyzer->getFilePath(),
         )) {
-            MethodCallProhibitionAnalyzer::checkForbidden(
-                $statements_analyzer,
-                $method_id,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
             // a constructor added to a pre-existing class (GMP::__construct() in PHP 8.2) carries its own `@since`;
             // one inheriting the `@since` of its class is already reported with the class
             $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($method_id);

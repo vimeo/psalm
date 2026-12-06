@@ -452,6 +452,7 @@ final class ForbiddenCodeTest extends TestCase
     }
 
     /**
+     * @psalm-pure
      * @return iterable<string, array{string, string, ?string}>
      */
     public static function providerForbiddenMethods(): iterable
@@ -464,6 +465,10 @@ final class ForbiddenCodeTest extends TestCase
                 public static function staticEvil(): void {}
             }
             class Child extends Base {}
+            class GrandChild extends Child {}
+            trait T { public function traitEvil(): void {} }
+            class UsesT { use T; }
+            class UsesT2 extends UsesT {}
             class Ctor { public function __construct() {} }
         ';
 
@@ -526,6 +531,31 @@ final class ForbiddenCodeTest extends TestCase
             'inheritedMethodForbiddenOnSubclass' => [
                 '<function name="Lib\Child::evil" message="Banned." />',
                 $class . '(new Child)->evil();',
+                'Banned.',
+            ],
+            'grandChildOfForbiddenIntermediateClass' => [
+                '<function name="Lib\Child::evil" message="Banned." />',
+                $class . '(new GrandChild)->evil();',
+                'Banned.',
+            ],
+            'traitMethodOnUsingClass' => [
+                '<function name="Lib\UsesT::traitEvil" message="Banned." />',
+                $class . '(new UsesT)->traitEvil();',
+                'Banned.',
+            ],
+            'traitMethodOnSubclassOfUsingClass' => [
+                '<function name="Lib\UsesT::traitEvil" message="Banned." />',
+                $class . '(new UsesT2)->traitEvil();',
+                'Banned.',
+            ],
+            'closureCall' => [
+                '<function name="Closure::call" message="Banned." />',
+                '<?php $f = function (): int { return 1; }; $f->call(new stdClass);',
+                'Banned.',
+            ],
+            'closureInvoke' => [
+                '<function name="Closure::__invoke" message="Banned." />',
+                '<?php $f = function (): int { return 1; }; $f->__invoke();',
                 'Banned.',
             ],
             'baseCallAllowedWhenSubclassForbidden' => [

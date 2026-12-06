@@ -20,6 +20,7 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
+use function array_values;
 use function count;
 use function in_array;
 use function strtolower;
@@ -106,13 +107,35 @@ final class MethodCallProhibitionAnalyzer
             return;
         }
 
-        // the class the method is called on, then the one that declares it
-        $forbidden_id = strtolower((string) $method_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $forbidden_id = strtolower((string) $declaring_method_id);
 
         if (!isset($config->forbidden_functions[$forbidden_id])) {
-            $forbidden_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
+            // the called class and its parents that inherit the same method
+            $forbidden_id = null;
 
-            if (!isset($config->forbidden_functions[$forbidden_id])) {
+            if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
+                return;
+            }
+
+            $called_class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+            $class_names = [$called_class_storage->name, ...array_values($called_class_storage->parent_classes)];
+
+            foreach ($class_names as $class_name) {
+                $class_method_id = new MethodIdentifier($class_name, $method_id->method_name);
+                $candidate_id = strtolower((string) $class_method_id);
+
+                if (isset($config->forbidden_functions[$candidate_id])
+                    && (string) ($codebase->methods->getDeclaringMethodId($class_method_id) ?? $class_method_id)
+                        === (string) $declaring_method_id
+                ) {
+                    $forbidden_id = $candidate_id;
+                    break;
+                }
+            }
+
+            if ($forbidden_id === null) {
                 return;
             }
         }
