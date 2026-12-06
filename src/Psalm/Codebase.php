@@ -1042,27 +1042,10 @@ final class Codebase
 
         $referenced_files = $project_analyzer->getReferencedFilesFromDiff($diff_files, false);
 
-        foreach ($diff_files as $diff_file_path) {
-            $this->invalidateInformationForFile($diff_file_path);
-        }
-
+        // the diff files and the files inheriting from them, one of which may be gone since
         foreach ($referenced_files as $referenced_file_path) {
-            if (in_array($referenced_file_path, $diff_files, true)) {
-                continue;
-            }
-
-            $file_storage = $this->file_storage_provider->get($referenced_file_path);
-
-            foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
-                $this->classlike_storage_provider->remove($fq_classlike_name, $referenced_file_path);
-                $this->classlikes->removeClassLike($fq_classlike_name);
-            }
-
-            $this->file_storage_provider->remove($referenced_file_path);
-            $this->scanner->removeFile($referenced_file_path);
+            $this->invalidateInformationForFile($referenced_file_path);
         }
-
-        $referenced_files = array_combine($referenced_files, $referenced_files);
 
         $this->scanner->addFilesToDeepScan($referenced_files);
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));

@@ -24,7 +24,6 @@ use function realpath;
  * Provides method handlers for all workspace/* methods
  *
  * @internal
- * @psalm-suppress PossiblyUnusedProperty deps read only from reflection-invoked JSON-RPC handlers
  */
 final class Workspace
 {
@@ -47,7 +46,6 @@ final class Workspace
      * pushed file events without the server actively asking for it.
      *
      * @param FileEvent[] $changes
-     * @psalm-suppress PossiblyUnusedMethod
      */
     public function didChangeWatchedFiles(array $changes): void
     {
@@ -73,9 +71,10 @@ final class Workspace
             return;
         }
 
-        // the open files may use what the changed files declare
+        // the last event about a file tells what became of it, and an earlier deletion that it was replaced
+        $latest_changes = [];
+        $replaced = [];
         $reanalyze = false;
-        $changed_files = [];
         foreach ($changes as $change) {
             $file_path = $this->server->uriToPath($change->uri);
 
@@ -90,24 +89,49 @@ final class Workspace
                 continue;
             }
 
+            if ($change->type !== FileChangeType::DELETED
+                && ($latest_changes[$file_path]->type ?? null) === FileChangeType::DELETED
+            ) {
+                $replaced[$file_path] = true;
+            }
+
+            $latest_changes[$file_path] = $change;
+        }
+
+        // the open files may use what the changed files declare
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
+        $changed_files = [];
+        foreach ($latest_changes as $file_path => $change) {
             if ($change->type === FileChangeType::DELETED) {
                 $this->codebase->invalidateInformationForFile($file_path);
                 $reanalyze = true;
+
+                // the analysis of an open file publishes its diagnostics
+                if (!isset($open_files[$file_path])) {
+                    $this->server->clearDiagnosticsOfDeletedFile($change->uri);
+                }
+
                 continue;
             }
 
-            if (!$this->codebase->config->isInProjectDirs($file_path)) {
+            $is_analyzed = $this->codebase->config->isInProjectDirs($file_path)
+                && $this->project_analyzer->onchange_line_limit !== 0;
+
+            // an open file is analyzed for its didChange, and is not read from disk
+            if (isset($open_files[$file_path])) {
+                if (!$is_analyzed && isset($replaced[$file_path])) {
+                    $this->server->invalidateOnClose($file_path);
+                }
+
                 continue;
             }
 
-            if ($this->project_analyzer->onchange_line_limit === 0) {
-                continue;
-            }
-
-            //If the file is currently open then dont analyze it because its tracked in didChange
-            if (!isset($this->codebase->file_provider->getOpenFilesPath()[$file_path])) {
+            if ($is_analyzed) {
                 $changed_files[$file_path] = $change->uri;
                 $reanalyze = true;
+            } elseif (isset($replaced[$file_path])) {
+                // what was scanned of the file before it was deleted is out of date
+                $this->codebase->invalidateInformationForFile($file_path);
             }
         }
 
