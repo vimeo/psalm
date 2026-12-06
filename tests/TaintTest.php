@@ -12313,6 +12313,34 @@ final class TaintTest extends TestCase
                     $query = new Query("msk");
                     echo $query->getCityName() . $query->getUpperCityName();',
             ],
+            'closureCapturingInputIsNotATaintedCallable' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    $v = (string) $_GET["x"];
+                    run(fn (): int => strlen($v));',
+            ],
+            'returnedClosuresOfDifferentCallsStayApart' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): string => $v;
+                    }
+
+                    make((string) $_GET["x"]);
+                    echo make("safe")();',
+            ],
+            'returnedClosureNotReturningWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return function () use ($v): string {
+                            return strlen($v) > 3 ? "long" : "short";
+                        };
+                    }
+
+                    echo make((string) $_GET["x"])();',
+            ],
             'specializedCallsStayApartThroughAnImpureHelper' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -31716,6 +31744,59 @@ final class TaintTest extends TestCase
                     $a->setX((string) $_GET["x"]);
                     echo $b->getX();',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'returnedClosureKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): string => $v;
+                    }
+
+                    $f = make((string) $_GET["x"]);
+                    echo $f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'returnedUseClosureKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return function () use ($v): string {
+                            return $v;
+                        };
+                    }
+
+                    echo make((string) $_GET["x"])();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureReturnedByAMethodKeepsThePropertyItReads' => [
+                'code' => '<?php
+                    final class Holder {
+                        public function __construct(private string $s) {}
+
+                        public function getter(): Closure {
+                            return fn (): string => $this->s;
+                        }
+                    }
+
+                    echo (new Holder((string) $_GET["x"]))->getter()();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureStoredInAStaticPropertyKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<Closure(): string> */
+                        public static array $handlers = [];
+                    }
+
+                    function register(): void {
+                        $v = (string) $_GET["x"];
+                        Registry::$handlers[] = fn (): string => $v;
+                    }
+
+                    function runAll(): void {
+                        foreach (Registry::$handlers as $handler) {
+                            echo $handler();
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'specializedInstanceCannotChangeAnotherObject' => [
                 'code' => '<?php
