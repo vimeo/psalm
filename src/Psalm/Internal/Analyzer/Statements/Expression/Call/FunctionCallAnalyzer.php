@@ -84,6 +84,7 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -109,6 +110,8 @@ use function array_all;
 use function array_any;
 use function array_column;
 use function array_filter;
+use function array_key_first;
+use function array_keys;
 use function array_map;
 use function array_shift;
 use function array_slice;
@@ -1603,8 +1606,28 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $signatures = [];
         $callee_id = self::getConstructionSiteId($codebase, $callee);
 
-        // the first-class callable of an instance method expands generic types, that of a static method doesn't
-        foreach ([true, false] as $expand_generic) {
+        // `static` is the class with its templates, which the object the method was called on bound
+        $static_type_params = [];
+
+        foreach ($class_storage->template_types ?? [] as $template_name => $bounds) {
+            $static_type_params[] = new Union([
+                new TTemplateParam($template_name, reset($bounds), array_key_first($bounds)),
+            ]);
+        }
+
+        $static_type = $static_type_params !== []
+            ? new TGenericObject($class_storage->name, $static_type_params)
+            : $class_storage->name;
+
+        // the first-class callable of an instance method expands generic types, that of a static method doesn't,
+        // and `static` is the class itself when the method was called on an object that is no `static`
+        $variants = [[true, $class_storage->final], [false, $class_storage->final]];
+
+        if (!$class_storage->final) {
+            $variants = [...$variants, [true, true], [false, true]];
+        }
+
+        foreach ($variants as [$expand_generic, $final]) {
             $erased = MethodCallReturnTypeFetcher::getFirstClassCallableType(
                 $codebase,
                 null,
@@ -1612,9 +1635,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 new TemplateResult([], []),
                 $method_template_types,
                 $class_storage->name,
-                $class_storage->name,
+                $static_type,
                 $class_storage->parent_class,
-                $class_storage->final,
+                $final,
                 $expand_generic,
             )->getSingleAtomic();
 
@@ -1627,11 +1650,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $codebase,
                     TypeExpander::expandUnion($codebase, new Union([$closure]), null, null, null),
                     $class_storage->name,
-                    $class_storage->name,
+                    $static_type,
                     $class_storage->parent_class,
                     true,
                     false,
-                    $class_storage->final,
+                    $final,
                     $expand_generic,
                 )->getSingleAtomic();
 
@@ -1661,6 +1684,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 continue;
             }
 
+            $bound_static_type = $static_type;
+
+            if ($static_type_params !== []) {
+                $bound_static_type_params = $static_type_params;
+
+                foreach (array_keys($class_storage->template_types ?? []) as $i => $template_name) {
+                    $bound = $class_bounds->lower_bounds[$template_name][$class_storage->name][0] ?? null;
+
+                    if ($bound !== null && isset($bound_static_type_params[$i])) {
+                        $bound_static_type_params[$i] = $bound->type;
+                    }
+                }
+
+                $bound_static_type = new TGenericObject($class_storage->name, $bound_static_type_params);
+            }
+
             $get_bound_closure = static fn(bool $keep_method_templates): Atomic
                 => MethodCallReturnTypeFetcher::getFirstClassCallableType(
                     $codebase,
@@ -1669,9 +1708,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $class_bounds,
                     $method_template_types,
                     $class_storage->name,
-                    $class_storage->name,
+                    $bound_static_type,
                     $class_storage->parent_class,
-                    $class_storage->final,
+                    $final,
                     $expand_generic,
                     $keep_method_templates,
                 )->getSingleAtomic();
