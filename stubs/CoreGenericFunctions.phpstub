@@ -950,7 +950,7 @@ function explode(string $separator, string $string, int $limit = 922337203685477
 function preg_split(string $pattern, string $subject, int $limit = -1, int $flags = 0) {}
 
 /**
- * @param array $array
+ * @param array<array-key, int|float|bool|null|numeric-string|GMP> $array
  *
  * @return (
  *     $array is array<int>
@@ -964,7 +964,7 @@ function preg_split(string $pattern, string $subject, int $limit = -1, int $flag
 function array_sum(array $array) {}
 
 /**
- * @param array $array
+ * @param array<array-key, int|float|bool|null|numeric-string|GMP> $array
  *
  * The product of booleans is whether they are all true, as 1 or 0
  *
