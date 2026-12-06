@@ -416,10 +416,13 @@ final class TypeCombiner
             $new_types = array_merge($new_types, array_values($combination->floats));
         }
 
+        // refined types (numeric-string, int<0, max>…) are stored under the same keys and must not widen to scalar
         if (isset($combination->value_types['string'])
             && isset($combination->value_types['int'])
             && isset($combination->value_types['bool'])
             && isset($combination->value_types['float'])
+            && $combination->value_types['string']::class === TString::class
+            && $combination->value_types['int']::class === TInt::class
         ) {
             unset(
                 $combination->value_types['string'],
