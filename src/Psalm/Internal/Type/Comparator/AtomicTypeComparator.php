@@ -11,6 +11,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -1342,6 +1343,17 @@ final class AtomicTypeComparator
             }
         }
 
+        // an array whose keys could be 0 and 1 and whose values could be strings can be a callable array
+        foreach ([[$type1_part, $type2_part], [$type2_part, $type1_part]] as [$array_part, $callable_part]) {
+            if ($array_part instanceof TArray
+                && $callable_part instanceof TCallable
+                && ($array_part->type_params[1]->hasString() || $array_part->type_params[1]->hasMixed())
+                && CallableTypeComparator::canKeysBeCallableArrayKeys($array_part)
+            ) {
+                return true;
+            }
+        }
+
         $first_comparison_result = new TypeComparisonResult();
         $second_comparison_result = new TypeComparisonResult();
 
@@ -1372,12 +1384,28 @@ final class AtomicTypeComparator
             return true;
         }
 
+        return self::canPartsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality);
+    }
+
+    /**
+     * Whether two types neither of which contains the other can be identical through their parts, or as a subclass
+     * and its generic parent
+     */
+    private static function canPartsBeIdentical(
+        Codebase $codebase,
+        Atomic $type1_part,
+        Atomic $type2_part,
+        bool $allow_interface_equality,
+    ): bool {
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
 
         if ($type1_parts === null && $type2_parts === null) {
-            return false;
+            // an object of a subclass can be an object of its generic parent when the type arguments it gives the
+            // parent may be the parent's (`Kid&static` for `Par<'b'>`, where `Kid` gives its own template to `Par`)
+            return self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
+                || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part);
         }
 
         foreach ($type1_parts ?? [$type1_part] as $type1_part_part) {
@@ -1389,6 +1417,43 @@ final class AtomicTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether an object of the class of $subclass can be the generic $parent: the type arguments it gives the parent
+     * can each be those of $parent
+     */
+    private static function canSubclassBeOfGenericParent(Codebase $codebase, Atomic $subclass, Atomic $parent): bool
+    {
+        if (!$subclass instanceof TNamedObject
+            || !$parent instanceof TGenericObject
+            || strtolower($subclass->value) === strtolower($parent->value)
+            || !$codebase->classOrInterfaceExists($subclass->value)
+            || !$codebase->classOrInterfaceExists($parent->value)
+            || !$codebase->classExtendsOrImplements($subclass->value, $parent->value)
+        ) {
+            return false;
+        }
+
+        $mapped_type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $subclass,
+            $parent,
+        );
+
+        foreach ($parent->type_params as $offset => $parent_type_param) {
+            if (isset($mapped_type_params[$offset])
+                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $mapped_type_params[$offset],
+                    $parent_type_param,
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

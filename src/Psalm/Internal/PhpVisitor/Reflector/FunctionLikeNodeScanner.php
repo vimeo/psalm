@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -62,6 +63,7 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_fill_keys;
+use function array_filter;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -566,7 +568,12 @@ final class FunctionLikeNodeScanner
                 || (($this->codebase->all_functions_global
                         || ($this->codebase->register_autoload_files
                             && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                    && !InternalCallMapHandler::isNativeFunction($function_id))
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                    && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
+                        $function_id,
+                        $this->file_path,
+                        $this->codebase->scanner,
+                    ))
             ) {
                 $this->codebase->functions->addGlobalFunction($function_id, $storage);
             }
@@ -1491,6 +1498,7 @@ final class FunctionLikeNodeScanner
 
                 $is_functionlike_override = true;
                 $storage = $this->storage = $classlike_storage->methods[$method_name_lc];
+                MethodSignatureInheritor::resetMethod($storage);
 
                 // the `$this` return and the overloads refine the return type, so a docblock declaring the result
                 // replaces them
@@ -1541,6 +1549,10 @@ final class FunctionLikeNodeScanner
 
             $storage->is_static = $stmt->isStatic();
             $storage->abstract = $stmt->isAbstract();
+            $storage->has_empty_body = $stmt->stmts !== null && array_filter(
+                $stmt->stmts,
+                static fn(PhpParser\Node\Stmt $s): bool => !$s instanceof PhpParser\Node\Stmt\Nop,
+            ) === [];
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(
@@ -1581,8 +1593,32 @@ final class FunctionLikeNodeScanner
 
             if ($stmt instanceof PhpParser\Node\Expr\Closure) {
                 foreach ($stmt->uses as $closure_use) {
-                    if ($closure_use->byRef && is_string($closure_use->var->name)) {
-                        $storage->byref_uses[$closure_use->var->name] = true;
+                    if (is_string($closure_use->var->name)) {
+                        $storage->captured_vars[$closure_use->var->name] = true;
+
+                        if ($closure_use->byRef) {
+                            $storage->byref_uses[$closure_use->var->name] = true;
+                        }
+                    }
+                }
+            } else {
+                $param_names = [];
+
+                foreach ($stmt->params as $param) {
+                    if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                        $param_names[$param->var->name] = true;
+                    }
+                }
+
+                foreach ((new PhpParser\NodeFinder())->findInstanceOf(
+                    $stmt->expr,
+                    PhpParser\Node\Expr\Variable::class,
+                ) as $variable) {
+                    if (is_string($variable->name)
+                        && $variable->name !== 'this'
+                        && !isset($param_names[$variable->name])
+                    ) {
+                        $storage->captured_vars[$variable->name] = true;
                     }
                 }
             }

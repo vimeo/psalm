@@ -20,6 +20,7 @@ metadata:
 
    - Extension stubs (mongodb, …) load when the code uses the extension. Without
      `composer.json` declaring it, that use reports `MissingExtensionRequirement`.
+     In tests, cover the call-map path with `TestConfig::disableExtension()`.
    - A stubbed library goes in `vendor/` + `<extraFiles>`, never in `<projectFiles>`:
      stubs don't override project-dir classes.
    - For taint modes see skill `taint-analysis`.

@@ -52,7 +52,8 @@ final class ExitAnalyzer
         if ($forbidden) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of ' . $forbidden,
+                    $config->forbidden_function_messages[$forbidden]
+                        ?? 'You have forbidden the use of ' . $forbidden,
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),

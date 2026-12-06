@@ -13,12 +13,12 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MagicCallTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
@@ -34,9 +34,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\ImpureMethodCall;
-use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidStringClass;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\Issue\UndefinedClass;
@@ -273,6 +271,11 @@ final class AtomicStaticCallAnalyzer
             ) === false) {
                 return;
             }
+
+            // the name may be that of no method of the class
+            if ($stmt->name instanceof PhpParser\Node\Expr) {
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
+            }
         }
 
         if ($codebase->alter_code
@@ -365,6 +368,16 @@ final class AtomicStaticCallAnalyzer
             false,
             $context->insideUse(),
         );
+
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt_name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
 
         $fake_method_exists = false;
 
@@ -472,6 +485,25 @@ final class AtomicStaticCallAnalyzer
         self::recordCallStaticReference($statements_analyzer, $stmt, $context, $method_id, $method_visible);
 
         if ($stmt->isFirstClassCallable()) {
+            // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
+            // takes the call instead
+            if (!$hidden_by_magic_call) {
+                MethodCallProhibitionAnalyzer::analyze(
+                    $statements_analyzer,
+                    $context,
+                    $method_id,
+                    $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                MethodCallProhibitionAnalyzer::checkDeprecatedStaticCall(
+                    $statements_analyzer,
+                    $method_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                );
+            }
+
             $self_fq_class_name = $stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']
                 ? (string) $statements_analyzer->getFQCLN()
                 : $fq_class_name;
@@ -515,16 +547,7 @@ final class AtomicStaticCallAnalyzer
                             $declaring_method_storage->capabilities,
                             callable_id: strtolower((string) $declaring_method_id),
                         );
-                        [$inherited_template_types] = $codebase->methods->getInheritedTemplates(
-                            $codebase,
-                            $class_storage,
-                            $method_name_lc,
-                            $declaring_method_storage,
-                        );
-                        $method_template_types = MethodCallReturnTypeFetcher::mergeTemplateTypes(
-                            $inherited_template_types,
-                            $declaring_method_storage->template_types ?? [],
-                        );
+                        $method_template_types = $declaring_method_storage->template_types ?? [];
                     } else {
                         // Confirmed only by an existence provider: there is no storage to fall back
                         // to when no params provider answers, and a call dispatches through __callStatic.
@@ -864,6 +887,20 @@ final class AtomicStaticCallAnalyzer
                 return true;
             }
 
+            if ($fake_method_exists) {
+                if (!$args_analyzed && ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $args,
+                    null,
+                    null,
+                    $context,
+                ) === false) {
+                    return false;
+                }
+
+                return true;
+            }
+
             if (!$context->check_methods) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
@@ -892,6 +929,9 @@ final class AtomicStaticCallAnalyzer
                 $context->calling_method_id,
                 $with_pseudo,
                 $context,
+                // at the name, like the check of $naive_method_exists: a reference at the whole call too would list
+                // each call twice
+                new CodeLocation($statements_analyzer, $stmt_name),
             );
         } else {
             $does_method_exist = null;
@@ -925,32 +965,13 @@ final class AtomicStaticCallAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        if ($class_storage->deprecated && $fq_class_name !== $context->self) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    $fq_class_name . ' is marked deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-        if (strtolower($fq_class_name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $class_storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($class_storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
+        ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $class_storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
 
         if (MethodVisibilityAnalyzer::analyze(
             $method_id,
@@ -1470,10 +1491,6 @@ final class AtomicStaticCallAnalyzer
         string $virtual_var_name = 'this',
         bool $always_set_node_type = false,
     ): bool {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call_expr = new VirtualMethodCall(
             new VirtualVariable($virtual_var_name, $stmt->class->getAttributes()),
             $stmt_name,
@@ -1500,8 +1517,6 @@ final class AtomicStaticCallAnalyzer
         $if_false_assertions = $virtual_var_name === 'this'
             ? $statements_analyzer->node_data->getIfFalseAssertions($fake_method_call_expr)
             : null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         if ($if_true_assertions !== null) {
             $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);

@@ -58,6 +58,7 @@ use Psalm\Issue\FunctionIssue;
 use Psalm\Issue\MethodIssue;
 use Psalm\Issue\PluginIssue;
 use Psalm\Issue\PropertyIssue;
+use Psalm\Issue\PropertyNotSetInConstructor;
 use Psalm\Issue\VariableIssue;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
@@ -102,6 +103,7 @@ use function explode;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
+use function filemtime;
 use function flock;
 use function fopen;
 use function function_exists;
@@ -183,6 +185,17 @@ final class Config
      * @var bool
      */
     public const INIT_PROJECT_FILES_NOW = false;
+
+    /**
+     * TestConfig overrides INIT_PROJECT_FILES_NOW through dg/bypass-finals, so Psalm must not fold it to `false`
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public function initProjectFilesNow(): bool
+    {
+        return static::INIT_PROJECT_FILES_NOW;
+    }
 
     final public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
     private const ZSTD_MINIMUM_VERSION = '0.15.0';
@@ -483,6 +496,11 @@ final class Config
      * @var array<lowercase-string, bool>
      */
     public array $forbidden_functions = [];
+
+    /**
+     * @var array<lowercase-string, string>
+     */
+    public array $forbidden_function_messages = [];
     /**
      * @var array<string, bool>
      */
@@ -1822,7 +1840,12 @@ final class Config
 
         if (isset($config_xml->forbiddenFunctions) && isset($config_xml->forbiddenFunctions->function)) {
             foreach ($config_xml->forbiddenFunctions->function as $forbidden_function) {
-                $config->forbidden_functions[strtolower((string) $forbidden_function['name'])] = true;
+                $forbidden_name = strtolower(ltrim((string) $forbidden_function['name'], '\\'));
+                $config->forbidden_functions[$forbidden_name] = true;
+
+                if (isset($forbidden_function['message'])) {
+                    $config->forbidden_function_messages[$forbidden_name] = (string) $forbidden_function['message'];
+                }
             }
         }
 
@@ -2170,6 +2193,90 @@ final class Config
     public function getPluginClasses(): array
     {
         return $this->plugin_classes;
+    }
+
+    /**
+     * What keys the storage caches on the plugins, known before they are loaded:
+     * - each plugin file;
+     * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
+     *   installed.json of the Composer vendor directory that provides it, which Composer writes when it installs or
+     *   updates a package there.
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function getPluginCacheDependencies(): array
+    {
+        $dependencies = [];
+        $base_dir = realpath($this->base_dir);
+        if ($base_dir === false) {
+            $base_dir = $this->base_dir;
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $dependencies[] = $path . "\0" . (int) filemtime($path);
+        }
+
+        foreach ($this->plugin_classes as $plugin_entry) {
+            $class = ltrim($plugin_entry['class'], '\\');
+            // the autoloaders loadPlugin() tries, in the same order
+            $file = $this->getComposerFilePathForClassLike($class);
+            foreach (ClassLoader::getRegisteredLoaders() as $loader) {
+                if ($file !== false) {
+                    break;
+                }
+                $file = $loader->findFile($class);
+            }
+
+            $dependencies[] = $class;
+            if ($file === false) {
+                continue;
+            }
+
+            // the paths of Composer's autoloader go through vendor/composer/../.., and a directory can have a short
+            // name on Windows
+            $real_file = realpath($file);
+            if ($real_file !== false) {
+                $file = $real_file;
+            }
+
+            $plugin_files = [$file];
+            // with a plugin class among the files of the project, or at its root, every change to the project, or to
+            // the cache, would be a change to the plugin
+            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $base_dir)) {
+                $plugin_files = [];
+                /** @var RecursiveDirectoryIterator */
+                $iterator = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator(dirname($file), FilesystemIterator::SKIP_DOTS),
+                    RecursiveIteratorIterator::LEAVES_ONLY,
+                    RecursiveIteratorIterator::CATCH_GET_CHILD,
+                );
+                $iterator->rewind();
+
+                while ($iterator->valid()) {
+                    if ($iterator->isFile()) {
+                        $plugin_files[] = $iterator->getPathname();
+                    }
+
+                    $iterator->next();
+                }
+                sort($plugin_files);
+            }
+
+            foreach ($plugin_files as $plugin_file) {
+                $dependencies[] = $plugin_file . "\0" . (int) filemtime($plugin_file);
+            }
+
+            for ($dir = dirname($file); dirname($dir) !== $dir; $dir = dirname($dir)) {
+                $installed = $dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
+                if (is_file($installed)) {
+                    $dependencies[] = $installed . "\0" . (int) filemtime($installed);
+                    break;
+                }
+            }
+        }
+
+        return $dependencies;
     }
 
     /**
@@ -2752,7 +2859,12 @@ final class Config
         } elseif ($e instanceof FunctionIssue) {
             $reporting_level = $this->getReportingLevelForFunction($issue_type, $e->function_id);
         } elseif ($e instanceof PropertyIssue) {
-            $reporting_level = $this->getReportingLevelForProperty($issue_type, $e->property_id);
+            // a handler may name the property the message names, which a parent class or a trait declares
+            if ($e instanceof PropertyNotSetInConstructor && $e->class_property_id !== null) {
+                $reporting_level = $this->getReportingLevelForProperty($issue_type, $e->class_property_id);
+            }
+
+            $reporting_level ??= $this->getReportingLevelForProperty($issue_type, $e->property_id);
         } elseif ($e instanceof ClassConstantIssue) {
             $reporting_level = $this->getReportingLevelForClassConstant($issue_type, $e->const_id);
         } elseif ($e instanceof ArgumentIssue && $e->function_id) {
@@ -2925,6 +3037,18 @@ final class Config
             }
         }
         return $suppressions;
+    }
+
+    /**
+     * Forgets how many issues each `issueHandlers` suppression suppressed, before a run that analyses the code again
+     */
+    public function clearIssueHandlerSuppressions(): void
+    {
+        foreach ($this->issue_handlers as $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                $filter->suppressions = 0;
+            }
+        }
     }
 
     /** @param array{type: string, index: int, count: int}[] $filters */
@@ -3260,6 +3384,7 @@ final class Config
 
         if ($codebase->analysis_php_version_id >= 8_01_00) {
             $this->internal_stubs[] = $stubsDir . 'Php81.phpstub';
+            $this->internal_stubs[] = $stubsDir . 'Php81Functions.phpstub';
             // the enums of later versions, which are reported as undefined before their `@since` version
             $this->internal_stubs[] = $stubsDir . 'PhpVersionedEnums.phpstub';
         }
@@ -3728,9 +3853,30 @@ final class Config
         return $project_packages;
     }
 
+    /**
+     * The directory with the composer.json of the project: the one of the config file, or the nearest above it that
+     * has one (a config kept in `build/` or `ci/`)
+     */
+    private function getProjectRoot(): string
+    {
+        $dir = $this->base_dir;
+
+        while (!is_file(Composer::getJsonFilePath($dir))) {
+            $parent = dirname($dir);
+
+            if ($parent === $dir) {
+                return $this->base_dir;
+            }
+
+            $dir = $parent;
+        }
+
+        return $dir;
+    }
+
     private function readProjectComposerJson(): ?array
     {
-        $composer_json_path = Composer::getJsonFilePath($this->base_dir);
+        $composer_json_path = Composer::getJsonFilePath($this->getProjectRoot());
         $composer_json = is_file($composer_json_path)
             ? json_decode((string) file_get_contents($composer_json_path), true)
             : null;
@@ -3750,8 +3896,8 @@ final class Config
         $vendor_dir = CliUtils::chosenByOperator(getenv('COMPOSER_VENDOR_DIR'));
 
         return is_string($vendor_dir) && $vendor_dir !== ''
-            ? Path::makeAbsolute($vendor_dir, $this->base_dir)
-            : self::getVendorDir($this->readProjectComposerJson(), $this->base_dir);
+            ? Path::makeAbsolute($vendor_dir, $this->getProjectRoot())
+            : self::getVendorDir($this->readProjectComposerJson(), $this->getProjectRoot());
     }
 
     /**

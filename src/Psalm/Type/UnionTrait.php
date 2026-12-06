@@ -31,6 +31,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEmptyMixed;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -46,6 +47,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
@@ -54,11 +56,13 @@ use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
+use Psalm\Type\Atomic\TVoid;
 
 use function array_any;
 use function array_diff;
@@ -591,7 +595,7 @@ trait UnionTrait
     {
         return isset($this->types['array'])
             && $this->types['array'] instanceof TKeyedArray
-            && $this->types['array']->disjoint_shapes !== null;
+            && $this->types['array']->hasDisjointMembers();
     }
 
     /**
@@ -744,6 +748,35 @@ trait UnionTrait
     public function hasObject(): bool
     {
         return isset($this->types['object']);
+    }
+
+    /**
+     * Whether the value holds no object: only scalars and arrays of them, not even a closure or an iterator
+     *
+     * @psalm-mutation-free
+     */
+    public function holdsNoObject(): bool
+    {
+        foreach ($this->types as $type) {
+            if ($type instanceof TArray) {
+                if (!$type->type_params[1]->holdsNoObject()) {
+                    return false;
+                }
+            } elseif ($type instanceof TKeyedArray) {
+                if (!$type->getGenericValueType()->holdsNoObject()) {
+                    return false;
+                }
+            } elseif (!$type instanceof Scalar
+                && !$type instanceof TEnumCase
+                && !$type instanceof TNull
+                && !$type instanceof TVoid
+                && !$type instanceof TNever
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1055,6 +1088,18 @@ trait UnionTrait
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the type is a plain `mixed`, not a `non-empty-mixed`, which doesn't take a falsy value
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnconstrainedMixed(): bool
+    {
+        $mixed = $this->types['mixed'] ?? null;
+
+        return $mixed !== null && !$mixed instanceof TNonEmptyMixed && !$mixed instanceof TEmptyMixed;
     }
 
     /**
@@ -1738,6 +1783,13 @@ trait UnionTrait
             return false;
         }
 
+        if ($ensure_source_equality
+            && ($this->reference_free !== $other_type->reference_free
+                || $this->closure_state !== $other_type->closure_state)
+        ) {
+            return false;
+        }
+
         if (count($this->types) !== count($other_type->types)) {
             return false;
         }
@@ -1926,6 +1978,11 @@ trait UnionTrait
             }
         }
 
+        // what can't hold text can't hold the digits user input is encoded as either
+        if (($taints_to_remove & TaintKind::INPUT_HTML) !== 0) {
+            $taints_to_remove |= TaintKind::ENCODED_INPUT;
+        }
+
         return $taints_to_remove;
     }
 
@@ -1941,6 +1998,10 @@ trait UnionTrait
         // a value the code wrote, or null, cannot hold what the client sends
         if ($atomic instanceof TLiteralString
             || $atomic instanceof TNonspecificLiteralString
+            || $atomic instanceof TLiteralInt
+            || $atomic instanceof TLiteralFloat
+            || $atomic instanceof TTrue
+            || $atomic instanceof TFalse
             || $atomic instanceof TNull
         ) {
             return $input_taints;
@@ -1952,7 +2013,7 @@ trait UnionTrait
         }
 
         // a numeric string can also hold whitespace, such as a newline
-        if ($atomic instanceof TNumeric) {
+        if ($atomic instanceof TNumeric || $atomic instanceof TNumericString) {
             return $input_taints & ~(TaintKind::NUMERIC_ONLY | TaintKind::INPUT_SHELL | TaintKind::INPUT_HEADER);
         }
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -17,6 +19,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
 use function array_values;
+use function assert;
 use function count;
 use function is_int;
 
@@ -52,6 +55,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
 
         // the result of a union is the union of the results of each of its types
         if (count($first_atomic_types) * count($second_atomic_types) > self::MAX_COMBINATIONS) {
+            Perf\Collector::cap('pow.combinations');
             $first_atomic_types = [null];
             $second_atomic_types = [null];
         }
@@ -154,7 +158,17 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
                 return Type::getFloat();
             }
 
-            return $second_arg_can_be_negative ? new Union([new TInt(), new TFloat()]) : Type::getInt();
+            if ($second_arg_can_be_negative) {
+                return new Union([new TInt(), new TFloat()]);
+            }
+
+            // as for the ** operator, the power may leave the int range and be a float
+            assert($first_atomic_type instanceof TInt && $second_atomic_type instanceof TInt);
+
+            return Type::getInt(ArithmeticOpAnalyzer::powOfIntRangesMayOverflow(
+                TIntRange::convertToIntRange($first_atomic_type),
+                TIntRange::convertToIntRange($second_atomic_type),
+            ));
         }
         if ($first_arg_is_float || $second_arg_is_float) {
             return Type::getFloat();
