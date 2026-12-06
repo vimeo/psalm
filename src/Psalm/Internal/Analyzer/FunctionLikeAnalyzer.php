@@ -41,6 +41,7 @@ use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -600,6 +601,26 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        // as for the type of a parameter, but the body is analysed anyway: an assertion doesn't change how it is
+        foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
+            foreach ($assertions as $assertion) {
+                foreach ($assertion->rule as $rule) {
+                    $atomic_type = $rule->getAtomicType();
+
+                    if ($atomic_type !== null && $storage->location) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                        (new Union([$atomic_type]))->setFromDocblock()->check(
+                            $this->source,
+                            $storage->location,
+                            $storage->suppressed_issues + $this->suppressed_issues,
+                            [],
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+
         $this->taintPromotedProperties($statements_analyzer, $context);
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
@@ -631,6 +652,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $var,
                 $function_stmts,
             );
+            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, true);
 
             $statements_analyzer->analyze(
                 [$virtual_while],

@@ -56,6 +56,8 @@ use function array_values;
 use function count;
 use function in_array;
 use function is_string;
+use function preg_match;
+use function preg_quote;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
@@ -1032,7 +1034,7 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether the clause tests one of the variables, or an item or property of one
+     * Whether the clause tests one of the variables, an item or property of one, or an offset or property one names
      *
      * @param array<string, mixed> $var_ids
      * @psalm-pure
@@ -1043,9 +1045,26 @@ final class FormulaGenerator
             if (isset($var_ids[$var]) || isset($var_ids[substr($var, 0, strcspn($var, '[-'))])) {
                 return true;
             }
+
+            foreach ($var_ids as $var_id => $_) {
+                if (self::namesVarInAnOffsetOrProperty($var, $var_id)) {
+                    return true;
+                }
+            }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a variable id names the variable in an offset or a property name, as `$a[$k]` and `$o->{$k}` do `$k`,
+     * which assigning `$k` makes stale (as in Context::filterClauses())
+     *
+     * @psalm-pure
+     */
+    public static function namesVarInAnOffsetOrProperty(string $var, string $var_id): bool
+    {
+        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-}]/', $var) === 1;
     }
 
     /**
@@ -1470,7 +1489,8 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether the clause tests what one of the assignments writes, an item or property of it, or the array holding it
+     * Whether the clause tests what one of the assignments writes, an item or property of it, the array holding it, or
+     * an offset or property it names
      *
      * @param array<string, true> $assigned_ids
      * @psalm-pure
@@ -1483,6 +1503,7 @@ final class FormulaGenerator
                     || str_starts_with($var, $assigned_id . '[')
                     || str_starts_with($var, $assigned_id . '->')
                     || str_starts_with($assigned_id, $var . '[')
+                    || self::namesVarInAnOffsetOrProperty($var, $assigned_id)
                 ) {
                     return true;
                 }

@@ -78,6 +78,20 @@ LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVa
 
 `MissingClassConstType` is reported only for PHP 8.3 and later, and Psalter doesn't fix it.
 
+`InvalidAttribute` for `#[\ReturnTypeWillChange]`: the attribute only silences the tentative return type of a native
+method. On an override of a method that is not native, delete the attribute and declare the return type.
+
+```php
+final class B extends A {
+    #[\ReturnTypeWillChange] // InvalidAttribute: A::run() is not native
+    public function run(): int { return 1; }
+}
+final class Items implements Countable {
+    #[\ReturnTypeWillChange] // valid: Countable::count() has a tentative return type
+    public function count() { return 1; }
+}
+```
+
 ## Phase 3 — The rest by hand, sources before users
 
 Fix in this order and rerun the preview between the steps: each step removes issues of the next.

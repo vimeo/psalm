@@ -1891,6 +1891,23 @@ final class DisjointArrayShapesTest extends TestCase
                     '$m===' => 'array{b?: int|string, type: \'a\'|\'b\', ...<string, int>}',
                 ],
             ],
+            'plusOfShapesWithAnOptionalKeyKeepsItOptional' => [
+                'code' => '<?php
+                    /** @return array{host: "h"}|array{host?: string, path: string} */
+                    function f(): array {
+                        return ["host" => "h"];
+                    }
+
+                    /** @return array<string, mixed> */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $m = f() + g();',
+                'assertions' => [
+                    '$m===' => 'non-empty-array{host?: mixed|string, ...<string, mixed>}',
+                ],
+            ],
             'spreadOfShapesKeepsThemApart' => [
                 'code' => '<?php
                     /** @return array{type: "a", a: int}|array{type: "b", b: string} */
