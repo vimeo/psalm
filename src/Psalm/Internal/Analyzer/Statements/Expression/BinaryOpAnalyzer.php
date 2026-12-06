@@ -351,17 +351,22 @@ final class BinaryOpAnalyzer
             || !$call->name instanceof PhpParser\Node\Name
             || $call->name->getParts() !== ['substr']
             || $call->isPartialFunctionApplication()
-            || !isset($call->getArgs()[1])
             || !$stmt_right_type
             || !$stmt_right_type->hasLiteralString()
         ) {
             return;
         }
 
-        $from_type = $statements_analyzer->node_data->getType($call->getArgs()[1]->value);
+        $args = $call->getArgs();
 
-        $length_type = isset($call->getArgs()[2])
-            ? ($statements_analyzer->node_data->getType($call->getArgs()[2]->value) ?? Type::getMixed())
+        if (!isset($args[1])) {
+            return;
+        }
+
+        $from_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+        $length_type = isset($args[2])
+            ? ($statements_analyzer->node_data->getType($args[2]->value) ?? Type::getMixed())
             : null;
 
         $string_length = null;
