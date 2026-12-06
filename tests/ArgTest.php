@@ -159,6 +159,14 @@ final class ArgTest extends TestCase
                 'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '8.0',
             ],
+            'namedArgumentOfSplObjectStorageUnserializeUsesThePhp8Name' => [
+                'code' => '<?php
+                    $storage = new SplObjectStorage();
+                    $storage->unserialize(data: "");',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
+            ],
             'arrayIteratorSubclassMayNameTheOffsetParameterLikeArrayAccessOrLikeTheClass' => [
                 'code' => '<?php
                     /**
@@ -881,6 +889,17 @@ final class ArgTest extends TestCase
                     function g(array $x): void {}
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'splObjectStorageSubclassKeepingTheLegacyUnserializeParameterNameIsAMismatch' => [
+                'code' => '<?php
+                    /** @extends SplObjectStorage<object, mixed> */
+                    class Storage extends SplObjectStorage
+                    {
+                        public function unserialize($serialized): void {}
+                    }',
+                'error_message' => 'ParamNameMismatch',
+                'error_levels' => ['ImmutableDependency'],
+                'php_version' => '8.0',
             ],
             'unsealedShapeWithAStringKeyedFallbackPassedToASealedShapeParamIsACoercion' => [
                 'code' => '<?php
