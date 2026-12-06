@@ -4506,6 +4506,9 @@ final class FunctionCallTest extends TestCase
                     $b = get_class_methods($s);
                     /** @var object $o */
                     $c = get_class_methods($o);
+                    $d = get_class_methods("A");
+                    $e = get_class_methods(A::class);
+                    $f = get_class_methods("Unknown\\Foo");
 
                     /**
                      * @template T of object
@@ -4520,6 +4523,9 @@ final class FunctionCallTest extends TestCase
                     '$a===' => 'list<non-falsy-string>',
                     '$b===' => 'list<non-falsy-string>|null',
                     '$c===' => 'list<non-falsy-string>',
+                    '$d===' => 'list<non-falsy-string>',
+                    '$e===' => 'list<non-falsy-string>',
+                    '$f===' => 'list<non-falsy-string>|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',

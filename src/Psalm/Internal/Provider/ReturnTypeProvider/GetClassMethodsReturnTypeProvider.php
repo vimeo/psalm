@@ -8,6 +8,7 @@ use Override;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -31,7 +32,8 @@ final class GetClassMethodsReturnTypeProvider implements FunctionReturnTypeProvi
     }
 
     /**
-     * Before PHP 8.0 the callmap allows null, which only happens for an unknown class name.
+     * Before PHP 8.0 the callmap allows null, which only happens for an unknown class name,
+     * so an object or the name of a known class is never null.
      */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
@@ -47,12 +49,17 @@ final class GetClassMethodsReturnTypeProvider implements FunctionReturnTypeProvi
             return null;
         }
 
-        foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
-            $is_object = $atomic_type instanceof TTemplateParam
-                ? $atomic_type->as->isObjectType()
-                : $atomic_type instanceof TObject || $atomic_type instanceof TNamedObject;
+        $codebase = $statements_source->getCodebase();
 
-            if (!$is_object) {
+        foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
+            $is_known = $atomic_type instanceof TTemplateParam
+                ? $atomic_type->as->isObjectType()
+                : $atomic_type instanceof TObject
+                    || $atomic_type instanceof TNamedObject
+                    || ($atomic_type instanceof TLiteralString
+                        && $codebase->classOrInterfaceExists($atomic_type->value));
+
+            if (!$is_known) {
                 return null;
             }
         }
