@@ -259,7 +259,10 @@ final class FilterUtils
                         );
                     }
 
-                    if (! $options_type->isArray()) {
+                    if ($options_type->possibly_undefined) {
+                        // the key may be absent, cannot infer a 100% correct specific return type
+                        $return_null = true;
+                    } elseif (! $options_type->isArray()) {
                         // silently ignored by the function, but this usually indicates a bug
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
@@ -278,7 +281,10 @@ final class FilterUtils
                 }
 
                 if (isset($atomic_type->properties['flags'])) {
-                    if ($atomic_type->properties['flags']->isSingleIntLiteral()) {
+                    if ($atomic_type->properties['flags']->possibly_undefined) {
+                        // the key may be absent, cannot infer a 100% correct specific return type
+                        $return_null = true;
+                    } elseif ($atomic_type->properties['flags']->isSingleIntLiteral()) {
                         $defaults['flags_int_used'] = $atomic_type->properties['flags']->getSingleIntLiteral()->value;
                     } elseif ($atomic_type->properties['flags']->isInt()) {
                         // cannot infer a 100% correct specific return type
@@ -578,6 +584,9 @@ final class FilterUtils
 
         $all_filters = self::getFilters($codebase);
         foreach ($options->properties as $option => $option_value) {
+            $option_possibly_undefined = $option_value->possibly_undefined;
+            $option_value = $option_value->setPossiblyUndefined(false);
+
             if (! isset($all_filters[ $filter_int_used ]['options'][ $option ])) {
                 IssueBuffer::maybeAdd(
                     new RedundantFlag(
@@ -615,6 +624,15 @@ final class FilterUtils
             if ($option === 'default') {
                 $default = $option_value;
 
+                if ($option_possibly_undefined) {
+                    // when absent, the normal failure value is returned instead
+                    [$normal_fails_type] = self::getFailsNotSetType(
+                        $flags_int_used,
+                        self::throwsOnFailure($codebase, $flags_int_used),
+                    );
+                    $default = Type::combineUnionTypes($default, $normal_fails_type);
+                }
+
                 if (self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)) {
                     IssueBuffer::maybeAdd(
                         new RedundantFlag(
@@ -630,7 +648,7 @@ final class FilterUtils
 
             // currently only int ranges are supported
             // must be numeric, otherwise we would have continued above already
-            if ($option === 'min_range' && $option_value->isSingleLiteral()) {
+            if ($option === 'min_range' && !$option_possibly_undefined && $option_value->isSingleLiteral()) {
                 if ($filter_int_used === FILTER_VALIDATE_INT) {
                     $min_range = LiteralCast::toInt($option_value->getSingleLiteral()->value);
                     $has_unrepresentable_bound = $has_unrepresentable_bound || $min_range === null;
@@ -639,7 +657,7 @@ final class FilterUtils
                 }
             }
 
-            if ($option === 'max_range' && $option_value->isSingleLiteral()) {
+            if ($option === 'max_range' && !$option_possibly_undefined && $option_value->isSingleLiteral()) {
                 if ($filter_int_used === FILTER_VALIDATE_INT) {
                     $max_range = LiteralCast::toInt($option_value->getSingleLiteral()->value);
                     $has_unrepresentable_bound = $has_unrepresentable_bound || $max_range === null;

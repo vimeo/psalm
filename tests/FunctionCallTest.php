@@ -107,6 +107,36 @@ final class FunctionCallTest extends TestCase
                         $maybeEmptyRawDecoded = rawurldecode($any);
                     }',
             ],
+            'filterVarPossiblyUndefinedOptionsKeys' => [
+                'code' => '<?php
+                    function f(string $value, bool $a, bool $b, bool $c): void {
+                        $flagsOptions = [];
+                        if ($a) {
+                            $flagsOptions["flags"] = FILTER_NULL_ON_FAILURE;
+                        }
+                        $withFlags = filter_var($value, FILTER_VALIDATE_INT, $flagsOptions);
+
+                        $defaultOptions = [];
+                        if ($b) {
+                            $defaultOptions["default"] = 0;
+                        }
+                        $withDefault = filter_var($value, FILTER_VALIDATE_INT, ["options" => $defaultOptions]);
+
+                        $rangeOptions = ["max_range" => 100];
+                        if ($c) {
+                            $rangeOptions["min_range"] = 10;
+                        }
+                        $ranged = filter_var($value, FILTER_VALIDATE_INT, ["options" => $rangeOptions]);
+
+                        if ($withFlags === false) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $withDefault = false|int */
+                        /** @psalm-check-type-exact $ranged = false|int<min, 100> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'filterVarThrowOnFailureHasNoFailureValue' => [
                 'code' => '<?php
                     $input = (string) rand();
