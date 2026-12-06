@@ -46,12 +46,14 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_slice;
 use function count;
 use function explode;
@@ -268,21 +270,23 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $template_result->template_types += $method_template_types;
         }
 
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
-        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
-        // and the class using a trait the call is in, whose closures every class using it shares
+        // a template receiver keeps `static` as declared, which the return type expansion resolves;
+        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class
         if ($static_type instanceof TNamedObject
-            && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
                 || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
-            && !self::isStaticOfTraitUser(
-                $statements_analyzer,
-                $context,
-                $static_type->value,
-                $static_type->is_static,
-            )
         ) {
-            $template_result->static_class_type = $static_type;
+            // `static` is the class of a value receiver (an enum case, a closure), not the value, and keeps only the
+            // intersections that hold for the whole class (classes, interfaces, templates), not `object{...}` or other
+            // refinements of this value
+            $static_class_type = $static_type instanceof TEnumCase || $static_type instanceof TClosure
+                ? new TNamedObject($static_type->value)
+                : $static_type;
+            $template_result->static_class_type = $static_class_type->setIntersectionTypes(array_filter(
+                $static_class_type->extra_types,
+                static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject
+                    || $extra_type instanceof TTemplateParam,
+            ));
             $template_result->static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)
                 ->final;
         }
@@ -318,7 +322,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $context,
             $name_location,
             $statements_analyzer,
-            false,
             $overload,
             $intersection_method_ids,
         ) !== false;

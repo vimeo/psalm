@@ -140,10 +140,16 @@ final class ExistingAtomicStaticCallAnalyzer
                 ?->is_static;
 
         // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
-        // the call only when it is that class: forwarding calls and template classes keep `static` as declared
+        // the call: the class a static method is called by, the late static type of the caller for a forwarding call.
+        // Template classes keep `static` as declared
         if ($static_is_called_class) {
             $template_result->static_class_type = $method_id->fq_class_name;
             $template_result->static_class_is_final = true;
+        } elseif (self::forwardsStaticOfCaller($codebase, $stmt, $lhs_type_part, $context)) {
+            $self_storage = $codebase->classlike_storage_provider->get($context->self);
+            $template_result->static_class_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self)
+                ->setIsStatic(!$self_storage->final);
+            $template_result->static_class_is_final = $self_storage->final;
         }
 
         $args_checked = CallAnalyzer::checkMethodArgs(
@@ -153,7 +159,6 @@ final class ExistingAtomicStaticCallAnalyzer
             $context,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
             $statements_analyzer,
-            $static_is_called_class,
             $overload,
         ) !== false;
 
@@ -773,12 +778,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $static_type = $lhs_type_part;
         } elseif ($lhs_type_part instanceof TTemplateParamClass) {
             $static_type = self::getTemplateParamOfClass($lhs_type_part);
-        } elseif ($stmt->class instanceof PhpParser\Node\Name
-            && count($stmt->class->getParts()) === 1
-            && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
-            && $lhs_type_part instanceof TNamedObject
-            && $context->self
-        ) {
+        } elseif (self::forwardsStaticOfCaller($codebase, $stmt, $lhs_type_part, $context)) {
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self);
             $context_final = $self_storage->final;
@@ -803,6 +803,49 @@ final class ExistingAtomicStaticCallAnalyzer
                         || $class_storage->final
                         || $context_final),
         ];
+    }
+
+    /**
+     * Whether the call keeps the late static binding of its caller: `self::`, `static::`, `parent::`, and an instance
+     * method called with `$this` by the name of a class the caller extends
+     *
+     * @psalm-assert-if-true TNamedObject $lhs_type_part
+     * @psalm-assert-if-true !null $context->self
+     */
+    private static function forwardsStaticOfCaller(
+        Codebase $codebase,
+        StaticCall $stmt,
+        Atomic $lhs_type_part,
+        Context $context,
+    ): bool {
+        if (!$stmt->class instanceof PhpParser\Node\Name
+            || !$lhs_type_part instanceof TNamedObject
+            || $context->self === null
+        ) {
+            return false;
+        }
+
+        if (count($stmt->class->getParts()) === 1
+            && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+        ) {
+            return true;
+        }
+
+        if (!$stmt->name instanceof PhpParser\Node\Identifier
+            || !isset($context->vars_in_scope['$this'])
+            || !$codebase->classExtendsOrImplements($context->self, $lhs_type_part->value)
+        ) {
+            return false;
+        }
+
+        // a first-class callable of a magic method (`__callStatic`) has no method to look up
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($lhs_type_part->value, strtolower($stmt->name->name)),
+            true,
+        );
+
+        return $declaring_method_id !== null
+            && !$codebase->methods->getStorage($declaring_method_id, true)->is_static;
     }
 
     /**

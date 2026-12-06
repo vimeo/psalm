@@ -2653,11 +2653,14 @@ final class ConditionalReturnTypeTest extends TestCase
                     }',
                 'ignored_issues' => ['InvalidArgument'],
             ],
-            'untypedClosureParamOfCallableOfStaticInForwardingCallKeepsMastersHint' => [
+            'untypedClosureParamOfCallableOfStaticInForwardingCallIsTheCallersStatic' => [
                 'code' => '<?php
                     class Base {
                         /** @param callable(static): mixed $callback */
                         public function each(callable $callback): void {}
+
+                        /** @param callable(static): mixed $callback */
+                        public static function eachStatic(callable $callback): void {}
                     }
 
                     class Child extends Base {
@@ -2665,12 +2668,27 @@ final class ConditionalReturnTypeTest extends TestCase
 
                         public function run(): void {
                             parent::each(function ($item): void {
-                                /** @psalm-check-type-exact $item = Child&static */;
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                            self::each(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                            static::each(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                            parent::eachStatic(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                            static::eachStatic(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
                                 $item->onlyChild();
                             });
                         }
                     }',
-                'ignored_issues' => ['InvalidArgument'],
             ],
             'paramConditionalOnStaticParamOfNamedStaticCallFromAnotherClass' => [
                 'code' => '<?php
@@ -2716,7 +2734,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [
                     '$tapped===' => 'IBox&HasName',
                 ],
-                'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
+                'ignored_issues' => ['MissingClosureParamType'],
             ],
             'paramConditionalOnUntypedCallableOfStaticThroughMixinKeepsMastersResult' => [
                 'code' => '<?php
@@ -2788,6 +2806,445 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
                 'ignored_issues' => ['InvalidArgument'],
+            ],
+            'untypedClosureParamOfCallableOfGenericStaticInTrait' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    trait ChunksValues {
+                        /** @return static<int, static<TKey, TValue>> */
+                        public function chunkByValue() {
+                            return $this->chunkWhile(function ($value, $_key, $chunk): bool {
+                                /** @psalm-check-type-exact $chunk = Bag<int, mixed> */
+                                return $chunk->last() === $value;
+                            });
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Bag {
+                        /** @use ChunksValues<TKey, TValue> */
+                        use ChunksValues;
+
+                        /**
+                         * @param callable(TValue, TKey, static<int, TValue>): bool $callback
+                         * @return static<int, static<TKey, TValue>>
+                         */
+                        public function chunkWhile(callable $callback) {
+                            throw new RuntimeException();
+                        }
+
+                        /** @return TValue|null */
+                        public function last() {
+                            throw new RuntimeException();
+                        }
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticInNamedCallOfInstanceMethodIsTheCallersStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @param callable(static): mixed $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    class Child extends Base {
+                        public function onlyChild(): void {}
+
+                        public function run(): void {
+                            Base::each(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                        }
+                    }',
+            ],
+            'paramConditionalOnUntypedCallableOfStaticInParentCall' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? int : static)
+                         */
+                        public function tap(?callable $callback = null) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    class Child extends Base {
+                        public function onlyChild(): void {}
+
+                        public function run(): void {
+                            $tapped = parent::tap(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                            /** @psalm-check-type-exact $tapped = Child&static */
+                            $tapped->onlyChild();
+                        }
+                    }',
+            ],
+            'paramConditionalOnUntypedCallableOfStaticInNamedStaticCall' => [
+                'code' => '<?php
+                    class SC {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? int : string)
+                         */
+                        public static function scmp(?callable $callback = null) {
+                            throw new RuntimeException();
+                        }
+
+                        public function onlySC(): void {}
+                    }
+
+                    $result = SC::scmp(function ($x): void {
+                        /** @psalm-check-type-exact $x = SC */
+                        $x->onlySC();
+                    });',
+                'assertions' => [
+                    '$result===' => 'string',
+                ],
+            ],
+            'paramConditionalOnUntypedCallableOfStaticInConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class NGen {
+                        /**
+                         * @param (callable(static): mixed)|null $callback
+                         * @return ($callback is null ? NGen<int> : NGen<string>)
+                         */
+                        public function __construct(?callable $callback = null) {}
+
+                        public function onlyGen(): void {}
+                    }
+
+                    $gen = new NGen(function ($g): void {
+                        /** @psalm-check-type-exact $g = NGen */
+                        $g->onlyGen();
+                    });',
+                'assertions' => [
+                    '$gen===' => 'NGen<string>',
+                ],
+            ],
+            'staticReturnOfNamedCallOfInstanceMethodIsTheCallersStatic' => [
+                'code' => '<?php
+                    class RBase {
+                        /** @return static */
+                        public function me() {
+                            return $this;
+                        }
+                    }
+
+                    class RChild extends RBase {
+                        public function run(): void {
+                            $me = RBase::me();
+                            /** @psalm-check-type-exact $me = RChild&static */
+                            $me->run();
+                        }
+                    }',
+            ],
+            'classStringOfStaticReturnOfNamedCallOfInstanceMethodIsTheCallersStatic' => [
+                'code' => '<?php
+                    class RBase {
+                        /** @return class-string<static> */
+                        public function name(): string {
+                            return static::class;
+                        }
+                    }
+
+                    class RChild extends RBase {
+                        public function run(): void {
+                            $name = RBase::name();
+                            /** @psalm-check-type-exact $name = class-string<RChild&static> */
+                            echo $name;
+                        }
+                    }',
+            ],
+            'firstClassCallableOfNamedCallOfInstanceMethodReturnsTheCallersStatic' => [
+                'code' => '<?php
+                    class RBase {
+                        /** @return static */
+                        public function me() {
+                            return $this;
+                        }
+                    }
+
+                    class RChild extends RBase {
+                        public function run(): void {
+                            $me = RBase::me(...);
+                            $result = $me();
+                            /** @psalm-check-type-exact $result = RChild&static */
+                            $result->run();
+                        }
+                    }',
+                'php_version' => '8.1',
+            ],
+            'staticParamOfConstructorOfNonFinalClass' => [
+                'code' => '<?php
+                    class Node {
+                        /** @param static|null $parent */
+                        public function __construct(?self $parent = null) {}
+                    }
+
+                    $root = new Node();
+                    $child = new Node($root);',
+                'assertions' => [
+                    '$child===' => 'Node',
+                ],
+            ],
+            'staticParamOfConstructorThroughNewSelfAndNewParent' => [
+                'code' => '<?php
+                    class NStatic {
+                        /** @param static|null $other */
+                        public function __construct(?self $other = null) {}
+
+                        public function fresh(NStatic $other): void {
+                            $copy = new self($other);
+                            /** @psalm-check-type-exact $copy = NStatic */
+                            echo 1;
+                        }
+                    }
+
+                    class NChild extends NStatic {
+                        public function up(NStatic $other): void {
+                            $copy = new parent($other);
+                            /** @psalm-check-type-exact $copy = NStatic */
+                            echo 1;
+                        }
+                    }
+
+                    trait MakesSelf {
+                        public function make(): void {
+                            $copy = new self($this);
+                        }
+                    }
+
+                    class TUser {
+                        use MakesSelf;
+
+                        /** @param static|null $other */
+                        public function __construct(?self $other = null) {}
+                    }
+
+                    class TUser2 {
+                        use MakesSelf;
+
+                        /** @param static|null $other */
+                        public function __construct(?self $other = null) {}
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticOnThisOfTemplateClassKeepsItsTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Coll {
+                        /** @param callable(static): mixed $callback */
+                        public function each(callable $callback): void {}
+
+                        /** @return T */
+                        public function first() {
+                            throw new RuntimeException();
+                        }
+
+                        public function run(): void {
+                            $this->each(function ($item): void {
+                                $first = $item->first();
+                                /** @psalm-check-type-exact $first = T */
+                                echo 1;
+                            });
+                        }
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticInTraitUsedByTwoClassesHasNoIssue' => [
+                'code' => '<?php
+                    trait Filters {
+                        public function run(): void {
+                            $this->where(function ($query): void {
+                                $query->extra();
+                            });
+                        }
+                    }
+
+                    final class EloquentBuilder {
+                        use Filters;
+
+                        /**
+                         * @param (Closure(static): mixed)|string $column
+                         * @return $this
+                         */
+                        public function where($column) {
+                            return $this;
+                        }
+
+                        public function extra(): void {}
+                    }
+
+                    final class QueryBuilder {
+                        use Filters;
+
+                        /**
+                         * @param (Closure(static): mixed)|string $column
+                         * @return $this
+                         */
+                        public function where($column) {
+                            return $this;
+                        }
+
+                        public function extra(): void {}
+                    }',
+            ],
+            'typedClosureParamOfCallableOfStaticOnThisIsTheLateStaticClass' => [
+                'code' => '<?php
+                    class Base {
+                        /** @param callable(static): mixed $callback */
+                        public function each(callable $callback): void {}
+
+                        public function run(): void {
+                            $this->each(function (Base $item): static {
+                                /** @psalm-check-type-exact $item = Base&static */
+                                return $item;
+                            });
+                        }
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticOnEnumCaseIsTheEnum' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+
+                        /** @param static $other */
+                        public function same($other): bool {
+                            return $this === $other;
+                        }
+
+                        /** @param callable(static): bool $callback */
+                        public function check(callable $callback): bool {
+                            throw new RuntimeException();
+                        }
+
+                        /**
+                         * @param static|null $other
+                         * @return ($other is null ? int : string)
+                         */
+                        public function cmp($other = null) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    $same = Suit::Hearts->same(Suit::Spades);
+                    $r = Suit::Hearts->cmp(Suit::Spades);
+                    $checked = Suit::Hearts->check(function ($suit): bool {
+                        /** @psalm-check-type-exact $suit = Suit */
+                        return $suit === Suit::Spades;
+                    });
+                    $typed = Suit::Hearts->check(function (Suit $s): bool {
+                        /** @psalm-check-type-exact $s = Suit */
+                        return $s === Suit::Spades;
+                    });',
+                'assertions' => [
+                    '$same===' => 'bool',
+                    '$r===' => 'string',
+                ],
+                'php_version' => '8.1',
+            ],
+            'untypedClosureParamOfCallableOfStaticIntersectionIsTheReceiverClass' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param callable(static&Countable): mixed $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    class Child extends Foo {
+                        public function onlyChild(): int {
+                            return 1;
+                        }
+                    }
+
+                    function run(Child $child): void {
+                        $child->each(function ($x): void {
+                            /** @psalm-check-type-exact $x = Countable&Child&static */
+                            $x->onlyChild();
+                        });
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticIntersectionOnThisOfGenericSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        /** @param callable(static&Countable): mixed $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    /** @extends Coll<int> */
+                    abstract class IntColl extends Coll implements Countable {
+                        public function run(): void {
+                            $this->each(function ($x): void {
+                                /** @psalm-check-type-exact $x = IntColl&static&Countable */
+                                $x->run();
+                            });
+                        }
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticIntersectionWithGenericIsTheReceiverClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface G {}
+
+                    class Foo {
+                        /** @param callable(static&G<int>): mixed $callback */
+                        public function gen(callable $callback): void {}
+                    }
+
+                    class Child extends Foo {
+                        public function onlyChild(): void {}
+                    }
+
+                    function run(Child $child): void {
+                        $child->gen(function ($x): void {
+                            /** @psalm-check-type-exact $x = G<int>&Child&static */
+                            $x->onlyChild();
+                        });
+                    }',
+            ],
+            'untypedClosureParamOfCallableOfStaticInForwardingCallFromStaticMethodIsTheCallersStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @param callable(static): mixed $callback */
+                        public static function each(callable $callback): void {}
+                    }
+
+                    class Child extends Base {
+                        public function onlyChild(): void {}
+
+                        public static function run(): void {
+                            parent::each(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                            static::each(function ($item): void {
+                                /** @psalm-check-type-exact $item = Child&static */
+                                $item->onlyChild();
+                            });
+                        }
+                    }
+
+                    final class FinalChild extends Base {
+                        public function onlyFinalChild(): void {}
+
+                        public static function run(): void {
+                            self::each(function ($item): void {
+                                /** @psalm-check-type-exact $item = FinalChild */
+                                $item->onlyFinalChild();
+                            });
+                        }
+                    }',
             ],
             'paramConditionalOnClosureOfSupertypeParamKeepsMastersResult' => [
                 'code' => '<?php
@@ -3940,7 +4397,59 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'Method QueryBuilder::extra does not exist',
-                'error_levels' => ['InvalidArgument'],
+            ],
+            'untypedClosureParamOfCallableOfStaticInForwardingCallOfTraitIsNotSharedWithOtherUsers' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @param callable(static): mixed $callback */
+                        public function each(callable $callback): void {}
+                    }
+
+                    trait Visits {
+                        public function visit(): void {
+                            parent::each(function ($item): void {
+                                $item->extra();
+                            });
+                        }
+                    }
+
+                    final class First extends Base {
+                        use Visits;
+
+                        public function extra(): void {}
+                    }
+
+                    final class Second extends Base {
+                        use Visits;
+                    }',
+                'error_message' => 'Method Second::extra does not exist',
+            ],
+            'untypedClosureParamOfCallableOfStaticInConstructorOfTraitIsNotSharedWithOtherUsers' => [
+                'code' => '<?php
+                    trait Builds {
+                        public static function build(): static {
+                            return new self(function ($item): void {
+                                $item->extra();
+                            });
+                        }
+                    }
+
+                    final class FirstBuilt {
+                        use Builds;
+
+                        /** @param callable(static): mixed $callback */
+                        public function __construct(callable $callback) {}
+
+                        public function extra(): void {}
+                    }
+
+                    final class SecondBuilt {
+                        use Builds;
+
+                        /** @param callable(static): mixed $callback */
+                        public function __construct(callable $callback) {}
+                    }',
+                'error_message' => 'Method SecondBuilt::extra does not exist',
             ],
             'conditionalElseBranchTemplateIsStillCheckedAgainstTheRestOfItsBound' => [
                 'code' => '<?php
