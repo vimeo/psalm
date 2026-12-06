@@ -926,7 +926,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame(['MismatchingDocblockReturnType'], $this->issueTypesOfARun([]));
 
-        $profile_path = self::$tmpDir . '/src/profile.json';
+        $profile_path = self::$tmpDir . '/profile.json';
         $this->assertSame(
             ['MismatchingDocblockReturnType'],
             $this->issueTypesOfARun(['--debug-performance=' . $profile_path]),

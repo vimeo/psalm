@@ -12,7 +12,6 @@ use UnexpectedValueException;
 
 use function dirname;
 use function file_exists;
-use function filemtime;
 use function hash;
 use function hash_file;
 use function strtolower;
