@@ -18,6 +18,7 @@ use Psalm\FileSource;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
@@ -336,7 +337,9 @@ final class CommentAnalyzer
                     continue;
                 }
                 try {
-                    $var_comment->removed_taints |= $codebase->getOrRegisterTaint($param);
+                    $var_comment->removed_taints |= TaintFlowGraph::withSecretKeys(
+                        $codebase->getOrRegisterTaint($param),
+                    );
                 } catch (RuntimeException $e) {
                     throw new DocblockParseException($e->getMessage(), 0, $e);
                 }
@@ -752,6 +755,7 @@ final class CommentAnalyzer
                     $statements_analyzer,
                     new CodeLocation($statements_analyzer->getSource(), $var),
                     $statements_analyzer->getSuppressedIssues(),
+                    $context,
                 );
 
                 $var_comment_type = TypeExpander::expandUnion(

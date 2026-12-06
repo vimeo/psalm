@@ -585,6 +585,18 @@ final class MethodComparator
                 $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
             );
         }
+
+        // the callers of the overridden method take what it returns to be fresh
+        if ($guide_method_storage->returns_fresh && !$implementer_method_storage->returns_fresh) {
+            IssueBuffer::maybeAdd(
+                new MethodSignatureMismatch(
+                    'Method ' . $cased_implementer_method_id . ' must declare @psalm-return-fresh, as '
+                        . $cased_guide_method_id . ' does',
+                    $code_location,
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+            );
+        }
     }
 
     /**
