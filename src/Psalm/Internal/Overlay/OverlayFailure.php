@@ -24,6 +24,20 @@ final class OverlayFailure extends RuntimeException
     public const CANCELLED = 'cancelled';
     public const CONFIG = 'config';
 
+    /** Every kind, for the one that arrives as a string in the answer of another process */
+    public const KINDS = [
+        self::INVALID_REQUEST,
+        self::INVALID_OVERLAY,
+        self::UNSUPPORTED,
+        self::REFERENCES_NOT_RECORDED,
+        self::REFERENCES_STALE,
+        self::PROJECT_CHANGED,
+        self::WORKER_FAILED,
+        self::TIMEOUT,
+        self::CANCELLED,
+        self::CONFIG,
+    ];
+
     /**
      * @param self::* $kind
      * @psalm-capabilities read-props
