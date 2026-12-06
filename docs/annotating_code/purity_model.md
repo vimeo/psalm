@@ -23,9 +23,58 @@ mark the issues they are about: Psalm also suggests annotations for the unannota
 | `write-refs`       | writing through by-reference parameters and other references into another scope |
 | `io`               | `echo`, `print`, `exit` with a message, and builtins with side effects (`random_int`, `file_put_contents`, …) |
 | `time`             | reading the clock (`time`, `microtime`, `hrtime`, `date` and `getdate` without a timestamp, …) |
+| `write-caches`     | writing caches, memoized values and telemetry, see [Caches](#caches)            |
 
 Builtins touching process-wide state (`mt_rand`, `ini_set`, `spl_autoload_register`, …) need
 `write-globals` instead of `io`.
+
+### Caches
+
+`write-caches` stands for writes whose contents don't change what the code computes: caches, memoized values,
+lazily created helpers, counters and other telemetry, kept in global state or in the properties of objects. A
+function-like declaring it may write global state and the properties of `$this` and of other objects, like one declaring
+`write-globals|write-this-props|write-props`, but its callers only need `write-caches`, which `write-globals` includes.
+This lets code that may not write global state or other objects, such as the methods of a class with
+[`@psalm-taint-specialize`](../security_analysis/index.md), use caches. Psalm takes the declaration at its word: the body
+of a function-like declaring `write-caches` may write any global state and any object, and call code needing them. After
+a call needing `write-caches`, Psalm forgets what it knew about static and instance properties, as the call may have
+written either. A function-like declaring `write-globals` may write global state only: it needs `write-props` or
+`write-this-props` to write properties, and calls to it leave what Psalm knows about instance properties in place.
+
+```php
+<?php
+
+final class Names
+{
+    /** @var array<string, string> */
+    private static array $names = [];
+
+    /** @psalm-capabilities read-globals|write-caches */
+    public static function format(string $name): string
+    {
+        return self::$names[$name] ??= ucfirst($name);
+    }
+}
+
+final class Connection {}
+
+final class Mapper
+{
+    private ?Connection $connection = null;
+
+    /** @psalm-capabilities read-props|write-caches */
+    public function connection(): Connection
+    {
+        return $this->connection ??= new Connection(); // no issue
+    }
+
+    /** @psalm-capabilities read-props|write-globals */
+    public function reset(): void
+    {
+        $this->connection = null; // ImpurePropertyAssignment
+    }
+}
+```
 
 Two names stand for the extremes: `pure` is the empty set, a
 [pure function](https://en.wikipedia.org/wiki/Pure_function) whose result depends only on its
@@ -201,6 +250,13 @@ function fresh(): int {
 }
 ```
 
+The condition may be about a parameter or a template. About a variadic parameter, it is about each
+of its arguments, and holds when there are none. An argument that may be left out, like those of an
+unpacked list that may be empty, may be the default value too.
+
+An override must require no more than the overridden method for any arguments: it may have the
+same conditions, with branches requiring no more, or fit every branch.
+
 The constructor of `MongoDB\BSON\ObjectId` is stubbed this way: without an id it generates one
 from the clock and a counter of the process, while given an id it only validates it.
 
@@ -284,10 +340,23 @@ otherwise Psalm reports [ImmutableDependency](../running_psalm/issues/ImmutableD
 A marker interface, declaring no method or property and inheriting none, is pure without an
 annotation, as it does nothing; unlike an interface marked `@psalm-pure`, it caps none of its
 implementers.
-Abstract methods, and the methods of interfaces, have no body to infer anything from, so each of
-them needs its own annotation, even inside a class with a contract
+Abstract methods, and the methods of interfaces, have no body to infer anything from. If their
+class has a contract, it says what every implementation may do. Otherwise each of them needs its
+own annotation
 ([MissingAbstractPureAnnotation](../running_psalm/issues/MissingAbstractPureAnnotation.md)); use
-`@psalm-impure` for one that may do anything.
+`@psalm-impure` for one that may do anything:
+
+```php
+<?php // suggestPurityAnnotations="true"
+/** @psalm-immutable */
+abstract class Shape {
+    abstract public function area(): float; // no issue: every implementation is capped at read-props
+}
+
+abstract class Job {
+    abstract public function run(): void; // MissingAbstractPureAnnotation
+}
+```
 
 ## How calls are charged
 
@@ -303,7 +372,8 @@ caller's. The call is charged according to the receiver:
   back (see [Fluent calls](#fluent-calls)): `write-this-props`;
 - an object the caller created with `new`, from a class whose contract needs at most
   `read-props|write-this-props|write-refs`, or whose constructor can't keep a reference to it:
-  nothing, as nobody else can see it change;
+  nothing, as nobody else can see it change. The same holds for an object returned by a call of a
+  function-like declaring [`@psalm-return-fresh`](#fresh-return-values);
 - any other object, including a parameter, a property of `$this`, or an object returned by
   another call: `write-props`.
 
@@ -544,6 +614,64 @@ The `write-this-props` that a class purity template of the receiver is bound to
 (`Doer[write-this-props]`, see [Purity templates](#purity-templates)) is charged the same way,
 except that it is never waived for a new object. A receiver reached from
 [global state](#global-state) also costs `write-globals`.
+
+### Fresh return values
+
+`@psalm-return-fresh` on a function-like says that it returns an object nothing else holds, such
+as one it creates with `new`. Its callers may then mutate the returned object, iterate over it for
+example, as freely as an object they create themselves.
+
+Psalm checks each `return` statement: it must return an object created there, a generator, the
+result of another call declaring `@psalm-return-fresh`, or a value holding no object (scalars, `null`
+and arrays of them), like the `null` of `$found ? new Ids($ids) : null`. Anything else is an `InvalidReturnStatement`. An override of a method declaring it must
+declare it too (`MethodSignatureMismatch`), as the callers of the overridden method rely on it.
+
+```php
+<?php
+/** @implements Iterator<int, int> */
+final class Ids implements Iterator {
+    private int $i = 0;
+
+    /** @param list<int> $ids */
+    public function __construct(private readonly array $ids) {}
+
+    /** @psalm-mutation-free */
+    public function current(): int { return $this->ids[$this->i]; }
+
+    /** @psalm-mutation-free */
+    public function key(): int { return $this->i; }
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function next(): void { $this->i++; }
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function rewind(): void { $this->i = 0; }
+
+    /** @psalm-mutation-free */
+    public function valid(): bool { return isset($this->ids[$this->i]); }
+}
+
+/**
+ * @param list<int> $ids
+ * @psalm-return-fresh
+ * @psalm-pure
+ */
+function load(array $ids): Ids {
+    return new Ids($ids);
+}
+
+/** @psalm-pure */
+function sum(): int {
+    $sum = 0;
+    foreach (load([1, 2]) as $id) { // fine: moving the new iterator along changes nothing else
+        $sum += $id;
+    }
+    return $sum;
+}
+```
+
+Without `@psalm-return-fresh`, iterating over `load()`'s result would need `write-props`, as the
+iterator could be one that other code holds.
 
 ### Fluent calls
 
@@ -1083,6 +1211,57 @@ function printAll(Generator $generator): int {
 }
 ```
 
+Neither yielding a value nor sending one to a generator is an effect: what the code at the other end
+does with it is its own. But an object handed over like that is held by that code while this one goes
+on, so if it was created here, it is no longer exclusively its own: writing it afterwards needs
+`write-props`, and reading it `read-props`. Objects held by the value, and other variables holding
+the object, are handed over too. The same goes for a `Fiber`: see
+[Builtins taking callbacks](#builtins-taking-callbacks).
+
+```php
+<?php
+final class Counter { public int $count = 0; }
+
+/**
+ * @psalm-pure
+ * @return Generator<int, Counter>
+ */
+function counters(): Generator {
+    $counter = new Counter();
+    $counter->count = 1; // fine: $counter belongs to counters()
+    yield $counter; // fine
+    $counter->count = 2; // ImpurePropertyAssignment: The context is pure but property assignment to Counter::$count requires write-props
+}
+```
+
+Psalm sees the hand-offs of the closures and first-class callables it knows the code of. It doesn't
+see those of a callable the function is given:
+
+```php
+<?php
+final class Counter { public int $count = 0; }
+
+/** @psalm-pure */
+function known(): int {
+    $counter = new Counter();
+    $suspend = Fiber::suspend(...);
+    $suspend($counter);
+    $counter->count = 2; // ImpurePropertyAssignment
+    return 1;
+}
+
+/**
+ * @psalm-pure
+ * @param Closure[pure](Counter): void $suspend
+ */
+function given(Closure $suspend): int {
+    $counter = new Counter();
+    $suspend($counter); // may be Fiber::suspend(...)
+    $counter->count = 2; // no issue
+    return 1;
+}
+```
+
 A class implementing `Iterator` or `IteratorAggregate` may bind `TPurity` in its `@implements`
 (`@implements Iterator[pure]<int, string>`); its iteration methods (or its `getIterator()` and
 what that returns) must then fit the binding. A class that doesn't bind it gets it from those
@@ -1103,7 +1282,9 @@ The builtins that call the closures they are given work the same way: `array_map
 `preg_replace_callback`, `ArrayObject::uasort`, `Ds\Vector::map`, … need what their callbacks
 need and nothing else, and `iterator_to_array` and `iterator_count` what iterating over their
 argument does. `Fiber` has a purity template for what its callback does, which starting or
-resuming the fiber costs. `Closure::bind()` and `bindTo()` keep the type of the closure they
+resuming the fiber, or throwing into it, costs, like consuming a generator. `Fiber::suspend()` is
+free like `yield`, and the objects handed over by it, or to the fiber, are like those handed over by
+a generator or to it (see [Iterators and generators](#iterators-and-generators)). `Closure::bind()` and `bindTo()` keep the type of the closure they
 rebind, and `$closure->call($newThis, ...)` is a call of the closure that writes `$newThis`
 where the closure writes `$this`.
 
