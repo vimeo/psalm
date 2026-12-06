@@ -1918,6 +1918,39 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'moduloOfAnIntByAUnionOfLiteralInts' => [
+                'code' => '<?php
+                    function getId(): int {
+                        return 1234;
+                    }
+
+                    /** @return 16|1000 */
+                    function getSmallFirst(): int {
+                        return 1000;
+                    }
+
+                    /** @return 1000|16 */
+                    function getBigFirst(): int {
+                        return 16;
+                    }
+
+                    /** @return -1000|16 */
+                    function getNegativeBig(): int {
+                        return 16;
+                    }
+
+                    $a = getId() % getSmallFirst();
+                    $b = getId() % getBigFirst();
+                    $c = getId() % getNegativeBig();
+                    $d = getId() % (rand(0, 1) ? 1000 : 16);
+                    if ($d >= 16) {}',
+                'assertions' => [
+                    '$a===' => 'int<-999, 999>',
+                    '$b===' => 'int<-999, 999>',
+                    '$c===' => 'int<-999, 999>',
+                    '$d===' => 'int<-999, 999>',
+                ],
+            ],
             'numericAddition' => [
                 'code' => '<?php
                     $a = "5";
