@@ -92,6 +92,7 @@ final class AtomicPropertyFetchAnalyzer
         array &$invalid_fetch_types,
         bool $is_static_access = false,
         bool &$missing_in_isset = false,
+        ?TNamedObject $magic_get_receiver = null,
     ): void {
         if ($lhs_type_part instanceof TNull) {
             return;
@@ -199,6 +200,10 @@ final class AtomicPropertyFetchAnalyzer
         $has_magic_getter = false;
 
         $class_exists = false;
+
+        // the part of the receiver a magic getter is called on: the property may be read from a member of an
+        // intersection, but the getter of any of the other members could serve it
+        $magic_get_receiver ??= $lhs_type_part;
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -395,13 +400,19 @@ final class AtomicPropertyFetchAnalyzer
                     }
 
                     ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
+                    $magic_get_receiver = $lhs_type_part;
                     $fq_class_name = $class_storage->name;
                     $property_id = $fq_class_name . '::$' . $prop_name;
                     $naive_property_exists = !isset($class_storage->pseudo_property_get_types['$' . $prop_name]);
                 }
             }
 
-            if (!$matched_mixin && $intersection_types !== [] && !$class_storage->final) {
+            // a property of this class that only isn't accessible is read through its __get(), not from the other types
+            if (!$matched_mixin
+                && !$inaccessible_property_read_by_getter
+                && $intersection_types !== []
+                && !$class_storage->final
+            ) {
                 foreach ($intersection_types as $intersection_type) {
                     self::analyze(
                         $statements_analyzer,
@@ -417,6 +428,7 @@ final class AtomicPropertyFetchAnalyzer
                         $invalid_fetch_types,
                         $is_static_access,
                         $missing_in_isset,
+                        $magic_get_receiver,
                     );
 
                     if ($has_valid_fetch_type) {
@@ -440,6 +452,7 @@ final class AtomicPropertyFetchAnalyzer
             $fq_class_name,
             $prop_name,
             $lhs_type_part,
+            $magic_get_receiver,
             $property_id,
             $has_magic_getter,
             $stmt_var_id,
@@ -750,6 +763,7 @@ final class AtomicPropertyFetchAnalyzer
         string $fq_class_name,
         string $prop_name,
         TNamedObject $lhs_type_part,
+        TNamedObject $magic_get_receiver,
         string &$property_id,
         bool &$has_magic_getter,
         ?string $stmt_var_id,
@@ -800,7 +814,7 @@ final class AtomicPropertyFetchAnalyzer
             $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
             $statements_analyzer->node_data->setType(
                 $stmt->var,
-                $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
+                $receiver_type?->setTypes([$magic_get_receiver]) ?? new Union([$magic_get_receiver]),
             );
 
             $fake_method_call = new VirtualMethodCall(
@@ -895,6 +909,32 @@ final class AtomicPropertyFetchAnalyzer
         return $context->inside_isset && !$type->ignore_isset
             ? $type->setProperties(['ignore_isset' => true])
             : $type;
+    }
+
+    /**
+     * The part of an intersection (or the type itself) naming the given class, as it carries that class's type params
+     *
+     * @psalm-pure
+     */
+    public static function getIntersectionMemberOfClass(
+        TNamedObject $lhs_type_part,
+        string $fq_class_name,
+    ): ?TNamedObject {
+        $fq_class_name = strtolower($fq_class_name);
+
+        if (strtolower($lhs_type_part->value) === $fq_class_name) {
+            return $lhs_type_part;
+        }
+
+        foreach ($lhs_type_part->getIntersectionTypes() as $intersection_type) {
+            if ($intersection_type instanceof TNamedObject
+                && strtolower($intersection_type->value) === $fq_class_name
+            ) {
+                return $intersection_type;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1640,14 +1680,17 @@ final class AtomicPropertyFetchAnalyzer
         );
 
         if (count($template_types = $class_storage->getClassTemplateTypes()) !== 0) {
-            if (!$lhs_type_part instanceof TGenericObject) {
-                $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+            // only the intersection member owning the property supplies the type params of its class
+            $owner_part = self::getIntersectionMemberOfClass($lhs_type_part, $class_storage->name) ?? $lhs_type_part;
+
+            if (!$owner_part instanceof TGenericObject) {
+                $owner_part = new TGenericObject($owner_part->value, $template_types);
             }
 
             $stmt_type = self::localizePropertyType(
                 $codebase,
                 $stmt_type,
-                $lhs_type_part,
+                $owner_part,
                 $class_storage,
                 $declaring_property_class
                     ? $codebase->classlike_storage_provider->get(
@@ -1830,6 +1873,8 @@ final class AtomicPropertyFetchAnalyzer
 
             $class_property_type = Type::getMixed();
         } else {
+            $lhs_type_part = self::getIntersectionMemberOfClass($lhs_type_part, $fq_class_name) ?? $lhs_type_part;
+
             $class_property_type = self::expandSelfAndStatic(
                 $codebase,
                 $class_property_type,

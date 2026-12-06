@@ -681,6 +681,8 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
+        self::forgetInheritedPseudoPropertyTypes($storage);
+
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
         MethodSignatureInheritor::reset($storage);
@@ -1309,16 +1311,7 @@ final class Populator
 
         $this->extendTemplateParams($storage, $trait_storage, false);
 
-        $storage->pseudo_property_get_types += self::localizeInheritedTypes(
-            $storage,
-            $trait_storage,
-            $trait_storage->pseudo_property_get_types,
-        );
-        $storage->pseudo_property_set_types += self::localizeInheritedTypes(
-            $storage,
-            $trait_storage,
-            $trait_storage->pseudo_property_set_types,
-        );
+        self::inheritPseudoPropertyTypes($storage, $trait_storage);
 
         return $trait_storage;
     }
@@ -1474,22 +1467,56 @@ final class Populator
             $storage->preserve_constructor_signature = true;
         }
 
-        $storage->pseudo_property_get_types += self::localizeInheritedTypes(
-            $storage,
-            $parent_storage,
-            $parent_storage->pseudo_property_get_types,
-        );
-        $storage->pseudo_property_set_types += self::localizeInheritedTypes(
-            $storage,
-            $parent_storage,
-            $parent_storage->pseudo_property_set_types,
-        );
+        self::inheritPseudoPropertyTypes($storage, $parent_storage);
 
         $parent_storage->dependent_classlikes[strtolower($storage->name)] = true;
 
         $this->inheritPseudoMethods($storage, $parent_storage);
 
         $parent_storage->has_children = true;
+    }
+
+    /**
+     * Copies the `@property` types the class does not declare itself from a parent class or used trait, mapping its
+     * template params through the `@extends`/`@use` of the class
+     */
+    private static function inheritPseudoPropertyTypes(ClassLikeStorage $storage, ClassLikeStorage $donor): void
+    {
+        foreach (self::localizeInheritedTypes($storage, $donor, $donor->pseudo_property_get_types) as $name => $type) {
+            if (!isset($storage->pseudo_property_get_types[$name])) {
+                $storage->pseudo_property_get_types[$name] = $type;
+                $storage->inherited_pseudo_property_get_types[$name] = $type;
+            }
+        }
+
+        foreach (self::localizeInheritedTypes($storage, $donor, $donor->pseudo_property_set_types) as $name => $type) {
+            if (!isset($storage->pseudo_property_set_types[$name])) {
+                $storage->pseudo_property_set_types[$name] = $type;
+                $storage->inherited_pseudo_property_set_types[$name] = $type;
+            }
+        }
+    }
+
+    /**
+     * Drops the `@property` types a previous population inherited, keeping the class's own declarations, so that a
+     * repeated population rebuilds them from the current `@extends`/`@use` mappings
+     */
+    private static function forgetInheritedPseudoPropertyTypes(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_pseudo_property_get_types as $name => $type) {
+            if (($storage->pseudo_property_get_types[$name] ?? null) === $type) {
+                unset($storage->pseudo_property_get_types[$name]);
+            }
+        }
+
+        foreach ($storage->inherited_pseudo_property_set_types as $name => $type) {
+            if (($storage->pseudo_property_set_types[$name] ?? null) === $type) {
+                unset($storage->pseudo_property_set_types[$name]);
+            }
+        }
+
+        $storage->inherited_pseudo_property_get_types = [];
+        $storage->inherited_pseudo_property_set_types = [];
     }
 
     /**
