@@ -4107,11 +4107,14 @@ final class ArrayFunctionCallTest extends TestCase
                     $a = [];
                     /** @var list<int> $rest */
                     $rest = [];
-                    $b = array_slice($a, ...$rest);',
+                    $b = array_slice($a, ...$rest);
+                    $c = array_slice($a, ...$rest, preserve_keys: true);',
                 'assertions' => [
                     '$b' => 'list<string>',
+                    '$c' => 'array<int, string>',
                 ],
                 'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.1',
             ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php

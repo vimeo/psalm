@@ -48,8 +48,8 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         foreach ($call_args as $i => $call_arg) {
             if ($call_arg->unpack) {
-                // arguments before an unpack are positional, the rest cannot be mapped
-                break;
+                // after an unpack only named arguments can follow, so keep mapping those
+                continue;
             }
 
             $param_name = $call_arg->name->name ?? ['array', 'offset', 'length', 'preserve_keys'][$i] ?? null;
