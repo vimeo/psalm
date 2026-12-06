@@ -10,6 +10,7 @@ use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 /**
@@ -47,7 +48,11 @@ final class GetClassMethodsReturnTypeProvider implements FunctionReturnTypeProvi
         }
 
         foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TObject && !$atomic_type instanceof TNamedObject) {
+            $is_object = $atomic_type instanceof TTemplateParam
+                ? $atomic_type->as->isObjectType()
+                : $atomic_type instanceof TObject || $atomic_type instanceof TNamedObject;
+
+            if (!$is_object) {
                 return null;
             }
         }

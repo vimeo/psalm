@@ -4506,6 +4506,15 @@ final class FunctionCallTest extends TestCase
                     $b = get_class_methods($s);
                     /** @var object $o */
                     $c = get_class_methods($o);
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return list<non-falsy-string>
+                     */
+                    function foo(object $t): array {
+                        return get_class_methods($t);
+                    }
                 ',
                 'assertions' => [
                     '$a===' => 'list<non-falsy-string>',
