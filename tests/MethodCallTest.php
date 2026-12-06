@@ -3417,9 +3417,12 @@ final class MethodCallTest extends TestCase
             'pdoErrorInfoReturnsItsCallMapShape' => [
                 'code' => '<?php
                     $pdo = new PDO("sqlite::memory:");
-                    $info = $pdo->errorInfo();',
+                    $info = $pdo->errorInfo();
+                    $statement = $pdo->prepare("SELECT 1");
+                    $statement_info = $statement->errorInfo();',
                 'assertions' => [
-                    '$info===' => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed}',
+                    '$info===' => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed, 5?: string}',
+                    '$statement_info===' => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed, 5?: string}',
                 ],
             ],
             'simpleXmlElementGetNamespacesReturnsItsCallMapType' => [
