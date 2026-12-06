@@ -130,7 +130,7 @@ class NumberFormatter
     /**
      * @param-out int $offset
      */
-    public function parse(string $string, int $type = 0, int &$offset = 0): false|float|int {}
+    public function parse(string $string, int $type = 3, int &$offset = 0): false|float|int {}
 
     /**
      * @param-out string $currency
@@ -173,7 +173,7 @@ class IntlDateFormatter
     /**
      * @param array{0: int, 1: int}|int|null|string $format
      */
-    public function formatObject(DateTimeInterface|IntlCalendar $datetime, array|int|string|null $format = null, string|null $locale = null): false|string {}
+    public static function formatObject(DateTimeInterface|IntlCalendar $datetime, array|int|string|null $format = null, string|null $locale = null): false|string {}
 
     public function getCalendar(): false|int {}
 
