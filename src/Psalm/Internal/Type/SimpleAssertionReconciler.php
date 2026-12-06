@@ -2305,20 +2305,30 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
+        $atomic_assertion_type = $assertion->getAtomicType();
+
+        // null and false are loosely equal to an empty array
+        $keeps_null = $assertion instanceof IsLooselyEqual
+            && $atomic_assertion_type
+            && self::getLooselyEqualJuggledAtomic(new TNull(), $atomic_assertion_type);
+
         if ($existing_var_type->hasMixed()) {
-            if ($assertion->getAtomicType()) {
-                return new Union([$assertion->getAtomicType()]);
+            if ($keeps_null) {
+                return new Union([$atomic_assertion_type, new TNull(), new TFalse()]);
+            }
+            if ($atomic_assertion_type) {
+                return new Union([$atomic_assertion_type]);
             }
             return Type::getArray();
         }
-
-        $atomic_assertion_type = $assertion->getAtomicType();
 
         $array_types = [];
         $redundant = true;
 
         foreach ($existing_var_atomic_types as $type) {
-            if ($type instanceof TArray) {
+            if ($type instanceof TNull && $keeps_null) {
+                $array_types[] = $type;
+            } elseif ($type instanceof TArray) {
                 if ($atomic_assertion_type instanceof TNonEmptyArray) {
                     if (!$type instanceof TNonEmptyArray) {
                         $redundant = false;
@@ -3526,6 +3536,18 @@ final class SimpleAssertionReconciler extends Reconciler
         // every value is loosely equal to true or to false
         if ($existing_type_part instanceof TBool) {
             return $new_type_part instanceof TBool ? null : $existing_type_part;
+        }
+
+        if ($new_type_part instanceof TBool) {
+            return $existing_type_part;
+        }
+
+        // null is loosely equal to an empty array
+        if ($existing_type_part instanceof TNull
+            && (($new_type_part instanceof TArray && !$new_type_part instanceof TNonEmptyArray)
+                || ($new_type_part instanceof TKeyedArray && !$new_type_part->isNonEmpty()))
+        ) {
+            return $existing_type_part;
         }
 
         if ($new_type_part instanceof TString) {

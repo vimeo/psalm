@@ -112,6 +112,186 @@ final class ValueTest extends TestCase
                     '$result' => 'A|null|string',
                 ],
             ],
+            'looseEqualityWithALiteralKeepsTheOtherScalarMembersOfAUnion' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function theString($x): string {
+                        if ($x == 5 && is_string($x)) {
+                            return "the string " . $x;
+                        }
+
+                        return "";
+                    }
+
+                    /** @param int|string $x */
+                    function theInt($x): int {
+                        if ($x == "1" && is_int($x)) {
+                            return $x;
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param float|string $x */
+                    function theFloatString($x): string {
+                        if ($x == 1.5 && is_string($x)) {
+                            return $x;
+                        }
+
+                        return "";
+                    }
+
+                    /** @return int|string */
+                    function intOrString() {
+                        return rand(0, 1) ? 1 : "a";
+                    }
+
+                    /** @return "1"|int */
+                    function oneOrInt() {
+                        return rand(0, 1) ? 1 : "1";
+                    }
+
+                    $x = intOrString();
+                    $five = $x == 5 ? $x : null;
+                    $y = oneOrInt();
+                    $one = $y == "1" ? $y : null;',
+                'assertions' => [
+                    '$five===' => '5|null|string',
+                    '$one===' => "'1'|int|null",
+                ],
+            ],
+            'looseEqualityOfANumberLiteralWithANumericStringComparesTheNumbers' => [
+                'code' => '<?php
+                    /** @return 1|2 */
+                    function oneOrTwo() {
+                        return rand(0, 1) ? 1 : 2;
+                    }
+
+                    /** @return 1.0|2.5 */
+                    function oneOrTwoAndAHalf() {
+                        return rand(0, 1) ? 1.0 : 2.5;
+                    }
+
+                    /** @return 10|20 */
+                    function tenOrTwenty() {
+                        return rand(0, 1) ? 10 : 20;
+                    }
+
+                    /** @return array-key */
+                    function arrayKey() {
+                        return rand(0, 1) ? 1 : "a";
+                    }
+
+                    $int = oneOrTwo();
+                    $one = $int == "01" ? $int : null;
+                    $float = oneOrTwoAndAHalf();
+                    $oneFloat = $float == "1.0" ? $float : null;
+                    $ten = tenOrTwenty();
+                    $tenFromExponent = $ten == "1e1" ? $ten : null;
+                    $key = arrayKey();
+                    $keyEqualToAFloat = $key == 1.0 ? $key : null;',
+                'assertions' => [
+                    '$one===' => '1|null',
+                    '$oneFloat===' => 'float(1)|null',
+                    '$tenFromExponent===' => '10|null',
+                    '$keyEqualToAFloat===' => 'array-key|null',
+                ],
+            ],
+            'looseEqualityWithAStringableObjectKeepsTheString' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            return "bob";
+                        }
+                    }
+
+                    /** @param Name|string $input */
+                    function check($input, Name $expected): void {
+                        if ($input == $expected) {
+                            /** @psalm-check-type-exact $input = Name|string */
+                            if (is_string($input)) {
+                                echo $input;
+                            }
+                        }
+                    }
+
+                    /** @param mixed $input */
+                    function checkMixed($input, Name $expected): void {
+                        if ($input == $expected) {
+                            /** @psalm-check-type-exact $input = Name|string */
+                        }
+                    }',
+            ],
+            'looseEqualityWithAnArrayThatCanBeEmptyKeepsNull' => [
+                'code' => '<?php
+                    function nullable(?array $old, array $new): void {
+                        if ($old == $new) {
+                            /** @psalm-check-type-exact $old = array<array-key, mixed>|null */
+                        }
+                    }
+
+                    /** @param mixed $value */
+                    function anything($value, array $expected): void {
+                        if ($value == $expected) {
+                            /** @psalm-check-type-exact $value = array<array-key, mixed>|false|null */
+                        }
+                    }
+
+                    /** @param list<int> $expected */
+                    function aList(?array $old, array $expected): void {
+                        if ($old == $expected) {
+                            /** @psalm-check-type-exact $old = array<array-key, mixed>|null */
+                        }
+                    }
+
+                    function nullableInt(?int $old, array $new): void {
+                        if ($old == $new) {
+                            /** @psalm-check-type-exact $old = null */
+                        }
+                    }
+
+                    /** @param non-empty-array $new */
+                    function nonEmpty(?array $old, array $new): void {
+                        if ($old == $new) {
+                            /** @psalm-check-type-exact $old = non-empty-array<array-key, mixed> */
+                        }
+                    }',
+            ],
+            'looseEqualityWithValueOfAUnionOrBoolBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|bool>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function intOrBool($a, $v, string $s): void {
+                        if ($v == $s) {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }
+
+                    /**
+                     * @template T of array<string, 1|2>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function oneOrTwo($a, $v, string $s): void {
+                        if ($v == $s) {
+                            /** @psalm-check-type-exact $s = numeric-string */
+                        }
+                    }
+
+                    /**
+                     * @template T of array<string, bool>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function aBool($a, $v, string $s): void {
+                        if ($v == $s) {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }',
+            ],
             'strictEqualityWithAStringDropsAStringableObject' => [
                 'code' => '<?php
                     final class A {
@@ -1942,6 +2122,17 @@ final class ValueTest extends TestCase
                         return (string) $v;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'looseEqualityWithAnArrayThatCanBeEmptyKeepsNullForCount' => [
+                'code' => '<?php
+                    function sizeOfOld(?array $old, array $new): int {
+                        if ($old == $new) {
+                            return count($old);
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'neverEqualsType' => [
                 'code' => '<?php

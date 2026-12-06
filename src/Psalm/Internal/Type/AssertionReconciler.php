@@ -98,6 +98,7 @@ use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
 use function array_merge;
 use function array_pop;
@@ -623,10 +624,10 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($existing_var_type->hasMixed()) {
-            if ($assertion instanceof IsLooselyEqual
-                && $new_type_part instanceof Scalar
-            ) {
-                return $existing_var_type;
+            if ($assertion instanceof IsLooselyEqual) {
+                return $new_type_part instanceof Scalar
+                    ? $existing_var_type
+                    : self::getLooselyEqualNonScalarType($codebase, $new_type_part);
             }
 
             return new Union([$new_type_part]);
@@ -1361,27 +1362,43 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * What a key-of<T> or value-of<T> is compared loosely as when it has nothing in common with the existing type: the
-     * bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, null and false
+     * where it is an array that can be empty
      */
-    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): Atomic
+    private static function getLooselyEqualNonScalarType(Codebase $codebase, Atomic $new_type_part): Union
+    {
+        if (SimpleAssertionReconciler::canBeStringableObject($codebase, $new_type_part)) {
+            return new Union([$new_type_part, new TString()]);
+        }
+
+        if (SimpleAssertionReconciler::getLooselyEqualJuggledAtomic(new TNull(), $new_type_part)) {
+            return new Union([$new_type_part, new TNull(), new TFalse()]);
+        }
+
+        return new Union([$new_type_part]);
+    }
+
+    /**
+     * What a key-of<T> or value-of<T> is compared loosely as when it has nothing in common with the existing type: the
+     * parts of the bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): array
     {
         if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
-            return $new_type_part;
+            return [$new_type_part];
         }
 
         $bound = $new_type_part instanceof TTemplateKeyOf
             ? TKeyOf::getArrayKeyType($new_type_part->as)
             : TValueOf::getValueType($new_type_part->as, $codebase);
 
-        if ($bound === null
-            || !$bound->isSingleAtomic()
-            || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null
-        ) {
-            return $new_type_part;
+        if ($bound === null || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null) {
+            return [$new_type_part];
         }
 
-        return $bound->getSingleAtomic();
+        return array_values($bound->getAtomicTypes());
     }
 
     /**
@@ -1402,15 +1419,32 @@ final class AssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
     ): Union {
-        $juggled_type = $assertion instanceof IsLooselyEqual
-            ? self::refineLooseEquality(
-                $statements_analyzer,
-                $assertion,
-                self::getJuggledBound($statements_analyzer->getCodebase(), $new_type_part, $existing_var_type),
-                $existing_var_type,
-                $negated,
-            )
-            : null;
+        $juggled_type = null;
+
+        if ($assertion instanceof IsLooselyEqual) {
+            $codebase = $statements_analyzer->getCodebase();
+
+            // the value is loosely equal to one of the parts of the bound
+            foreach (self::getJuggledBound($codebase, $new_type_part, $existing_var_type) as $bound_part) {
+                $juggled_part = self::refineLooseEquality(
+                    $statements_analyzer,
+                    $assertion,
+                    $bound_part,
+                    $existing_var_type,
+                    $negated,
+                );
+
+                if ($juggled_part === null) {
+                    $juggled_type = null;
+
+                    break;
+                }
+
+                $juggled_type = $juggled_type
+                    ? Type::combineUnionTypes($juggled_type, $juggled_part, $codebase)
+                    : $juggled_part;
+            }
+        }
 
         if ($juggled_type === null) {
             return self::refine(
@@ -1481,6 +1515,19 @@ final class AssertionReconciler extends Reconciler
                         $kept_types[] = $existing_type_part->replaceAs($as);
                     }
                 }
+
+                continue;
+            }
+
+            // a string is compared with an object with `__toString()` by its string form
+            if ($existing_type_part instanceof TString
+                && SimpleAssertionReconciler::canBeStringableObject(
+                    $statements_analyzer->getCodebase(),
+                    $new_type_part,
+                )
+            ) {
+                $juggled = true;
+                $kept_types[] = $existing_type_part;
 
                 continue;
             }
@@ -3206,6 +3253,164 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * A loose comparison with a literal keeps each member of the type that can be loosely equal to it, narrowed to the
+     * literal where only that value can be: `int|string $x == 5` keeps the strings, as `"5" == 5`
+     *
+     * @param array<string, Atomic> $existing_var_atomic_types
+     * @param string[]     $suppressed_issues
+     */
+    private static function handleLooseLiteralEquality(
+        StatementsAnalyzer $statements_analyzer,
+        Assertion $assertion,
+        TLiteralInt|TLiteralString|TLiteralFloat $assertion_type,
+        Union $existing_var_type,
+        array $existing_var_atomic_types,
+        string $old_var_type_string,
+        ?string $var_id,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $value_is_numeric = !$assertion_type instanceof TLiteralString
+            || self::isNumericString($assertion_type->value, $codebase->analysis_php_version_id);
+
+        $loosely_equal_types = [];
+        $narrowed = false;
+
+        foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
+            $loosely_equal_type = self::getLooselyEqualAtomic(
+                $codebase,
+                $assertion_type,
+                $existing_var_atomic_type,
+                $value_is_numeric,
+            );
+
+            if ($loosely_equal_type !== $existing_var_atomic_type) {
+                $narrowed = true;
+            }
+
+            if ($loosely_equal_type !== null) {
+                $loosely_equal_types[$loosely_equal_type->getKey()] = $loosely_equal_type;
+            }
+        }
+
+        if ($loosely_equal_types === []) {
+            if ($var_id !== null && $code_location) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $old_var_type_string,
+                    $var_id,
+                    $assertion,
+                    false,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            return Type::getNever();
+        }
+
+        if (!$narrowed) {
+            // the literal itself can only be equal to itself
+            if (count($existing_var_atomic_types) === 1
+                && $assertion_type->getKey() === array_key_first($existing_var_atomic_types)
+                && $var_id !== null
+                && $code_location
+            ) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $old_var_type_string,
+                    $var_id,
+                    $assertion,
+                    true,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            return $existing_var_type;
+        }
+
+        return new Union(array_values($loosely_equal_types), [
+            'from_docblock' => $existing_var_type->from_docblock,
+        ]);
+    }
+
+    /**
+     * What of a member of a type can be loosely equal to a literal: the member, the literal where the member can
+     * only be equal to it as that value, or null where it can't be equal to it at all
+     */
+    private static function getLooselyEqualAtomic(
+        Codebase $codebase,
+        TLiteralInt|TLiteralString|TLiteralFloat $assertion_type,
+        Atomic $existing_type,
+        bool $value_is_numeric,
+    ): ?Atomic {
+        $value = $assertion_type->value;
+
+        if ($existing_type instanceof TLiteralInt
+            || ($existing_type instanceof TLiteralFloat && !is_nan($existing_type->value))
+        ) {
+            // PHP compares a number and a numeric string by their numbers: `1 == "01"`, `10 == "1e1"`
+            if ($assertion_type instanceof TLiteralString) {
+                return (string) $existing_type->value === $value
+                    || ($value_is_numeric && $existing_type->value == $value)
+                    ? $existing_type
+                    : null;
+            }
+
+            return $existing_type->value == $value ? $existing_type : null;
+        }
+
+        if ($existing_type instanceof TLiteralString) {
+            if ($assertion_type instanceof TLiteralString) {
+                // two numeric strings are compared by their numbers: `"1" == "01"`
+                return $existing_type->value === $value
+                    || ($value_is_numeric
+                        && self::isNumericString($existing_type->value, $codebase->analysis_php_version_id)
+                        && $existing_type->value == $value)
+                    ? $existing_type
+                    : null;
+            }
+
+            return ($assertion_type instanceof TLiteralInt
+                    ? LiteralCast::toInt($existing_type->value)
+                    : (float) $existing_type->value) === $value
+                ? $existing_type
+                : null;
+        }
+
+        if ($existing_type instanceof TIntRange) {
+            return $assertion_type instanceof TLiteralInt
+                ? ($existing_type->contains($assertion_type->value) ? $assertion_type : null)
+                : $existing_type;
+        }
+
+        // a non-literal member of the literal's own type is that literal, one of another number or string type may
+        // be loosely equal to it in many forms
+        if ($existing_type instanceof TInt) {
+            return $assertion_type instanceof TLiteralInt ? $assertion_type : $existing_type;
+        }
+
+        if ($existing_type instanceof TFloat) {
+            return $assertion_type instanceof TLiteralFloat ? $assertion_type : $existing_type;
+        }
+
+        if ($existing_type instanceof TString) {
+            return $assertion_type instanceof TLiteralString ? $assertion_type : $existing_type;
+        }
+
+        // an object with `__toString()` is compared with a string by its string form
+        return $assertion_type instanceof TLiteralString
+            && SimpleAssertionReconciler::canBeStringableObject($codebase, $existing_type)
+            ? $existing_type
+            : null;
+    }
+
+    /**
      * @param array<string, Atomic> $existing_var_atomic_types
      * @param string[]     $suppressed_issues
      */
@@ -3238,6 +3443,21 @@ final class AssertionReconciler extends Reconciler
             return $compatible_int_type;
         }
 
+        if ($assertion instanceof IsLooselyEqual) {
+            return self::handleLooseLiteralEquality(
+                $statements_analyzer,
+                $assertion,
+                $assertion_type,
+                $existing_var_type,
+                $existing_var_atomic_types,
+                $old_var_type_string,
+                $var_id,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+            );
+        }
+
         foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
             if ($existing_var_atomic_type instanceof TIntRange && $existing_var_atomic_type->contains($value)) {
                 return $literal_asserted_type;
@@ -3266,38 +3486,6 @@ final class AssertionReconciler extends Reconciler
 
             if ($existing_var_atomic_type instanceof TInt && !$existing_var_atomic_type instanceof TLiteralInt) {
                 return $literal_asserted_type;
-            }
-
-            if ($assertion instanceof IsLooselyEqual
-                && $existing_var_atomic_type instanceof TLiteralFloat
-                && $existing_var_atomic_type->value == $value
-            ) {
-                return new Union([$existing_var_atomic_type]);
-            }
-
-            if ($assertion instanceof IsLooselyEqual
-                && $existing_var_atomic_type instanceof TLiteralString
-                && LiteralCast::toInt($existing_var_atomic_type->value) === $value
-            ) {
-                return new Union([$existing_var_atomic_type]);
-            }
-        }
-
-        //here we'll accept non-literal type that *could* match on loose equality and return the original type
-        foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
-            //here we'll accept non-literal type that *could* match on loose equality and return the original type
-            if ($assertion instanceof IsLooselyEqual) {
-                if ($existing_var_atomic_type instanceof TString
-                    && !$existing_var_atomic_type instanceof TLiteralString
-                ) {
-                    return $existing_var_type;
-                }
-
-                if ($existing_var_atomic_type instanceof TFloat
-                    && !$existing_var_atomic_type instanceof TLiteralFloat
-                ) {
-                    return $existing_var_type;
-                }
             }
         }
 
@@ -3330,33 +3518,6 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * An object with a `__toString()` can be loosely equal to a string: it stays in the type next to the literal
-     *
-     * @param array<string, Atomic> $existing_var_atomic_types
-     */
-    private static function addStringableObjects(
-        StatementsAnalyzer $statements_analyzer,
-        Assertion $assertion,
-        Union $literal_type,
-        array $existing_var_atomic_types,
-    ): Union {
-        if (!$assertion instanceof IsLooselyEqual) {
-            return $literal_type;
-        }
-
-        $codebase = $statements_analyzer->getCodebase();
-        $atomic_types = $literal_type->getAtomicTypes();
-
-        foreach ($existing_var_atomic_types as $atomic_type) {
-            if (SimpleAssertionReconciler::canBeStringableObject($codebase, $atomic_type)) {
-                $atomic_types[$atomic_type->getKey()] = $atomic_type;
-            }
-        }
-
-        return new Union(array_values($atomic_types), ['from_docblock' => $literal_type->from_docblock]);
-    }
-
-    /**
      * @param array<string, Atomic> $existing_var_atomic_types
      * @param string[]     $suppressed_issues
      */
@@ -3374,28 +3535,8 @@ final class AssertionReconciler extends Reconciler
     ): Union {
         $value = $assertion_type->value;
 
-        // PHP compares two numeric strings by their numbers: `"1" == "01"`
-        $loosely_equal_literals = [];
-
-        if ($assertion instanceof IsLooselyEqual
-            && self::isNumericString($value, $statements_analyzer->getCodebase()->analysis_php_version_id)
-        ) {
-            foreach ($existing_var_atomic_types as $key => $existing_var_atomic_type) {
-                if ($existing_var_atomic_type instanceof TLiteralString
-                    && $existing_var_atomic_type->value !== $value
-                    && self::isNumericString(
-                        $existing_var_atomic_type->value,
-                        $statements_analyzer->getCodebase()->analysis_php_version_id,
-                    )
-                    && $existing_var_atomic_type->value == $value
-                ) {
-                    $loosely_equal_literals[$key] = $existing_var_atomic_type;
-                }
-            }
-        }
-
         // we create the literal that is being asserted. We'll return this when we're sure this is the resulting type
-        $literal_asserted_type_string = new Union([$assertion_type, ...array_values($loosely_equal_literals)], [
+        $literal_asserted_type_string = new Union([$assertion_type], [
             'from_docblock' => $existing_var_type->from_docblock,
         ]);
 
@@ -3410,6 +3551,21 @@ final class AssertionReconciler extends Reconciler
 
         if ($compatible_string_type !== null) {
             return $compatible_string_type;
+        }
+
+        if ($assertion instanceof IsLooselyEqual) {
+            return self::handleLooseLiteralEquality(
+                $statements_analyzer,
+                $assertion,
+                $assertion_type,
+                $existing_var_type,
+                $existing_var_atomic_types,
+                $old_var_type_string,
+                $var_id,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+            );
         }
 
         foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
@@ -3432,72 +3588,12 @@ final class AssertionReconciler extends Reconciler
                     return $existing_var_type;
                 }
 
-                return self::addStringableObjects(
-                    $statements_analyzer,
-                    $assertion,
-                    $literal_asserted_type_string,
-                    $existing_var_atomic_types,
-                );
+                return $literal_asserted_type_string;
             }
 
             if ($existing_var_atomic_type instanceof TString && !$existing_var_atomic_type instanceof TLiteralString) {
-                return self::addStringableObjects(
-                    $statements_analyzer,
-                    $assertion,
-                    $literal_asserted_type_string,
-                    $existing_var_atomic_types,
-                );
+                return $literal_asserted_type_string;
             }
-
-            if ($assertion instanceof IsLooselyEqual
-                && $existing_var_atomic_type instanceof TLiteralInt
-                && (string)$existing_var_atomic_type->value === $value
-            ) {
-                return new Union([$existing_var_atomic_type]);
-            }
-
-            if ($assertion instanceof IsLooselyEqual
-                && $existing_var_atomic_type instanceof TLiteralFloat
-                && !is_nan($existing_var_atomic_type->value) // NAN is not equal to anything
-                && (string)$existing_var_atomic_type->value === $value
-            ) {
-                return new Union([$existing_var_atomic_type]);
-            }
-        }
-
-        //here we'll accept non-literal type that *could* match on loose equality and return the original type
-        foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
-            //here we'll accept non-literal type that *could* match on loose equality and return the original type
-            if ($assertion instanceof IsLooselyEqual) {
-                if ($existing_var_atomic_type instanceof TInt
-                    && !$existing_var_atomic_type instanceof TLiteralInt
-                ) {
-                    return $existing_var_type;
-                }
-
-                if ($existing_var_atomic_type instanceof TFloat
-                    && !$existing_var_atomic_type instanceof TLiteralFloat
-                ) {
-                    return $existing_var_type;
-                }
-            }
-        }
-
-        if ($assertion instanceof IsLooselyEqual) {
-            foreach ($existing_var_atomic_types as $key => $existing_var_atomic_type) {
-                if (SimpleAssertionReconciler::canBeStringableObject(
-                    $statements_analyzer->getCodebase(),
-                    $existing_var_atomic_type,
-                )) {
-                    $loosely_equal_literals[$key] = $existing_var_atomic_type;
-                }
-            }
-        }
-
-        if ($loosely_equal_literals !== []) {
-            return new Union(array_values($loosely_equal_literals), [
-                'from_docblock' => $existing_var_type->from_docblock,
-            ]);
         }
 
         //if we're here, no type was eligible for the given literal. We'll emit an impossible error for this assertion
@@ -3551,6 +3647,21 @@ final class AssertionReconciler extends Reconciler
             return $compatible_float_type;
         }
 
+        if ($assertion instanceof IsLooselyEqual) {
+            return self::handleLooseLiteralEquality(
+                $statements_analyzer,
+                $assertion,
+                $assertion_type,
+                $existing_var_type,
+                $existing_var_atomic_types,
+                $old_var_type_string,
+                $var_id,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+            );
+        }
+
         foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
             if ($existing_var_atomic_type instanceof TLiteralFloat && $existing_var_atomic_type->value === $value) {
                 //if we're here, we check that we had at least another type in the union, otherwise it's redundant
@@ -3576,37 +3687,6 @@ final class AssertionReconciler extends Reconciler
 
             if ($existing_var_atomic_type instanceof TFloat && !$existing_var_atomic_type instanceof TLiteralFloat) {
                 return $literal_asserted_type;
-            }
-
-            if ($assertion instanceof IsLooselyEqual
-                && $existing_var_atomic_type instanceof TLiteralInt
-                && (float)$existing_var_atomic_type->value === $value
-            ) {
-                return new Union([$existing_var_atomic_type]);
-            }
-
-            if ($assertion instanceof IsLooselyEqual
-                && $existing_var_atomic_type instanceof TLiteralString
-                && (float)$existing_var_atomic_type->value === $value
-            ) {
-                return new Union([$existing_var_atomic_type]);
-            }
-        }
-
-        //here we'll accept non-literal type that *could* match on loose equality and return the original type
-        foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
-            if ($assertion instanceof IsLooselyEqual) {
-                if ($existing_var_atomic_type instanceof TInt
-                    && !$existing_var_atomic_type instanceof TLiteralInt
-                ) {
-                    return $existing_var_type;
-                }
-
-                if ($existing_var_atomic_type instanceof TString
-                    && !$existing_var_atomic_type instanceof TLiteralString
-                ) {
-                    return $existing_var_type;
-                }
             }
         }
 
@@ -3725,6 +3805,11 @@ final class AssertionReconciler extends Reconciler
                 return new Union([$assertion_type], [
                     'from_docblock' => $existing_var_type->from_docblock,
                 ]);
+            }
+
+            // an int or a string key can be loosely equal to a float: `1 == 1.0`
+            if ($is_loose_equality && $existing_var_atomic_type instanceof TArrayKey) {
+                return $existing_var_type;
             }
         }
 
