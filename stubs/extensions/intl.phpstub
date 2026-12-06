@@ -104,6 +104,47 @@ class NumberFormatter
     public const TYPE_INT64 = 2;
     public const TYPE_DOUBLE = 3;
     public const TYPE_CURRENCY = 4;
+
+    public function __construct(string $locale, int $style, string|null $pattern = null) {}
+
+    public static function create(string $locale, int $style, string|null $pattern = null): NumberFormatter|null {}
+
+    public function format(float|int $num, int $type = 0): false|string {}
+
+    public function formatCurrency(float $amount, string $currency): false|string {}
+
+    public function getAttribute(int $attribute): false|float|int {}
+
+    public function getErrorCode(): int {}
+
+    public function getErrorMessage(): string {}
+
+    public function getLocale(int $type = 0): false|string {}
+
+    public function getPattern(): false|string {}
+
+    public function getSymbol(int $symbol): false|string {}
+
+    public function getTextAttribute(int $attribute): false|string {}
+
+    /**
+     * @param-out int $offset
+     */
+    public function parse(string $string, int $type = 0, int &$offset = 0): false|float|int {}
+
+    /**
+     * @param-out string $currency
+     * @param-out int $offset
+     */
+    public function parseCurrency(string $string, mixed &$currency, int &$offset = 0): false|float {}
+
+    public function setAttribute(int $attribute, float|int $value): bool {}
+
+    public function setPattern(string $pattern): bool {}
+
+    public function setSymbol(int $symbol, string $value): bool {}
+
+    public function setTextAttribute(int $attribute, string $value): bool {}
 }
 
 class IntlDateFormatter
@@ -119,6 +160,66 @@ class IntlDateFormatter
     public const RELATIVE_SHORT = 131;
     public const TRADITIONAL = 0;
     public const GREGORIAN = 1;
+
+    public function __construct(string|null $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, string|null $pattern = null) {}
+
+    public static function create(string|null $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, string|null $pattern = null): IntlDateFormatter|null {}
+
+    /**
+     * @param DateTimeInterface|IntlCalendar|array{0?: int, 1?: int, 2?: int, 3?: int, 4?: int, 5?: int, 6?: int, 7?: int, 8?: int, tm_hour?: int, tm_isdst?: int, tm_mday?: int, tm_min?: int, tm_mon?: int, tm_sec?: int, tm_wday?: int, tm_yday?: int, tm_year?: int}|float|int|string $datetime
+     */
+    public function format(DateTimeInterface|IntlCalendar|array|float|int|string $datetime): false|string {}
+
+    /**
+     * @param array{0: int, 1: int}|int|null|string $format
+     */
+    public function formatObject(DateTimeInterface|IntlCalendar $datetime, array|int|string|null $format = null, string|null $locale = null): false|string {}
+
+    public function getCalendar(): false|int {}
+
+    public function getCalendarObject(): IntlCalendar|false|null {}
+
+    public function getDateType(): false|int {}
+
+    public function getErrorCode(): int {}
+
+    public function getErrorMessage(): string {}
+
+    public function getLocale(int $type = 0): false|string {}
+
+    public function getPattern(): false|string {}
+
+    public function getTimeType(): false|int {}
+
+    public function getTimeZone(): IntlTimeZone|false {}
+
+    public function getTimeZoneId(): false|string {}
+
+    public function isLenient(): bool {}
+
+    /**
+     * @param-out int $offset
+     * @return array<array-key, mixed>|false
+     */
+    public function localtime(string $string, int &$offset = 0): array|false {}
+
+    /**
+     * @param-out int $offset
+     */
+    public function parse(string $string, int &$offset = 0): false|float|int {}
+
+    /**
+     * @param-out int $offset
+     */
+    public function parseToCalendar(string $string, mixed &$offset = null): false|float|int {}
+
+    public function setCalendar(IntlCalendar|int|null $calendar): bool {}
+
+    public function setLenient(bool $lenient): void {}
+
+    public function setPattern(string $pattern): bool {}
+
+    public function setTimeZone(DateTimeZone|IntlTimeZone|string|null $timezone): bool {}
 }
 
 class Collator
@@ -147,6 +248,43 @@ class Collator
     public const SORT_REGULAR = 0;
     public const SORT_STRING = 1;
     public const SORT_NUMERIC = 2;
+
+    public function __construct(string $locale) {}
+
+    /**
+     * @param array<array-key, mixed> $array
+     */
+    public function asort(array &$array, int $flags = 0): bool {}
+
+    public function compare(string $string1, string $string2): false|int {}
+
+    public static function create(string $locale): Collator|null {}
+
+    public function getAttribute(int $attribute): false|int {}
+
+    public function getErrorCode(): int {}
+
+    public function getErrorMessage(): string {}
+
+    public function getLocale(int $type): false|string {}
+
+    public function getSortKey(string $string): false|string {}
+
+    public function getStrength(): int {}
+
+    public function setAttribute(int $attribute, int $value): bool {}
+
+    public function setStrength(int $strength): true {}
+
+    /**
+     * @param array<array-key, mixed> $array
+     */
+    public function sort(array &$array, int $flags = 0): bool {}
+
+    /**
+     * @param array<array-key, mixed> $array
+     */
+    public function sortWithSortKeys(array &$array): bool {}
 }
 
 class Locale
@@ -161,6 +299,57 @@ class Locale
     public const PRIVATE_TAG = 'private';
     public const ACTUAL_LOCALE = 0;
     public const VALID_LOCALE = 1;
+
+    public static function acceptFromHttp(string $header): false|string {}
+
+    public static function canonicalize(string $locale): string|null {}
+
+    /**
+     * @param array<array-key, mixed> $subtags
+     */
+    public static function composeLocale(array $subtags): false|string {}
+
+    public static function filterMatches(string $languageTag, string $locale, bool $canonicalize = false): bool|null {}
+
+    /**
+     * @return array<array-key, mixed>|null
+     */
+    public static function getAllVariants(string $locale): array|null {}
+
+    public static function getDefault(): string {}
+
+    public static function getDisplayLanguage(string $locale, string|null $displayLocale = null): false|string {}
+
+    public static function getDisplayName(string $locale, string|null $displayLocale = null): false|string {}
+
+    public static function getDisplayRegion(string $locale, string|null $displayLocale = null): false|string {}
+
+    public static function getDisplayScript(string $locale, string|null $displayLocale = null): false|string {}
+
+    public static function getDisplayVariant(string $locale, string|null $displayLocale = null): false|string {}
+
+    /**
+     * @return array<array-key, mixed>|false|null
+     */
+    public static function getKeywords(string $locale): array|false|null {}
+
+    public static function getPrimaryLanguage(string $locale): string|null {}
+
+    public static function getRegion(string $locale): string|null {}
+
+    public static function getScript(string $locale): string|null {}
+
+    /**
+     * @param array<array-key, mixed> $languageTag
+     */
+    public static function lookup(array $languageTag, string $locale, bool $canonicalize = false, string|null $defaultLocale = null): string|null {}
+
+    /**
+     * @return array<array-key, mixed>|null
+     */
+    public static function parseLocale(string $locale): array|null {}
+
+    public static function setDefault(string $locale): true {}
 }
 
 /** @since 8.5 */

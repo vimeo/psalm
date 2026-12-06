@@ -2227,9 +2227,9 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * The polyfill of an extension is scanned before the stub of the extension, which replaces it
+     * The polyfill of an extension is scanned before the stub of the extension, whose methods override the polyfill ones
      */
-    public function testExtensionStubReplacesThePolyfillScannedBeforeIt(): void
+    public function testExtensionStubMethodsOverrideThoseOfAPolyfillScannedBeforeIt(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(

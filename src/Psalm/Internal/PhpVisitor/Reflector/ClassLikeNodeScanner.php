@@ -259,35 +259,8 @@ final class ClassLikeNodeScanner
                     $is_classlike_overridden = true;
                     $is_overriding_stub = $duplicate_storage->stubbed;
                     // we're overwriting some methods
-                    if ($duplicate_storage->user_defined
-                        && !$duplicate_storage->stubbed
-                        && $this->config->getExtensionOfStub($this->file_path) !== null
-                    ) {
-                        // the stub of an extension replaces the declaration of a file scanned before it (a polyfill):
-                        // its parent, methods and constants must not survive, and the stub refines the native class
-                        // as it does when nothing was scanned before it
-                        $dependent_classlikes = $duplicate_storage->dependent_classlikes;
-                        $this->codebase->classlike_storage_provider->remove(
-                            $fq_classlike_name,
-                            $duplicate_storage->stmt_location->file_path ?? $this->file_path,
-                        );
-                        $this->codebase->scanner->registerReflectedClassLikeStorage($fq_classlike_name);
-
-                        if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                            $storage = $this->storage
-                                = $this->codebase->classlike_storage_provider->get($fq_classlike_name_lc);
-                            $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
-                        } else {
-                            $storage = $this->storage
-                                = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
-                        }
-
-                        $storage->dependent_classlikes = $dependent_classlikes;
-                    } else {
-                        $storage = $this->storage = $duplicate_storage;
-                        $this->codebase->classlike_storage_provider->makeNew(strtolower($fq_classlike_name));
-                    }
-
+                    $storage = $this->storage = $duplicate_storage;
+                    $this->codebase->classlike_storage_provider->makeNew(strtolower($fq_classlike_name));
                     $storage->populated = false;
                     $storage->class_implements = []; // we do this because reflection reports
                     $storage->parent_interfaces = [];
