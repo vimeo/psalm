@@ -188,15 +188,25 @@ final class PersistedCacheTest extends TestCase
         $this->createCache($attributes)->getItem('key', 'hash1');
     }
 
-    public function testUnreadableConsolidatedCacheThrows(): void
+    /** @return iterable<string, array{string, string}> */
+    public static function providerUnreadableConsolidatedCache(): iterable
     {
-        $cache = $this->createCache();
+        yield 'garbage' => ['', 'not a serialized value'];
+        // igbinary returns false or null for these instead of throwing
+        yield 'empty, igbinary serializer' => ['serializer="igbinary" compressor="off"', ''];
+        yield 'garbage, igbinary serializer' => ['serializer="igbinary" compressor="off"', 'not a serialized value'];
+    }
+
+    /** @dataProvider providerUnreadableConsolidatedCache */
+    public function testUnreadableConsolidatedCacheThrows(string $attributes, string $contents): void
+    {
+        $cache = $this->createCache($attributes);
         $cache->saveItem('key', ['serializable'], 'hash1');
         $cache->consolidate();
 
         foreach ($this->cacheFiles() as $file) {
             if (basename($file) === 'consolidated') {
-                file_put_contents($file, 'not a serialized value');
+                file_put_contents($file, $contents);
             }
         }
 
@@ -205,6 +215,6 @@ final class PersistedCacheTest extends TestCase
             '/^Could not unserialize the consolidated cache .+consolidated\\. .+--clear-cache.+ Cause: ./',
         );
 
-        $this->createCache();
+        $this->createCache($attributes);
     }
 }
