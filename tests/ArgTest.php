@@ -1239,7 +1239,7 @@ final class ArgTest extends TestCase
                     function f(array $a, array $b): void {
                         array_merge($a, ...["key" => $b]);
                     }',
-                'error_message' => 'Parameter $key does not exist on function array_merge',
+                'error_message' => 'NamedArgumentNotAllowed - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:44',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
