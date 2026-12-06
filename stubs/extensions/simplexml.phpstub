@@ -59,7 +59,7 @@ class SimpleXMLElement implements Traversable, Countable
     /** @return array<string, string> */
     public function getNamespaces(bool $recursive = false): array {}
 
-    /** @return array|false */
+    /** @return array<string, string>|false */
     public function getDocNamespaces(bool $recursive = false, bool $fromRoot = true) {}
 
     public function children(?string $namespaceOrPrefix = null, bool $isPrefix = false): ?SimpleXMLElement {}

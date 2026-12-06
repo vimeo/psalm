@@ -595,7 +595,7 @@ trait UnionTrait
     {
         return isset($this->types['array'])
             && $this->types['array'] instanceof TKeyedArray
-            && $this->types['array']->disjoint_shapes !== null;
+            && $this->types['array']->hasDisjointMembers();
     }
 
     /**

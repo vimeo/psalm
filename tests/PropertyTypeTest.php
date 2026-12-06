@@ -1208,6 +1208,91 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        const A = 1;
+                        const B = 2;
+                    }
+
+                    final class Flags extends Base {
+                        /** @var self::A&int<1, 1> */
+                        public int $one = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsOfTheUsingClassInATraitMethodDocblock' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait Flagged {
+                        /** @param self::A&self::B $flag */
+                        public function set(int $flag): void {}
+
+                        /** @param static::A&static::B $flag */
+                        public function setLate(int $flag): void {}
+                    }
+
+                    final class Flags {
+                        use Flagged;
+
+                        const A = 1;
+                        const B = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsInAPropertyTypeOfATraitUsedByTwoClassesIsNotChecked' => [
+                'code' => '<?php
+                    trait FlaggedFirstBad {
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }
+
+                    trait FlaggedFirstGood {
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }
+
+                    final class Bad { use FlaggedFirstBad; const A = 1; const B = 2; }
+                    final class Good { use FlaggedFirstBad; const A = 1; const B = 1; }
+
+                    final class Good2 { use FlaggedFirstGood; const A = 1; const B = 1; }
+                    final class Bad2 { use FlaggedFirstGood; const A = 1; const B = 2; }',
+            ],
+            'intersectionOfClassConstantsInThePropertyTypeOfAParentUsesItsConstants' => [
+                'code' => '<?php
+                    final class Child extends Base {}
+
+                    class Base {
+                        private const A = 1;
+
+                        /** @var self::A&int<0, 5> */
+                        public int $flag = 1;
+                    }',
+            ],
+            'propertyAMethodSetsReadInAnArgumentOfALaterCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct() {
+                            $this->setP("a");
+                            $this->setQ($this->p);
+                            echo $this->q;
+                        }
+
+                        private function setP(string $p): void {
+                            $this->p = $p;
+                        }
+
+                        private function setQ(string $q): void {
+                            $this->q = $q;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'staticInThePropertyTypeOfAParentIsTheClassOfTheObjectRead' => [
                 'code' => '<?php
                     class Node {
@@ -6331,6 +6416,82 @@ final class PropertyTypeTest extends TestCase
                     '$p===' => '1',
                 ],
             ],
+            'castObjectPropertyMissingFromItsShapeReadAfterAssignmentHasTheAssignedType' => [
+                'code' => '<?php
+                    $o = (object) ["p" => 1];
+                    $o->q = "a";
+                    $q = $o->q;
+                    $o->f = static fn(): int => 1;
+                    $f = $o->f;',
+                'assertions' => [
+                    '$q===' => '\'a\'',
+                    '$f===' => 'Closure[pure]():1',
+                ],
+            ],
+            'stdClassObjectShapeParamPropertyMissingFromItsShapeReadAfterAssignmentHasTheAssignedType' => [
+                'code' => '<?php
+                    /** @param object{p: int}&stdClass $o */
+                    function f(object $o): void {
+                        $o->q = "a";
+                        $q = $o->q;
+                        /** @psalm-check-type-exact $q = \'a\' */
+                    }',
+            ],
+            'castObjectPropertyAssignedBeforeABranchWritingAnotherOfItsPropertiesKeepsItsType' => [
+                'code' => '<?php
+                    function w(stdClass $o): void {
+                        $o->vars = 1;
+                    }
+
+                    function f(bool $b): int {
+                        $o = (object) ["p" => null, "vars" => 0];
+                        $o->p = 1;
+                        if ($b) {
+                            w($o);
+                        }
+                        return $o->p;
+                    }',
+            ],
+            'castObjectPropertyAssignedInABranchWritingAnotherOfItsPropertiesIsCombined' => [
+                'code' => '<?php
+                    function w(stdClass $o): void {
+                        $o->vars = 1;
+                    }
+
+                    function f(bool $b): void {
+                        $o = (object) ["p" => null, "vars" => 0];
+                        $o->p = 1;
+                        if ($b) {
+                            $o->p = "a";
+                            w($o);
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = \'a\'|1 */
+                    }',
+            ],
+            'propertyHoldingAClosureThatCapturesItsObjectKeepsItsTypeAfterACallItIsPassedTo' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $o = new stdClass();
+                        $o->cb = static function (array $m) use ($o): string {
+                            return (string) $m[0];
+                        };
+                        preg_replace_callback("#x#", $o->cb, $s);
+                        $cb = $o->cb;
+                        /** @psalm-check-type-exact $cb = pure-Closure(array<array-key, mixed>):string */
+                    }',
+            ],
+            'objectShapePropertyMissingFromTheShapeReadAfterAssignmentIsMixed' => [
+                'code' => '<?php
+                    /** @param object{p: int} $o */
+                    function f(object $o): void {
+                        $o->q = "a";
+                        $q = $o->q;
+                        /** @psalm-check-type-exact $q = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
         ];
     }
 
@@ -6341,6 +6502,73 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'intersectionOfClassConstantsWithNoCommonValueAsAPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Flags {
+                        const A = 1;
+                        const B = 2;
+
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - No value has all the types of the intersection',
+            ],
+            'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            $this->init($this->p);
+                        }
+
+                        private function init(string $p): void {
+                            $this->p = $p;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => [],
+            ],
+            'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            $this->init(strtoupper($this->p) . "x");
+                        }
+
+                        private function init(string $p): void {
+                            $this->p = $p;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:52',
+                'error_levels' => [],
+            ],
+            'propertyAMethodSetsReadInTheArgumentOfACallBeforeItIsCalled' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct() {
+                            $this->setP("a");
+                            $this->setQ($this->q);
+                        }
+
+                        private function setP(string $p): void {
+                            $this->p = $p;
+                        }
+
+                        private function setQ(string $q): void {
+                            $this->q = $q;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+            ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
                     class A {

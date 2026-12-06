@@ -6,6 +6,7 @@ namespace Psalm\Internal;
 
 use Override;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsClassEqual;
 use Psalm\Storage\Assertion\IsEqualIsset;
@@ -323,6 +324,7 @@ final class Clause implements Stringable
                     if (!$assertion instanceof IsIsset
                         && !$assertion instanceof IsEqualIsset
                         && !$assertion instanceof NonEmpty
+                        && !$assertion instanceof ArrayKeyExists
                     ) {
                         return new self([], $cond_object_id, $cond_object_id, true);
                     }

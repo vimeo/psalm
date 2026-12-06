@@ -127,6 +127,20 @@ final class StaticPropertyFetchAnalyzer
             }
         }
 
+        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
+        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
+            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
+
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $referenced_class_storage,
+                $referenced_class_storage->name,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
+        }
+
         if ($fq_class_name
             && $codebase->methods_to_move
             && $context->calling_method_id

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -16,6 +18,61 @@ final class EmptyTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testArrayKeyExistsOfAMixedVariableLeavesItSetOutsideTheCondition(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function mixedValue() {
+                    return json_decode("{}", true);
+                }
+
+                /** @param mixed $_m */
+                function takesMixed($_m): void {}
+
+                function inWhile(): void {
+                    if (rand(0, 1)) {
+                        $a = mixedValue();
+                    }
+
+                    while (!array_key_exists("k", $a)) {
+                        $a = mixedValue();
+                    }
+
+                    takesMixed($a);
+                }
+
+                function inIf(): void {
+                    if (rand(0, 1)) {
+                        $a = mixedValue();
+                    }
+
+                    if (!array_key_exists("k", $a)) {
+                        return;
+                    }
+
+                    takesMixed($a);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyUndefinedVariable') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        // the condition reads the variable; once it is false, the variable is set
+        self::assertSame([15, 27], $lines);
+    }
+
     /**
      * @psalm-pure
      */
@@ -23,6 +80,122 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function mixedValue() {
+                        return json_decode("{}", true);
+                    }
+
+                    /** @param mixed $_m */
+                    function takesMixed($_m): void {}
+
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            $a = mixedValue();
+                        }
+
+                        while (!isset($a["k"])) {
+                            $a = mixedValue();
+                        }
+
+                        takesMixed($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
+            ],
+            'forLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function mixedValue() {
+                        return json_decode("{}", true);
+                    }
+
+                    /** @param mixed $_m */
+                    function takesMixed($_m): void {}
+
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            $a = mixedValue();
+                        }
+
+                        for (; !isset($a["k"]); ) {
+                            $a = mixedValue();
+                        }
+
+                        takesMixed($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
+            ],
+            'whileLeftOnceAPropertyOfAMixedVariableIsSetLeavesTheVariableSet' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function mixedValue() {
+                        return json_decode("{}", true);
+                    }
+
+                    /** @param mixed $_m */
+                    function takesMixed($_m): void {}
+
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            $p = mixedValue();
+                        }
+
+                        while (!isset($p->a)) {
+                            $p = mixedValue();
+                        }
+
+                        takesMixed($p);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'MixedPropertyFetch'],
+            ],
+            'offsetOfAMixedVariableInAnAndConditionOfAWhileOrAssertNarrowsItAsInAnIf' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p, mixed $q, mixed $r): void {
+                        if (!empty($p["a"]) && rand(0, 1)) {
+                            g($p["b"]);
+                        }
+
+                        while (!empty($q["a"]) && rand(0, 1)) {
+                            g($q["b"]);
+                            break;
+                        }
+
+                        assert(!empty($r["a"]) && rand(0, 1));
+                        g($r["b"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAVariableTheConditionAlsoNarrowsIsKnownInAWhileAndAndAssert' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p, mixed $q, mixed $r): void {
+                        while (is_array($p) && !empty($p["a"])) {
+                            g($p["a"]);
+                            break;
+                        }
+
+                        $_ = is_array($q) && !empty($q["a"]) && g($q["a"]);
+
+                        assert(is_array($r) && !empty($r["a"]));
+                        g($r["a"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'emptyOnRequiredKeyOfANestedShape' => [
                 'code' => '<?php
                     /**
@@ -1180,6 +1353,36 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonEmptyOffsetInAWhileConditionLeavesAMixedVariableMixed' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p): void {
+                        while (!empty($p["a"])) {
+                            g($p["b"]);
+                            break;
+                        }
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31 - Cannot access array value on mixed variable $p',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertedNonEmptyOffsetLeavesAMixedVariableMixed' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p): void {
+                        assert(!empty($p["a"]));
+                        g($p["b"]);
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:27 - Cannot access array value on mixed variable $p',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'shapeWithOtherKeysThanANonEmptyShapeIsNotOne' => [
                 'code' => '<?php
                     /** @param non-empty-array{a?: int, b?: int} $x */
