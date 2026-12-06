@@ -9151,6 +9151,16 @@ final class ConditionalTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'looseInequalityOfLiteralsOfAnotherKindThatCannotBeEqualIsRedundant' => [
+                'code' => '<?php
+                    function f(bool $flag): void {
+                        $x = $flag ? 2 : "3";
+                        if ($x != 1) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'ctypeDigitDoesNotMakeAnIntAString' => [
                 'code' => '<?php
                     /** @param int|string $id */
