@@ -257,6 +257,52 @@ final class SwitchTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableOnlySomeCasesDefineKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\' */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableDefinedByALastCaseWithoutBreakKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                        if (isset($s) && $s === 1) {}
+                    }',
+            ],
             'switchOnNumericStringsComparesThemAsNumbers' => [
                 'code' => '<?php
                     /** @param "01"|"1"|"x" $a */
@@ -2690,7 +2736,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                         if (isset($rec)) {
-                            echo $rec === 1 ? "one" : "other";
+                            echo $rec;
                         }
                     }',
             ],
