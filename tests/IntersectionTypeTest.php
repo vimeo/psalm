@@ -161,6 +161,17 @@ final class IntersectionTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classLeadsIterableAfterLeadingObjectShape' => [
+                'code' => '<?php
+                    $o = new stdClass();
+                    /** @var object{a: int}&iterable<int, string>&ArrayObject<int, string> $x */
+                    $x = $o;
+                    $y = $x;',
+                'assertions' => [
+                    '$y===' => 'ArrayObject<int, string>&iterable<int, string>&object{a:int}',
+                ],
+                'ignored_issues' => [],
+            ],
             'iterableIntersectionAcceptsObjectsOfEachType' => [
                 'code' => '<?php
                     /** @param iterable<int, string>&Countable $x */

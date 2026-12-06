@@ -54,6 +54,16 @@ final class ObjectShapeIntersection
 
         $primary = $other_types[0] ?? null;
 
+        if ($types[0] instanceof TObjectWithProperties) {
+            // a class or template leads an iterable or callable object, as it does when it is written first
+            foreach ($other_types as $other_type) {
+                if ($other_type instanceof TNamedObject || $other_type instanceof TTemplateParam) {
+                    $primary = $other_type;
+                    break;
+                }
+            }
+        }
+
         if ($primary === null) {
             assert($shape !== null);
             $primary = $shape;
