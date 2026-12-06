@@ -159,6 +159,14 @@ final class ArgTest extends TestCase
                 'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '8.0',
             ],
+            'namedArgumentOfSplObjectStorageUnserializeUsesThePhp8Name' => [
+                'code' => '<?php
+                    $storage = new SplObjectStorage();
+                    $storage->unserialize(data: "");',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
+            ],
             'arrayIteratorSubclassMayNameTheOffsetParameterLikeArrayAccessOrLikeTheClass' => [
                 'code' => '<?php
                     /**
