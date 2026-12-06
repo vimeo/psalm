@@ -4267,6 +4267,17 @@ final class ArrayFunctionCallTest extends TestCase
                     '$result' => 'list<non-empty-list<string>>',
                 ],
             ],
+            'arrayChunkPreserveKeysBool' => [
+                'code' => '<?php
+                    /** @var array<string, float> $arr */
+                    $result = array_chunk($arr, 2, (bool) rand(0, 1));
+                    /** @var list<string> $list */
+                    $listResult = array_chunk($list, 2, (bool) rand(0, 1));',
+                'assertions' => [
+                    '$result' => 'list<non-empty-array<int<0, max>|string, float>>',
+                    '$listResult' => 'list<non-empty-array<int<0, max>, string>>',
+                ],
+            ],
             'arrayChunkMixed' => [
                 'code' => '<?php
                     /** @var array{a: mixed, b: mixed, c: mixed} $arr */
