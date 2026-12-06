@@ -1738,7 +1738,7 @@ final class StarProjectionTest extends TestCase
                     $handlers = new Handlers();
                     $handler = $handlers->first();',
                 'assertions' => [
-                    '$pair===' => 'Pair<*, int>',
+                    '$pair===' => 'Pair<covariant Post, int>',
                     '$handler===' => 'Closure[impure](never):void',
                 ],
                 'ignored_issues' => [],
