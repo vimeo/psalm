@@ -66,12 +66,15 @@ final class IssetTest extends TestCase
     public function testNullsafeFetchesOfAnIssetChainAreRedundantOnlyAsFetches(): void
     {
         $this->testConfig->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
             final class Foo {
                 public string $bar = "";
                 public ?Foo $next = null;
+                public null $nothing = null;
+                /** @var array<string, int> */
+                public array $items = [];
                 public function m(): ?Foo {
                     return null;
                 }
@@ -125,6 +128,22 @@ final class IssetTest extends TestCase
                 return $foo?->bar;
             }
 
+            function nextKey(): string {
+                return "k";
+            }
+
+            function computedOffsetIsSkipped(?Foo $foo): int {
+                return $foo?->items[nextKey()] ?? 0;
+            }
+
+            function castBreaksTheChain(?Foo $foo): bool {
+                return empty((string) $foo?->bar);
+            }
+
+            function nothingIsSet(?Foo $foo): bool {
+                return isset($foo?->nothing) ? true : false;
+            }
+
             function rootIsNotAChainLink(?Foo $foo, Foo $d): string {
                 $a = ($x = $foo?->next)->bar ?? "d";
                 $b = ($foo?->next ?: $d)->bar ?? "d";
@@ -145,14 +164,16 @@ final class IssetTest extends TestCase
 
         self::assertSame(
             [
-                'RedundantNullsafeOperator 15:30-40',
-                'RedundantNullsafeOperator 19:24-34',
-                'RedundantNullsafeOperator 23:30-41',
-                'RedundantNullsafeOperator 27:24-35',
-                'RedundantNullsafeOperator 27:24-41',
-                'RedundantNullsafeOperator 31:30-46',
-                'RedundantNullsafeOperator 35:24-40',
-                'RedundantNullsafeOperator 39:24-33',
+                'RedundantNullsafeOperator 18:30-40',
+                'RedundantNullsafeOperator 22:24-34',
+                'RedundantNullsafeOperator 26:30-41',
+                'RedundantNullsafeOperator 30:24-35',
+                'RedundantNullsafeOperator 30:24-41',
+                'RedundantNullsafeOperator 34:30-46',
+                'RedundantNullsafeOperator 38:24-40',
+                'RedundantNullsafeOperator 42:24-33',
+                'RedundantNullsafeOperator 74:30-44',
+                'TypeDoesNotContainType 74:24-45',
             ],
             $issues,
         );

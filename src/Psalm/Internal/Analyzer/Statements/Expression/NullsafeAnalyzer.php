@@ -197,15 +197,24 @@ final class NullsafeAnalyzer
 
     /**
      * Marks the nullsafe fetches that isset(), empty() and `??` read in isset mode: the links of the chain of fetches
-     * above its root, which is read as anywhere else (`($a = $b?->c)->d ?? 1` needs the `?->`)
+     * above its root, which is read as anywhere else (`($a = $b?->c)->d ?? 1` needs the `?->`). Where an offset or a
+     * property name above a link is computed, the `?->` stays needed: it skips their evaluation for a null receiver.
      */
     public static function markIssetChain(PhpParser\Node\Expr $expr): void
     {
+        $skipped_is_pure = true;
+
         while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $expr instanceof PhpParser\Node\Expr\PropertyFetch
             || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
         ) {
-            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $skipped_is_pure = $skipped_is_pure && self::isPureOperand($expr->dim);
+            } else {
+                $skipped_is_pure = $skipped_is_pure && $expr->name instanceof PhpParser\Node\Identifier;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch && $skipped_is_pure) {
                 $expr->setAttribute(self::ISSET_CHAIN_ATTRIBUTE, true);
             }
 
@@ -213,6 +222,17 @@ final class NullsafeAnalyzer
         }
     }
 
+    /**
+     * @psalm-pure
+     */
+    private static function isPureOperand(?PhpParser\Node $operand): bool
+    {
+        return $operand === null
+            || $operand instanceof PhpParser\Node\Scalar
+            || $operand instanceof PhpParser\Node\Expr\Variable
+            || $operand instanceof PhpParser\Node\Expr\ConstFetch
+            || $operand instanceof PhpParser\Node\Expr\ClassConstFetch;
+    }
     /**
      * @param PhpParser\Node\Expr\NullsafePropertyFetch|PhpParser\Node\Expr\NullsafeMethodCall $stmt
      */

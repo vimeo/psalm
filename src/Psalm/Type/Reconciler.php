@@ -127,6 +127,7 @@ use function str_starts_with;
 use function strlen;
 use function strpbrk;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -357,6 +358,20 @@ class Reconciler
                 }
             }
 
+            // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed
+            // (`isset($a?->b)` sets `$a`): the property is null where the receiver was
+            if ($has_isset
+                && !$did_type_exist
+                && $result_type
+                && !$result_type->isNullable()
+                && !$result_type->hasMixed()
+                && ($receiver_end = strrpos($key, '->')) !== false
+                && (!isset($types_before_reconciling[substr($key, 0, $receiver_end)])
+                    || $types_before_reconciling[substr($key, 0, $receiver_end)]->isNullable())
+            ) {
+                $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
+            }
+
             $before_adjustment = $result_type;
 
             // a magic property that is not set is still read through __get() (one that can return null is taken to)
@@ -371,13 +386,10 @@ class Reconciler
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
                 $may_stay_unset = false;
-                // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed
-                // (`isset($a?->b)` sets `$a`): that the receiver is not null says nothing about the property
                 $report_location = $code_location
                     && isset($referenced_var_ids[$key])
                     && isset($active_new_types[$key][$offset])
                     && !Context::isSymbolCheckVarId($key)
-                    && !($has_isset && !$did_type_exist && str_contains($key, '->'))
                     ? $code_location
                     : null;
                 // of several alternatives, one that cannot be the value is only a problem when none can
