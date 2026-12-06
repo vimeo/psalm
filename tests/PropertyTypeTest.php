@@ -1217,6 +1217,68 @@ final class PropertyTypeTest extends TestCase
                         $s->anything = 1;
                     }',
             ],
+            'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        const A = 1;
+                        const B = 2;
+                    }
+
+                    final class Flags extends Base {
+                        /** @var self::A&int<1, 1> */
+                        public int $one = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsOfTheUsingClassInATraitMethodDocblock' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait Flagged {
+                        /** @param self::A&self::B $flag */
+                        public function set(int $flag): void {}
+
+                        /** @param static::A&static::B $flag */
+                        public function setLate(int $flag): void {}
+                    }
+
+                    final class Flags {
+                        use Flagged;
+
+                        const A = 1;
+                        const B = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsInAPropertyTypeOfATraitUsedByTwoClassesIsNotChecked' => [
+                'code' => '<?php
+                    trait FlaggedFirstBad {
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }
+
+                    trait FlaggedFirstGood {
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }
+
+                    final class Bad { use FlaggedFirstBad; const A = 1; const B = 2; }
+                    final class Good { use FlaggedFirstBad; const A = 1; const B = 1; }
+
+                    final class Good2 { use FlaggedFirstGood; const A = 1; const B = 1; }
+                    final class Bad2 { use FlaggedFirstGood; const A = 1; const B = 2; }',
+            ],
+            'intersectionOfClassConstantsInThePropertyTypeOfAParentUsesItsConstants' => [
+                'code' => '<?php
+                    final class Child extends Base {}
+
+                    class Base {
+                        private const A = 1;
+
+                        /** @var self::A&int<0, 5> */
+                        public int $flag = 1;
+                    }',
+            ],
             'propertyAMethodSetsReadInAnArgumentOfALaterCall' => [
                 'code' => '<?php
                     final class A {
@@ -6476,6 +6538,19 @@ final class PropertyTypeTest extends TestCase
                         $o->undefinedProperty = 1;
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMElement::$undefinedProperty is not defined',
+            ],
+            'intersectionOfClassConstantsWithNoCommonValueAsAPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Flags {
+                        const A = 1;
+                        const B = 2;
+
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - No value has all the types of the intersection',
             ],
             'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
                 'code' => '<?php

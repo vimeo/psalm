@@ -162,7 +162,12 @@ final class IfAnalyzer
                                 $var_id,
                             )
                         ) {
-                            $if_context->removePossibleReference($var_id);
+                            Reconciler::updateDependentVarOfBranch(
+                                $statements_analyzer->getCodebase(),
+                                $if_context,
+                                $var_id,
+                                $changed_var_id,
+                            );
                         }
                     }
                 }

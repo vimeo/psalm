@@ -435,6 +435,49 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $metas */
+                    function f(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            return;
+                        }
+                    }
+
+                    function g(): void {
+                        $x = 0;
+                        while (rand(0, 1)) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param list<string> $metas */
+                    function h(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                            } else {
+                                $x = "s";
+                                return;
+                            }
+                        }
+                    }',
+            ],
             'breakTwoDoesNotRedefineAfterTheInnerLoop' => [
                 'code' => '<?php
                     /** @return list<int> */
@@ -5074,6 +5117,7 @@ final class ForeachTest extends TestCase
                         $moo = $foo;
                     }',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => ['ContinueTargetingSwitch'],
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php

@@ -81,7 +81,8 @@ final class PrintAnalyzer
         if (isset($codebase->config->forbidden_functions['print'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of print',
+                    $codebase->config->forbidden_function_messages['print']
+                        ?? 'You have forbidden the use of print',
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
