@@ -126,9 +126,9 @@ final class ExistingAtomicStaticCallAnalyzer
             $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
         )?->template_types;
 
-        if ($method_template_types) {
+        if ($method_template_types !== null && $method_template_types !== []) {
             // the `as` types of the method's templates name the class templates, which take the receiver's bindings
-            if ($found_generic_params) {
+            if ($found_generic_params !== null && $found_generic_params !== []) {
                 $receiver_template_result = new TemplateResult([], $found_generic_params);
 
                 foreach ($method_template_types as $template_name => $type_map) {
