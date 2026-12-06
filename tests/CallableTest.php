@@ -155,6 +155,54 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
+                'code' => '<?php
+                    class Open {}
+                    abstract class Abs {}
+
+                    function a(callable $c, Open $o): array {
+                        $viaOpen = $c instanceof Open ? $c : null;
+                        $viaAbs = $c instanceof Abs ? $c : null;
+                        $viaIdentity = $c === $o ? $c : null;
+
+                        return [$viaOpen, $viaAbs, $viaIdentity];
+                    }
+
+                    /** @var callable $c */
+                    $c = null;
+                    $narrowed = $c instanceof Open ? $c : null;
+
+                    /** @var int|callable $i */
+                    $i = null;
+                    $narrowedIntOr = $i instanceof Open ? $i : null;
+
+                    /** @var Open|callable $o */
+                    $o = null;
+                    $narrowedOpenOr = $o instanceof Open ? $o : null;',
+                'assertions' => [
+                    '$narrowed===' => 'Open&callable-object|null',
+                    '$narrowedIntOr===' => 'Open&callable-object|null',
+                    '$narrowedOpenOr===' => 'Open|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'callableInAShapeNarrowedByIdentityWithAUnionOfANonFinalClassAndAnother' => [
+                'code' => '<?php
+                    class Open {}
+
+                    /** @var array{a: int|callable} $a */
+                    $a = null;
+                    /** @var array{a: Open|callable} $b */
+                    $b = null;
+                    /** @var array{a: Open|int} $c */
+                    $c = null;
+                    $narrowedIntOr = $a === $c ? $a : null;
+                    $narrowedOpenOr = $b === $c ? $b : null;',
+                'assertions' => [
+                    '$narrowedIntOr===' => 'array{a: Open&callable-object|int}|null',
+                    '$narrowedOpenOr===' => 'array{a: Open}|null',
+                ],
+            ],
             'isCallableOfAnArrayOfTemplatesIsACallableArray' => [
                 'code' => '<?php
                     /**
@@ -5425,6 +5473,17 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Fin {}
+
+                    function a(callable $c): void {
+                        if ($c instanceof Fin) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Cannot resolve types for $c - callable[impure] does not contain Fin',
+            ],
             'isCallableOfAnArrayWhoseKeysAreTemplatesBoundByStringIsImpossible' => [
                 'code' => '<?php
                     /**
