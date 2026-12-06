@@ -621,6 +621,26 @@ abstract class CallAnalyzer
                 }
             }
 
+            // the templates of an inherited return type are inferred by the call too, not left to the caller
+            if ($declaring_class_storage->user_defined
+                && !$method_storage->has_docblock_return_type
+                && isset($documenting_class_storage->documenting_method_ids[$method_name])
+            ) {
+                $documenting_method_storage = $codebase->methods->getStorage(
+                    $documenting_class_storage->documenting_method_ids[$method_name],
+                );
+
+                foreach ($documenting_method_storage->return_type?->getTemplateTypes() ?? [] as $template_type) {
+                    $bound = $documenting_method_storage->template_types
+                        [$template_type->param_name][$template_type->defining_class] ?? null;
+
+                    if ($bound !== null) {
+                        $template_result->template_types[$template_type->param_name]
+                            [$template_type->defining_class] ??= $bound;
+                    }
+                }
+            }
+
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
                 $context->mergeFunctionExceptions(
                     $method_storage,
