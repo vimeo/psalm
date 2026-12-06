@@ -276,7 +276,7 @@ final class MethodCallReturnTypeFetcher
                 $class_storage->parent_class,
                 true,
                 false,
-                false,
+                $final_receiver,
                 true,
             );
         } else {

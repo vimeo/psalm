@@ -292,6 +292,25 @@ final class IfThisIsTest extends TestCase
                     '$numbers' => 'ArrayList<int>',
                 ],
             ],
+            'ifThisIsKeepsThisLateStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @psalm-if-this-is Coll<int>
+                         */
+                        public function sumOnly(): static {
+                            return $this->fluent();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
