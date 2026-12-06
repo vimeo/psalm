@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser;
+use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -34,6 +39,7 @@ use function dirname;
 use function explode;
 use function fclose;
 use function fgets;
+use function file_get_contents;
 use function fopen;
 use function function_exists;
 use function intdiv;
@@ -45,6 +51,7 @@ use function max;
 use function min;
 use function preg_match;
 use function rtrim;
+use function scandir;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -125,6 +132,25 @@ final class InternalCallMapHandler
      * @var ?array<lowercase-string, int>
      */
     private static ?array $callmap_introductions = null;
+
+    /**
+     * The callmaps of the versions that introduced a symbol missing from the callmap of the analysed version
+     *
+     * @var array<int, non-empty-array<string, array<int|string, string>>>
+     */
+    private static array $introducing_call_maps = [];
+
+    /**
+     * @var array<string, non-empty-list<TCallable>>
+     */
+    private static array $introducing_call_map_callables = [];
+
+    /**
+     * The methods the stubs of a PHP version declare, which are loaded from that version on
+     *
+     * @var array<lowercase-string, true>|null
+     */
+    private static ?array $versioned_stub_methods = null;
 
     /**
      * @param  list<PhpParser\Node\Arg>   $args
@@ -317,6 +343,99 @@ final class InternalCallMapHandler
             return null;
         }
 
+        return self::$call_map_callables[$call_map_key] = self::createCallables($call_map, $call_map_key);
+    }
+
+    /**
+     * The callables of a native method that the callmap of the analysed version doesn't have because a later PHP
+     * version introduced it, from the callmap of that version: `ReflectionClass::isEnum()` of PHP 8.1 is a bool
+     * under PHP 8.0 too, where it is only reachable in a branch guarded by the version
+     *
+     * @return non-empty-list<TCallable>|null
+     */
+    public static function getCallablesFromIntroducingCallMap(string $method_id): ?array
+    {
+        $call_map_key = strtolower($method_id);
+
+        if (self::getIntroducingPhpVersionId($call_map_key) === null) {
+            return null;
+        }
+
+        if (isset(self::$introducing_call_map_callables[$call_map_key])) {
+            return self::$introducing_call_map_callables[$call_map_key];
+        }
+
+        // the stub of the version refines the callmap (a template in the return type), but is not loaded before
+        if (self::isRefinedByAVersionedStub($call_map_key)) {
+            return null;
+        }
+
+        /** @var array<lowercase-string, int> $introductions */
+        $introductions = self::$callmap_introductions;
+        $version = $introductions[$call_map_key];
+
+        $introducing_call_map = self::$introducing_call_maps[$version] ??= self::getCallMap($version);
+
+        return isset($introducing_call_map[$call_map_key])
+            ? self::$introducing_call_map_callables[$call_map_key]
+                = self::createCallables($introducing_call_map, $call_map_key)
+            : null;
+    }
+
+    /**
+     * Whether the stubs of a PHP version (`stubs/Php84.phpstub`) give the method a docblock type, such as a template,
+     * where the callmap has a native one
+     */
+    private static function isRefinedByAVersionedStub(string $method_id_lc): bool
+    {
+        if (self::$versioned_stub_methods === null) {
+            self::$versioned_stub_methods = [];
+            $finder = new NodeFinder();
+            $parser = (new ParserFactory())->createForHostVersion();
+
+            // scandir() rather than glob(), which doesn't list the files of a phar
+            $stubs_dir = dirname(__DIR__, 4) . '/stubs';
+            $stub_files = scandir($stubs_dir);
+
+            foreach ($stub_files === false ? [] : $stub_files as $stub_file) {
+                if (!preg_match('/^Php\d\d\.phpstub$/', $stub_file)) {
+                    continue;
+                }
+
+                $stub_path = $stubs_dir . '/' . $stub_file;
+                $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+                    $parser->parse((string) file_get_contents($stub_path)) ?? [],
+                );
+
+                foreach ($finder->findInstanceOf($stmts, ClassLike::class) as $class_like) {
+                    if ($class_like->namespacedName === null) {
+                        continue;
+                    }
+
+                    foreach ($class_like->getMethods() as $method) {
+                        $doc_comment = $method->getDocComment()?->getText() ?? '';
+
+                        if (!str_contains($doc_comment, '@param') && !str_contains($doc_comment, '@return')) {
+                            continue;
+                        }
+
+                        self::$versioned_stub_methods[
+                            strtolower($class_like->namespacedName->toString() . '::' . $method->name->name)
+                        ] = true;
+                    }
+                }
+            }
+        }
+
+        return isset(self::$versioned_stub_methods[$method_id_lc]);
+    }
+
+    /**
+     * @param array<string, array<int|string, string>> $call_map
+     * @return non-empty-list<TCallable>
+     */
+    private static function createCallables(array $call_map, string $call_map_key): array
+    {
         $call_map_functions = [];
         $call_map_functions[] = $call_map[$call_map_key];
 
@@ -407,8 +526,6 @@ final class InternalCallMapHandler
             $possible_callables[] = new TCallable($function_params, $return_type);
         }
 
-        self::$call_map_callables[$call_map_key] = $possible_callables;
-
         return $possible_callables;
     }
 
@@ -419,14 +536,21 @@ final class InternalCallMapHandler
      * [-1] is the signature; [-2] marks tentative signatures or confirmed absence.
      * Only string keys describe parameters.
      *
+     * With $version it is the callmap of that PHP version (`81`), read apart from the one of the analysed version.
+     *
      * @return non-empty-array<string, array<int|string, string>>
      * @psalm-assert !null self::$taint_sink_map
      * @psalm-assert !null self::$call_map
      * @psalm-suppress UnresolvableInclude
      * @psalm-external-mutation-free
      */
-    public static function getCallMap(): array
+    public static function getCallMap(?int $version = null): array
     {
+        if ($version !== null) {
+            /** @var non-empty-array<lowercase-string, array<int|string, string>> */
+            return require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$version.php");
+        }
+
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
         $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();

@@ -3359,9 +3359,6 @@
       <code><![CDATA[static::$ignoredReturnTypeOnlyFunctions]]></code>
       <code><![CDATA[static::$ignoredUnreflectableFunctions]]></code>
     </ImpureStaticProperty>
-    <MixedReturnStatement>
-      <code><![CDATA[ReflectionMethod::createFromMethodName($functionName)]]></code>
-    </MixedReturnStatement>
   </file>
   <file src="tests/Internal/Provider/CountingParserCacheProvider.php">
     <InvalidExtendClass>
