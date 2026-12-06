@@ -1968,7 +1968,7 @@ final class AssertionFinder
                     if ($atomic_type instanceof TLiteralClassString) {
                         $literal_class_strings[] = new IsType(new TNamedObject($atomic_type->value));
                     } elseif ($atomic_type instanceof TTemplateParamClass) {
-                        $literal_class_strings[] = new IsType(
+                        $literal_class_strings[] = new IsIdentical(
                             new TTemplateParam(
                                 $atomic_type->param_name,
                                 new Union([$atomic_type->as_type ?: new TObject()]),

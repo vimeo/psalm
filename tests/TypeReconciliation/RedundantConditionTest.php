@@ -1879,6 +1879,58 @@ final class RedundantConditionTest extends TestCase
 
                     ofClass(new B(), D::class);',
             ],
+            'instanceofOfATemplateClassStringVariableIsNeverRedundant' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class TypedCollection
+                    {
+                        /** @var class-string<T> */
+                        private string $class;
+
+                        /** @param class-string<T> $class */
+                        public function __construct(string $class)
+                        {
+                            $this->class = $class;
+                        }
+
+                        /** @param T $item */
+                        public function add(object $item): void
+                        {
+                            if (!$item instanceof $this->class) {
+                                throw new InvalidArgumentException("Expected " . $this->class);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function checked(object $object, string $class): object
+                    {
+                        if ($object instanceof $class) {
+                            return $object;
+                        }
+
+                        throw new InvalidArgumentException("Expected " . $class . ", got " . get_class($object));
+                    }',
+            ],
+            'instanceofOfATemplateClassStringVariableKeepsTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     */
+                    function f(object $object, string $class): void {
+                        if (!$object instanceof $class) {
+                            $a = $object;
+                            return;
+                        }
+                    }',
+            ],
             'assignedArrayOffsetNarrowedByLongChain' => [
                 'code' => '<?php
                     /** @param array<int, string|int> $arr */
