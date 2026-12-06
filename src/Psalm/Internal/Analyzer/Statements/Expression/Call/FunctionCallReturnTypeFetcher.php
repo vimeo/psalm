@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -417,12 +418,7 @@ final class FunctionCallReturnTypeFetcher
                     $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
                 }
 
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                 ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($return_node && $proxy_call['return']) {
                     $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
@@ -468,6 +464,9 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getReturnTypeFromCallMap(
         Codebase $codebase,
         string $function_id,
@@ -678,6 +677,15 @@ final class FunctionCallReturnTypeFetcher
         );
 
         ConditionalTaintSinks::taintCall($statements_analyzer, $graph, $storage, $args, $target_id, $node_location);
+        $stmt_type = ConditionalTaintSources::taintCall(
+            $statements_analyzer,
+            $graph,
+            $storage,
+            $args,
+            $target_id,
+            $node_location,
+            $stmt_type,
+        );
 
         self::taintCallableByRefParams(
             $statements_analyzer,
@@ -1696,7 +1704,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints. What those
+     * computing hashes return must be compared with hash_equals(): see HashTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1705,6 +1714,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type);
+
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
         $stmt_type = FuncGetArgsTaints::taintResult(
             $statements_analyzer,
@@ -2087,7 +2098,7 @@ final class FunctionCallReturnTypeFetcher
                 foreach ($expanded_type->getLiteralStrings() as $literal_string) {
                     $taint = $codebase->getOrRegisterTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
-                        $conditionally_removed_taints |= $taint;
+                        $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
                 }
             }
@@ -2374,6 +2385,16 @@ final class FunctionCallReturnTypeFetcher
                 $stmt->getArgs(),
                 $cased_function_id,
                 $node_location,
+            );
+
+            $stmt_type = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $function_storage,
+                $stmt->getArgs(),
+                $cased_function_id,
+                $node_location,
+                $stmt_type,
             );
         }
 
@@ -3131,12 +3152,13 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
     ): void {
-        // Docblock-defined taints should override inherited
+        // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
+        // flows into the return
         $added_taints = 0;
         if ($function_storage->taint_source_types !== 0) {
             $added_taints = $function_storage->taint_source_types;
-        } elseif ($function_storage->added_taints !== 0) {
-            $added_taints = $function_storage->added_taints;
+        } elseif ($function_storage->returned_taints !== 0) {
+            $added_taints = $function_storage->returned_taints;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query

@@ -51,6 +51,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -196,6 +197,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public bool $signalling_by_ref_capture = false;
 
+    /** Whether the regular analysis skipped the body because the signature fails its check */
+    public bool $body_skipped = false;
+
     /**
      * The mutations performed by this function-like itself, excluding those of
      * the unannotated callees in $deferred_callees.
@@ -305,6 +309,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         protected FunctionLikeStorage $storage,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->suppressed_issues = $source->getSuppressedIssues();
         $this->codebase = $source->getCodebase();
     }
@@ -785,6 +791,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a signature that fails the check skips the body, but what the body initialises still counts:
         // its regular analysis reports the signature
         if (!$check_stmts && !$context->collect_initializations) {
+            $this->body_skipped = true;
+
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer
@@ -834,7 +842,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 ? $this->function
                 : null;
 
-        if ($cli_instance_guard !== null) {
+        $cli_overrides = $this->function instanceof ClassMethod && $storage instanceof MethodStorage
+            ? CliOutput::getOverridesOutsideCli($codebase, $storage, $context)
+            : [];
+
+        if ($cli_instance_guard !== null || $cli_overrides !== []) {
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
@@ -842,6 +854,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($cli_instance_guard !== null) {
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);
+        }
+
+        if ($cli_overrides !== [] && $this->function instanceof ClassMethod) {
+            CliOutput::checkGuardedOverride(
+                $statements_analyzer,
+                $this->function,
+                $this->getCorrectlyCasedMethodId($context->self),
+                $cli_overrides,
+            );
         }
 
         // the objects created here that are still held when the function-like ends die with it
@@ -1277,7 +1298,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ]);
                     }
 
-                    if (isset($storage->throw_intersections[$expected_exception])) {
+                    if (isset($storage->throw_intersections[$expected_exception])
+                        && !isset($storage->throws_alone[$expected_exception])
+                    ) {
                         unset($thrown_types[$expected_exception]);
                     }
 
@@ -1836,6 +1859,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $default,
         Context $context,
+        FunctionLikeParameter $param,
     ): void {
         $capabilities = $context->capabilities;
         $track_mutations = $this->track_mutations;
@@ -1853,6 +1877,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $this->track_mutations = $track_mutations;
         $context->inside_param_default = false;
         $context->capabilities = $capabilities;
+
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null && $param->location !== null) {
+            $param_node = DataFlowNode::getForAssignment('$' . $param->name, $param->location);
+
+            foreach ($statements_analyzer->node_data->getType($default)->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath($parent_node, $param_node, '=');
+            }
+        }
     }
 
     /**
@@ -2652,7 +2686,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if (!$function_param->type_location || !$function_param->location) {
                 if ($parser_param && $parser_param->default) {
-                    $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context);
+                    $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
                 }
 
                 continue;
@@ -2703,7 +2737,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($parser_param && $parser_param->default) {
-                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context);
+                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
 
                 $default_type = $statements_analyzer->node_data->getType($parser_param->default);
 
@@ -2943,6 +2977,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 false,
             );
 
+            (new GeneratedParamNamer($storage->params))->traverse($replace_type);
+
             $codebase->classlikes->handleDocblockTypeInMigration(
                 $codebase,
                 $this,
@@ -2966,6 +3002,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getParentFQCLN(),
                     false,
                 );
+
+                (new GeneratedParamNamer($storage->params))->traverse($replace_type);
 
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,
