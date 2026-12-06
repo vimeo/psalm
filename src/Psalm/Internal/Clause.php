@@ -387,6 +387,8 @@ final class Clause implements Stringable
             $this->reconcilable,
             $this->generated,
             $this->redefined_vars,
+            $this->implied,
+            $this->premise_var_id,
         );
     }
 

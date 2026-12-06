@@ -270,6 +270,8 @@ final class FormulaGenerator
                         $clause->reconcilable,
                         true,
                         $clause->redefined_vars,
+                        $clause->implied,
+                        $clause->premise_var_id,
                     ),
                     $xor_clauses,
                 );

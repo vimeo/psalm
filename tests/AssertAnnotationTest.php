@@ -2495,6 +2495,67 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'ifFalseAssertionsOfACallInAChainOfOrOperands' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false string $a
+                     * @psalm-assert-if-false int $b
+                     */
+                    function isInvalid(int|string $a, int|string $b): bool
+                    {
+                        return !is_string($a) || !is_int($b);
+                    }
+
+                    function getValue(): int|string
+                    {
+                        return 1;
+                    }
+
+                    $a = getValue();
+                    $b = getValue();
+                    if (isInvalid($a, $b) || rand(0, 1) || rand(0, 1)) {
+                        throw new Exception();
+                    }',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ifFalseAssertionsOfACallInAnXor' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false string $a
+                     * @psalm-assert-if-false int $b
+                     */
+                    function isInvalid(int|string $a, int|string $b): bool
+                    {
+                        return !is_string($a) || !is_int($b);
+                    }
+
+                    function getValue(): int|string
+                    {
+                        return 1;
+                    }
+
+                    $a = getValue();
+                    $b = getValue();
+                    $flag = rand(0, 1) > 0;
+                    if (isInvalid($a, $b) xor $flag) {
+                        throw new Exception();
+                    }
+                    if (!$flag) {
+                        $a_when_not_flagged = $a;
+                        $b_when_not_flagged = $b;
+                    }',
+                'assertions' => [
+                    '$a_when_not_flagged===' => 'string',
+                    '$b_when_not_flagged===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertionAboutAPropertyOfAnObjectShapeArgument' => [
                 'code' => '<?php
                     /**
