@@ -3042,6 +3042,7 @@ final class ConstantTest extends TestCase
             'overflowingOperationInClassConstantMayBeAFloat' => [
                 'code' => '<?php
                     final class A {
+                        public const CHAIN = self::COPY;
                         public const COPY = self::ADD;
                         public const ADD = PHP_INT_MAX + 1;
                         public const SUB = PHP_INT_MIN - 1;
@@ -3096,6 +3097,14 @@ final class ConstantTest extends TestCase
 
                     function copied(): int {
                         $a = A::COPY;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function copiedFromACopy(): int {
+                        $a = A::CHAIN;
                         if (is_float($a)) {
                             return 0;
                         }
