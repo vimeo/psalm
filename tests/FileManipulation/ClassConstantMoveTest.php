@@ -166,6 +166,46 @@ final public const FOO_BAR = 15;
                     'Ns\A::FOO' => 'Ns\B::FOO_BAR',
                 ],
             ],
+            'moveClassConstantWithADocblockOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** @var int */ const FOO = 15; const Y = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  const Y = 2; }
+                    final class B {
+/** @var int */ const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantWithATrailingComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A {
+                        const FOO = 15; // the foo
+                        const Y = 2;
+                    }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {
+
+                        const Y = 2;
+                    }
+                    final class B {
+                        const FOO_BAR = 15; // the foo
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
             'moveClassConstantFetchedOnACallResultLeavesTheCall' => [
                 'input' => '<?php
                     namespace Ns;

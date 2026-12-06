@@ -69,6 +69,7 @@ use function implode;
 use function in_array;
 use function is_array;
 use function ltrim;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -1230,17 +1231,23 @@ final class ClassLikes
             $selection_end = self::getConstantStatementEnd($file_contents, $selection_end, $end);
         }
 
-        $before = substr($file_contents, $start, $selection_start - $start);
-        $newline_pos = strrpos($before, "\n");
+        // a docblock moves with its member
+        if ($stmt_location->docblock_start !== null) {
+            $selection_start = min($selection_start, $stmt_location->docblock_start);
+        }
 
-        if (trim($newline_pos === false ? $before : substr($before, $newline_pos)) !== '') {
+        $before = substr($file_contents, 0, $selection_start);
+        $line_start = (int) strrpos($before, "\n") + 1;
+
+        if (trim(substr($before, $line_start)) !== '') {
             $start = $selection_start;
         }
 
-        $after = substr($file_contents, $selection_end, $end - $selection_end);
-        $newline_pos = strpos($after, "\n");
+        $line_end = strpos($file_contents, "\n", $selection_end);
+        $after = substr($file_contents, $selection_end, $line_end === false ? null : $line_end - $selection_end);
 
-        if (trim($newline_pos === false ? $after : substr($after, 0, $newline_pos)) !== '') {
+        // a trailing comment moves with its member
+        if (trim($after) !== '' && !preg_match('~^\s*(?://[^\n]*|/\*.*\*/)\s*$~s', $after)) {
             $end = $selection_end;
         }
 
@@ -1263,6 +1270,11 @@ final class ClassLikes
             $token = $tokens[$i];
             $text = is_array($token) ? $token[1] : $token;
             $text_end -= strlen($text);
+
+            if ($in_statement && is_array($token) && $token[0] === T_DOC_COMMENT) {
+                $statement_start = $offset + $text_end;
+                break;
+            }
 
             if (is_array($token) && self::isTriviaToken($token[0])) {
                 continue;
