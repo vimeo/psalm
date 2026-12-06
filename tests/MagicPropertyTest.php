@@ -2837,6 +2837,40 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'issetMagicPropertyOfSealedClassIsStillReadAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    final class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function __isset(string $name): bool {
+                            return isset($this->data[$name]);
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    function t(M $m): void {
+                        if (!isset($m->p)) {
+                            return;
+                        }
+
+                        $m->reset();
+                        $p = $m->p;
+                        /** @psalm-check-type-exact $p = C|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 

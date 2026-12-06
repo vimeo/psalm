@@ -27,8 +27,8 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
-use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
 use Psalm\IssueBuffer;
@@ -1156,10 +1156,19 @@ final class MethodCallPurityAnalyzer
         // the type of a property of a generic class depends on the receiver: the next fetch works it out
         $is_generic = ($class_storage->template_types ?? []) !== [];
 
+        // on a sealed class, one without a `@property` type is only known to exist from an `isset()`: it holds what
+        // `__get()` returns, not nothing, or reading it would be reported as undefined
+        $is_sealed = $class_storage->hasSealedProperties($codebase->config);
+
         foreach ($magic_properties as $property_id => $name) {
             $declared_type = $class_storage->pseudo_property_get_types['$' . $name] ?? null;
+            $keeps_existence = $declared_type === null && $is_sealed;
 
-            if ($declared_type !== null && !$is_generic) {
+            if ($keeps_existence) {
+                $declared_type = self::getMagicGetReturnType($codebase, $class_storage, $is_generic);
+            }
+
+            if ($declared_type !== null && (!$is_generic || $keeps_existence)) {
                 $type_before_call = $context->vars_in_scope[$property_id] ?? null;
 
                 // the call is analysed once for each type of a receiver of several
@@ -1198,6 +1207,31 @@ final class MethodCallPurityAnalyzer
                 $context->assigned_var_ids[$property_id] ??= 0;
             }
         }
+    }
+
+    /**
+     * What `__get()` returns for any name, as a property of the receiver holds it: mixed when that depends on the name
+     * or on the template types of the receiver
+     */
+    private static function getMagicGetReturnType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        bool $is_generic,
+    ): Union {
+        $self_class = $class_storage->name;
+        $return_type = $is_generic
+            ? null
+            : $codebase->methods->getMethodReturnType(
+                $codebase,
+                new MethodIdentifier($class_storage->name, '__get'),
+                $self_class,
+            );
+
+        if ($return_type === null || $return_type->hasTemplate() || $return_type->hasConditional()) {
+            return Type::getMixed();
+        }
+
+        return $return_type;
     }
 
     /**
