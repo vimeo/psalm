@@ -2738,9 +2738,18 @@ final class AssignmentAnalyzer
             ExpressionAnalyzer::analyze($statements_analyzer, $item->key, $context);
 
             $context->inside_general_use = $was_inside_general_use;
+
+            if (self::isChangedByLoop($item->key)) {
+                return null;
+            }
         }
 
         return self::getDestructuredOffsetValue($statements_analyzer, $item, $offset);
+    }
+
+    private static function isChangedByLoop(PhpParser\Node\Expr $key): bool
+    {
+        return $key->getAttribute(self::CHANGED_BY_LOOP_ATTRIBUTE) === true;
     }
 
     /**
@@ -2763,8 +2772,6 @@ final class AssignmentAnalyzer
 
         if ($item->key instanceof PhpParser\Node\Scalar\String_) {
             $key_value = $item->key->value;
-        } elseif ($item->key->getAttribute(self::CHANGED_BY_LOOP_ATTRIBUTE) === true) {
-            return null;
         } else {
             $key_type = $statements_analyzer->node_data->getType($item->key);
 
@@ -2844,6 +2851,53 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The values of the shape keys that a key of no single literal value may select, and whether it may also select a
+     * key of the fallback
+     */
+    private static function getSelectableShapeValueType(
+        StatementsAnalyzer $statements_analyzer,
+        TKeyedArray $array,
+        PhpParser\Node\ArrayItem $item,
+        bool &$selects_fallback,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $key_type = $item->key && !self::isChangedByLoop($item->key)
+            ? $statements_analyzer->node_data->getType($item->key)
+            : null;
+        $key_type ??= Type::getArrayKey();
+
+        $item_type = null;
+
+        // a numeric string selects an int key too
+        foreach ($array->properties as $key => $property) {
+            $int_key_type = is_int($key) ? Type::getInt(false, $key) : null;
+
+            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getString((string) $key), $key_type)
+                || ($int_key_type && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $int_key_type, $key_type))
+            ) {
+                $item_type = Type::combineUnionTypes($property->setPossiblyUndefined(false), $item_type);
+            }
+        }
+
+        $other_key_types = array_filter(
+            $key_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !($atomic instanceof TLiteralInt || $atomic instanceof TLiteralString)
+                || !isset($array->properties[$atomic->value]),
+        );
+
+        $selects_fallback = $array->fallback_params !== null
+            && $other_key_types
+            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                new Union($other_key_types),
+                $array->fallback_params[0],
+            );
+
+        return $item_type;
+    }
+
+    /**
      * The type of what a destructured item takes from an array, null if the array can't have it
      */
     private static function getDestructuredArrayItemType(
@@ -2879,9 +2933,15 @@ final class AssignmentAnalyzer
             return $item_type->setPossiblyUndefined(false);
         }
 
-        // a key of no single literal value may be any key of the shape
+        $item_type = null;
+
         if ($offset_value === null) {
-            return $array->getGenericValueType();
+            $selects_fallback = false;
+            $item_type = self::getSelectableShapeValueType($statements_analyzer, $array, $item, $selects_fallback);
+
+            if (!$selects_fallback) {
+                return $item_type;
+            }
         }
 
         if (!$array->fallback_params || ($array->is_list && is_string($offset_value))) {
@@ -2904,7 +2964,7 @@ final class AssignmentAnalyzer
             );
         }
 
-        return $array->fallback_params[1];
+        return Type::combineUnionTypes($array->fallback_params[1], $item_type);
     }
 
     /**
@@ -3349,6 +3409,48 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The type the @var of a variable of a destructuring gives it
+     *
+     * @param list<VarDocblockComment> $var_comments
+     */
+    private static function getDestructuredVarCommentType(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr $assign_var,
+        array $var_comments,
+        ?string $list_var_id,
+    ): ?Union {
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            try {
+                if ($var_comment->var_id === $list_var_id) {
+                    return TypeExpander::expandUnion(
+                        $codebase,
+                        $var_comment->type,
+                        $context->self,
+                        $context->self,
+                        $statements_analyzer->getParentFQCLN(),
+                    )->setFromDocblock();
+                }
+            } catch (UnexpectedValueException $e) {
+                IssueBuffer::maybeAdd(
+                    new InvalidDocblock(
+                        $e->getMessage(),
+                        new CodeLocation($statements_analyzer->getSource(), $assign_var),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @param PhpParser\Node\Expr\List_|PhpParser\Node\Expr\Array_ $assign_var
      * @param list<VarDocblockComment> $var_comments
      */
@@ -3591,39 +3693,16 @@ final class AssignmentAnalyzer
             }
 
             if (!$assigned) {
-                $has_comment_type = false;
-
-                foreach ($var_comments as $var_comment) {
-                    if (!$var_comment->type) {
-                        continue;
-                    }
-
-                    try {
-                        if ($var_comment->var_id === $list_var_id) {
-                            $var_comment_type = TypeExpander::expandUnion(
-                                $codebase,
-                                $var_comment->type,
-                                $context->self,
-                                $context->self,
-                                $statements_analyzer->getParentFQCLN(),
-                            );
-
-                            $var_comment_type = $var_comment_type->setFromDocblock();
-
-                            $new_assign_type = $var_comment_type;
-                            $has_comment_type = true;
-                            break;
-                        }
-                    } catch (UnexpectedValueException $e) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidDocblock(
-                                $e->getMessage(),
-                                new CodeLocation($statements_analyzer->getSource(), $assign_var),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
+                $comment_type = self::getDestructuredVarCommentType(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $assign_var,
+                    $var_comments,
+                    $list_var_id,
+                );
+                $has_comment_type = $comment_type !== null;
+                $new_assign_type = $comment_type ?? $new_assign_type;
 
                 // PHP assigns null to every target of a destructured null; adding it before the assignment also
                 // updates the array holding an offset target

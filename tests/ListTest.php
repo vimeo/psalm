@@ -185,6 +185,16 @@ final class ListTest extends TestCase
                     $any = "a";
                     [$any => $d] = $arr;
 
+                    /** @var "a"|"b" $ab */
+                    $ab = "a";
+                    [$ab => $g] = $arr;
+
+                    /** @var array{label: string, ...<int, int>} $open */
+                    $open = ["label" => "x"];
+                    /** @var int $n */
+                    $n = 0;
+                    [$n => $h] = $open;
+
                     ["k" => $k, $k => $v] = ["k" => "x", "x" => 5];
 
                     $i = 0;
@@ -196,6 +206,8 @@ final class ListTest extends TestCase
                     '$b===' => 'string',
                     '$c===' => 'float',
                     '$d===' => 'float|int|string',
+                    '$g===' => 'int|string',
+                    '$h===' => 'int',
                     '$v===' => '5',
                 ],
             ],
@@ -229,10 +241,39 @@ final class ListTest extends TestCase
                     $v_items = [];
                     foreach ($pairs as [$i++ => $v]) {
                         $v_items[] = $v;
+                    }
+
+                    final class Keys {
+                        public static string $k = "a";
+                    }
+
+                    Keys::$k = "a";
+                    $p_items = [];
+                    foreach ($rows as [Keys::$k => $p]) {
+                        $p_items[] = $p;
+                        Keys::$k = "b";
+                    }
+
+                    $rk = "a";
+                    $alias = &$rk;
+                    $r_items = [];
+                    foreach ($rows as [$rk => $r]) {
+                        $r_items[] = $r;
+                        $alias = "b";
+                    }
+
+                    $ek = "a";
+                    $e_items = [];
+                    foreach ($rows as [$ek => $e]) {
+                        $e_items[] = $e;
+                        extract(["ek" => "b"]);
                     }',
                 'assertions' => [
                     '$x_items===' => 'list<int|string>',
                     '$v_items===' => 'list<int|string>',
+                    '$p_items===' => 'list<int|string>',
+                    '$r_items===' => 'list<int|string>',
+                    '$e_items===' => 'list<int|string>',
                 ],
             ],
             'destructuringWithAVariableKeyInAConditionLeavesOutTheNullOfANullValue' => [
