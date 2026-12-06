@@ -153,6 +153,12 @@ use function usort;
 final class AssignmentAnalyzer
 {
     /**
+     * Set on the key of a destructured foreach value when the loop may change it: the destructuring is analysed once,
+     * before the loop, so the key's type then is not the key of every iteration
+     */
+    public const CHANGED_BY_LOOP_ATTRIBUTE = 'changedByLoop';
+
+    /**
      * The type of a variable a closure calls itself through (`$f = function () use (&$f) { $f(); }`): its own signature
      */
     private static function getRecursiveClosureType(
@@ -2716,6 +2722,28 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Analyses the key of a destructured item, which PHP evaluates when it assigns the item, after the items before it,
+     * and gives the key or position it takes
+     */
+    private static function analyzeDestructuredKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\ArrayItem $item,
+        int $offset,
+        Context $context,
+    ): string|int|null {
+        if ($item->key) {
+            $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
+
+            ExpressionAnalyzer::analyze($statements_analyzer, $item->key, $context);
+
+            $context->inside_general_use = $was_inside_general_use;
+        }
+
+        return self::getDestructuredOffsetValue($statements_analyzer, $item, $offset);
+    }
+
+    /**
      * The key of a destructured item when it is a single literal, or its position, null if it has another key
      *
      * @psalm-capabilities read-props
@@ -2735,6 +2763,8 @@ final class AssignmentAnalyzer
 
         if ($item->key instanceof PhpParser\Node\Scalar\String_) {
             $key_value = $item->key->value;
+        } elseif ($item->key->getAttribute(self::CHANGED_BY_LOOP_ATTRIBUTE) === true) {
+            return null;
         } else {
             $key_type = $statements_analyzer->node_data->getType($item->key);
 
@@ -3375,15 +3405,7 @@ final class AssignmentAnalyzer
                 continue;
             }
 
-            // PHP evaluates each key when it assigns its item, after the items before it
-            if ($assign_var_item->key) {
-                $was_inside_general_use = $context->inside_general_use;
-                $context->inside_general_use = true;
-
-                ExpressionAnalyzer::analyze($statements_analyzer, $assign_var_item->key, $context);
-
-                $context->inside_general_use = $was_inside_general_use;
-            }
+            $offset_value = self::analyzeDestructuredKey($statements_analyzer, $assign_var_item, $offset, $context);
 
             $var = $assign_var_item->value;
 
@@ -3401,8 +3423,6 @@ final class AssignmentAnalyzer
 
                 continue;
             }
-
-            $offset_value = self::getDestructuredOffsetValue($statements_analyzer, $assign_var_item, $offset);
 
             $list_var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,

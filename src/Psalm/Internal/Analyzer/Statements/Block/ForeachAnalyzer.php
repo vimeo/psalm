@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\AssertionReconciler;
@@ -347,6 +348,8 @@ final class ForeachAnalyzer
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $foreach_context, '$' . $stmt->valueVar->name);
         }
 
+        self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt);
+
         // PHP evaluates the iterated expression once, and it is analysed already
         $statements_analyzer->node_data->markEvaluated([$stmt->expr]);
 
@@ -509,6 +512,43 @@ final class ForeachAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Marks the keys of a destructured value that a variable the loop assigns (in the body, the targets or the keys
+     * themselves) may change
+     */
+    private static function markDestructuredKeysChangedByLoop(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+    ): void {
+        if (!$stmt->valueVar instanceof PhpParser\Node\Expr\List_
+            && !$stmt->valueVar instanceof PhpParser\Node\Expr\Array_
+        ) {
+            return;
+        }
+
+        $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
+        $traverser = new PhpParser\NodeTraverser();
+        $traverser->addVisitor($assignment_mapper);
+        $traverser->traverse([$stmt->valueVar, ...$stmt->stmts]);
+
+        $assigned_var_ids = $assignment_mapper->getAssignedVarIds()
+            + AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar)
+            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
+
+        $finder = new NodeFinder();
+
+        foreach ($finder->findInstanceOf($stmt->valueVar, PhpParser\Node\ArrayItem::class) as $item) {
+            $item->key?->setAttribute(
+                AssignmentAnalyzer::CHANGED_BY_LOOP_ATTRIBUTE,
+                $finder->findFirst(
+                    $item->key,
+                    static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
+                        && (!is_string($node->name) || isset($assigned_var_ids['$' . $node->name])),
+                ) !== null,
+            );
+        }
     }
 
     /**

@@ -212,6 +212,29 @@ final class ListTest extends TestCase
                         return $sum;
                     }',
             ],
+            'foreachKeyedDestructuringWithAKeyTheLoopChanges' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}> $rows */
+                    $rows = [];
+                    $k = "a";
+                    $x_items = [];
+                    foreach ($rows as [$k => $x]) {
+                        $x_items[] = $x;
+                        $k = "b";
+                    }
+
+                    /** @var list<list{int, string}> $pairs */
+                    $pairs = [];
+                    $i = 0;
+                    $v_items = [];
+                    foreach ($pairs as [$i++ => $v]) {
+                        $v_items[] = $v;
+                    }',
+                'assertions' => [
+                    '$x_items===' => 'list<int|string>',
+                    '$v_items===' => 'list<int|string>',
+                ],
+            ],
             'destructuringWithAVariableKeyInAConditionLeavesOutTheNullOfANullValue' => [
                 'code' => '<?php
                     /** @return array{x: int}|null */
