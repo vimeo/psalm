@@ -49,6 +49,26 @@ final class IssueDiffTest extends TestCase
         );
     }
 
+    public function testTheBaselineOfTheCallerIsNotUsedUp(): void
+    {
+        $old = str_repeat('x', 100);
+        $baseline = ['src/A.php' => ['InvalidReturnStatement' => ['o' => 2, 's' => ['a', 'b']]]];
+        $arguments = [
+            [self::issue('InvalidReturnStatement', 'old', 10, 'a')],
+            [self::issue('InvalidReturnStatement', 'old', 10, 'a'), self::issue('InvalidReturnStatement', 'new', 80, 'b')],
+            [self::FILE => [$old, $old]],
+        ];
+
+        // one baseline serves every request of a server
+        for ($request = 0; $request < 2; ++$request) {
+            $new_issues = IssueDiff::getNewIssues(...$arguments, baseline: $baseline, config: new TestConfig());
+
+            $this->assertSame(['info'], array_map(static fn(array $issue): string => $issue['severity'], $new_issues));
+        }
+
+        $this->assertSame(2, $baseline['src/A.php']['InvalidReturnStatement']['o']);
+    }
+
     public function testTheBaselineDoesNotCoverAnUnsuppressibleIssue(): void
     {
         $config = new TestConfig();
