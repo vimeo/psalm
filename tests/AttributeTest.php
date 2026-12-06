@@ -792,6 +792,25 @@ final class AttributeTest extends TestCase
                 'error_levels' => ['MissingOverrideAttribute'],
                 'php_version' => '8.1',
             ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethodExtendingNative' => [
+                'code' => '<?php
+                    class P implements Countable {
+                        public function count(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class C extends P {
+                        #[ReturnTypeWillChange]
+                        public function count(): int {
+                            return 2;
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:27 - ReturnTypeWillChange has no effect on C::count',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'attributeClassHasNoAttributeAnnotation' => [
                 'code' => '<?php
                     class A {}

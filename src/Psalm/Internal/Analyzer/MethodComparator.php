@@ -204,9 +204,24 @@ final class MethodComparator
             && $guide_signature_return_type
             && !array_any(
                 $implementer_classlike_storage->overridden_method_ids[$guide_method_name_lc] ?? [],
-                static fn(MethodIdentifier $overridden_id): bool
-                    => !$codebase->classlike_storage_provider->get($overridden_id->fq_class_name)->user_defined
-                        && InternalCallMapHandler::getReturnTypeKind((string) $overridden_id) === 'tentative',
+                // the attribute is needed when the method breaks the tentative return type of a native method
+                static function (MethodIdentifier $overridden_id) use ($codebase, $implementer_method_storage): bool {
+                    if ($codebase->classlike_storage_provider->get($overridden_id->fq_class_name)->user_defined
+                        || InternalCallMapHandler::getReturnTypeKind((string) $overridden_id) !== 'tentative'
+                    ) {
+                        return false;
+                    }
+
+                    $native_return_type = InternalCallMapHandler::getSignatureReturnType((string) $overridden_id);
+
+                    return $native_return_type === null
+                        || !$implementer_method_storage->signature_return_type
+                        || !UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $implementer_method_storage->signature_return_type,
+                            $native_return_type,
+                        );
+                },
             )
         ) {
             IssueBuffer::maybeAdd(
