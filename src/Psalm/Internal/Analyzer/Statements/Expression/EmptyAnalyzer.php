@@ -35,7 +35,8 @@ final class EmptyAnalyzer
         if (isset($codebase->config->forbidden_functions['empty'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of empty',
+                    $codebase->config->forbidden_function_messages['empty']
+                        ?? 'You have forbidden the use of empty',
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -46,8 +47,10 @@ final class EmptyAnalyzer
 
         if ($expr_type) {
             if ($expr_type->hasBool()
-                && $expr_type->isSingle()
+                && $expr_type->isSingleAtomic()
                 && !$expr_type->from_docblock
+                // empty() is how a possibly undefined variable or offset is tested
+                && !$expr_type->possibly_undefined
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(

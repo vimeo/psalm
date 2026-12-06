@@ -61,6 +61,13 @@ final class FunctionDocblockComment
     public ?array $if_this_is = null;
 
     /**
+     * The signatures of the `@psalm-overload` tags: the text after the tag, and its offset in the docblock
+     *
+     * @var list<array{entry: string, offset: int}>
+     */
+    public array $overloads = [];
+
+    /**
      * @var array<int, array{name:string, type:string, line_number: int, start: int, end: int}>
      */
     public array $globals = [];
@@ -92,6 +99,9 @@ final class FunctionDocblockComment
      */
     public bool $specialize_call = false;
 
+    /** Whether the function-like has `@psalm-return-fresh` */
+    public bool $returns_fresh = false;
+
     /** Whether the function-like has `@psalm-cli-only` */
     public bool $cli_only = false;
 
@@ -101,6 +111,13 @@ final class FunctionDocblockComment
      * @var array<string>
      */
     public array $flows = [];
+
+    /**
+     * The `@psalm-database-*` annotations: the kind (`query`, ...) and what follows it
+     *
+     * @var list<array{string, string}>
+     */
+    public array $database_calls = [];
 
     /**
      * @var array<string>
@@ -130,6 +147,18 @@ final class FunctionDocblockComment
     public array $conditional_taint_sink_params = [];
 
     public int $taint_source_types = 0;
+
+    /**
+     * `@psalm-taint-source (<conditional>)`: the conditional types of the taints of what each call returns
+     *
+     * @var list<string>
+     */
+    public array $conditional_taint_sources = [];
+
+    /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it overrides are sources of
+     */
+    public bool $no_taint_source = false;
 
     /**
      * The taints of the sources under keys of what the function-like returns: `@psalm-taint-source input return['key']`

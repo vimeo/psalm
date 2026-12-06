@@ -6,7 +6,6 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
-use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -87,29 +86,6 @@ final class EnumTest extends TestCase
         );
     }
 
-    public function testACycleThroughTheValueOfAnEnumCaseEnds(): void
-    {
-        // the exception the resolver throws for circular constants, until the circularity is reported as an issue
-        $this->expectException(CircularReferenceException::class);
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                enum E: int {
-                    case X = C::K + 1;
-                }
-
-                final class C {
-                    public const K = E::X->value;
-                }
-
-                $k = E::X->value;',
-        );
-
-        $this->analyzeFile('somefile.php', new Context());
-    }
-
     public function testEnumCaseValueOfANamespacedConstantBeatsTheGlobalOneOfAnotherFile(): void
     {
         $this->testConfig->throw_exception = false;
@@ -146,6 +122,202 @@ final class EnumTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringOfAnEnumCaseIsTheClassStringOfTheEnum' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param class-string<Suit> $class */
+                    function takes(string $class): void {}
+
+                    $from_function = get_class(Suit::Hearts);
+                    $case = Suit::Hearts;
+                    $from_keyword = $case::class;
+                    $either = rand(0, 1) ? Suit::Hearts : Suit::Spades;
+                    $of_either = get_class($either);
+
+                    takes($from_function);
+                    takes($from_keyword);
+                    takes($of_either);',
+                'assertions' => [
+                    '$from_function===' => 'class-string<Suit>',
+                    '$from_keyword===' => 'class-string<Suit>',
+                    '$of_either===' => 'class-string<Suit>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getClassOfAnEnumCaseVariableBindsTheEnumToAClassStringTemplate' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    enum Zone {
+                        case One;
+                    }
+
+                    enum Area {
+                        case One;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $c
+                     * @return T|null
+                     */
+                    function find(string $c): ?object {
+                        return null;
+                    }
+
+                    $case = Suit::Hearts;
+                    $from_variable = find(get_class($case));
+                    $from_case = find(get_class(Suit::Hearts));
+                    $zone_first = rand(0, 1) ? Zone::One : Area::One;
+                    $of_zone_first = get_class($zone_first);
+                    $area_first = rand(0, 1) ? Area::One : Zone::One;
+                    $of_area_first = get_class($area_first);',
+                'assertions' => [
+                    '$from_variable===' => 'Suit|null',
+                    '$from_case===' => 'Suit|null',
+                    '$of_zone_first===' => 'class-string<Area|Zone>',
+                    '$of_area_first===' => 'class-string<Area|Zone>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofAnEnumInterfaceExcludesClasses' => [
+                'code' => '<?php
+                    interface Labeled {}
+                    interface Coded extends BackedEnum {}
+
+                    function toString(BackedEnum|DateTime $x): string {
+                        if ($x instanceof BackedEnum) {
+                            /** @psalm-check-type-exact $x = BackedEnum */
+                            return (string) $x->value;
+                        }
+
+                        return $x->format(DateTime::ATOM);
+                    }
+
+                    function unit(UnitEnum|ArrayObject $x): void {
+                        if ($x instanceof UnitEnum) {
+                            /** @psalm-check-type-exact $x = UnitEnum */
+                        }
+                    }
+
+                    function custom(Coded|DateTime $x): void {
+                        if ($x instanceof Coded) {
+                            /** @psalm-check-type-exact $x = Coded */
+                        }
+                    }
+
+                    function otherInterface(Labeled $x): void {
+                        if ($x instanceof BackedEnum) {
+                            /** @psalm-check-type-exact $x = Labeled&BackedEnum */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'matchOnTheValueOfAUnionOfEnums' => [
+                'code' => '<?php
+                    enum Foo1: string {
+                        case one = "one";
+                    }
+
+                    enum Foo2: string {
+                        case one = "one";
+                        case two = "two";
+                    }
+
+                    function test1(Foo1|Foo2 $value): int {
+                        return match ($value->value) {
+                            "one" => 1,
+                            "two" => 2,
+                        };
+                    }
+
+                    function test2(Foo1|Foo2|null $value): int {
+                        return match ($value?->value) {
+                            "one" => 1,
+                            "two" => 2,
+                            null => 0,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseWithInvokeIsCallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): int $operation
+                     */
+                    function apply(callable $operation, int $value): int {
+                        return $operation($value);
+                    }
+
+                    enum Operation {
+                        case Increment;
+
+                        public function __invoke(int $value): int {
+                            return $value + 1;
+                        }
+                    }
+
+                    $applied = apply(Operation::Increment, 1);
+                    $called = (Operation::Increment)(1);',
+                'assertions' => [
+                    '$called===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumWithInvokeSurvivesIsCallable' => [
+                'code' => '<?php
+                    enum Operation {
+                        case Increment;
+
+                        public function __invoke(int $value): int {
+                            return $value + 1;
+                        }
+                    }
+
+                    function f(Operation|int $operation): int {
+                        if (is_callable($operation)) {
+                            return $operation(1);
+                        }
+
+                        return $operation;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumWithInvokeLaterInAnIntersectionIsCallable' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    enum Operation implements Named {
+                        case Increment;
+
+                        public function __invoke(int $value): int {
+                            return $value + 1;
+                        }
+                    }
+
+                    /** @param Named&Operation $operation */
+                    function f($operation): int {
+                        return $operation(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'casesOfAnEnumString' => [
                 'code' => '<?php
                     /** @param enum-string $string */
@@ -1335,6 +1507,79 @@ final class EnumTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'enumCaseWithInvokeOfAnotherSignatureIsNotThatCallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(): int $operation
+                     */
+                    function apply(callable $operation): int {
+                        return $operation();
+                    }
+
+                    enum Operation {
+                        case Name;
+
+                        public function __invoke(): string {
+                            return "x";
+                        }
+                    }
+
+                    apply(Operation::Name);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:27 - Argument 1 of apply expects callable[impure]():int, but callable[impure]():string provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseValueCircularWithAClassConstant' => [
+                'code' => '<?php
+                    enum Level: int {
+                        case Low = Limits::MIN + 1;
+                    }
+
+                    final class Limits {
+                        public const MIN = Level::Low->value;
+                    }
+
+                    function read(): int {
+                        return Level::Low->value;
+                    }',
+                'error_message' => 'CircularReference - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:25 - Enum case Level::Low contains a circular reference',
+                'error_levels' => ['MixedReturnStatement'],
+                'php_version' => '8.2',
+            ],
+            'valueOfAnEnumWithACaseInACircularReferenceIsMixed' => [
+                'code' => '<?php
+                    enum Level: int {
+                        case Low = Limits::MIN + 1;
+                    }
+
+                    final class Limits {
+                        public const MIN = Level::Low->value;
+                    }
+
+                    /** @param value-of<Level> $v */
+                    function takesValue(int $v): void {}',
+                'error_message' => 'CircularReference - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:25 - Enum case Level::Low contains a circular reference',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'valueOfAnEnumWithACaseOfAnUndefinedConstantIsMixed' => [
+                'code' => '<?php
+                    enum E: int {
+                        case A = NOPE + 1;
+                    }
+
+                    /** @param value-of<E> $v */
+                    function takesValue(int $v): void {}
+
+                    /** @param value-of<E::A> $v */
+                    function takesCase(int $v): void {}',
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:25 - Case of a backed enum should have either string or int value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'enumCaseValueFromABoolConstantIsInvalid' => [
                 'code' => <<<'PHP'
                     <?php

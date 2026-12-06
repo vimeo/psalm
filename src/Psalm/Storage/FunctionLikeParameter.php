@@ -35,6 +35,20 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
      */
     public int $value_sinks = 0;
 
+    /**
+     * The sinks of the values under literal keys of the array given to the parameter, by key
+     * (`@psalm-taint-sink <taint-type> $param['key']`): a value under another known key doesn't reach them
+     *
+     * @var array<array-key, int>
+     */
+    public array $key_sinks = [];
+
+    /**
+     * Whether `@psalm-taint-sink` names the parameter, `@psalm-taint-sink none $param` included: its sinks then replace
+     * those of the parameter of the method it implements or overrides
+     */
+    public bool $declares_sinks = false;
+
     public bool $assert_untainted = false;
 
     public bool $type_inferred = false;
@@ -75,8 +89,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . ($this->is_variadic ? '...' : '')
-            . ($this->is_optional ? '=' : '');
+            . ($this->is_variadic ? '...' : ($this->is_optional ? '=' : ''));
     }
 
     /**

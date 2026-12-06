@@ -243,7 +243,7 @@ final class CachedStorageTest extends TestCase
         self::assertSame([], IssueBuffer::getIssuesDataForFile($users));
 
         $this->file_provider->registerFile($constants, '<?php final class A { public const Y = 11; }');
-        $codebase->reloadFiles($this->project_analyzer, [$constants]);
+        $codebase->reloadFiles($this->project_analyzer, [$constants], true);
         $codebase->addFilesToAnalyze([$users => $users]);
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
 

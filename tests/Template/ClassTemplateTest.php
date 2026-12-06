@@ -7,9 +7,13 @@ namespace Psalm\Tests\Template;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -17,6 +21,35 @@ final class ClassTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testCircularClassConstantAsATemplateDefaultIsReportedWhereItIsDeclared(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T of string = self::A */
+                final class C {
+                    public const A = self::A;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['InvalidDocblock', 2],
+                ['CircularReference', 4],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     public function testImportAliasNamedLikeClassTemplateInDocblockMethodParamDefault(): void
     {
@@ -57,6 +90,530 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringOfTheTemplateGivenToAnotherInstanceOfTheSameTypeArgument' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function __construct(private string $class) {}
+
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void { $this->class = $class; }
+
+                        /** @param Factory<T> $other */
+                        public function copyInto(Factory $other): void {
+                            $other->setClass($this->class);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundByAClassTemplateOfMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @return ($value is scalar ? int : string)
+                         */
+                        public function measure($value): int|string {
+                            return is_scalar($value) ? 1 : "x";
+                        }
+
+                        /**
+                         * @template U of T
+                         * @param U $value
+                         * @return U
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<mixed> $box */
+                    function foo(Box $box, stdClass $object): void {
+                        $measure = $box->measure(1);
+                        $other = $box->measure($object);
+                        $same = $box->same(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'resourceIsAValidTemplateDefaultOfAClass' => [
+                'code' => '<?php
+                    /** @template T = resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T = array<string, resource> */
+                    final class C {}',
+            ],
+            'resourceIsAValidTemplateBoundOfAClassInterfaceAndTrait' => [
+                'code' => '<?php
+                    /** @template T of resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T of array<string, resource> */
+                    interface I {}
+
+                    final class C implements I {}
+
+                    /** @template T of resource */
+                    trait Tr {}
+
+                    final class D {
+                        use Tr;
+                    }
+
+                    /**
+                     * @template T of array<TK, resource>
+                     * @template TK of array-key
+                     */
+                    class E {}
+
+                    final class F extends E {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'literalClassStringArgumentForTheClassStringOfATemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Animal {}
+                    final class Cat extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @param class-string<T> $species
+                     * @return T
+                     */
+                    function adopt(string $species): Animal {
+                        return new $species();
+                    }
+
+                    $cat = adopt(Cat::class);',
+                'assertions' => [
+                    '$cat' => 'Cat',
+                ],
+            ],
+            'classStringOfAFinalBoundAsTheDefaultOfATemplateClassString' => [
+                'code' => '<?php
+                    final class FinalAnimal {}
+
+                    /** @template T of FinalAnimal */
+                    class Shelter {
+                        /** @var class-string<T> */
+                        protected string $species = FinalAnimal::class;
+                    }',
+            ],
+            'caseOfAnEnumBoundAsTheDefaultOfATemplateClassString' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    /** @template T of Suit */
+                    class Deck {
+                        /** @var class-string<T> */
+                        protected string $suit = Suit::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullCoalescingATemplatePropertyBoundedByANullableStringToAString' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant T of non-empty-string|null
+                     */
+                    final class X implements Stringable
+                    {
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct(private ?string $value)
+                        {
+                        }
+
+                        public function __toString(): string
+                        {
+                            return $this->value ?? \'\';
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullableArrayOfAnInterfaceTemplateBoundByTheClassTemplatePassedBackInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @template T1 of array|object
+                     */
+                    interface ExampleInterface
+                    {
+                        /**
+                         * @param ?T1[] $args
+                         * @return ?T1[]
+                         */
+                        public function run(?array $args): ?array;
+                    }
+
+                    /**
+                     * @template T2 of array|object
+                     */
+                    final class Example
+                    {
+                        /**
+                         * @param ExampleInterface<T2> $example
+                         */
+                        public function run(ExampleInterface $example): void
+                        {
+                            $arg = null;
+                            do {
+                                $arg = $example->run($arg);
+                            } while ($arg !== null);
+                        }
+                    }',
+            ],
+            'classTemplateBoundNamingATemplateDeclaredAfterIt' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get();
+                    }
+
+                    /** @implements Box<int> */
+                    final class IntBox implements Box {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template TBox of Box<TValue>
+                     * @template TValue
+                     */
+                    final class Holder {
+                        /** @var TBox */
+                        public Box $box;
+
+                        /** @param TBox $box */
+                        public function __construct(Box $box) {
+                            $this->box = $box;
+                        }
+
+                        /** @return TValue */
+                        public function value() {
+                            return $this->box->get();
+                        }
+                    }
+
+                    $value = (new Holder(new IntBox()))->value();',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+            ],
+            'classTemplateBoundNamingALaterTemplateWithABoundOfItsOwn' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get();
+                    }
+
+                    /**
+                     * @template TBox of Box<TValue>
+                     * @template TValue of int
+                     */
+                    final class FwdHolder {
+                        /** @param TBox $box */
+                        public function __construct(public Box $box) {}
+
+                        public function v(): int {
+                            return $this->box->get();
+                        }
+                    }
+
+                    /**
+                     * @template TValue of int
+                     * @template TBox of Box<TValue>
+                     */
+                    final class DeclaredHolder {
+                        /** @param TBox $box */
+                        public function __construct(public Box $box) {}
+
+                        public function v(): int {
+                            return $this->box->get();
+                        }
+                    }
+
+                    /**
+                     * @template TA of Box<TB>
+                     * @template TB of Box<TC>
+                     * @template TC of int
+                     */
+                    final class ChainHolder {
+                        /** @param TA $a */
+                        public function __construct(public Box $a) {}
+
+                        public function v(): int {
+                            return $this->a->get()->get();
+                        }
+                    }
+
+                    /**
+                     * @template TA of Box<TB>
+                     * @template TB of Box<TA>
+                     */
+                    final class CycleHolder {
+                        /** @param TA $a */
+                        public function __construct(public Box $a) {}
+
+                        public function v(): void {
+                            $this->a->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classTemplateBoundNamingATemplateDeclaredBeforeAndAfterIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @return T */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template TB of Box<TC>
+                     * @template TC of int
+                     * @template TD of Box<TB>
+                     */
+                    final class DepHolder {
+                        /** @param TD $d */
+                        public function __construct(public Box $d) {}
+
+                        public function v(): int {
+                            return $this->d->get()->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'classTemplateBoundNamingAnEarlierTemplateWithAForwardBound' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get();
+                    }
+
+                    /**
+                     * @template TB of Box<TC>
+                     * @template TC of int
+                     * @template TD of Box<TB>
+                     */
+                    final class DepHolder {
+                        /** @param TD $d */
+                        public function __construct(public Box $d) {}
+
+                        public function v(): int {
+                            return $this->d->get()->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticWithTheTypeArgumentsOfATemplateReceiverIsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    class Base {
+                        /**
+                         * @template NewK
+                         * @template NewV
+                         * @param NewK $k
+                         * @param NewV $v
+                         * @return static<NewK, NewV>
+                         */
+                        public function rebuild($k, $v) {
+                            throw new Exception();
+                        }
+
+                        /** @return static<K, V> */
+                        public function same() {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template C of Base<int, string>
+                     * @param C $c
+                     * @return C
+                     */
+                    function keepsTheTemplate(Base $c) {
+                        return $c->same();
+                    }
+
+                    /**
+                     * @template C of Base<int, string>
+                     * @param C $c
+                     * @return Base<string, float>
+                     */
+                    function rebuildsTheBound(Base $c): Base {
+                        return $c->rebuild("x", 1.5);
+                    }',
+            ],
+            'staticDeclaredByAParentOfTheBoundOfATemplateReceiverIsTheTemplate' => [
+                'code' => '<?php
+                    /** @property-read string|null $category */
+                    class Bag {
+                        public function __get(string $name): ?string {
+                            return null;
+                        }
+
+                        public function with(): static {
+                            return clone $this;
+                        }
+                    }
+
+                    abstract class Base extends Bag {}
+
+                    final class Concrete extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param T $obj
+                     * @return T
+                     */
+                    function fill(Base $obj): Base {
+                        $obj = $obj->with();
+                        if ($obj->category !== null) {
+                            return $obj->with();
+                        }
+                        return $obj;
+                    }
+
+                    $copy = fill(new Concrete());',
+                'assertions' => [
+                    '$copy===' => 'Concrete',
+                ],
+            ],
+            'staticWithOtherTypeArgumentsOfATemplateReceiverKeepsTheIntersectionOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    class Base {
+                        /**
+                         * @template NewK
+                         * @template NewV
+                         * @param NewK $k
+                         * @param NewV $v
+                         * @return static<NewK, NewV>
+                         */
+                        public function rebuild($k, $v) {
+                            throw new Exception();
+                        }
+                    }
+
+                    interface Marker {}
+
+                    function needsMarker(Marker $m): void {}
+
+                    /**
+                     * @template C of Base<int, string>&Marker
+                     * @param C $c
+                     */
+                    function templated(Base $c): void {
+                        needsMarker($c->rebuild("x", 1.5));
+                    }',
+            ],
+            'staticWithOtherTypeArgumentsOfAnIntersectionReceiverKeepsTheIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    class Base {
+                        /**
+                         * @template NewK
+                         * @template NewV
+                         * @param NewK $k
+                         * @param NewV $v
+                         * @return static<NewK, NewV>
+                         */
+                        public function rebuild($k, $v) {
+                            throw new Exception();
+                        }
+                    }
+
+                    interface Marker {}
+
+                    function needsMarker(Marker $m): void {}
+
+                    /**
+                     * @param Base<int, string>&Marker $c
+                     */
+                    function concrete(Base $c): void {
+                        needsMarker($c->rebuild("x", 1.5));
+                    }',
+            ],
+            'staticWithOtherTypeArgumentsOfATemplateReceiverTrimsThePurityArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-purity-template P
+                     */
+                    abstract class XIt {
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return static[P]<U>
+                         * @psalm-purity-from-template P
+                         * @psalm-mutation-free
+                         */
+                        public function with($u): static {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends XIt[pure]<T>
+                     */
+                    final class XItOnArray extends XIt {}
+
+                    /**
+                     * @template C of XItOnArray<int>
+                     * @param C $c
+                     * @return XItOnArray<"s">
+                     */
+                    function templated(XItOnArray $c): XItOnArray {
+                        $r = $c->with("s");
+                        /** @psalm-check-type-exact $r = XItOnArray<"s"> */
+                        return $r;
+                    }',
+            ],
             'listParamInheritedFromATemplatedParentAcceptsAList' => [
                 'code' => '<?php
                     /** @template T */
@@ -100,6 +657,8 @@ final class ClassTemplateTest extends TestCase
 
                     $pager = new PagerOnQuery($items);',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'closureOfAMethodOfAGenericObject' => [
                 'code' => '<?php
@@ -236,6 +795,280 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeArgumentOfAnotherInstanceWithTheClassOwnTemplateIsReplacedOnce' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class AL {
+                        /** @param T $value */
+                        public function add(mixed $value): void {}
+
+                        /**
+                         * @param T $mine
+                         * @param AL<list<T>> $o
+                         */
+                        public function nested(mixed $mine, AL $o): void {
+                            $o->add([$mine]);
+                        }
+
+                        /** @param AL<AL<T>> $o */
+                        public function wrapped(AL $o): void {
+                            $o->add($this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverOfTheClassWithTheClassOwnTemplateAsATypeArgumentKeepsItInTheCallable' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Collection {
+                        /** @return static<int, TKey> */
+                        abstract public function keys(): static;
+
+                        /**
+                         * @param TValue|callable(TValue, TKey): bool $value
+                         * @return TKey|false
+                         */
+                        abstract public function search(mixed $value): mixed;
+
+                        /** @param TKey $key */
+                        public function before(mixed $key): void {
+                            $this->keys()->search($key);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverOfTheClassWithTheClassOwnTemplateAsATypeArgumentKeepsItForAMethodWithItsOwnTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Coll {
+                        /** @return static<int, TKey> */
+                        abstract public function keys(): static;
+
+                        /**
+                         * @template U
+                         * @param TValue $v
+                         * @param U $u
+                         */
+                        public function put2(mixed $v, mixed $u): void {}
+
+                        /** @param TKey $k */
+                        public function p(mixed $k): void {
+                            $this->keys()->put2($k, 1);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverOfTheClassWithTheClassOwnTemplateAsATypeArgumentKeepsItInAClosureParam' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Coll {
+                        /** @return static<int, TKey> */
+                        abstract public function keys(): static;
+
+                        /** @return static<TKey, list<TValue>> */
+                        abstract public function lists(): static;
+
+                        /** @return static<int, Coll<TKey, TValue>> */
+                        abstract public function nested(): static;
+
+                        /**
+                         * @template TNew
+                         * @param callable(TValue, TKey): TNew $c
+                         * @return static<TKey, TNew>
+                         */
+                        abstract public function map(callable $c): static;
+
+                        /**
+                         * @template T
+                         * @template TArr of list<T>
+                         * @param T $t
+                         * @param callable(TArr, TValue): void $c
+                         */
+                        abstract public function withList(mixed $t, callable $c): void;
+
+                        /**
+                         * @template T1
+                         * @template T2 of T1
+                         * @param T1 $t
+                         * @param callable(T2, TValue): void $c
+                         */
+                        abstract public function chain(mixed $t, callable $c): void;
+
+                        public function test(): void {
+                            $this->keys()->map(function ($key) {
+                                /** @psalm-check-type-exact $key = array-key */
+                                return $key;
+                            });
+
+                            $this->lists()->map(function ($list) {
+                                /** @psalm-check-type-exact $list = list<TValue> */
+                                return $list;
+                            });
+
+                            $this->nested()->map(function ($coll) {
+                                /** @psalm-check-type-exact $coll = Coll<TKey, TValue> */
+                                return $coll;
+                            });
+
+                            $this->keys()->withList(1, function ($list, $key): void {
+                                /** @psalm-check-type-exact $list = list<1> */
+                                /** @psalm-check-type-exact $key = array-key */
+                            });
+
+                            $this->keys()->chain(1, function ($one, $key): void {
+                                /** @psalm-check-type-exact $key = array-key */
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundedByAClassTemplateTakesTheReceiverBindings' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Coll {
+                        /** @return static<int, TKey> */
+                        abstract public function keys(): static;
+
+                        /**
+                         * @template TA of array<TKey, TValue>
+                         * @param callable(key-of<TA>, value-of<TA>): void $c
+                         */
+                        abstract public function kv(callable $c): void;
+
+                        /**
+                         * @template TNew of TValue
+                         * @param callable(TNew): void $c
+                         */
+                        abstract public function narrow(callable $c): void;
+
+                        public function test(): void {
+                            $this->keys()->narrow(function ($key): void {
+                                /** @psalm-check-type-exact $key = array-key */
+                            });
+                        }
+                    }
+
+                    /** @param Coll<string, Exception> $c */
+                    function test(Coll $c): void {
+                        $c->kv(function (string $key, Exception $value): void {});
+                        $c->kv(function ($key, $value): void {
+                            /** @psalm-check-type-exact $key = string */
+                            /** @psalm-check-type-exact $value = Exception */
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureParamOfAnInheritedMethodWithAParamConditionalTakesTheReceiverBindings' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template-covariant TValue
+                     */
+                    interface Enumerable {
+                        /**
+                         * @template TGroupKey of array-key
+                         * @param (callable(TValue, TKey): TGroupKey)|string $groupBy
+                         * @return static<($groupBy is string ? array-key : TGroupKey), static<TKey, TValue>>
+                         */
+                        public function groupBy($groupBy);
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template-covariant TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    abstract class Coll implements Enumerable {
+                        /** {@inheritDoc} */
+                        #[Override]
+                        abstract public function groupBy($groupBy);
+                    }
+
+                    final class Model {}
+
+                    /** @param Coll<int, Model> $models */
+                    function test(Coll $models): void {
+                        $models->groupBy(function ($model): string {
+                            /** @psalm-check-type-exact $model = Model */
+                            return "";
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newOfTheClassItselfInsideItsMethodAcceptsAnotherTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class ArrayList {
+                        /** @var array<array-key, T> */
+                        private array $list = [];
+
+                        /** @param T $value */
+                        public function add(mixed $value): void
+                        {
+                            $this->list[] = $value;
+                        }
+
+                        /**
+                         * @template TOut
+                         * @param callable(T): TOut $callback
+                         * @return ArrayList<TOut>
+                         */
+                        public function map(callable $callback): ArrayList
+                        {
+                            $arr = new ArrayList();
+
+                            foreach ($this->list as $value) {
+                                $arr->add($callback($value));
+                            }
+
+                            return $arr;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'anotherInstanceOfTheClassWithAKnownTypeInsideItsMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    class ArrayList {
+                        /** @param T $value */
+                        public function add(mixed $value): void {}
+
+                        /** @param ArrayList<int> $ints */
+                        public function ints(ArrayList $ints): void
+                        {
+                            $ints->add(5);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticReturnKeepsTheTypeArgumentsOfTheCalledClass' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -259,9 +1092,11 @@ final class ClassTemplateTest extends TestCase
                     $copy = getColl()->copy();
                     $std_copy = (new StdColl([]))->copy();',
                 'assertions' => [
-                    '$copy===' => 'Coll<stdClass>&static',
+                    '$copy===' => 'Coll<stdClass>',
                     '$std_copy===' => 'StdColl',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'templateIntersection' => [
                 'code' => '<?php
@@ -1019,6 +1854,34 @@ final class ClassTemplateTest extends TestCase
                     function handleCollectionOfFoo(Collection $c) : void {
                         if ($c->getType() === FooChild::class) {}
                     }',
+            ],
+            'closurePropertyOfAGenericObjectIsLocalizedAfterACallWritingIt' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @var Closure(T): void */
+                        public Closure $cb;
+
+                        /** @param T $v */
+                        public function __construct(object $v) {
+                            $this->cb = function (object $_x): void {};
+                        }
+
+                        /** @param Closure(T): void $cb */
+                        public function setCb(Closure $cb): void {
+                            $this->cb = $cb;
+                        }
+                    }
+
+                    /** @param Box<DateTime> $b */
+                    function check(Box $b): void {
+                        $b->setCb(function (object $x): void {});
+                        $r = $b->cb;
+                        /** @psalm-check-type-exact $r = Closure[impure](DateTime):void */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'getMagicPropertyOnClass' => [
                 'code' => '<?php
@@ -1972,6 +2835,39 @@ final class ClassTemplateTest extends TestCase
                         );
                     }',
             ],
+            'inferredClosureParamHoldsAnyInstanceOfAClassArgumentWithoutArguments' => [
+                'code' => '<?php
+                    interface Item {}
+
+                    /** @template TObject as Entity */
+                    abstract class Mapper {}
+
+                    /** @template-covariant TMapper as Mapper */
+                    class Entity implements Item {}
+
+                    /** @extends Mapper<Order> */
+                    final class OrderMapper extends Mapper {}
+
+                    /** @extends Entity<OrderMapper> */
+                    final class Order extends Entity {}
+
+                    /**
+                     * @param array<array-key, Entity> $entities
+                     * @return array<array-key, bool>
+                     */
+                    function areOrders(array $entities): array {
+                        return array_map(
+                            static function (Item $entity): bool {
+                                if ($entity instanceof Order) {
+                                    return true;
+                                }
+
+                                return false;
+                            },
+                            $entities,
+                        );
+                    }',
+            ],
             'templateEmptyParamCoercion' => [
                 'code' => '<?php
                     namespace NS;
@@ -2119,7 +3015,7 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
-            'SKIPPED-templatedInterfaceIntersectionFirst' => [ // #13930
+            'templatedInterfaceIntersectionFirst' => [
                 'code' => '<?php
                     /** @psalm-template T */
                     interface IParent {
@@ -2127,6 +3023,7 @@ final class ClassTemplateTest extends TestCase
                         function foo();
                     }
 
+                    /** @psalm-suppress MissingTemplateParam */
                     interface IChild extends IParent {}
 
                     class C {}
@@ -2144,6 +3041,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'templatedInterfaceIntersectionSecond' => [
                 'code' => '<?php
@@ -2171,6 +3069,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'returnTemplateIntersectionGenericObjectAndTemplate' => [
                 'code' => '<?php
@@ -3889,6 +4788,8 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$b===' => '1|2',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'generaliseTemplatedString' => [
                 'code' => '<?php
@@ -4242,6 +5143,9 @@ final class ClassTemplateTest extends TestCase
                     final class One {}
                     final class Two {}
                     final class Three {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'refineTemplateTypeOfUnionMoreComplex' => [
                 'code' => '<?php
@@ -4262,6 +5166,9 @@ final class ClassTemplateTest extends TestCase
                     final class One {}
                     final class Two {}
                     final class Three {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'issue7825' => [
                 'code' => '<?php
@@ -4370,6 +5277,8 @@ final class ClassTemplateTest extends TestCase
                     '$a===' => 'FutureB<123>',
                     '$r===' => 'ArrayObject<int, 123>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'return TemplatedClass<static>' => [
                 'code' => '<?php
@@ -4408,6 +5317,9 @@ final class ClassTemplateTest extends TestCase
                             return Maybe::just(new static());
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'return list<static> created in a static method of another class' => [
                 'code' => '<?php
@@ -4475,6 +5387,9 @@ final class ClassTemplateTest extends TestCase
                             return $maybe->value;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'static is the return type of an analyzed static method' => [
                 'code' => '<?php
@@ -5419,7 +6334,7 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'newUsesTheDefaultOfATemplateOnlyAnInheritedMethodTakes' => [
+            'newLeavesATemplateWithADefaultOnlyAnInheritedMethodTakesToLaterCode' => [
                 'code' => '<?php
                     /**
                      * @psalm-mutable
@@ -5456,12 +6371,22 @@ final class ClassTemplateTest extends TestCase
                         public function __construct() {}
                     }
 
-                    $inherited = new Inherited();
-                    $from_trait = new FromTrait();',
-                'assertions' => [
-                    '$inherited===' => 'Inherited<int>',
-                    '$from_trait===' => 'FromTrait<int>',
-                ],
+                    /** @return Inherited<string> */
+                    function inherited(): Inherited {
+                        $inherited = new Inherited();
+                        $inherited->set("x");
+
+                        return $inherited;
+                    }
+
+                    /** @return FromTrait<string> */
+                    function fromTrait(): FromTrait {
+                        $from_trait = new FromTrait();
+                        $from_trait->set("x");
+
+                        return $from_trait;
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -6219,6 +7144,93 @@ final class ClassTemplateTest extends TestCase
                     '$r===' => 'string',
                 ],
             ],
+            'constructorListKeysGeneralize' => [
+                'code' => '<?php
+                    /** @template TKey */
+                    final class KeyedCollection {
+                        /** @param array<TKey, mixed> $items */
+                        public function __construct(array $items) {}
+                    }
+
+                    /** @param KeyedCollection<int> $c */
+                    function takesIntKeys(KeyedCollection $c): void {}
+
+                    $fromList = new KeyedCollection(["a", "b"]);
+                    takesIntKeys($fromList);',
+            ],
+            'constructorOfAListVariableGeneralizes' => [
+                'code' => '<?php
+                    /** @template TKey */
+                    final class KeyedCollection {
+                        /** @param array<TKey, mixed> $items */
+                        public function __construct(array $items) {}
+                    }
+
+                    /** @param KeyedCollection<int> $c */
+                    function takesIntKeys(KeyedCollection $c): void {}
+
+                    /** @param list<string> $items */
+                    function fromListVariable(array $items): void {
+                        takesIntKeys(new KeyedCollection($items));
+                    }',
+            ],
+            'newOfTheClassItselfBindsItsTemplatesToTheArguments' => [
+                'code' => '<?php
+                    interface Item {}
+
+                    /** @template E of Item */
+                    class Wrapper
+                    {
+                        /** @param callable(E) $c */
+                        public function __construct(private callable $c) {}
+
+                        /**
+                         * @template E_ of Item
+                         * @param callable(E_) $c
+                         * @return Wrapper<E_>
+                         */
+                        public static function viaName(callable $c): Wrapper {
+                            return new Wrapper($c);
+                        }
+
+                        /**
+                         * @template E_ of Item
+                         * @param callable(E_) $c
+                         * @return Wrapper<E_>
+                         */
+                        public static function viaSelf(callable $c): Wrapper {
+                            return new self($c);
+                        }
+
+                        /**
+                         * @template E_ of Item
+                         * @param callable(E_) $c
+                         * @return Wrapper<E_>
+                         */
+                        public function viaInstance(callable $c): Wrapper {
+                            return new Wrapper($c);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfTheClassItselfWithTheInstancesOwnTemplateKeepsIt' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Box {
+                        /** @param T $item */
+                        public function __construct(public object $item) {}
+
+                        /** @return Box<T> */
+                        public function copy(): Box {
+                            return new Box($this->item);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateNestedInACovariantGenericParamAcceptsASubtype' => [
                 'code' => '<?php
                     /**
@@ -6289,6 +7301,203 @@ final class ClassTemplateTest extends TestCase
                     $map = new Map();
                     f($map);',
             ],
+            'templateBoundByStaticReadOnThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T of static
+                     */
+                    class SelfBound {
+                        /** @return T */
+                        public function get() {
+                            throw new Exception();
+                        }
+
+                        /** @return T */
+                        public static function getStatic() {
+                            throw new Exception();
+                        }
+
+                        /** @return T */
+                        public function viaThis() {
+                            return $this->get();
+                        }
+
+                        /** @return T */
+                        public function chained() {
+                            return $this->get()->get()->get();
+                        }
+
+                        /** @return T */
+                        public function viaStatic() {
+                            return static::getStatic();
+                        }
+
+                        /** @return T */
+                        public function inClosure() {
+                            return (fn() => $this->get())();
+                        }
+
+                        /** @return T|static */
+                        public function inLoop(bool $b) {
+                            $x = $this;
+                            while ($b) {
+                                $x = $x->get();
+                            }
+                            return $x;
+                        }
+                    }
+
+                    /**
+                     * @template T of static|null
+                     */
+                    class NullableSelfBound {
+                        /** @return T */
+                        public function get() {
+                            throw new Exception();
+                        }
+
+                        /** @return list<T> */
+                        public function all() {
+                            return [$this->get()];
+                        }
+                    }',
+            ],
+            'classStringOfClassTemplatePassedToItsOwnMethodInAConstructorInheritedByAChild' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        public function __construct() {
+                            $this->setModel($this->getModel());
+                        }
+
+                        /** @return class-string<T> */
+                        abstract protected function getModel(): string;
+
+                        /** @param class-string<T> $model */
+                        private function setModel(string $model): void {
+                            $this->model = $model;
+                        }
+                    }
+
+                    final class Foo {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        protected function getModel(): string {
+                            return Foo::class;
+                        }
+                    }',
+            ],
+            'classStringPropertyOfAParentReadInAChildIsTheClassStringOfTheBoundClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        /** @param class-string<T> $model */
+                        public function __construct(string $model) {
+                            $this->model = $model;
+                        }
+                    }
+
+                    final class Foo {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        /** @return class-string<Foo> */
+                        public function getModel(): string {
+                            return $this->model;
+                        }
+
+                        public function setModel(): void {
+                            $this->model = Foo::class;
+                        }
+                    }
+
+                    $model = (new FooRepository(Foo::class))->getModel();',
+                'assertions' => [
+                    '$model===' => 'class-string<Foo>',
+                ],
+            ],
+            'classStringOfAnUnboundedTemplatePassedToTheSameTemplateClassString' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /**
+                         * @param Factory<T> $other
+                         * @param class-string<T> $class
+                         */
+                        public function copy(Factory $other, string $class): void {
+                            $this->setClass($class);
+                            $other->setClass($class);
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @param Factory<X> $factory
+                     * @param class-string<X> $class
+                     */
+                    function configure(Factory $factory, string $class): void {
+                        $factory->setClass($class);
+                    }',
+            ],
+            'classStringOfAnUnboundedTemplateAssignedToItsPromotedProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param class-string<T> $class */
+                        public function __construct(private string $class) {}
+
+                        /** @return class-string<T> */
+                        public function get(): string {
+                            return $this->class;
+                        }
+
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {
+                            $this->class = $class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByItselfIsInferredFromALaterCallOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+
+                        /** @return T */
+                        public function first(): Comparable {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): Num {
+                        $sorter = new Sorter();
+                        $sorter->add(new Num());
+
+                        return $sorter->first();
+                    }',
+            ],
         ];
     }
 
@@ -6299,6 +7508,226 @@ final class ClassTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfTheTemplateGivenToAnotherInstanceOfTheClassIsNotItsTypeArgument' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function __construct(private string $class) {}
+
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void { $this->class = $class; }
+
+                        /** @param Factory<DateTimeImmutable> $other */
+                        public function copyInto(Factory $other): void {
+                            $other->setClass($this->class);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:46 - Argument 1 of Factory::setClass expects class-string<DateTimeImmutable>, but parent type class-string<T:Factory as object> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAnotherClassPassedToTheTemplateClassStringOfThis' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /** @param class-string<Foo> $foo */
+                        public function a(string $foo): void {
+                            $this->setClass($foo);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:45'
+                    . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string<Foo> provided',
+            ],
+            'classStringOfAnotherClassAssignedInAChildToTheClassStringPropertyOfTheParent' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        /** @param class-string<T> $model */
+                        public function __construct(string $model) {
+                            $this->model = $model;
+                        }
+                    }
+
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        public function setModel(): void {
+                            $this->model = Bar::class;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'anyClassStringPassedToTheTemplateClassStringOfThis' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /** @param class-string $any */
+                        public function b(string $any): void {
+                            $this->setClass($any);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45'
+                    . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string provided',
+            ],
+            'classStringOfAnotherClassPassedToAReceiverBoundToTheCallersTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /**
+                         * @param Factory<T> $other
+                         * @param class-string<Foo> $foo
+                         */
+                        public function c(Factory $other, string $foo): void {
+                            $other->setClass($foo);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:46'
+                    . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string<Foo> provided',
+            ],
+            'templateBoundByAClassTemplateOfInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @return ($value is scalar ? int : string)
+                         */
+                        public function measure($value): int|string {
+                            return is_scalar($value) ? 1 : "x";
+                        }
+
+                        /**
+                         * @template U of T
+                         * @param U $value
+                         * @return U
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<int> $box */
+                    function foo(Box $box): void {
+                        $box->same("a");
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOutsideTheBoundAsTheDefaultOfATemplateClassString' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Stone {}
+
+                    /** @template T of Animal */
+                    class Shelter {
+                        /** @var class-string<T> */
+                        protected string $species = Stone::class;
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classStringOfTheBoundAsTheClassStringOfATemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Animal {}
+
+                    /** @template T of Animal */
+                    class Shelter {
+                        /** @var class-string<T> */
+                        protected string $species = Animal::class;
+
+                        /** @return T */
+                        public function adopt(): Animal {
+                            return new ($this->species)();
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:53 - $this->species'
+                    . ' expects \'class-string<T:Shelter as Animal>\', parent type \'Animal::class\' provided',
+            ],
+            'classStringOfTheBoundAsTheDefaultOfANullableTemplateClassString' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /** @template T of Animal */
+                    class Shelter {
+                        /** @var class-string<T>|null */
+                        protected ?string $species = Animal::class;
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
+            'templateBoundByStaticReadOnThisIsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of static
+                     */
+                    class SelfBound {
+                        /** @return T */
+                        public function get() {
+                            throw new Exception();
+                        }
+
+                        public function test(): int {
+                            return $this->get()->get();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The inferred type \'T:SelfBound as SelfBound<T:SelfBound as SelfBound&static>&static',
+            ],
+            'staticWithOtherTypeArgumentsOfATemplateReceiverIsNotTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    class Base {
+                        /**
+                         * @template NewK
+                         * @template NewV
+                         * @param NewK $k
+                         * @param NewV $v
+                         * @return static<NewK, NewV>
+                         */
+                        public function rebuild($k, $v) {
+                            throw new Exception();
+                        }
+
+                        /** @return static<K, V> */
+                        public function same() {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template C of Base<int, string>
+                     * @param C $c
+                     * @return C
+                     */
+                    function returnsTheTemplate(Base $c) {
+                        return $c->rebuild("x", 1.5);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'listParamInheritedFromATemplatedParentRejectsAWrongList' => [
                 'code' => '<?php
                     /** @template T */
@@ -6336,6 +7765,8 @@ final class ClassTemplateTest extends TestCase
 
                     $pager = new PagerOnQuery($items);',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'closureOfAMethodOfAnObjectWithTheTemplatesOfTheCaller' => [
                 'code' => '<?php
@@ -6408,6 +7839,122 @@ final class ClassTemplateTest extends TestCase
                     $first_class("not an int");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:34 - Argument 1 expects int, but \'not an int\' provided',
             ],
+            'anotherInstanceOfTheClassWithAKnownTypeInsideItsMethodStillChecksTheArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    class ArrayList {
+                        /** @param T $value */
+                        public function add(mixed $value): void {}
+
+                        /** @param ArrayList<int> $ints */
+                        public function ints(ArrayList $ints): void
+                        {
+                            $ints->add("x");
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40 - Argument 1 of ArrayList::add expects int, but \'x\' provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfAReceiverWithTheClassOwnTemplateAsATypeArgumentKeepsItForAMethodWithItsOwnTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Coll {
+                        /** @return static<int, TKey> */
+                        abstract public function keys(): static;
+
+                        /**
+                         * @template TMapValue
+                         * @param callable(TValue, TKey): TMapValue $callback
+                         * @return static<TKey, TMapValue>
+                         */
+                        abstract public function map(callable $callback): static;
+
+                        public function m(): void {
+                            $this->keys()->map(function (int $key) { return $key; });
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:48 - Argument 1 of Coll::map expects callable[impure](TKey:Coll as array-key, int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisOfTheClassKeepsItsOwnTemplateInsideItsMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    class ArrayList {
+                        /** @param T $value */
+                        public function add(mixed $value): void {}
+
+                        public function addFive(): void
+                        {
+                            $this->add(5);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40 - '
+                    . 'Argument 1 of ArrayList::add expects T:ArrayList as mixed, but 5 provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'anotherInstanceOfTheClassWithItsOwnTemplateInsideItsMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    class ArrayList {
+                        /** @param T $value */
+                        public function add(mixed $value): void {}
+
+                        /** @param ArrayList<T> $other */
+                        public function addFive(ArrayList $other): void
+                        {
+                            $other->add(5);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:41 - '
+                    . 'Argument 1 of ArrayList::add expects T:ArrayList as mixed, but 5 provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentOfTheClassOwnTemplateGivenToAnotherInstanceWithAKnownTypeStaysRigid' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Lst {
+                        public function takeInt(int $i): void {}
+
+                        /**
+                         * @param T $mine
+                         * @param Lst<int> $ints
+                         */
+                        public function f(mixed $mine, Lst $ints): void {
+                            $ints->takeInt($mine);
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:44 - '
+                    . 'Argument 1 of Lst::takeInt expects int, but parent type T:Lst as mixed provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'listOfTheClassOwnTemplateGivenToAnotherInstanceWithAKnownTypeKeepsItsProvidedType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ArrayList {
+                        /** @param T $value */
+                        public function add(mixed $value): void {}
+
+                        /**
+                         * @param list<T> $mine
+                         * @param ArrayList<list<int>> $ints
+                         */
+                        public function f(array $mine, ArrayList $ints): void {
+                            $ints->add($mine);
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:40 - '
+                    . 'Argument 1 of ArrayList::add expects list<int>, but parent type list<T:ArrayList as mixed> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classTemplateDefaultNamingAnUndefinedClass' => [
                 'code' => '<?php
                     /**
@@ -6415,7 +7962,7 @@ final class ClassTemplateTest extends TestCase
                      * @template T = Missing
                      */
                     final class C {}',
-                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Class, interface or enum named Missing does not exist',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:24 - Class, interface or enum named Missing does not exist',
             ],
             'partialGenericNextToASelfNamingDefaultChecksItsDefaults' => [
                 'code' => '<?php
@@ -7254,6 +8801,8 @@ final class ClassTemplateTest extends TestCase
                     final class Two {}
                     final class Three {}',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:40 - The inferred type \'T:A as One|Two\' ',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'preventMixedNestedCoercion' => [
                 'code' => '<?php
@@ -7271,6 +8820,8 @@ final class ClassTemplateTest extends TestCase
                         return $c;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'noCrashOnBrokenTemplate' => [
                 'code' => <<<'PHP'
@@ -7332,7 +8883,7 @@ final class ClassTemplateTest extends TestCase
                      * @template T of int = string
                      */
                     abstract class Bad {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - The default string of template T is not within its bound int',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default string of template T is not within its bound int',
             ],
             'classTemplateDefaultUsingLaterTemplate' => [
                 'code' => '<?php
@@ -7341,7 +8892,7 @@ final class ClassTemplateTest extends TestCase
                      * @template U = int
                      */
                     abstract class Fwd {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - The default of template T uses template U, which is not declared before it',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default of template T uses template U, which is not declared before it',
             ],
             'interfaceTemplateDefaultOutsideBoundNamingEarlierTemplate' => [
                 'code' => '<?php
@@ -7350,7 +8901,7 @@ final class ClassTemplateTest extends TestCase
                      * @template U of T = stdClass
                      */
                     interface Corr {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:31 - The default stdClass of template U is not within its bound T:Corr as object',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:24 - The default stdClass of template U is not within its bound T:Corr as object',
             ],
             'traitTemplateDefaultUsingItself' => [
                 'code' => '<?php
@@ -7358,7 +8909,7 @@ final class ClassTemplateTest extends TestCase
                      * @template T = list<T>
                      */
                     trait SelfRef {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - The default of template T uses template T, which is not declared before it',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default of template T uses template T, which is not declared before it',
             ],
             'partialGenericArgumentIsCheckedAgainstNestedDefault' => [
                 'code' => '<?php
@@ -7496,7 +9047,7 @@ final class ClassTemplateTest extends TestCase
                      * @template T of int =
                      */
                     final class A {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Missing default after = for template T in docblock for A',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:24 - Missing default after = for template T in docblock for A',
             ],
             'methodParamBoundByTheReceiverIsInvariantOnAnArgument' => [
                 'code' => '<?php
@@ -7574,6 +9125,8 @@ final class ClassTemplateTest extends TestCase
                         take($onlyA);
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateNestedInAnInvariantGenericParamStillConflictsWithAnotherArgument' => [
                 'code' => '<?php
@@ -7597,6 +9150,25 @@ final class ClassTemplateTest extends TestCase
                     $map = new Map();
                     f($map, 5);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'declaredClosedIntRangeIsStillInvariant' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @param Box<int> $box */
+                    function takesBox(Box $box): void {}
+
+                    /** @param Box<int<1, 12>> $box */
+                    function month(Box $box): void {
+                        takesBox($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateNestedInAnInvariantGenericParamConflictsWithAnEarlierArgument' => [
                 'code' => '<?php
@@ -7664,6 +9236,32 @@ final class ClassTemplateTest extends TestCase
                     /** @extends Base<string, A<int>> */
                     class Child extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+                    }
+
+                    function f(): void {
+                        $sorter = new Sorter();
+                        $sorter->add(new Other());
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:38'
+                    . ' - Type Other should be a subtype of Comparable<Other',
             ],
         ];
     }

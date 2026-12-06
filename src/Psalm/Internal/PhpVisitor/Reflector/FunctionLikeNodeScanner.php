@@ -28,11 +28,13 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\TypeVisitor\FunctionPurityTemplateReplacer;
 use Psalm\Issue\DuplicateFunction;
@@ -60,6 +62,8 @@ use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
+use function array_fill_keys;
+use function array_filter;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -101,6 +105,68 @@ final class FunctionLikeNodeScanner
     ) {
         $this->file_path = $file_storage->file_path;
         $this->config = Config::getInstance();
+    }
+
+    /**
+     * @param list<array{entry: string, offset: int}> $overloads
+     */
+    private function addOverloads(
+        FunctionLikeStorage $storage,
+        PhpParser\Node\FunctionLike $stmt,
+        PhpParser\Comment\Doc $doc_comment,
+        array $overloads,
+        string $cased_function_id,
+    ): void {
+        // the templates of the class and of the function itself, which the overload's parameter types may use
+        $template_types = [
+            ...$this->existing_function_template_types,
+            ...($this->classlike_storage->template_types ?? []),
+            ...($storage->template_types ?? []),
+        ];
+        $template_map = array_fill_keys(array_keys($template_types), true);
+        $comment_lines = explode("\n", $doc_comment->getText());
+
+        foreach ($overloads as ['entry' => $entry, 'offset' => $offset]) {
+            try {
+                $overload_node = PseudoMethodParser::parse(
+                    $this->codebase,
+                    $this->aliases,
+                    $stmt,
+                    $doc_comment,
+                    $doc_comment,
+                    $comment_lines,
+                    'overload' . $entry,
+                    $offset,
+                    [],
+                    $template_map,
+                );
+            } catch (DocblockParseException $e) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-overload ' . trim($entry) . ' is not a valid overload'
+                        . ($e->getPrevious() !== null ? ': ' . $e->getPrevious()->getMessage() : '')
+                        . ' in docblock for ' . $cased_function_id,
+                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                );
+
+                continue;
+            }
+
+            $overload_scanner = new self(
+                $this->codebase,
+                $this->file_scanner,
+                $this->file_storage,
+                $this->aliases,
+                $this->type_aliases,
+                null,
+                $template_types,
+            );
+
+            /** @var MethodStorage $overload_storage */
+            $overload_storage = $overload_scanner->start($overload_node, true);
+
+            $storage->docblock_issues = [...$storage->docblock_issues, ...$overload_storage->docblock_issues];
+            $storage->overloads[] = $overload_storage;
+        }
     }
 
     /**
@@ -481,6 +547,12 @@ final class FunctionLikeNodeScanner
                     $fake_method,
                     $cased_function_id,
                 );
+
+                if ($stmt instanceof PhpParser\Node\Stmt\Function_
+                    || ($stmt instanceof PhpParser\Node\Stmt\ClassMethod && !$fake_method)
+                ) {
+                    $this->addOverloads($storage, $stmt, $doc_comment, $docblock_info->overloads, $cased_function_id);
+                }
             }
         }
 
@@ -489,13 +561,19 @@ final class FunctionLikeNodeScanner
             && $function_id
             && $storage instanceof FunctionStorage
         ) {
-            // A polyfill of a native function the analysed version predates must not replace the
-            // native signature (and its purity); the polyfill is still known through this file.
+            // A polyfill of a native function must not replace the native signature (and its
+            // purity), whether the analysed version has the function or predates it: PHP skips the
+            // polyfill where the function exists. The polyfill is still known through this file.
             if ($this->codebase->register_stub_files
                 || (($this->codebase->all_functions_global
                         || ($this->codebase->register_autoload_files
                             && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                    && InternalCallMapHandler::getIntroducingPhpVersionId($function_id) === null)
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                    && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
+                        $function_id,
+                        $this->file_path,
+                        $this->codebase->scanner,
+                    ))
             ) {
                 $this->codebase->functions->addGlobalFunction($function_id, $storage);
             }
@@ -578,46 +656,13 @@ final class FunctionLikeNodeScanner
                     continue;
                 }
 
-                $doc_comment = $param->getDocComment();
-                $var_comment_type = null;
-                $var_comment_readonly = false;
-                $var_comment_allow_private_mutation = false;
-                $var_comment_suppressed_issues = [];
-                if ($doc_comment) {
-                    $template_types = ($this->existing_function_template_types ?: [])
-                        + ($classlike_storage->template_types ?: [])
-                    ;
-
-                    try {
-                        $var_comments = CommentAnalyzer::getTypeFromComment(
-                            $this->codebase,
-                            $doc_comment,
-                            $this->file_scanner,
-                            $this->aliases,
-                            $template_types,
-                            $this->type_aliases,
-                        );
-
-                        $var_comment = array_pop($var_comments);
-
-                        if ($var_comment !== null) {
-                            $var_comment_type = $var_comment->type;
-                            $var_comment_readonly = $var_comment->readonly;
-                            $var_comment_allow_private_mutation = $var_comment->allow_private_mutation;
-                            $var_comment_suppressed_issues = $var_comment->suppressed_issues;
-                        }
-                    } catch (IncorrectDocblockException $e) {
-                        $storage->docblock_issues[] = new MissingDocblockType(
-                            $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                            new CodeLocation($this->file_scanner, $param, null, true),
-                        );
-                    } catch (DocblockParseException $e) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                            new CodeLocation($this->file_scanner, $param, null, true),
-                        );
-                    }
-                }
+                $var_comment = $this->getPromotedPropertyComment(
+                    $param,
+                    $classlike_storage,
+                    $storage,
+                    $cased_function_id,
+                );
+                $var_comment_type = $var_comment?->type;
 
                 //both way to document type were used
                 if ($param_storage->type && $param_storage->type->from_docblock && $var_comment_type) {
@@ -651,22 +696,31 @@ final class FunctionLikeNodeScanner
                 $property_storage->has_default = (bool)$param->default;
                 $property_storage->native_readonly = ($param->flags & Modifiers::READONLY) !== 0
                     || $classlike_storage->readonly;
-                $property_storage->readonly = $property_storage->native_readonly || $var_comment_readonly;
-                $property_storage->allow_private_mutation = $var_comment_allow_private_mutation;
-                $property_storage->suppressed_issues = $var_comment_suppressed_issues;
+                $property_storage->readonly = $property_storage->native_readonly;
+                $fq_classlike_name = $classlike_storage->name;
+                $property_storage->attributes = $param_storage->attributes;
+                self::applyPromotedPropertyDocblockAndAttributes($property_storage, $fq_classlike_name, $var_comment);
                 $param_storage->promoted_property = true;
                 $property_storage->is_promoted = true;
 
-                $fq_classlike_name = $classlike_storage->name;
-
                 $property_id = $fq_classlike_name . '::$' . $param_storage->name;
+
+                $param_location = new CodeLocation($this->file_scanner, $param, null, true);
+
+                if ($this->codebase->analysis_php_version_id < 8_00_00) {
+                    $classlike_storage->docblock_issues[] = new ParseError(
+                        'Constructor property promotion is only available in PHP 8.0 and later, but '
+                            . $property_id . ' uses it',
+                        $param_location,
+                    );
+                }
 
                 PropertyVisibilityResolver::resolve(
                     $this->codebase,
                     $classlike_storage,
                     $property_storage,
                     $param->flags,
-                    new CodeLocation($this->file_scanner, $param, null, true),
+                    $param_location,
                     $property_id,
                 );
 
@@ -688,6 +742,8 @@ final class FunctionLikeNodeScanner
             }
         }
 
+        $docblock_has_mutations_annotation = $storage->has_mutations_annotation;
+
         foreach ($stmt->getAttrGroups() as $attr_group) {
             foreach ($attr_group->attrs as $attr) {
                 $attribute = AttributeResolver::resolve(
@@ -699,8 +755,10 @@ final class FunctionLikeNodeScanner
                     $this->classlike_storage->name ?? null,
                 );
 
+                // like `@pure`, the PhpStorm attribute gives way to a purity tag of the docblock
                 if ($attribute->fq_class_name === 'Psalm\\Pure'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Pure'
+                    || ($attribute->fq_class_name === 'JetBrains\\PhpStorm\\Pure'
+                        && !$docblock_has_mutations_annotation)
                 ) {
                     $storage->specialize_call = true;
                     $storage->capabilities = Capabilities::NONE;
@@ -757,7 +815,7 @@ final class FunctionLikeNodeScanner
 
     /**
      * Gives the constructor $stmt scanned (see start()), if it is unannotated and trivial, what it needs (see
-     * getTrivialConstructorCapabilities())
+     * getTrivialConstructorCapabilities()). The body of a stubbed constructor is not what runs, so it is never trivial.
      */
     public function applyTrivialConstructorCapabilities(PhpParser\Node\FunctionLike $stmt): void
     {
@@ -766,6 +824,7 @@ final class FunctionLikeNodeScanner
 
         if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
             && $storage instanceof MethodStorage
+            && !$storage->stubbed
             && $classlike_storage !== null
             && !$classlike_storage->is_trait
             && strtolower($stmt->name->name) === '__construct'
@@ -855,6 +914,95 @@ final class FunctionLikeNodeScanner
         }
 
         return [$promotes || $stmt->stmts !== [] ? Capabilities::WRITE_THIS_PROPS : Capabilities::NONE, $assigned];
+    }
+
+    /**
+     * The `@var` docblock of a promoted parameter, which documents its property
+     */
+    private function getPromotedPropertyComment(
+        PhpParser\Node\Param $param,
+        ClassLikeStorage $classlike_storage,
+        FunctionLikeStorage $storage,
+        string $cased_function_id,
+    ): ?VarDocblockComment {
+        $doc_comment = $param->getDocComment();
+
+        if (!$doc_comment) {
+            return null;
+        }
+
+        $template_types = ($this->existing_function_template_types ?: [])
+            + ($classlike_storage->template_types ?: [])
+        ;
+
+        try {
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                $template_types,
+                $this->type_aliases,
+            );
+
+            return array_pop($var_comments);
+        } catch (IncorrectDocblockException $e) {
+            $storage->docblock_issues[] = new MissingDocblockType(
+                $e->getMessage() . ' in docblock for ' . $cased_function_id,
+                new CodeLocation($this->file_scanner, $param, null, true),
+            );
+        } catch (DocblockParseException $e) {
+            $storage->docblock_issues[] = new InvalidDocblock(
+                $e->getMessage() . ' in docblock for ' . $cased_function_id,
+                new CodeLocation($this->file_scanner, $param, null, true),
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * Applies the docblock and the attributes of a promoted property the way a declared property's are applied
+     */
+    private static function applyPromotedPropertyDocblockAndAttributes(
+        PropertyStorage $property_storage,
+        string $fq_classlike_name,
+        ?VarDocblockComment $var_comment,
+    ): void {
+        $root_namespace = $fq_classlike_name !== '' ? NamespaceAnalyzer::getNameSpaceRoot($fq_classlike_name) : null;
+
+        if ($var_comment !== null) {
+            $property_storage->readonly = $property_storage->readonly || $var_comment->readonly;
+            $property_storage->allow_private_mutation = $var_comment->allow_private_mutation;
+            $property_storage->suppressed_issues = $var_comment->suppressed_issues;
+            $property_storage->deprecated = $var_comment->deprecated;
+            $property_storage->description = $var_comment->description;
+            $property_storage->internal = $var_comment->psalm_internal;
+
+            if ($property_storage->internal === [] && $var_comment->internal && $root_namespace !== null) {
+                $property_storage->internal = [$root_namespace];
+            }
+        }
+
+        foreach ($property_storage->attributes as $attribute) {
+            if ($attribute->fq_class_name === 'Psalm\\Deprecated'
+                || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
+                || $attribute->fq_class_name === 'Deprecated'
+            ) {
+                $property_storage->deprecated = true;
+            }
+
+            if ($attribute->fq_class_name === 'Psalm\\Internal'
+                && !$property_storage->internal
+                && $root_namespace !== null
+            ) {
+                $property_storage->internal = [$root_namespace];
+            }
+
+            if ($attribute->fq_class_name === 'Psalm\\Readonly') {
+                $property_storage->readonly = true;
+            }
+        }
     }
 
     /**
@@ -1219,7 +1367,7 @@ final class FunctionLikeNodeScanner
                 ) {
                     // see the polyfill rule where the function is first registered
                     if ($this->codebase->register_stub_files
-                        || InternalCallMapHandler::getIntroducingPhpVersionId($function_id) === null
+                        || !InternalCallMapHandler::isNativeFunction($function_id)
                     ) {
                         $this->codebase->functions->addGlobalFunction(
                             $function_id,
@@ -1320,9 +1468,9 @@ final class FunctionLikeNodeScanner
                 // would collide). Unlike classes/functions, this is signature selection rather
                 // than an availability gate.
                 $doc_comment = $stmt->getDocComment();
+                $docblock_info = null;
 
                 if ($doc_comment) {
-                    $docblock_info = null;
                     try {
                         $code_location = new CodeLocation($this->file_scanner, $stmt, null, true);
                         $docblock_info = FunctionLikeDocblockParser::parse(
@@ -1352,13 +1500,25 @@ final class FunctionLikeNodeScanner
 
                 $is_functionlike_override = true;
                 $storage = $this->storage = $classlike_storage->methods[$method_name_lc];
+                MethodSignatureInheritor::resetMethod($storage);
+
+                // the `$this` return and the overloads refine the return type, so a docblock declaring the result
+                // replaces them
+                if ($docblock_info !== null
+                    && ($docblock_info->return_type !== null || $docblock_info->overloads !== [])
+                ) {
+                    $storage->returns_this = false;
+                    $storage->overloads = [];
+                }
             }
 
             if (!$storage) {
                 $storage = $this->storage = new MethodStorage();
             }
 
-            $storage->stubbed = $this->codebase->register_stub_files;
+            // a real file can be scanned during stub registration (a stub extending one of its classes)
+            $storage->stubbed = $this->codebase->register_stub_files
+                && $this->codebase->scanner->isStubFile($this->file_path);
             $storage->defining_fqcln = $fq_classlike_name;
 
             $class_name_parts = explode('\\', $fq_classlike_name);
@@ -1391,6 +1551,10 @@ final class FunctionLikeNodeScanner
 
             $storage->is_static = $stmt->isStatic();
             $storage->abstract = $stmt->isAbstract();
+            $storage->has_empty_body = $stmt->stmts !== null && array_filter(
+                $stmt->stmts,
+                static fn(PhpParser\Node\Stmt $s): bool => !$s instanceof PhpParser\Node\Stmt\Nop,
+            ) === [];
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(
@@ -1404,11 +1568,12 @@ final class FunctionLikeNodeScanner
                 } else {
                     $storage->final = true;
                 }
+                $storage->final_from_docblock = $classlike_storage->final_from_docblock;
             } else {
                 $storage->final = $classlike_storage->final || $stmt->isFinal();
+                // a method declared final is final natively, even in a class that is final only in its docblock
+                $storage->final_from_docblock = $classlike_storage->final_from_docblock && !$stmt->isFinal();
             }
-
-            $storage->final_from_docblock = $classlike_storage->final_from_docblock;
 
             if ($stmt->isPrivate()) {
                 $storage->visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
@@ -1430,8 +1595,32 @@ final class FunctionLikeNodeScanner
 
             if ($stmt instanceof PhpParser\Node\Expr\Closure) {
                 foreach ($stmt->uses as $closure_use) {
-                    if ($closure_use->byRef && is_string($closure_use->var->name)) {
-                        $storage->byref_uses[$closure_use->var->name] = true;
+                    if (is_string($closure_use->var->name)) {
+                        $storage->captured_vars[$closure_use->var->name] = true;
+
+                        if ($closure_use->byRef) {
+                            $storage->byref_uses[$closure_use->var->name] = true;
+                        }
+                    }
+                }
+            } else {
+                $param_names = [];
+
+                foreach ($stmt->params as $param) {
+                    if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                        $param_names[$param->var->name] = true;
+                    }
+                }
+
+                foreach ((new PhpParser\NodeFinder())->findInstanceOf(
+                    $stmt->expr,
+                    PhpParser\Node\Expr\Variable::class,
+                ) as $variable) {
+                    if (is_string($variable->name)
+                        && $variable->name !== 'this'
+                        && !isset($param_names[$variable->name])
+                    ) {
+                        $storage->captured_vars[$variable->name] = true;
                     }
                 }
             }
@@ -1508,6 +1697,8 @@ final class FunctionLikeNodeScanner
                 $overridden_param = $overridden_params[$param_storage->name];
                 $param_storage->sinks = $overridden_param->sinks;
                 $param_storage->value_sinks = $overridden_param->value_sinks;
+                $param_storage->key_sinks = $overridden_param->key_sinks;
+                $param_storage->declares_sinks = $overridden_param->declares_sinks;
                 $param_storage->assert_untainted = $overridden_param->assert_untainted;
             }
 

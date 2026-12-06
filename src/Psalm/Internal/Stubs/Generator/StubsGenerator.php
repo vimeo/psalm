@@ -7,6 +7,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TIterable;
@@ -15,12 +16,15 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TParamDefault;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
@@ -30,6 +34,7 @@ use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Node\Expr\VirtualClassConstFetch;
 use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\Expr\VirtualNew;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualFloat;
@@ -51,10 +56,12 @@ use UnexpectedValueException;
 use function array_values;
 use function count;
 use function dirname;
+use function explode;
 use function is_int;
 use function reset;
 use function rtrim;
 use function strpos;
+use function strtolower;
 
 /**
  * @internal
@@ -81,7 +88,8 @@ final class StubsGenerator
                 continue;
             }
 
-            if ($storage->stubbed) {
+            // built-in classes, and classes of stub files
+            if ($storage->stubbed || !$storage->user_defined) {
                 continue;
             }
 
@@ -131,8 +139,17 @@ final class StubsGenerator
             );
         }
 
+        // the constants of Psalm's own stubs and dependencies, which are global like those of the project's stubs
+        $psalm_constants = [];
+
+        foreach ($file_provider->getAll() as $file_storage) {
+            if (str_starts_with($file_storage->file_path, $psalm_base)) {
+                $psalm_constants += $file_storage->constants;
+            }
+        }
+
         foreach ($codebase->getAllStubbedConstants() as $fq_name => $type) {
-            if ($type->isMixed()) {
+            if ($type->isMixed() || isset($psalm_constants[$fq_name])) {
                 continue;
             }
 
@@ -145,7 +162,7 @@ final class StubsGenerator
                 [
                     new VirtualConst(
                         $constant_name,
-                        self::getExpressionFromType($type)
+                        self::getExpressionFromType($type, true)
                     )
                 ]
             );
@@ -196,7 +213,7 @@ final class StubsGenerator
                     [
                         new VirtualConst(
                             $constant_name,
-                            self::getExpressionFromType($type)
+                            self::getExpressionFromType($type, true)
                         )
                     ]
                 );
@@ -227,6 +244,30 @@ final class StubsGenerator
         string $function_name,
         string $namespace_name
     ) : PhpParser\Node\Stmt\Function_ {
+        return new VirtualFunction(
+            $function_name,
+            [
+                'params' => self::getFunctionParamNodes($codebase, $function_storage),
+                'returnType' => $function_storage->signature_return_type
+                    ? self::getParserTypeFromPsalmType($function_storage->signature_return_type)
+                    : null,
+                'stmts' => [],
+            ],
+            ['comments' => self::getDocblockComments($codebase, $function_storage, $namespace_name)]
+        );
+    }
+
+    /**
+     * The docblock of a function or method stub: its templates, and the types its signature doesn't express
+     *
+     * @return list<PhpParser\Comment\Doc>
+     * @psalm-capabilities read-props
+     */
+    public static function getDocblockComments(
+        Codebase $codebase,
+        FunctionLikeStorage $function_storage,
+        string $namespace_name,
+    ): array {
         $docblock = new ParsedDocblock('', []);
 
         foreach ($function_storage->template_types ?: [] as $template_name => $map) {
@@ -262,35 +303,20 @@ final class StubsGenerator
             );
         }
 
-        foreach ($function_storage->throws ?: [] as $exception_name => $_) {
-            $docblock->tags['throws'][] = Type::getStringFromFQCLN(
-                $exception_name,
-                $namespace_name,
-                [],
-                null,
-                false
-            );
+        foreach ($function_storage->getThrowGroups() as $throw_group) {
+            $docblock->tags['throws'][] = implode('&', array_map(
+                static fn(string $exception_name): string => Type::getStringFromFQCLN(
+                    $exception_name,
+                    $namespace_name,
+                    [],
+                    null,
+                    false
+                ),
+                $throw_group,
+            ));
         }
 
-        return new VirtualFunction(
-            $function_name,
-            [
-                'params' => self::getFunctionParamNodes($codebase, $function_storage),
-                'returnType' => $function_storage->signature_return_type
-                    ? self::getParserTypeFromPsalmType($function_storage->signature_return_type)
-                    : null,
-                'stmts' => [],
-            ],
-            [
-                'comments' => $docblock->tags
-                    ? [
-                        new PhpParser\Comment\Doc(
-                            rtrim($docblock->render('        '))
-                        )
-                    ]
-                    : []
-            ]
-        );
+        return $docblock->tags ? [new PhpParser\Comment\Doc(rtrim($docblock->render('        ')))] : [];
     }
 
     /**
@@ -327,7 +353,7 @@ final class StubsGenerator
                 new VirtualVariable($param->name),
                 // a default whose value can't be written is left out, as one that isn't a constant
                 $default_type
-                    ? self::findExpressionFromType($default_type, true)
+                    ? self::findExpressionFromType($default_type, true, true)
                     : null,
                 $param->signature_type
                     ? self::getParserTypeFromPsalmType($param->signature_type)
@@ -341,17 +367,41 @@ final class StubsGenerator
     }
 
     /**
-     * @return PhpParser\Node\Identifier|PhpParser\Node\Name\FullyQualified|PhpParser\Node\NullableType|PhpParser\Node\UnionType|null
+     * @return PhpParser\Node\Identifier|PhpParser\Node\Name|PhpParser\Node\NullableType|PhpParser\Node\UnionType|PhpParser\Node\IntersectionType|null
      */
     public static function getParserTypeFromPsalmType(Union $type): ?PhpParser\NodeAbstract
     {
+        if ($type->isSingleAtomic()) {
+            $atomic_type = $type->getSingleAtomic();
+
+            // types PHP only allows on their own
+            if ($atomic_type instanceof TNull
+                || $atomic_type instanceof TVoid
+                || $atomic_type instanceof TNever
+                || $atomic_type::class === TMixed::class
+            ) {
+                return new VirtualIdentifier(match (true) {
+                    $atomic_type instanceof TNull => 'null',
+                    $atomic_type instanceof TVoid => 'void',
+                    $atomic_type instanceof TNever => 'never',
+                    default => 'mixed',
+                });
+            }
+        }
+
         $nullable = $type->isNullable();
 
-        /** @var array<string, PhpParser\Node\Identifier|PhpParser\Node\Name\FullyQualified> $nodes */
+        /** @var array<string, PhpParser\Node\Identifier|PhpParser\Node\Name|PhpParser\Node\IntersectionType> $nodes */
         $nodes = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNull) {
+                continue;
+            }
+
+            if ($atomic_type instanceof TTrue || $atomic_type instanceof TFalse) {
+                $nodes[$atomic_type->getKey()] = new VirtualIdentifier($atomic_type instanceof TTrue ? 'true' : 'false');
+
                 continue;
             }
 
@@ -367,18 +417,26 @@ final class StubsGenerator
                 || $atomic_type instanceof TObject
                 || $atomic_type instanceof TArray
                 || $atomic_type instanceof TIterable
+                || $atomic_type instanceof TCallable
             ) {
                 $identifier_string = $atomic_type->toPhpString(null, [], null, 8_00_00);
 
                 if ($identifier_string !== null) {
-                    $nodes[$identifier_string] = new VirtualIdentifier($identifier_string);
+                    // array-key is int|string
+                    foreach (explode('|', $identifier_string) as $identifier_name) {
+                        $nodes[$identifier_name] = new VirtualIdentifier($identifier_name);
+                    }
 
                     continue;
                 }
             } elseif ($atomic_type instanceof TNamedObject) {
-                $nodes[$atomic_type->value] = new VirtualFullyQualified($atomic_type->value);
+                $node = self::getParserTypeFromNamedObject($atomic_type);
 
-                continue;
+                if ($node !== null) {
+                    $nodes[$atomic_type->getKey()] = $node;
+
+                    continue;
+                }
             }
 
             // no PHP type stands for this atomic, and leaving it out would narrow the type
@@ -392,7 +450,13 @@ final class StubsGenerator
         if (count($nodes) === 1) {
             $node = reset($nodes);
 
-            return $nullable ? new VirtualNullableType($node) : $node;
+            if (!$nullable) {
+                return $node;
+            }
+
+            if (!$node instanceof PhpParser\Node\IntersectionType) {
+                return new VirtualNullableType($node);
+            }
         }
 
         if ($nullable) {
@@ -402,16 +466,54 @@ final class StubsGenerator
         return new VirtualUnionType(array_values($nodes));
     }
 
-    public static function getExpressionFromType(Union $type) : PhpParser\Node\Expr
+    private static function getParserTypeFromNamedObject(
+        TNamedObject $atomic_type,
+    ): PhpParser\Node\Name|PhpParser\Node\IntersectionType|null {
+        if ($atomic_type->is_static) {
+            return new VirtualName('static');
+        }
+
+        $name_lc = strtolower($atomic_type->value);
+
+        if ($name_lc === 'static' || $name_lc === 'self' || $name_lc === 'parent') {
+            return new VirtualName($name_lc);
+        }
+
+        $name = new VirtualFullyQualified($atomic_type->value);
+
+        if (!$atomic_type->extra_types) {
+            return $name;
+        }
+
+        $intersected = [$name];
+
+        foreach ($atomic_type->extra_types as $extra_type) {
+            if (!$extra_type instanceof TNamedObject || $extra_type->extra_types) {
+                return null;
+            }
+
+            $intersected[] = new VirtualFullyQualified($extra_type->value);
+        }
+
+        return new PhpParser\Node\IntersectionType($intersected);
+    }
+
+    public const UNKNOWN_VALUE = 'Psalm could not infer this type';
+
+    /**
+     * @param bool $allow_new whether PHP allows a `new` expression there: in parameter defaults and global constants
+     */
+    public static function getExpressionFromType(Union $type, bool $allow_new = false) : PhpParser\Node\Expr
     {
-        return self::findExpressionFromType($type, false) ?? new VirtualString('Psalm could not infer this type');
+        return self::findExpressionFromType($type, false, $allow_new) ?? new VirtualString(self::UNKNOWN_VALUE);
     }
 
     /**
      * @param bool $strict whether an array with an item that can't be written can't be written either, rather than
      *        be written with a placeholder for the item
+     * @param bool $allow_new whether PHP allows a `new` expression there
      */
-    private static function findExpressionFromType(Union $type, bool $strict) : ?PhpParser\Node\Expr
+    private static function findExpressionFromType(Union $type, bool $strict, bool $allow_new) : ?PhpParser\Node\Expr
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralClassString) {
@@ -459,8 +561,8 @@ final class StubsGenerator
                     }
 
                     $item = $strict
-                        ? self::findExpressionFromType($property_type, true)
-                        : self::getExpressionFromType($property_type);
+                        ? self::findExpressionFromType($property_type, true, $allow_new)
+                        : self::getExpressionFromType($property_type, $allow_new);
 
                     if ($item === null) {
                         return null;
@@ -474,6 +576,11 @@ final class StubsGenerator
 
             if ($atomic_type instanceof TEnumCase) {
                 return new VirtualClassConstFetch(new VirtualName('\\' . $atomic_type->value), new VirtualIdentifier($atomic_type->case_name));
+            }
+
+            // a `new` default: its arguments are not kept
+            if ($allow_new && $atomic_type instanceof TNamedObject) {
+                return new VirtualNew(new VirtualFullyQualified($atomic_type->value));
             }
         }
 

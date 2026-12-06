@@ -9,6 +9,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -198,6 +199,7 @@ final class ConstantTypeResolver
         UnresolvedConstantComponent $c,
         ?StatementsAnalyzer $statements_analyzer = null,
         array $visited_constant_ids = [],
+        bool &$from_calculation = false,
     ): Atomic {
         $c_id = spl_object_id($c);
 
@@ -218,7 +220,7 @@ final class ConstantTypeResolver
                 $visited_constant_ids,
             );
 
-            return $type !== null && $type->isSingle() ? $type->getSingleAtomic() : new TMixed;
+            return $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : new TMixed;
         }
 
         if ($c instanceof UnresolvedBinaryOp) {
@@ -367,8 +369,10 @@ final class ConstantTypeResolver
                     $key_value = $key_type->value;
                     if ($key_type instanceof TLiteralInt) {
                         $auto_key = $key_type->value + 1;
-                    } elseif (ctype_digit($key_type->value)) {
-                        $auto_key = ((int) $key_type->value) + 1;
+                    } elseif (ctype_digit($key_type->value)
+                        && ($int_key = ArrayAnalyzer::getLiteralArrayKeyInt($key_type->value)) !== false
+                    ) {
+                        $auto_key = $int_key + 1;
                     }
                 } else {
                     return Type::getArrayAtomic();
@@ -407,6 +411,9 @@ final class ConstantTypeResolver
             );
 
             if ($found_type) {
+                // the atomic loses the flag of a constant that may be a float from an overflow
+                $from_calculation = $found_type->from_calculation;
+
                 return $found_type->getSingleAtomic();
             }
         }
@@ -432,7 +439,7 @@ final class ConstantTypeResolver
             ) {
                 $union = $var_type->properties[$offset_type->value] ?? null;
 
-                if ($union && $union->isSingle()) {
+                if ($union && $union->isSingleAtomic()) {
                     return $union->getSingleAtomic();
                 }
             }

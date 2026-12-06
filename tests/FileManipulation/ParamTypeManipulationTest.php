@@ -134,6 +134,33 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'noParamTypeWhenAMixedArgumentIsPassedBetweenOthers' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /** @var mixed */
+                    $m = null;
+
+                    (new C)->fooFoo("hello");
+                    (new C)->fooFoo($m);
+                    (new C)->fooFoo(5);',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /** @var mixed */
+                    $m = null;
+
+                    (new C)->fooFoo("hello");
+                    (new C)->fooFoo($m);
+                    (new C)->fooFoo(5);',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'noStringParamTypeWithVariableCall' => [
                 'input' => '<?php
                     class C {
@@ -291,6 +318,44 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                         public const ONE = 1;
                     }',
                 'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'nullOrTrueParamTypeWithDefault82' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a = null): void {}
+                    }
+
+                    (new C)->fooFoo(true);',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo(true|null $a = null): void {}
+                    }
+
+                    (new C)->fooFoo(true);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'nullOrObjectParamTypeWithDefault80' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a = null): void {}
+                    }
+
+                    function bar(object $o): void {
+                        (new C)->fooFoo($o);
+                    }',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo(object|null $a = null): void {}
+                    }
+
+                    function bar(object $o): void {
+                        (new C)->fooFoo($o);
+                    }',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
