@@ -296,7 +296,7 @@ final class Pass
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
                 $issue = (array) $issue;
-                unset($issue['dupe_key'], $issue['group_key']);
+                unset($issue['dupe_key'], $issue['group_key'], $issue['is_fixable']);
                 $issues[] = $issue;
             }
         }
