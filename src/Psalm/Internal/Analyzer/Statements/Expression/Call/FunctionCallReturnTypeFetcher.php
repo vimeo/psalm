@@ -1420,11 +1420,13 @@ final class FunctionCallReturnTypeFetcher
 
             ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
 
-            if ($return_node && $proxy_call['return']) {
+            $graph = $statements_analyzer->data_flow_graph;
+
+            if ($graph && $return_node && $proxy_call['return']) {
                 $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
                 if (null !== $fake_call_type) {
                     foreach ($fake_call_type->parent_nodes as $fake_call_node) {
-                        $statements_analyzer->data_flow_graph->addPath($fake_call_node, $return_node, 'return');
+                        $graph->addPath($fake_call_node, $return_node, 'return');
                     }
                 }
             }
