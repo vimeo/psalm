@@ -418,12 +418,7 @@ final class FunctionCallReturnTypeFetcher
                     $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
                 }
 
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                 ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($return_node && $proxy_call['return']) {
                     $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
