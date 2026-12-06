@@ -1537,7 +1537,8 @@ final class AssertionFinder
 
         foreach ($target->items as $offset => $item) {
             if ($item === null
-                || ($offset_value = AssignmentAnalyzer::getDestructuredOffsetValue($item, $offset)) === null
+                || ($offset_value = AssignmentAnalyzer::getDestructuredOffsetValue($source, $item, $offset))
+                    === null
                 || ($var_id = ExpressionIdentifier::getExtendedVarId($item->value, $this_class_name, $source)) === null
             ) {
                 continue;
