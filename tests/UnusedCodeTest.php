@@ -2598,34 +2598,38 @@ final class UnusedCodeTest extends TestCase
 
                     echo make(Impl::class);',
             ],
-            'usedAbstractConstructorInstantiatedFromClassString' => [
-                'code' => '<?php
-                    /** @psalm-consistent-constructor */
-                    abstract class Base {
-                        public function __construct(private int $a) {}
-
-                        public function get(): int {
-                            return $this->a;
-                        }
-                    }
-
-                    final class Child extends Base {}
-
-                    /** @param class-string<Base> $class */
-                    function make(string $class): int {
-                        return (new $class(1))->get();
-                    }
-
-                    echo make(Child::class);',
-            ],
-            'usedConstructorInstantiatedFromLiteralClassString' => [
+            'usedConstructorInstantiatedFromUnionOfClassStrings' => [
                 'code' => '<?php
                     final class A {
                         public function __construct(public int $a) {}
                     }
 
-                    $class = A::class;
-                    echo (new $class(1))->a;',
+                    final class B {
+                        public function __construct(public int $a) {}
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->a;
+                    }
+
+                    echo make(A::class);',
+            ],
+            'usedAbstractConstructorInstantiatedFromSelfClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public function __construct(public int $a) {}
+
+                        /** @param class-string<self> $class */
+                        public static function make(string $class): int {
+                            return (new $class(1))->a;
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    echo Child::make(Child::class);',
             ],
             'usedMethodReferencedByString' => [
                 'code' => '<?php
