@@ -1214,9 +1214,10 @@ class Reconciler
 
                             $new_base_key = $base_key . '[' . $array_key . ']';
 
-                            // an offset of a mixed array that is tracked already says nothing new of the array, and
-                            // narrowing it would forget what is known of its other offsets
+                            // an offset of a mixed array that is known to be something says nothing new of the array,
+                            // and narrowing it would forget what is known of its other offsets
                             if (isset($existing_types[$new_base_key])
+                                && !$existing_types[$new_base_key]->isMixed()
                                 && isset($existing_types[$base_key])
                                 && $existing_types[$base_key]->hasMixed()
                             ) {
