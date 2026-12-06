@@ -155,6 +155,101 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
+                'code' => '<?php
+                    class Open {}
+                    abstract class Abs {}
+
+                    function a(callable $c, Open $o): array {
+                        $viaOpen = $c instanceof Open ? $c : null;
+                        $viaAbs = $c instanceof Abs ? $c : null;
+                        $viaIdentity = $c === $o ? $c : null;
+
+                        return [$viaOpen, $viaAbs, $viaIdentity];
+                    }
+
+                    /** @var callable $c */
+                    $c = null;
+                    $narrowed = $c instanceof Open ? $c : null;
+
+                    /** @var int|callable $i */
+                    $i = null;
+                    $narrowedIntOr = $i instanceof Open ? $i : null;
+
+                    /** @var Open|callable $o */
+                    $o = null;
+                    $narrowedOpenOr = $o instanceof Open ? $o : null;',
+                'assertions' => [
+                    '$narrowed===' => 'Open&callable-object|null',
+                    '$narrowedIntOr===' => 'Open&callable-object|null',
+                    '$narrowedOpenOr===' => 'Open|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'callableInAShapeNarrowedByIdentityWithAUnionOfANonFinalClassAndAnother' => [
+                'code' => '<?php
+                    class Open {}
+
+                    /** @var array{a: int|callable} $a */
+                    $a = null;
+                    /** @var array{a: Open|callable} $b */
+                    $b = null;
+                    /** @var array{a: Open|int} $c */
+                    $c = null;
+                    $narrowedIntOr = $a === $c ? $a : null;
+                    $narrowedOpenOr = $b === $c ? $b : null;',
+                'assertions' => [
+                    '$narrowedIntOr===' => 'array{a: Open&callable-object|int}|null',
+                    '$narrowedOpenOr===' => 'array{a: Open}|null',
+                ],
+            ],
+            'isCallableOfAnArrayOfTemplatesIsACallableArray' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param array<TKey, TValue> $a
+                     */
+                    function ofMixed(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: class-string|object, 1: non-empty-string} */;
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue of string
+                     * @param array<TKey, TValue> $a
+                     */
+                    function ofBounded(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: class-string, 1: non-empty-string} */;
+                        }
+                    }
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $i
+                     */
+                    function ofIterable(iterable $i): void {
+                        if (is_callable($i)) {
+                            echo "callable";
+                        }
+                    }',
+            ],
+            'isCallableOfAnArrayOfAnObjectTemplateOrAStringKeepsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array<int, T|string> $a
+                     */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: T|class-string, 1: non-empty-string} */;
+                        }
+                    }',
+            ],
             'callOfACallableArrayOrMethodStringReturnsWhatTheMethodReturns' => [
                 'code' => '<?php
                     final class A {
@@ -181,6 +276,43 @@ final class CallableTest extends TestCase
                     '$classStringArrayCall===' => 'int',
                     '$stringCall===' => 'int',
                 ],
+            ],
+            'callOfACallableArrayOfSeveralKnownMethodNamesIsTheUnionOfTheirReturnTypes' => [
+                'code' => '<?php
+                    final class A {
+                        public function a(): int {
+                            return 1;
+                        }
+                        public function b(): string {
+                            return "";
+                        }
+                        public static function s(): float {
+                            return 1.0;
+                        }
+                        public static function t(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @param "a"|"b" $name */
+                    function instanceCall(A $a, string $name): int|string {
+                        return [$a, $name]();
+                    }
+
+                    $a = new A();
+                    $name = random_int(0, 1) ? "a" : "b";
+                    $instance = [$a, $name]();
+                    $static = random_int(0, 1) ? "s" : "t";
+                    $classString = [A::class, $static]();
+                    $single = "a";
+                    $singleCall = [$a, $single]();',
+                'assertions' => [
+                    '$instance===' => 'int|string',
+                    '$classString===' => 'bool|float',
+                    '$singleCall===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'callOfACallableArrayResolvesTheTemplatesAndStaticOfItsMethod' => [
                 'code' => '<?php
@@ -363,6 +495,13 @@ final class CallableTest extends TestCase
                         if (is_callable($objectOrStringList)) {
                             /** @psalm-check-type-exact $objectOrStringList = callable-array{0: class-string|object, 1: non-empty-string} */
                         }
+                    }',
+            ],
+            'intKeyedGenericArrayOfStringsCanBeIdenticalToACallable' => [
+                'code' => '<?php
+                    /** @param array<int, string> $names */
+                    function f(array $names, callable $c): bool {
+                        return $names === $c;
                     }',
             ],
             'literalArraysOfAnExistingMethodAreCallableArrays' => [
@@ -1623,6 +1762,142 @@ final class CallableTest extends TestCase
                     '$direct===' => "'x'|list<int|string>",
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOfAFinalClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+                    }
+
+                    /** @param Box<int> $box */
+                    function f(Box $box): void {
+                        $p = $box->withValue(...);
+                        $a = $p("x");
+                        /** @psalm-check-type-exact $a = list{Box<int>, \'x\'} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOfAClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class OpenBox {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U, T}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u, $this->v]; }
+                    }
+
+                    /** @param OpenBox<int> $open_box */
+                    function f(OpenBox $open_box): void {
+                        $p = $open_box->withValue(...);
+                        $b = $p("x");
+                        /** @psalm-check-type-exact $b = list{OpenBox<int>, \'x\', int} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOfAClassWithoutTemplates' => [
+                'code' => '<?php
+                    class Plain {
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+                    }
+
+                    function f(Plain $plain): void {
+                        $p = $plain->withValue(...);
+                        $c = $p("x");
+                        /** @psalm-check-type-exact $c = list{Plain, \'x\'} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOnThisInAFinalClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class FinalBox {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->v; }
+
+                        /** @return T */
+                        public function inside(): mixed {
+                            $p = $this->withValue(...);
+                            $r = $p("x");
+                            $g = $r[0]->get();
+                            /** @psalm-check-type-exact $g = T */;
+                            $u = $r[1];
+                            /** @psalm-check-type-exact $u = \'x\' */;
+
+                            return $g;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOnThisInAClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class OpenBox {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->v; }
+
+                        /** @return T */
+                        public function inside(): mixed {
+                            $p = $this->withValue(...);
+                            $r = $p("x");
+                            $g = $r[0]->get();
+                            /** @psalm-check-type-exact $g = T */;
+                            $u = $r[1];
+                            /** @psalm-check-type-exact $u = \'x\' */;
+
+                            return $g;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'invokeFirstClassCallableOfGenericMethodOfExtendedClass' => [
@@ -3332,6 +3607,58 @@ final class CallableTest extends TestCase
                     foo([A::class, "bar"]);
                     $a = new A();
                     foo([$a, "bar"]);',
+            ],
+            'invokableObjectAndArrayCallableTakeTheMethodTemplatesFromTheParams' => [
+                'code' => '<?php
+                    final class Formatter
+                    {
+                        /**
+                         * @template T of int|string
+                         * @param T $value
+                         * @return (T is int ? string : int)
+                         */
+                        public function __invoke(int|string $value): int|string
+                        {
+                            return is_int($value) ? (string) $value : strlen($value);
+                        }
+
+                        /**
+                         * @template T of int|string
+                         * @param T $value
+                         * @return (T is int ? string : int)
+                         */
+                        public function format(int|string $value): int|string
+                        {
+                            return is_int($value) ? (string) $value : strlen($value);
+                        }
+
+                        /**
+                         * @template T of int|string
+                         * @param T $value
+                         */
+                        public function str(int|string $value): string
+                        {
+                            return (string) $value;
+                        }
+                    }
+
+                    /** @param callable(int): string $callback */
+                    function takesIntToString(callable $callback): void {}
+
+                    /** @param callable(string): int $callback */
+                    function takesStringToInt(callable $callback): void {}
+
+                    function f(Formatter $formatter): void {
+                        takesIntToString($formatter);
+                        takesIntToString([$formatter, "format"]);
+                        takesIntToString($formatter->format(...));
+                        takesStringToInt($formatter);
+                        takesStringToInt([$formatter, "format"]);
+                        takesIntToString([$formatter, "str"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'polymorphicStaticMethodArrayCallable' => [
                 'code' => '<?php
@@ -5113,6 +5440,37 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    /** @param pure-callable(int): string $c */
+                    function takesPureIntToString(callable $c): void {}
+
+                    /** @param callable $c */
+                    function takesAny(callable $c): void {}
+
+                    /** @param object&callable(int): string $c */
+                    function f(object $c): void {
+                        takesIntToString($c);
+                        takesAny($c);
+                    }
+
+                    /** @param object&pure-callable(int): string $c */
+                    function g(object $c): void {
+                        takesIntToString($c);
+                        takesPureIntToString($c);
+                    }
+
+                    /** @param callable-object $c */
+                    function h(object $c): void {
+                        takesAny($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableParamInReturnNamedLikeFunctionParam' => [
                 'code' => '<?php
                     /**
@@ -5251,6 +5609,52 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Fin {}
+
+                    function a(callable $c): void {
+                        if ($c instanceof Fin) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Cannot resolve types for $c - callable[impure] does not contain Fin',
+            ],
+            'isCallableOfAnArrayWhoseKeysAreTemplatesBoundByStringIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of string
+                     * @param array<TKey, int> $a
+                     */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'callOfACallableArrayOfSeveralKnownMethodNamesChargesEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-pure */
+                        public function a(): int {
+                            return 1;
+                        }
+                        public function b(): void {
+                            echo "b";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param "a"|"b" $name
+                     */
+                    function f(A $a, string $name): int {
+                        [$a, $name]();
+                        return 1;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - The context is pure but method A::b requires impure',
+            ],
             'untypedFunctionParamNamedLikeACallableParam' => [
                 'code' => '<?php
                     /**
@@ -5902,6 +6306,110 @@ final class CallableTest extends TestCase
 
                     bar([Id::class, "id"]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'invokableObjectWithAConditionalReturnOfATemplateMismatchedReturn' => [
+                'code' => '<?php
+                    final class Formatter
+                    {
+                        /**
+                         * @template T of int|string
+                         * @param T $value
+                         * @return (T is int ? string : int)
+                         */
+                        public function __invoke(int|string $value): int|string
+                        {
+                            return is_int($value) ? (string) $value : strlen($value);
+                        }
+                    }
+
+                    /** @param callable(int): int $callback */
+                    function takesIntToInt(callable $callback): void {}
+
+                    function f(Formatter $formatter): void {
+                        takesIntToInt($formatter);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:39 - Argument 1 of takesIntToInt expects callable[impure](int):int, but callable[impure](int):string provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'stringKeyedGenericArrayIsNotCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param array<string, string> $headers */
+                    function test(array $headers): void {
+                        run($headers);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'stringKeyedGenericArrayIsNotCallableReturn' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $headers
+                     * @return callable(int): bool
+                     */
+                    function ret(array $headers): callable {
+                        return $headers;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonEmptyStringKeyedGenericArrayIsNotCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param non-empty-array<string, string|int> $options */
+                    function test(array $options): void {
+                        run($options);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'stringKeyedGenericArrayCannotBeIdenticalToACallable' => [
+                'code' => '<?php
+                    /** @param array<string, string> $headers */
+                    function f(array $headers, callable $c): bool {
+                        return $headers === $c;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'intKeyedGenericArrayOfStringsIsCoercedToCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        run($names);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'arrayCallableOfAMethodTemplateCalledOutsideItsBound' => [
+                'code' => '<?php
+                    final class Formatter
+                    {
+                        /**
+                         * @template T of int|string
+                         * @param T $value
+                         */
+                        public function str(int|string $value): string
+                        {
+                            return (string) $value;
+                        }
+                    }
+
+                    /** @param callable(float): string $callback */
+                    function takesFloatToString(callable $callback): void {}
+
+                    function f(Formatter $formatter): void {
+                        takesFloatToString([$formatter, "str"]);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'undefinedCallableMethodArrayWithoutClass' => [
                 'code' => '<?php
@@ -7376,6 +7884,28 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'callableObjectWithAnotherSignatureIsNotAcceptedForACallable' => [
+                'code' => '<?php
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    /** @param object&callable(int): string $c */
+                    function f(object $c): void {
+                        takesStringToString($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'impureCallableObjectIsNotAcceptedForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPureCallable(callable $c): void {}
+
+                    /** @param object&callable $c */
+                    function f(object $c): void {
+                        takesPureCallable($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'callableObjectOfUnknownSignatureIsOnlyCoercedToOneWithASignature' => [
                 'code' => '<?php

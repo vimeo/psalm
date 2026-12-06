@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -401,39 +402,7 @@ final class FunctionCallReturnTypeFetcher
             $context,
         );
 
-        if ($function_storage->proxy_calls !== null) {
-            foreach ($function_storage->proxy_calls as $proxy_call) {
-                $fake_call_arguments = [];
-                foreach ($proxy_call['params'] as $i) {
-                    $fake_call_arguments[] = $stmt->getArgs()[$i];
-                }
-
-                $fake_call_factory = new BuilderFactory();
-
-                if (str_contains($proxy_call['fqn'], '::')) {
-                    [$fqcn, $method] = explode('::', $proxy_call['fqn']);
-                    $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
-                } else {
-                    $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
-                }
-
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
-                ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
-
-                if ($return_node && $proxy_call['return']) {
-                    $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
-                    if (null !== $fake_call_type) {
-                        foreach ($fake_call_type->parent_nodes as $fake_call_node) {
-                            $statements_analyzer->data_flow_graph->addPath($fake_call_node, $return_node, 'return');
-                        }
-                    }
-                }
-            }
-        }
+        self::analyzeProxyCalls($statements_analyzer, $stmt, $function_storage, $return_node, $context);
 
         // the host of a URL, which a list of hosts can fix, and the canonical path realpath() returns
         return CanonicalPaths::recordRealpath(
@@ -468,6 +437,9 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getReturnTypeFromCallMap(
         Codebase $codebase,
         string $function_id,
@@ -678,6 +650,15 @@ final class FunctionCallReturnTypeFetcher
         );
 
         ConditionalTaintSinks::taintCall($statements_analyzer, $graph, $storage, $args, $target_id, $node_location);
+        $stmt_type = ConditionalTaintSources::taintCall(
+            $statements_analyzer,
+            $graph,
+            $storage,
+            $args,
+            $target_id,
+            $node_location,
+            $stmt_type,
+        );
 
         self::taintCallableByRefParams(
             $statements_analyzer,
@@ -1410,6 +1391,93 @@ final class FunctionCallReturnTypeFetcher
         }
     }
 
+    private static function analyzeProxyCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionLikeStorage $function_storage,
+        ?DataFlowNode $return_node,
+        Context $context,
+    ): void {
+        foreach ($function_storage->proxy_calls ?? [] as $proxy_call) {
+            $fake_call_arguments = self::proxyCallArguments(
+                $function_storage->params,
+                $stmt->getArgs(),
+                $proxy_call['params'],
+            );
+
+            if ($fake_call_arguments === null) {
+                continue;
+            }
+
+            $fake_call_factory = new BuilderFactory();
+
+            if (str_contains($proxy_call['fqn'], '::')) {
+                [$fqcn, $method] = explode('::', $proxy_call['fqn']);
+                $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
+            } else {
+                $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
+            }
+
+            ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+
+            $graph = $statements_analyzer->data_flow_graph;
+
+            if ($graph && $return_node && $proxy_call['return']) {
+                $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
+                if (null !== $fake_call_type) {
+                    foreach ($fake_call_type->parent_nodes as $fake_call_node) {
+                        $graph->addPath($fake_call_node, $return_node, 'return');
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The arguments of the call to a `@psalm-flow proxy` target: the one the call gives to each proxied parameter,
+     * without its name. Null if a proxied parameter is omitted while a later one is given, as the target would read
+     * the later argument at the position of the omitted one.
+     *
+     * @param array<int, FunctionLikeParameter> $params
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int> $proxied_offsets
+     * @return list<PhpParser\Node\Arg>|null
+     * @psalm-mutation-free
+     */
+    private static function proxyCallArguments(array $params, array $args, array $proxied_offsets): ?array
+    {
+        $fake_call_arguments = [];
+        $omitted = false;
+
+        foreach ($proxied_offsets as $offset) {
+            $arg_index = null;
+            foreach (self::callableArgIndices($params, $args, $offset) as $candidate) {
+                // an argument given explicitly wins over an unpacked one that might hold it
+                if (!$args[$candidate]->unpack) {
+                    $arg_index = $candidate;
+                    break;
+                }
+
+                $arg_index ??= $candidate;
+            }
+
+            if ($arg_index === null) {
+                $omitted = true;
+                continue;
+            }
+
+            if ($omitted) {
+                return null;
+            }
+
+            $fake_call_argument = clone $args[$arg_index];
+            $fake_call_argument->name = null;
+            $fake_call_arguments[] = $fake_call_argument;
+        }
+
+        return $fake_call_arguments;
+    }
+
     /**
      * The indices of the arguments among $args given to the parameter at offset $i of $params: the one at its
      * position or named after it, and if it is variadic those after it and those named after no other parameter. An
@@ -1696,7 +1764,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints. What those
+     * computing hashes return must be compared with hash_equals(): see HashTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1705,6 +1774,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type);
+
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
         $stmt_type = FuncGetArgsTaints::taintResult(
             $statements_analyzer,
@@ -2087,7 +2158,7 @@ final class FunctionCallReturnTypeFetcher
                 foreach ($expanded_type->getLiteralStrings() as $literal_string) {
                     $taint = $codebase->getOrRegisterTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
-                        $conditionally_removed_taints |= $taint;
+                        $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
                 }
             }
@@ -2374,6 +2445,16 @@ final class FunctionCallReturnTypeFetcher
                 $stmt->getArgs(),
                 $cased_function_id,
                 $node_location,
+            );
+
+            $stmt_type = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $function_storage,
+                $stmt->getArgs(),
+                $cased_function_id,
+                $node_location,
+                $stmt_type,
             );
         }
 
@@ -3131,12 +3212,13 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
     ): void {
-        // Docblock-defined taints should override inherited
+        // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
+        // flows into the return
         $added_taints = 0;
         if ($function_storage->taint_source_types !== 0) {
             $added_taints = $function_storage->taint_source_types;
-        } elseif ($function_storage->added_taints !== 0) {
-            $added_taints = $function_storage->added_taints;
+        } elseif ($function_storage->returned_taints !== 0) {
+            $added_taints = $function_storage->returned_taints;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query

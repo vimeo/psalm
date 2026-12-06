@@ -236,7 +236,7 @@ When `true`, the results of method calls without arguments passed are [memoized]
   hoistConstants="[bool]"
 >
 ```
-When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called)
+When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function, and constants declared with `const` are assumed to be available from the start of their file, so code that uses one before its declaration isn't reported. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called, and a `const` only from its declaration on)
 
 #### addParamDefaultToDocblockType
 
@@ -395,7 +395,7 @@ When `true`, Psalm will treat all functions declared in scanned files as availab
 >
 ```
 
-When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`.
+When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`. The constants of a namespace (`namespace Lib; const LIMIT = 5;`) are available to all files either way.
 
 #### findUnusedPsalmSuppress
 ```xml
@@ -983,12 +983,13 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
   <function name="var_dump" />
-  <function name="dd" />
+  <function name="dd" message="Remove debugging calls." />
+  <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead." />
 </forbiddenFunctions>
 ```
 

@@ -9,6 +9,7 @@ use LogicException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -76,6 +77,7 @@ use function count;
 use function explode;
 use function implode;
 use function is_int;
+use function ksort;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
@@ -329,6 +331,7 @@ abstract class Type
             } elseif ($value === '0') {
                 $type = new TNonEmptyString($from_docblock);
             } else {
+                Perf\Collector::cap('literal_string.length');
                 $type = new TNonFalsyString($from_docblock);
             }
         }
@@ -539,7 +542,7 @@ abstract class Type
      */
     public static function getList(?Union $of = null, bool $from_docblock = false): Union
     {
-        return new Union([self::getListAtomic($of ?? self::getMixed($from_docblock), $from_docblock)]);
+        return new Union([self::getListAtomic($of ?? self::getMixed(false, $from_docblock), $from_docblock)]);
     }
 
     /**
@@ -547,7 +550,7 @@ abstract class Type
      */
     public static function getNonEmptyList(?Union $of = null, bool $from_docblock = false): Union
     {
-        return new Union([self::getNonEmptyListAtomic($of ?? self::getMixed($from_docblock), $from_docblock)]);
+        return new Union([self::getNonEmptyListAtomic($of ?? self::getMixed(false, $from_docblock), $from_docblock)]);
     }
 
     /**
@@ -659,7 +662,7 @@ abstract class Type
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 512,
+        int $literal_limit = TypeCombiner::LITERAL_LIMIT,
         ?bool $possibly_undefined = null,
     ): Union {
         return self::combineUnions(
@@ -694,7 +697,7 @@ abstract class Type
             $codebase,
             true,
             true,
-            512,
+            TypeCombiner::LITERAL_LIMIT,
             null,
             $overwrite_array_values,
         );
@@ -820,7 +823,11 @@ abstract class Type
                 $combined_type->had_template = true;
             }
 
-            if ($type_1->reference_free && $type_2->reference_free) {
+            // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
+            if ($type_1->reference_free
+                ? $type_2->reference_free || $type_2->holdsNoObject()
+                : $type_2->reference_free && $type_1->holdsNoObject()
+            ) {
                 $combined_type->reference_free = true;
             }
 
@@ -992,8 +999,34 @@ abstract class Type
                 $intersection_performed = true;
             } else {
                 $combined_type = null;
+
+                // a literal only intersects the same literal and the types that aren't literals
+                $type_2_atomics = array_values($type_2->getAtomicTypes());
+                $type_2_non_literals = [];
+                $type_2_literal_offsets = [];
+
+                foreach ($type_2_atomics as $offset => $type_2_atomic) {
+                    if (self::isExactLiteral($type_2_atomic)) {
+                        $type_2_literal_offsets[$type_2_atomic->getKey()] = $offset;
+                    } else {
+                        $type_2_non_literals[$offset] = $type_2_atomic;
+                    }
+                }
+
                 foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
-                    foreach ($type_2->getAtomicTypes() as $type_2_atomic) {
+                    if (!self::isExactLiteral($type_1_atomic)) {
+                        $type_2_candidates = $type_2_atomics;
+                    } else {
+                        $type_2_candidates = $type_2_non_literals;
+                        $same_literal_offset = $type_2_literal_offsets[$type_1_atomic->getKey()] ?? null;
+
+                        if ($same_literal_offset !== null) {
+                            $type_2_candidates[$same_literal_offset] = $type_2_atomics[$same_literal_offset];
+                            ksort($type_2_candidates);
+                        }
+                    }
+
+                    foreach ($type_2_candidates as $type_2_atomic) {
                         foreach (self::intersectAtomicTypesOrParts(
                             $type_1_atomic,
                             $type_2_atomic,
@@ -1085,6 +1118,19 @@ abstract class Type
         }
 
         return $combined_type;
+    }
+
+    /**
+     * A literal int, float or string, which has no value in common with another literal
+     *
+     * @psalm-assert-if-true TLiteralInt|TLiteralFloat|TLiteralString $type
+     * @psalm-pure
+     */
+    private static function isExactLiteral(Atomic $type): bool
+    {
+        return $type::class === TLiteralInt::class
+            || $type::class === TLiteralFloat::class
+            || $type::class === TLiteralString::class;
     }
 
     /**
@@ -1705,7 +1751,7 @@ abstract class Type
         // the class is already the intersection's own type
         if ($intersection_atomic instanceof TNamedObject
             && $wider_type instanceof TNamedObject
-            && self::areSameClassWithObjectShapes($intersection_atomic, $wider_type)
+            && self::isSameNamedObject($intersection_atomic, $wider_type)
         ) {
             unset($final_intersection[$wider_type_clone->getKey()]);
         }
@@ -1714,15 +1760,25 @@ abstract class Type
     }
 
     /**
+     * Whether both are the same class with the same type arguments, whatever they are intersected with
+     *
      * @psalm-pure
      */
-    private static function areSameClassWithObjectShapes(TNamedObject $type_1, TNamedObject $type_2): bool
+    private static function isSameNamedObject(TNamedObject $type_1, TNamedObject $type_2): bool
     {
         // class names are case-insensitive, type arguments are not
         return $type_1::class === $type_2::class
             && strtolower($type_1->value) === strtolower($type_2->value)
             && substr($type_1->getKey(false), strlen($type_1->value))
-                === substr($type_2->getKey(false), strlen($type_2->value))
+                === substr($type_2->getKey(false), strlen($type_2->value));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function areSameClassWithObjectShapes(TNamedObject $type_1, TNamedObject $type_2): bool
+    {
+        return self::isSameNamedObject($type_1, $type_2)
             && ($type_1->extra_types['object'] ?? null) instanceof TObjectWithProperties
             && ($type_2->extra_types['object'] ?? null) instanceof TObjectWithProperties;
     }

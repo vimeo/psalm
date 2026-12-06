@@ -187,10 +187,6 @@ final class CoalesceAnalyzer
             $stmt->getAttributes(),
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
 
         $ternary_type = $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed();
@@ -209,13 +205,10 @@ final class CoalesceAnalyzer
             && $left_operand_type
             && !$left_operand_type->possibly_undefined
             && !$left_operand_type->possibly_undefined_from_try
-            && !$left_operand_type->isNullable()
-            && !$left_operand_type->hasMixed()
+            && !Reconciler::mayHoldNull($left_operand_type)
         ) {
             $ternary_type = $left_type;
         }
-
-        $statements_analyzer->node_data = $old_node_data;
 
         $statements_analyzer->node_data->setType($stmt, $ternary_type);
 

@@ -28,6 +28,11 @@ abstract class SourceAnalyzer implements StatementsSource
 {
     protected SourceAnalyzer $source;
 
+    /** The file of the source, kept here rather than asked of each source up to the file */
+    protected string $file_path;
+
+    protected string $file_name;
+
     /**
      * @psalm-external-mutation-free
      */
@@ -88,14 +93,14 @@ abstract class SourceAnalyzer implements StatementsSource
     #[Override]
     public function getFileName(): string
     {
-        return $this->source->getFileName();
+        return $this->file_name;
     }
 
     /** @psalm-mutation-free */
     #[Override]
     public function getFilePath(): string
     {
-        return $this->source->getFilePath();
+        return $this->file_path;
     }
 
     /** @psalm-mutation-free */
