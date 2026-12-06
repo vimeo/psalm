@@ -5521,9 +5521,6 @@ final class ClassTemplateTest extends TestCase
                     $subitem_collection = new ArrayCollection([ new SubItem ]);
 
                     takesCollectionOfItems($subitem_collection);',
-                'assertions' => [],
-                // TKey has no bound: the offset is reported on its own
-                'ignored_issues' => ['MixedArrayOffset'],
             ],
             'noCrashTemplatedClosure' => [
                 'code' => '<?php

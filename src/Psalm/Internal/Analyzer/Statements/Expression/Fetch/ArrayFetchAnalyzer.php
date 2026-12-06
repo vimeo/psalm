@@ -1440,8 +1440,21 @@ final class ArrayFetchAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif (!$offset_reported
-                // not for a write: in a loop, the array has the keys written in the earlier iterations
-                && self::hasTemplateOfAnyType($offset_type, $in_assignment ? null : $array_type)
+                && $offset_type->hasTemplate()
+                && self::hasTemplateOfAnyType(
+                    $offset_type,
+                    $in_assignment
+                        ? self::getArrayBeforeTheWrite(
+                            ExpressionIdentifier::getExtendedVarId(
+                                $stmt->var,
+                                $statements_analyzer->getFQCLN(),
+                                $statements_analyzer,
+                            ),
+                            $array_type,
+                            $context,
+                        )
+                        : $array_type,
+                )
             ) {
                 // a template without a bound may be given anything, like mixed
                 $statements_analyzer->node_data->markOffsetChecked($stmt);
@@ -1469,6 +1482,30 @@ final class ArrayFetchAnalyzer
         }
 
         return $array_access_type;
+    }
+
+    /**
+     * The array a write to it is checked against: the array holds the keys written before (in a loop, those of the
+     * earlier iterations), which don't make a template without a bound a key of it, so it is the array as it was
+     * before the write, and before the loops it is in (none if the loops define it)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getArrayBeforeTheWrite(?string $array_var_id, Union $array_type, Context $context): ?Union
+    {
+        $loop_scope = $context->loop_scope;
+        $outer_context = $context;
+
+        while ($loop_scope !== null) {
+            $outer_context = $loop_scope->loop_parent_context;
+            $loop_scope = $outer_context->loop_scope;
+        }
+
+        if ($array_var_id !== null && isset($outer_context->vars_in_scope[$array_var_id])) {
+            return $outer_context->vars_in_scope[$array_var_id];
+        }
+
+        return $outer_context === $context ? $array_type : null;
     }
 
     /**

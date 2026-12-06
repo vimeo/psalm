@@ -1814,6 +1814,47 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.4',
             ],
+            'keyOfTheArrayAsAnOffsetItIsWrittenAt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param array<K, int> $a
+                     * @return array<K, int>
+                     */
+                    function f(array $a): array
+                    {
+                        foreach (array_keys($a) as $k) {
+                            echo $a[$k];
+                            $a[$k] = 0;
+                            $a[$k]++;
+                        }
+
+                        return $a;
+                    }
+
+                    /** @template K */
+                    final class Counts
+                    {
+                        /** @var array<K, int> */
+                        private array $counts = [];
+
+                        /** @param K $k */
+                        public function add(mixed $k): void
+                        {
+                            $this->counts[$k] = 1;
+                        }
+
+                        public function reset(): void
+                        {
+                            foreach (array_keys($this->counts) as $k) {
+                                $this->counts[$k] = 0;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
             'templateWithoutABoundAsAnOffsetOfAKnownArrayIsOnlyACoercion' => [
                 'code' => '<?php
                     /**
@@ -4813,6 +4854,54 @@ final class ArrayAccessTest extends TestCase
                     . ' - Cannot access value on variable $r[$first] using an offset of type K:fn-f as mixed,'
                     . ' which may be anything',
                 'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'keyOfAnotherArrayAsAnOffsetItIsWrittenAt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template L
+                     * @param array<K, int> $a
+                     * @param array<L, int> $b
+                     * @return array<K, int>
+                     */
+                    function f(array $a, array $b): array
+                    {
+                        foreach (array_keys($b) as $k) {
+                            $a[$k] = 0;
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
+                    . ' - Cannot access value on variable $a[$k] using an offset of type L:fn-f as mixed,'
+                    . ' which may be anything',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'templateWithoutABoundAsAnOffsetWrittenInNestedLoops' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @param iterable<iterable<Tk, Tv>> $rows
+                     * @return array<Tk, Tv>
+                     */
+                    function merge(iterable $rows): array
+                    {
+                        $result = [];
+                        foreach ($rows as $row) {
+                            foreach ($row as $k => $v) {
+                                $result[$k] = $v;
+                            }
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33'
+                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-merge as'
+                    . ' mixed, which may be anything',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'writeToAnOffsetOfADomNamedNodeMapIsInvalid' => [
