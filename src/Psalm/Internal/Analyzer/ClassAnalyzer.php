@@ -813,8 +813,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * PHP refuses a class that declares a property one of its traits declares too, that uses two traits declaring
-     * the same property, or whose trait declares a property it inherits, unless the declarations are the same
+     * PHP refuses a class that declares a property one of its traits declares too, or that uses two traits declaring
+     * the same property, unless the declarations are the same. A property the parent declares is overridden by the
+     * traits as by the class, with a default value of its own
      */
     public static function checkPropertiesOfUsedTraits(StatementsSource $source, ClassLikeStorage $storage): void
     {
@@ -844,27 +845,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         ??= $declaring_trait_storage->properties[$property_name];
                 }
             }
-        }
-
-        $parent_storage = $storage->parent_class !== null
-            ? $codebase->classlikes->getStorageFor($storage->parent_class)
-            : null;
-
-        foreach ($parent_storage->declaring_property_ids ?? [] as $property_name => $declaring_parent_name) {
-            $declaring_parent_storage = $codebase->classlikes->getStorageFor($declaring_parent_name);
-
-            // a property the class declares itself overrides the inherited one, which is not a composition
-            if (!isset($declarations[$property_name])
-                || isset($declarations[$property_name][$storage->name])
-                || !isset($declaring_parent_storage->properties[$property_name])
-                || $declaring_parent_storage->properties[$property_name]->visibility
-                    === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-            ) {
-                continue;
-            }
-
-            $declarations[$property_name] = [$declaring_parent_storage->name
-                => $declaring_parent_storage->properties[$property_name]] + $declarations[$property_name];
         }
 
         foreach ($declarations as $property_name => $property_declarations) {
