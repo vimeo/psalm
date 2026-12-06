@@ -1445,8 +1445,12 @@ final class NewAnalyzer extends CallAnalyzer
         Codebase $codebase,
         Context $context,
         PhpParser\Node\Expr\New_ $stmt,
-        ?string $fq_class_name,
+        Atomic $lhs_type_part,
     ): void {
+        $fq_class_name = $lhs_type_part instanceof TLiteralClassString
+            ? $lhs_type_part->value
+            : ($lhs_type_part instanceof TClassString ? $lhs_type_part->as_type?->value : null);
+
         if ($fq_class_name === null) {
             return;
         }
@@ -1798,7 +1802,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $codebase,
                     $context,
                     $stmt,
-                    $lhs_type_part->as_type?->value,
+                    $lhs_type_part,
                 );
 
                 self::checkDynamicConstructorPurity(
@@ -1900,9 +1904,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $codebase,
                     $context,
                     $stmt,
-                    $lhs_type_part instanceof TLiteralClassString
-                        ? $lhs_type_part->value
-                        : ($lhs_type_part instanceof TClassString ? $lhs_type_part->as_type?->value : null),
+                    $lhs_type_part,
                 );
 
                 continue;
