@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
@@ -19,6 +20,8 @@ use function implode;
 
 /**
  * @psalm-immutable
+ * @api
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 trait CallableTrait
 {
@@ -29,27 +32,13 @@ trait CallableTrait
 
     public ?Union $return_type = null;
 
-    public ?bool $is_pure = null;
-
     /**
-     * Constructs a new instance of a generic type
-     *
-     * @param list<FunctionLikeParameter> $params
-     * @deprecated
+     * The purity of the callable: a capability set ({@see TCapabilities}), or a purity template
+     * parameter ({@see TTemplateParam} bound by `@psalm-purity-template`) that is resolved from
+     * the closure actually passed at each call site.
      */
-    public function __construct(
-        string $value = 'callable',
-        ?array $params = null,
-        ?Union $return_type = null,
-        ?bool $is_pure = null,
-        bool $from_docblock = false,
-    ) {
-        $this->value = $value;
-        $this->params = $params;
-        $this->return_type = $return_type;
-        $this->is_pure = $is_pure;
-        $this->from_docblock = $from_docblock;
-    }
+    public Union $purity;
+
 
     /**
      * @param list<FunctionLikeParameter>|null $params
@@ -65,57 +54,129 @@ trait CallableTrait
         $cloned->return_type = $return_type;
         return $cloned;
     }
-    /** @return static */
-    public function setIsPure(bool $is_pure): self
+    /**
+     * @param CapabilitySet|Union $purity
+     * @return static
+     */
+    public function setPurity(int|Union $purity): self
     {
-        if ($this->is_pure === $is_pure) {
+        $purity = self::purityFrom($purity);
+        if ($this->purity === $purity || $this->purity->getId() === $purity->getId()) {
             return $this;
         }
         $cloned = clone $this;
-        $cloned->is_pure = $is_pure;
+        $cloned->purity = $purity;
         return $cloned;
+    }
+
+    /**
+     * The capabilities this callable needs from its caller. An unresolved purity template
+     * counts as its upper bound (any capability): use {@see CallPurityResolver} where the
+     * enclosing function-like's own purity templates must be taken into account.
+     *
+     * @return CapabilitySet
+     * @psalm-mutation-free
+     */
+    public function getCapabilities(): int
+    {
+        return Capabilities::fromType($this->purity);
+    }
+
+    /**
+     * Whether the purity is fixed (no purity template involved).
+     *
+     * @psalm-mutation-free
+     */
+    public function hasFixedPurity(): bool
+    {
+        foreach ($this->purity->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TCapabilities) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param CapabilitySet|Union $purity
+     * @psalm-pure
+     */
+    public static function purityFrom(int|Union $purity): Union
+    {
+        if ($purity instanceof Union) {
+            return $purity;
+        }
+
+        return new Union([new TCapabilities($purity)]);
+    }
+
+    /**
+     * The callable keyword with its `[...]` purity suffix (`Closure[pure]`, `callable[impure]`).
+     * The `pure-`/`impure-` prefixes are only parsed.
+     *
+     * @param ?string $purity the purity as it should be printed, if not by its id
+     * @psalm-mutation-free
+     */
+    private function getPurityString(?string $purity = null): string
+    {
+        return $this->value . '[' . ($purity ?? $this->purity->getId()) . ']';
+    }
+
+    /**
+     * A by-reference parameter prints as `int &$_` (`int &...$_` for a variadic one) so that it parses back.
+     * A variadic parameter is optional already and `int...=` doesn't parse, so it gets no `=`.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function formatParam(FunctionLikeParameter $param, string $type_string): string
+    {
+        if ($param->is_variadic) {
+            return $type_string . ($param->by_ref ? ' &...$_' : '...');
+        }
+
+        return $type_string . ($param->by_ref ? ' &$_' : '') . ($param->is_optional ? '=' : '');
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function formatReturnType(string $type_string): string
+    {
+        if ($this->return_type === null) {
+            return '';
+        }
+
+        $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
+            || $this->return_type->hasDisjointShapes();
+
+        return ':' . ($return_type_multiple ? '(' . $type_string . ')' : $type_string);
     }
 
     public function getParamString(): string
     {
-        $param_string = '';
-        if ($this->params !== null) {
-            $param_string .= '(';
-            foreach ($this->params as $i => $param) {
-                if ($i) {
-                    $param_string .= ', ';
-                }
-
-                $param_string .= $param->getId();
-            }
-
-            $param_string .= ')';
+        if ($this->params === null) {
+            return '';
         }
 
-        return $param_string;
+        $params_array = [];
+
+        foreach ($this->params as $param) {
+            $params_array[] = self::formatParam($param, $param->type ? $param->type->getId() : 'mixed');
+        }
+
+        return '(' . implode(', ', $params_array) . ')';
     }
 
     public function getReturnTypeString(): string
     {
-        $return_type_string = '';
-
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1;
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '')
-                . $this->return_type->getId() . ($return_type_multiple ? ')' : '');
-        }
-
-        return $return_type_string;
+        return $this->formatReturnType($this->return_type ? $this->return_type->getId() : '');
     }
 
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $param_string = $this->getParamString();
-        $return_type_string = $this->getReturnTypeString();
-
-        return ($this->is_pure ? 'pure-' : ($this->is_pure === null ? '' : 'impure-'))
-            . $this->value . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getParamString() . $this->getReturnTypeString();
     }
 
     /**
@@ -129,49 +190,33 @@ trait CallableTrait
         bool $use_phpdoc_format,
     ): string {
         if ($use_phpdoc_format) {
-            if ($this instanceof TNamedObject) {
-                return parent::toNamespacedString($namespace, $aliased_classes, $this_class, true);
-            }
-
             return $this->value;
         }
 
         $param_string = '';
-        $return_type_string = '';
 
         if ($this->params !== null) {
             $params_array = [];
 
             foreach ($this->params as $param) {
-                if (!$param->type) {
-                    $type_string = 'mixed';
-                } else {
-                    $type_string = $param->type->toNamespacedString($namespace, $aliased_classes, $this_class, false);
-                }
-
-                $params_array[] = ($param->is_variadic ? '...' : '') . $type_string . ($param->is_optional ? '=' : '');
+                $params_array[] = self::formatParam(
+                    $param,
+                    $param->type
+                        ? $param->type->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                        : 'mixed',
+                );
             }
 
             $param_string = '(' . implode(', ', $params_array) . ')';
         }
 
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1;
-
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '') . $this->return_type->toNamespacedString(
-                $namespace,
-                $aliased_classes,
-                $this_class,
-                false,
-            ) . ($return_type_multiple ? ')' : '');
-        }
-
-        if ($this instanceof TNamedObject) {
-            return parent::toNamespacedString($namespace, $aliased_classes, $this_class, true)
-                . $param_string . $return_type_string;
-        }
-
-        return ($this->is_pure ? 'pure-' : '') . 'callable' . $param_string . $return_type_string;
+        return $this->getPurityString(
+            $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+        ) . $param_string . $this->formatReturnType(
+            $this->return_type
+                ? $this->return_type->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                : '',
+        );
     }
 
     /**
@@ -192,36 +237,14 @@ trait CallableTrait
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
-        $param_string = '';
-        $return_type_string = '';
-
-        if ($this->params !== null) {
-            $param_string .= '(';
-            foreach ($this->params as $i => $param) {
-                if ($i) {
-                    $param_string .= ', ';
-                }
-
-                $param_string .= $param->getId();
-            }
-
-            $param_string .= ')';
-        }
-
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1;
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '')
-                . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
-        }
-
-        return ($this->is_pure ? 'pure-' : ($this->is_pure === null ? '' : 'impure-'))
-            . $this->value . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getParamString()
+            . $this->formatReturnType($this->return_type ? $this->return_type->getId($exact) : '');
     }
 
     /**
-     * @return array{list<FunctionLikeParameter>|null, Union|null}|null
+     * @return array{list<FunctionLikeParameter>|null, Union|null, Union}|null
      */
     protected function replaceCallableTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -289,15 +312,32 @@ trait CallableTrait
             $replaced = $replaced || $this->return_type !== $return_type;
         }
 
+        // the purity of the passed closure binds the purity template, if any
+        $purity = TemplateStandinTypeReplacer::replace(
+            $this->purity,
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            $input_type instanceof TCallable || $input_type instanceof TClosure
+                ? $input_type->purity
+                : null,
+            $input_arg_offset,
+            $calling_class,
+            $calling_function,
+            $replace,
+            $add_lower_bound,
+        );
+        $replaced = $replaced || $this->purity !== $purity;
+
         if ($replaced) {
-            return [$params, $return_type];
+            return [$params, $return_type, $purity];
         }
         return null;
     }
 
 
     /**
-     * @return array{list<FunctionLikeParameter>|null, Union|null}|null
+     * @return array{list<FunctionLikeParameter>|null, Union|null, Union}|null
      */
     protected function replaceCallableTemplateTypesWithArgTypes(
         TemplateResult $template_result,
@@ -307,11 +347,14 @@ trait CallableTrait
 
         $params = $this->params;
         if ($params) {
+            // what a callable takes is on the other side of what it is read from: a write, `never` for a `*`
+            $param_template_result = $template_result->flipStarPosition();
+
             foreach ($params as $k => $param) {
                 if ($param->type) {
                     $new_param = $param->setType(TemplateInferredTypeReplacer::replace(
                         $param->type,
-                        $template_result,
+                        $param_template_result,
                         $codebase,
                     ));
                     $replaced = $replaced || $new_param !== $param;
@@ -329,17 +372,26 @@ trait CallableTrait
             );
             $replaced = $replaced || $return_type !== $this->return_type;
         }
+
+        $purity = TemplateInferredTypeReplacer::replace(
+            $this->purity,
+            $template_result,
+            $codebase,
+        );
+        $replaced = $replaced || $purity !== $this->purity;
+
         if ($replaced) {
-            return [$params, $return_type];
+            return [$params, $return_type, $purity];
         }
         return null;
     }
 
     /**
      * @return list<string>
+     * @psalm-pure
      */
     protected function getCallableChildNodeKeys(): array
     {
-        return ['params', 'return_type'];
+        return ['params', 'return_type', 'purity'];
     }
 }

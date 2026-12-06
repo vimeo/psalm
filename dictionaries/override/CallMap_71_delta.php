@@ -57,8 +57,8 @@ return array (
     ),
     'closure::fromcallable' => 
     array (
-      0 => 'Closure',
-      'callable' => 'callable',
+      0 => 'Closure[impure]',
+      'callable' => 'callable[impure]',
     ),
     'curl_multi_errno' => 
     array (
@@ -363,6 +363,23 @@ return array (
         'iterator_class=' => 'class-string',
       ),
     ),
+    'bzcompress' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int|string',
+        'source' => 'string',
+        'blocksize' => 'int',
+        'workfactor=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int|string',
+        'source' => 'string',
+        'blocksize=' => 'int',
+        'workfactor=' => 'int',
+      ),
+    ),
     'date_create' => 
     array (
       'old' => 
@@ -526,8 +543,9 @@ return array (
       'old' => 
       array (
         0 => 'bool',
-        'context=' => 'resource',
+        'context' => 'resource',
         'filename' => 'string',
+        'context_3=' => 'mixed',
       ),
       'new' => 
       array (
@@ -713,6 +731,82 @@ return array (
         'mode=' => 'int',
       ),
     ),
+    'mysqli::query' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool|mysqli_result',
+        'query' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool|mysqli_result',
+        'query' => 'string',
+        'resultmode=' => 'int',
+      ),
+    ),
+    'mysqli_escape_string' => 
+    array (
+      'old' => 
+      array (
+        0 => 'string',
+        'link' => 'mysqli',
+        'query' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'string',
+        'link' => 'mysqli',
+        'query' => 'string',
+        'resultmode=' => 'mixed',
+      ),
+    ),
+    'mysqli_multi_query' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'link' => 'mysqli',
+        'query' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'link' => 'mysqli',
+        'query=' => 'string',
+      ),
+    ),
+    'mysqli_query' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool|mysqli_result',
+        'link' => 'mysqli',
+        'query' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool|mysqli_result',
+        'link' => 'mysqli',
+        'query' => 'string',
+        'resultmode=' => 'int',
+      ),
+    ),
+    'mysqli_real_query' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'link' => 'mysqli',
+        'query' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'link' => 'mysqli',
+        'query=' => 'string',
+      ),
+    ),
     'openssl_csr_get_public_key' => 
     array (
       'old' => 
@@ -843,6 +937,24 @@ return array (
         'shortname=' => 'bool',
       ),
     ),
+    'pdo::sqlitecreatefunction' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'function_name' => 'string',
+        'callback' => 'callable[impure]',
+        'num_args=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'function_name' => 'string',
+        'callback' => 'callable[impure]',
+        'num_args=' => 'int',
+        'flags=' => 'int',
+      ),
+    ),
     'pfsockopen' => 
     array (
       'old' => 
@@ -948,14 +1060,14 @@ return array (
       array (
         0 => 'bool',
         'name' => 'string',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'argument_count=' => 'int',
       ),
       'new' => 
       array (
         0 => 'bool',
         'name' => 'string',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'argument_count=' => 'int',
         'flags=' => 'int',
       ),
@@ -1093,14 +1205,14 @@ return array (
       array (
         0 => 'ReturnType',
         'ms' => 'int',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'param=' => 'string',
       ),
       'new' => 
       array (
         0 => 'ReturnType',
         'ms' => 'int',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
       ),
     ),
     'swoole\\websocket\\server::pack' => 
@@ -1146,14 +1258,14 @@ return array (
       array (
         0 => 'int',
         'ms' => 'int',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         '...params=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'int',
         'ms' => 'int',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
       ),
     ),
     'swoole_timer_tick' => 
@@ -1162,14 +1274,14 @@ return array (
       array (
         0 => 'int',
         'ms' => 'int',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         '...params=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'int',
         'ms' => 'int',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
       ),
     ),
     'timezone_identifiers_list' => 
@@ -1270,7 +1382,7 @@ return array (
     array (
       0 => 'void',
       'event_name' => 'string',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\client::pause' => 
     array (

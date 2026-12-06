@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Type;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
@@ -46,13 +48,74 @@ final class TemplateResult
     public ?Union $conditional_return_context = null;
 
     /**
+     * The bindings are in the caller's terms (the type arguments of the receiver of a call, or bounds inferred from
+     * the arguments): they replace the templates of the declared parameter types, even in code of the receiver's
+     * class, and their own templates are not replaced again. The argument types stay rigid.
+     */
+    public bool $of_receiver = false;
+
+    /**
+     * The templates whose `as` type in $template_types has the receiver's bindings already: the class templates it
+     * names are the caller's
+     *
+     * @var array<string, array<string, true>>
+     */
+    public array $receiver_bound_template_types = [];
+
+    /**
+     * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
+     * code of that class, where they are otherwise the types of the object the code runs for
+     */
+    public ?string $constructed_class = null;
+
+    /**
      * @var list<Union>
      */
     public array $upper_bounds_unintersectable_types = [];
 
     /**
-     * @param  array<string, array<string, Union>> $template_types
-     * @param  array<string, array<string, Union>> $lower_bounds
+     * The class templates the receiver bound to a `*`, a `covariant` or a `contravariant` argument (template name =>
+     * defining class => `true`, or TypeArgumentProjection::Covariant for a `covariant` one, which is read as the type
+     * it holds), see markStarBindings(). A template of a class the receiver extends that stands for a type wrapping
+     * them (`Getter<Box<T>>`) has that type as it is read from the receiver, with the `*`, as the value.
+     *
+     * @var array<string, array<string, true|TypeArgumentProjection|Union>>
+     */
+    public array $star_bindings = [];
+
+    /**
+     * What a template of star_bindings is where the types are replaced as inputs (a parameter, an assigned value),
+     * when not `never`: the `X` of a `contravariant X`, or a type wrapping a template bound to a `*` with `never` for
+     * the `*`
+     *
+     * @var array<string, array<string, Union>>
+     */
+    public array $star_input_bounds = [];
+
+    /**
+     * Whether the types are replaced as inputs: a template bound to a `*` is `never` there, as no value is known to
+     * be of the unknown type. It is flipped inside the parameters of a callable.
+     */
+    public bool $star_input = false;
+
+    /**
+     * `static` of the call when it is known before the arguments are analyzed (a template receiver or a forwarding call
+     * has none) and whether it is final: the arguments are checked, and the return type is expanded, with them
+     */
+    public string|TNamedObject|null $static_class_type = null;
+
+    public bool $static_class_is_final = false;
+
+    /**
+     * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
+     * bounds, which is not the class of the caller
+     */
+    public ?string $self_class = null;
+
+    /**
+     * @param array<string, array<string, Union>> $template_types
+     * @param array<string, array<string, Union>> $lower_bounds
+     * @psalm-mutation-free
      */
     public function __construct(public array $template_types, array $lower_bounds)
     {
@@ -63,6 +126,142 @@ final class TemplateResult
         }
     }
 
+    /**
+     * Whether the bindings are those of another object than the one code of $class runs for: the receiver of a
+     * call or the object a `new` of $class constructs
+     *
+     * @psalm-mutation-free
+     */
+    public function isForAnotherObject(string $class): bool
+    {
+        return $this->of_receiver || $this->constructed_class === $class;
+    }
+
+    /**
+     * Marks the class templates the receiver bound to a `*`, a `covariant` or a `contravariant` argument, for what is
+     * read from and written to the receiver
+     *
+     * @param array<string, array<string, true|TypeArgumentProjection|Union>> $star_templates see star_bindings
+     * @param array<string, array<string, Union>> $input_bounds see star_input_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function markStarBindings(array $star_templates, array $input_bounds = []): void
+    {
+        $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
+        $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Puts back upper bounds saved before a replacement, unsetting those that were absent (null)
+     *
+     * @param array<string, array<string, ?TemplateBound>> $upper_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function restoreUpperBounds(array $upper_bounds): void
+    {
+        foreach ($upper_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $upper_bound) {
+                if ($upper_bound === null) {
+                    unset($this->upper_bounds[$template_name][$defining_class]);
+                } else {
+                    $this->upper_bounds[$template_name][$defining_class] = $upper_bound;
+                }
+            }
+        }
+    }
+
+    /**
+     * The lower bounds for replacing the templates of what is read from the receiver: a template of a class it
+     * extends that stands for a type wrapping a template bound to a `*` is that type with the `*` in it. For what is
+     * written to the receiver, every template bound to a `*` is `never` (or the type wrapping it with `never` in it).
+     *
+     * @return array<string, array<string, non-empty-list<TemplateBound>>>
+     * @psalm-mutation-free
+     */
+    public function getLowerBounds(): array
+    {
+        $lower_bounds = $this->lower_bounds;
+
+        foreach ($this->star_bindings as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $star_type) {
+                if ($this->star_input) {
+                    $lower_bounds[$template_name][$defining_class] = [new TemplateBound(
+                        $this->getStarInputBound($template_name, $defining_class),
+                    )];
+                } elseif ($star_type instanceof Union) {
+                    $lower_bounds[$template_name][$defining_class] = [new TemplateBound($star_type)];
+                }
+            }
+        }
+
+        return $lower_bounds;
+    }
+
+    /**
+     * Whether a template is bound to a `*` where the types are replaced as inputs
+     *
+     * @psalm-mutation-free
+     */
+    public function isStarInput(string $template_name, string $defining_class): bool
+    {
+        return $this->star_input && isset($this->star_bindings[$template_name][$defining_class]);
+    }
+
+    /**
+     * What a template bound to a `*` is where the types are replaced as inputs
+     *
+     * @psalm-mutation-free
+     */
+    public function getStarInputBound(string $template_name, string $defining_class): Union
+    {
+        return $this->star_input_bounds[$template_name][$defining_class] ?? Type::getNever();
+    }
+
+    /**
+     * Only the star marks of this result, for replacing the templates of the types of a parameter
+     *
+     * @psalm-capabilities read-props
+     */
+    public function getStarInputs(): self
+    {
+        $instance = new self([], []);
+        $instance->markStarBindings($this->star_bindings, $this->star_input_bounds);
+        $instance->star_input = true;
+
+        return $instance;
+    }
+
+    /**
+     * This result for the other side of a type: the parameters of a callable are inputs of what is an output (the
+     * closure of a getter takes what the getter returns as its argument), and the other way round
+     *
+     * @psalm-capabilities read-props
+     */
+    public function flipStarPosition(): self
+    {
+        return $this->withStarPosition(!$this->star_input);
+    }
+
+    /**
+     * This result for the types of a parameter or of an assigned value (`$input`) or of what is read
+     *
+     * @psalm-capabilities read-props
+     */
+    public function withStarPosition(bool $input): self
+    {
+        if ($this->star_bindings === [] || $this->star_input === $input) {
+            return $this;
+        }
+
+        $instance = clone $this;
+        $instance->star_input = $input;
+
+        return $instance;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
     public function merge(TemplateResult $result): TemplateResult
     {
         if ($result === $this) {
@@ -74,6 +273,15 @@ final class TemplateResult
         $lower_bounds = array_replace_recursive($instance->lower_bounds, $result->lower_bounds);
         $instance->lower_bounds = $lower_bounds;
         $instance->template_types = [...$instance->template_types, ...$result->template_types];
+        $instance->star_bindings = array_replace_recursive($instance->star_bindings, $result->star_bindings);
+        $instance->star_input_bounds = array_replace_recursive(
+            $instance->star_input_bounds,
+            $result->star_input_bounds,
+        );
+
+        $instance->static_class_type = $result->static_class_type;
+        $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->self_class = $result->self_class;
 
         return $instance;
     }

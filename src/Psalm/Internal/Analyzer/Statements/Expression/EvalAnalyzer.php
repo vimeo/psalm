@@ -9,16 +9,13 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\TaintFlowGraph;
-use Psalm\Internal\DataFlow\TaintSink;
-use Psalm\Internal\DataFlow\TaintSource;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
+use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\Capabilities;
 use Psalm\Type\TaintKind;
-
-use function array_diff;
-use function in_array;
 
 /**
  * @internal
@@ -40,23 +37,21 @@ final class EvalAnalyzer
         $expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         if ($expr_type) {
-            if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph
+            if ($statements_analyzer->taint_flow_graph
                 && $expr_type->parent_nodes
-                && !in_array('TaintedInput', $statements_analyzer->getSuppressedIssues())
+                && !$codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
             ) {
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt->expr);
 
-                $eval_param_sink = TaintSink::getForMethodArgument(
-                    'eval',
+                $eval_param_sink = DataFlowNode::getForCallableArg(
+                    'builtin',
                     'eval',
                     0,
                     $arg_location,
-                    $arg_location,
+                    TaintKind::INPUT_EVAL,
                 );
 
-                $eval_param_sink->taints = [TaintKind::INPUT_EVAL];
-
-                $statements_analyzer->data_flow_graph->addSink($eval_param_sink);
+                $statements_analyzer->taint_flow_graph->addSink($eval_param_sink);
 
                 $codebase = $statements_analyzer->getCodebase();
                 $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
@@ -64,15 +59,14 @@ final class EvalAnalyzer
                 $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
                 $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
-                $taints = array_diff($added_taints, $removed_taints);
-                if ($taints !== []) {
-                    $taint_source = TaintSource::fromNode($eval_param_sink);
-                    $taint_source->taints = $taints;
-                    $statements_analyzer->data_flow_graph->addSource($taint_source);
+                $taints = $added_taints & ~$removed_taints;
+                if ($taints !== 0) {
+                    $taint_source = $eval_param_sink->setTaints($taints);
+                    $statements_analyzer->taint_flow_graph->addSource($taint_source);
                 }
 
                 foreach ($expr_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
+                    $statements_analyzer->taint_flow_graph->addPath(
                         $parent_node,
                         $eval_param_sink,
                         'arg',
@@ -86,12 +80,21 @@ final class EvalAnalyzer
         if (isset($codebase->config->forbidden_functions['eval'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of eval',
+                    $codebase->config->forbidden_function_messages['eval']
+                        ?? 'You have forbidden the use of eval',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+
+        $statements_analyzer->signalMutation(
+            Capabilities::ALL,
+            $context,
+            'eval',
+            ImpureFunctionCall::class,
+            $stmt,
+        );
 
         $context->check_classes = false;
         $context->check_variables = false;

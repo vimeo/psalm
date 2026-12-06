@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use Closure;
+use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\FunctionExistenceProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionExistenceProviderInterface;
 use Psalm\StatementsSource;
@@ -25,6 +26,9 @@ final class FunctionExistenceProvider
      */
     private static array $handlers = [];
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct()
     {
         self::$handlers = [];
@@ -50,9 +54,14 @@ final class FunctionExistenceProvider
      */
     public function registerClosure(string $function_id, Closure $c): void
     {
-        self::$handlers[$function_id][] = $c;
+        self::$handlers[$function_id][] = Perf\Collector::$enabled
+            ? Perf\Collector::wrap($c, 'FunctionExistence')
+            : $c;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function has(string $function_id): bool
     {
         return isset(self::$handlers[strtolower($function_id)]);

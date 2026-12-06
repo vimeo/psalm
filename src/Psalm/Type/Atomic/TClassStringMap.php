@@ -20,6 +20,7 @@ use Psalm\Type\Union;
  * is a function of its string key value
  *
  * @psalm-immutable
+ * @api
  */
 final class TClassStringMap extends Atomic
 {
@@ -37,7 +38,7 @@ final class TClassStringMap extends Atomic
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         return 'class-string-map'
             . '<'
@@ -84,7 +85,8 @@ final class TClassStringMap extends Atomic
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -96,12 +98,18 @@ final class TClassStringMap extends Atomic
         return 'array';
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
         return false;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -109,7 +117,6 @@ final class TClassStringMap extends Atomic
     }
 
     /**
-     * @psalm-suppress InaccessibleProperty We're only acting on cloned instances
      * @return static
      */
     #[Override]
@@ -195,6 +202,9 @@ final class TClassStringMap extends Atomic
         );
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {
@@ -215,10 +225,13 @@ final class TClassStringMap extends Atomic
         return true;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getAssertionString(): string
     {
-        return $this->getKey();
+        return 'array';
     }
 
     public function getStandinKeyParam(): Union

@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Traits;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Tests\FileManipulation\PureAnnotationAdditionTest;
+use Psalm\Tests\ImmutableAnnotationTest;
+use Psalm\Tests\PureAnnotationTest;
+use Psalm\Tests\PureCallableTest;
 
 use function preg_quote;
 use function str_replace;
@@ -15,37 +20,28 @@ use function strtoupper;
 use function substr;
 
 use const PHP_OS;
-use const PHP_VERSION_ID;
 
 /**
- * @psalm-type DeprecatedDataProviderArrayNotation = array{
- *     code: string,
- *     error_message: string,
- *     ignored_issues?: list<string>,
- *     php_version?: string
- * }
  * @psalm-type NamedArgumentsDataProviderArrayNotation = array{
  *     code: string,
  *     error_message: string,
  *     error_levels?: list<string>,
  *     php_version?: string
  * }
+ * @psalm-mutable
  */
 trait InvalidCodeAnalysisTestTrait
 {
     /**
-     * @return iterable<
-     *     string,
-     *     DeprecatedDataProviderArrayNotation|NamedArgumentsDataProviderArrayNotation
-     * >
+     * @return iterable<string, NamedArgumentsDataProviderArrayNotation>
      */
-    abstract public function providerInvalidCodeParse(): iterable;
+    abstract public static function providerInvalidCodeParse(): iterable;
+
 
     /**
-     * @dataProvider providerInvalidCodeParse
-     * @small
      * @param list<string> $error_levels
      */
+    #[DataProvider('providerInvalidCodeParse')]
     public function testInvalidCode(
         string $code,
         string $error_message,
@@ -54,10 +50,6 @@ trait InvalidCodeAnalysisTestTrait
     ): void {
         $test_name = $this->getTestName();
         if (strpos($test_name, 'PHP80-') !== false) {
-            if (PHP_VERSION_ID < 8_00_00) {
-                $this->markTestSkipped('Test case requires PHP 8.0.');
-            }
-
             if ($php_version === null) {
                 $php_version = '8.0';
             }
@@ -83,6 +75,13 @@ trait InvalidCodeAnalysisTestTrait
             $error_level = Config::REPORT_SUPPRESS;
 
             Config::getInstance()->setCustomErrorLevel($issue_name, $error_level);
+        }
+        if ($this instanceof PureAnnotationTest
+            || $this instanceof PureCallableTest
+            || $this instanceof PureAnnotationAdditionTest
+            || $this instanceof ImmutableAnnotationTest
+        ) {
+            Config::getInstance()->suggest_purity_annotations = true;
         }
 
         $this->project_analyzer->setPhpVersion($php_version, 'tests');

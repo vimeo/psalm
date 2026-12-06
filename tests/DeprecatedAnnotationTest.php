@@ -8,15 +8,67 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class DeprecatedAnnotationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAMethodHiddenByCallStaticIsNotDeprecated' => [
+                'code' => '<?php
+                    final class Magic {
+                        /** @deprecated */
+                        private static function hidden(): void {}
+
+                        public static function __callStatic(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    Magic::hidden();
+                    $f = Magic::hidden(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedMethodUnderSuppress' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public static function d(): void {}
+                    }
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    $f = M::d(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'deprecatedClassUsingATraitWithSelfAndStaticReturnTypes' => [
+                'code' => '<?php
+                    trait MyTrait {
+                        public function foo(): static {
+                            return $this;
+                        }
+
+                        public function bar(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @deprecated */
+                    final class MyClass {
+                        use MyTrait;
+                    }',
+            ],
             'deprecatedMethod' => [
                 'code' => '<?php
                     class Foo {
@@ -47,6 +99,28 @@ final class DeprecatedAnnotationTest extends TestCase
                             new Foo();
                         }
                     }',
+            ],
+            'deprecatedClassUsedInsideClassWithOtherCase' => [
+                'code' => '<?php
+                    /**
+                     * @deprecated
+                     */
+                    final class Foo {
+                        public static int $p = 0;
+                        public const C = 1;
+
+                        public static function barBar(): void {
+                            new foo();
+                            foo::bat();
+                            echo foo::C;
+                            echo foo::$p;
+                            echo foo::class;
+                        }
+
+                        public static function bat(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClass'],
             ],
             'annotationOnStatement' => [
                 'code' => '<?php
@@ -121,13 +195,112 @@ final class DeprecatedAnnotationTest extends TestCase
                      */
                     class TheChildClass extends TheParentClass {}
                 '],
+            'deprecatedPropertyUsedByItsOwnHooks' => [
+                'code' => '<?php
+                    final class ShortSet {
+                        /** @deprecated */
+                        public string $declared = "" {
+                            set => strtolower($value);
+                        }
+                    }
+
+                    final class BlockSet {
+                        /** @deprecated */
+                        public string $declared = "" {
+                            set { $this->declared = strtolower($value); }
+                        }
+                    }
+
+                    final class Get {
+                        /** @deprecated */
+                        public string $declared = "" {
+                            get => $this->declared;
+                        }
+                    }
+
+                    final class InClosure {
+                        /** @deprecated */
+                        public string $declared = "" {
+                            get {
+                                $read = fn(): string => $this->declared;
+
+                                return $read();
+                            }
+                        }
+                    }
+
+                    final class Promoted {
+                        public function __construct(
+                            /** @deprecated */
+                            public string $declared {
+                                set => strtolower($value);
+                            },
+                        ) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfADeprecatedFunction' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    function dep(): void {}
+
+                    $f = dep(...);',
+                'error_message' => 'DeprecatedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedMethod' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public function d(): void {}
+                    }
+
+                    $f = (new M())->d(...);',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedStaticMethod' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public static function d(): void {}
+                    }
+
+                    $f = M::d(...);',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'deprecatedClassReturnedByAMethodOfAnotherTrait' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    final class Old {}
+
+                    trait MyTrait {
+                        public function old(): Old {
+                            return new Old();
+                        }
+                    }
+
+                    final class MyClass {
+                        use MyTrait;
+                    }',
+                'error_message' => 'DeprecatedClass',
+            ],
             'deprecatedMethodWithCall' => [
                 'code' => '<?php
                     class Foo {
@@ -207,6 +380,56 @@ final class DeprecatedAnnotationTest extends TestCase
                     class Bar extends Foo {}',
                 'error_message' => 'DeprecatedClass',
             ],
+            'deprecatedPropertyUsedByTheHookOfAnotherProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @deprecated */
+                        public string $Old = "";
+
+                        public string $old = "" {
+                            get => $this->Old;
+                        }
+                    }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - A::$Old is marked deprecated',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'deprecatedPropertyUsedByAMethodOfAClassDeclaredInItsHook' => [
+                'code' => '<?php
+                    final class A {
+                        /** @deprecated */
+                        public string $old = "" {
+                            get {
+                                $o = new class {
+                                    public function read(A $a): string {
+                                        return $a->old;
+                                    }
+                                };
+
+                                return $o->read($this);
+                            }
+                        }
+                    }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:48 - A::$old is marked deprecated',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'deprecatedPropertyUsedOutsideItsOwnHooks' => [
+                'code' => '<?php
+                    final class A {
+                        /** @deprecated */
+                        public string $old = "" {
+                            set => strtolower($value);
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $a->old = "x";
+                    }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - A::$old is marked deprecated',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'deprecatedPropertyGet' => [
                 'code' => '<?php
                     class A{
@@ -231,6 +454,19 @@ final class DeprecatedAnnotationTest extends TestCase
                     echo (new A)->foo;',
                 'error_message' => 'DeprecatedProperty',
             ],
+            'deprecatedAttributeOnAPromotedProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(
+                            #[\Psalm\Deprecated]
+                            public int $foo = 0,
+                        ) {}
+                    }
+                    echo (new A)->foo;',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - A::$foo is marked deprecated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'deprecatedPropertySet' => [
                 'code' => '<?php
                     class A{
@@ -243,6 +479,16 @@ final class DeprecatedAnnotationTest extends TestCase
                     $a = new A;
                     $a->foo = 5;',
                 'error_message' => 'DeprecatedProperty',
+            ],
+            'deprecatedInheritedPropertySetIsNamedAfterItsDeclaringClass' => [
+                'code' => '<?php
+                    class P {
+                        /** @deprecated */
+                        public ?int $d = null;
+                    }
+                    class C extends P {}
+                    (new C)->d = 5;',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21 - P::$d is marked deprecated',
             ],
             'deprecatedPropertyGetFromInsideTheClass' => [
                 'code' => '<?php
@@ -275,6 +521,49 @@ final class DeprecatedAnnotationTest extends TestCase
                     }
                 ',
                 'error_message' => 'DeprecatedProperty',
+            ],
+            'deprecatedPromotedPropertyGet' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(
+                            /** @deprecated */
+                            public int $foo,
+                        ) {}
+                    }
+                    echo (new A(1))->foo;',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'deprecatedPromotedPropertySet' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(
+                            /** @deprecated */
+                            public int $foo,
+                        ) {}
+                    }
+                    $a = new A(1);
+                    $a->foo = 5;',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'deprecatedPromotedPropertyGetFromInsideTheClass' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(
+                            /** @deprecated */
+                            private int $foo,
+                        ) {}
+
+                        public function bar(): int {
+                            return $this->foo;
+                        }
+                    }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'deprecatedClassConstant' => [
                 'code' => '<?php
@@ -335,7 +624,7 @@ final class DeprecatedAnnotationTest extends TestCase
                     Foo::B;
                 ',
                 'error_message' => 'DeprecatedConstant',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.1',
             ],
             'deprecatedEnumCaseFetchAttr' => [
@@ -350,8 +639,57 @@ final class DeprecatedAnnotationTest extends TestCase
                     Foo::B;
                 ',
                 'error_message' => 'DeprecatedConstant',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'deprecatedEnumCaseFetchOnAnInstance' => [
+                'code' => '<?php
+                    enum Foo {
+                        case A;
+
+                        /** @deprecated */
+                        case B;
+                    }
+
+                    function f(Foo $foo): Foo {
+                        return $foo::B;
+                    }
+                ',
+                'error_message' => 'DeprecatedConstant',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'deprecatedGlobalConstantByDocblock' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    const OLD = 1;
+                    echo OLD;
+                ',
+                'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Constant OLD is deprecated',
+            ],
+            'deprecatedGlobalConstantByDocblockWithUnrecognisedPsalmAnnotation' => [
+                'code' => '<?php
+                    /**
+                     * @deprecated
+                     * @psalm-foo
+                     */
+                    const OLD = 1;
+                    echo OLD;
+                ',
+                'error_message' => 'DeprecatedConstant',
+                'error_levels' => ['InvalidDocblock'],
+            ],
+            'deprecatedGlobalConstantByAttribute' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    #[\\Deprecated(since: "2.0")]
+                    const OLD = 1;
+                    echo \\Foo\\OLD;
+                ',
+                'error_message' => 'Constant Foo\\OLD is deprecated',
+                'error_levels' => [],
+                'php_version' => '8.5',
             ],
             'deprecatedClassConstFetch' => [
                 'code' => '<?php
@@ -383,7 +721,10 @@ final class DeprecatedAnnotationTest extends TestCase
                     /** @deprecated */
                     interface MyInterface {}
 
-                    /** @extends ArrayObject<array-key, MyInterface> */
+                    /**
+                     * @extends ArrayObject<array-key, MyInterface>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
                     class MyClass extends ArrayObject {}
                 ',
                 'error_message' => 'DeprecatedInterface',

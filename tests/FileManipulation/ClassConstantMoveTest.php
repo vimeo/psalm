@@ -4,38 +4,28 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\FileManipulation;
 
-use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
-use Psalm\Internal\RuntimeCaches;
+use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
-use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 
 use function strpos;
 
-final class ClassConstantMoveTest extends TestCase
+final class ClassConstantMoveTest extends DeferredAnalyzerTestCase
 {
     protected ProjectAnalyzer $project_analyzer;
 
-    #[Override]
-    public function setUp(): void
-    {
-        RuntimeCaches::clearAll();
-
-        $this->file_provider = new FakeFileProvider();
-    }
-
     /**
-     * @dataProvider providerValidCodeParse
-     * @param array<string, string> $constants_to_move
+     * @param array<string, string> $migrations
      */
+    #[DataProvider('providerValidCodeParse')]
     public function testValidCode(
-        string $input_code,
-        string $output_code,
-        array $constants_to_move,
+        string $input,
+        string $output,
+        array $migrations,
     ): void {
         $test_name = $this->getTestName();
         if (strpos($test_name, 'SKIPPED-') !== false) {
@@ -58,12 +48,12 @@ final class ClassConstantMoveTest extends TestCase
 
         $this->addFile(
             $file_path,
-            $input_code,
+            $input,
         );
 
         $codebase = $this->project_analyzer->getCodebase();
 
-        $this->project_analyzer->refactorCodeAfterCompletion($constants_to_move);
+        $this->project_analyzer->refactorCodeAfterCompletion($migrations);
 
         $this->analyzeFile($file_path, $context);
 
@@ -73,15 +63,38 @@ final class ClassConstantMoveTest extends TestCase
 
         $this->project_analyzer->migrateCode();
 
-        $this->assertSame($output_code, $codebase->getFileContents($file_path));
+        $this->assertSame($output, $codebase->getFileContents($file_path));
     }
+
 
     /**
      * @return array<string,array{input:string,output:string,migrations:array<string, string>}>
+     * @psalm-pure
      */
-    public function providerValidCodeParse(): array
+    public static function providerValidCodeParse(): array
     {
         return [
+            'renameInterfaceConstant' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const C = 5;
+                    }
+
+                    echo I::C;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const D = 5;
+                    }
+
+                    echo I::D;',
+                'migrations' => [
+                    'Ns\I::C' => 'Ns\I::D',
+                ],
+            ],
             'moveSimpleClassConstant' => [
                 'input' => '<?php
                     namespace Ns;
@@ -110,6 +123,200 @@ final class ClassConstantMoveTest extends TestCase
 
                     class B {
                         public static function bar() : void {
+                            echo B::FOO_BAR;
+                        }
+
+                        const FOO_BAR = 15;
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantOutOfAClassDeclaredOnOneLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const FOO = 15; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantWithModifiersOutOfAClassWithOtherMembersOnTheSameLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const X = 1; final public const FOO = 15; const Y = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A { const X = 1;  const Y = 2; }
+                    final class B {
+final public const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantWithADocblockOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** @var int */ const FOO = 15; const Y = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  const Y = 2; }
+                    final class B {
+/** @var int */ const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantWithATrailingComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A {
+                        const FOO = 15; // the foo
+                        const Y = 2;
+                    }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {
+
+                        const Y = 2;
+                    }
+                    final class B {
+                        const FOO_BAR = 15; // the foo
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantWithAttributesOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { #[\Deprecated] #[\Foo([1, 2])] public const FOO = 15; const Y = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  const Y = 2; }
+                    final class B {
+#[\Deprecated] #[\Foo([1, 2])] public const FOO_BAR = 15;
+}',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'moveClassConstantFetchedOnACallResultLeavesTheCall' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+                    }
+
+                    class B {
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+
+                    }
+
+                    class B {
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::FOO;
+                        }
+
+                        const FOO_BAR = 15;
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'renameClassConstantFetchedOnACallResult' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const BAR = 15;
+
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::BAR;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'moveClassConstantFetchedOnAnInstance' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+                    }
+
+                    class B {
+                        public static function bar(A $a) : void {
+                            echo $a::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+
+                    }
+
+                    class B {
+                        public static function bar(A $a) : void {
                             echo B::FOO_BAR;
                         }
 

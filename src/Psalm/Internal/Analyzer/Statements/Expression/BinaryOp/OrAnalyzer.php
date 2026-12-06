@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Exception\ScopeAnalysisException;
@@ -18,22 +19,36 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Provider\NegatedLeftReconciliation;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
+use function array_keys;
 use function array_merge;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
+use function preg_match;
+use function reset;
 use function spl_object_id;
+use function str_contains;
 
 /**
  * @internal
@@ -46,6 +61,9 @@ final class OrAnalyzer
         Context $context,
         bool $from_stmt = false,
     ): bool {
+        $statements_analyzer->node_data->forgetFormula($stmt);
+        $statements_analyzer->node_data->forgetNegatedLeftReconciliation($stmt);
+
         if ($from_stmt) {
             $fake_if_stmt = new VirtualIf(
                 new VirtualBooleanNot($stmt->left, $stmt->left->getAttributes()),
@@ -64,6 +82,8 @@ final class OrAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
+        $pre_phantom_classes = $context->phantom_classes;
+
         $post_leaving_if_context = null;
 
         // we cap this at max depth of 4 to prevent quadratic behaviour
@@ -73,6 +93,7 @@ final class OrAnalyzer
             || !$stmt->left->left->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
         ) {
             $if_scope = new IfScope();
+            $pre_left_remove_vars = $context->parent_remove_vars;
 
             try {
                 $if_conditional_scope = IfConditionalAnalyzer::analyze(
@@ -85,6 +106,9 @@ final class OrAnalyzer
                 );
 
                 $left_context = $if_conditional_scope->if_context;
+
+                // the left operand was analysed in this context, which only marked what it changed
+                $context->removeClausesOfVarsChangedSince($pre_left_remove_vars);
 
                 $left_referenced_var_ids = $if_conditional_scope->cond_referenced_var_ids;
                 $left_assigned_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
@@ -111,25 +135,28 @@ final class OrAnalyzer
                 return false;
             }
 
-            foreach ($left_context->parent_remove_vars as $var_id => $_) {
-                $context->removeVarFromConflictingClauses($var_id);
-            }
+            $context->removeClausesOfVarsChangedIn($left_context);
 
             IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
 
             foreach ($left_context->vars_in_scope as $var_id => $type) {
-                if (!isset($context->vars_in_scope[$var_id])) {
-                    if (isset($left_context->assigned_var_ids[$var_id])) {
-                        $context->vars_in_scope[$var_id] = $type;
-                    }
-                } else {
-                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                if (isset($left_context->assigned_var_ids[$var_id])) {
+                    // the left operand always runs: what it assigns replaces what the variable held before
+                    $context->vars_in_scope[$var_id] = $type;
+                } elseif (isset($context->vars_in_scope[$var_id])) {
+                    $context->vars_in_scope[$var_id] = self::getNarrowedMixed(
+                        $codebase,
+                        $type,
+                        $context->vars_in_scope[$var_id],
+                    ) ?? Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $type,
                         $codebase,
                     );
                 }
             }
+
+            $context->null_array_offsets_read = $left_context->null_array_offsets_read;
 
             $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
             $left_context->cond_referenced_var_ids = [
@@ -143,8 +170,16 @@ final class OrAnalyzer
                 ...$left_context->assigned_var_ids,
             ];
 
+            // as in the shallower case, where the left operand is analysed in the outer context
+            $context->assigned_var_ids = [
+                ...$context->assigned_var_ids,
+                ...$left_assigned_var_ids,
+            ];
+
             $left_referenced_var_ids = array_diff_key($left_referenced_var_ids, $left_assigned_var_ids);
         }
+
+        $left_referenced_var_ids = AndAnalyzer::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
 
         $left_cond_id = spl_object_id($stmt->left);
 
@@ -158,21 +193,17 @@ final class OrAnalyzer
         );
 
         try {
-            $negated_left_clauses = Algebra::negateFormula($left_clauses);
+            $negated_left_clauses = FormulaGenerator::getNegatedFormula(
+                $left_clauses,
+                $stmt->left,
+                $left_cond_id,
+                $context->self,
+                $statements_analyzer,
+                $codebase,
+                true,
+            );
         } catch (ComplicatedExpressionException) {
-            try {
-                $negated_left_clauses = FormulaGenerator::getFormula(
-                    $left_cond_id,
-                    $left_cond_id,
-                    new VirtualBooleanNot($stmt->left),
-                    $context->self,
-                    $statements_analyzer,
-                    $codebase,
-                    false,
-                );
-            } catch (ComplicatedExpressionException) {
-                return false;
-            }
+            return false;
         }
 
         if ($left_context->reconciled_expression_clauses) {
@@ -210,6 +241,21 @@ final class OrAnalyzer
 
         $right_context = clone $context;
 
+        // the classes the right side is only reached for when they exist, and those of checks on the left whose
+        // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a
+        // negated check: they are missing where the left holds)
+        $right_context->phantom_classes = [
+            ...$pre_phantom_classes,
+            ...array_diff_key(
+                array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
+                GuardedClasses::checkedIn($stmt->left),
+            ),
+            ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
+        ];
+
+        // the classes checked with class_exists() on the left are checked after the condition too
+        $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
+
         if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             && $left_assigned_var_ids
             && $post_leaving_if_context
@@ -226,17 +272,16 @@ final class OrAnalyzer
         if ($negated_type_assertions) {
             // while in an or, we allow scope to boil over to support
             // statements of the form if ($x === null || $x->foo())
-            [$right_context->vars_in_scope, $right_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+            self::reconcileNegatedLeft(
+                $statements_analyzer,
+                $stmt,
                 $negated_type_assertions,
-                $active_negated_type_assertions,
-                $right_context->vars_in_scope,
-                $right_context->references_in_scope,
+                // the types of the variables the condition assigns already assume the part before it
+                AndAnalyzer::removeAssignedVarIds($active_negated_type_assertions, $left_assigned_var_ids),
+                $right_context,
                 $changed_var_ids,
                 $left_referenced_var_ids,
-                $statements_analyzer,
-                [],
                 $left_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->left),
                 !$context->inside_negation,
             );
         }
@@ -253,11 +298,17 @@ final class OrAnalyzer
             }
 
             $partitioned_clauses = Context::removeReconciledClauses($context->clauses, $changed_var_ids);
-            $context->clauses = $partitioned_clauses[0];
 
             foreach ($partitioned_clauses[1] as $clause) {
                 $context->reconciled_expression_clauses[] = $clause->hash;
             }
+
+            // the clauses the context had about a variable the left operand assigns are stale, the other ones still
+            // hold after the expression (`$has = $b !== null; $has || $c;` keeps what `$has` says about `$b`)
+            $context->clauses = Context::removeReconciledClauses(
+                $context->clauses,
+                array_intersect_key($changed_var_ids, $left_assigned_var_ids),
+            )[0];
         }
 
         $right_context->if_body_context = null;
@@ -273,6 +324,13 @@ final class OrAnalyzer
         }
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+
+        $context->phantom_classes = array_merge($context->phantom_classes, $right_context->phantom_classes);
+
+        // what a right side that never returns changes is never seen after the expression
+        if (!$right_context->has_returned) {
+            $context->removeClausesOfVarsChangedIn($right_context);
+        }
 
         $right_referenced_var_ids = $right_context->cond_referenced_var_ids;
         $right_context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $right_referenced_var_ids);
@@ -310,6 +368,13 @@ final class OrAnalyzer
         );
 
         if ($right_type_assertions) {
+            [$right_type_assertions, $active_right_type_assertions] = self::withoutExcludedLiterals(
+                $statements_analyzer->node_data->getNegatedLeftReconciliation($stmt),
+                $right_type_assertions,
+                $active_right_type_assertions,
+                $right_context->vars_in_scope,
+            );
+
             $right_changed_var_ids = [];
 
             Reconciler::reconcileKeyedTypes(
@@ -330,7 +395,10 @@ final class OrAnalyzer
         if (!($stmt->right instanceof PhpParser\Node\Expr\Exit_)) {
             foreach ($right_context->vars_in_scope as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $context->vars_in_scope[$var_id] = (isset($right_assigned_var_ids[$var_id])
+                        ? null
+                        : self::getNarrowedMixed($codebase, $type, $context->vars_in_scope[$var_id])
+                    ) ?? Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $type,
                         $codebase,
@@ -360,6 +428,8 @@ final class OrAnalyzer
             $context->updateChecks($right_context);
         }
 
+        $context->intersectNullArrayOffsets($right_context);
+
         $context->cond_referenced_var_ids = [
             ...$right_context->cond_referenced_var_ids,
             ...$context->cond_referenced_var_ids,
@@ -371,8 +441,18 @@ final class OrAnalyzer
             $if_body_context = $context->if_body_context;
 
             foreach ($right_context->vars_in_scope as $var_id => $type) {
-                if (isset($if_body_context->vars_in_scope[$var_id])) {
+                if (isset($left_context->assigned_var_ids[$var_id], $left_context->vars_in_scope[$var_id])) {
+                    // the left operand always runs: the body sees what the operands assigned, not what was before
                     $if_body_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $left_context->vars_in_scope[$var_id],
+                        $codebase,
+                    );
+                } elseif (isset($if_body_context->vars_in_scope[$var_id])) {
+                    $if_body_context->vars_in_scope[$var_id] = (isset($right_assigned_var_ids[$var_id])
+                        ? null
+                        : self::getNarrowedMixed($codebase, $type, $if_body_context->vars_in_scope[$var_id])
+                    ) ?? Type::combineUnionTypes(
                         $type,
                         $if_body_context->vars_in_scope[$var_id],
                         $codebase,
@@ -385,6 +465,12 @@ final class OrAnalyzer
                     );
                 }
             }
+
+            // the body runs where the left side held, or where the right one ran and held
+            $if_body_context->null_array_offsets_read = array_intersect_key(
+                $left_context->null_array_offsets_read,
+                $right_context->null_array_offsets_read,
+            );
 
             $if_body_context->cond_referenced_var_ids = [
                 ...$context->cond_referenced_var_ids,
@@ -405,5 +491,342 @@ final class OrAnalyzer
         ];
 
         return true;
+    }
+
+    /**
+     * Reconciles the negation of the left side in the context of the right side
+     *
+     * In `$s === 'a' || $s === 'b' || $s === 'c'`, the negated left side of the last `||` excludes `'a'` and `'b'`
+     * from `$s`, and that of the `||` on its left already excluded `'a'` from the same type: its result is taken
+     * instead of reconciling that assertion again, which would make a chain of n comparisons cost n² reconciliations.
+     * The issues those assertions report were reported there, at the same position.
+     *
+     * @param array<string, list<list<Assertion>>> $negated_type_assertions
+     * @param array<string, array<int, array<int, Assertion>>> $active_negated_type_assertions
+     * @param array<string, bool> $changed_var_ids
+     * @param array<string, bool> $left_referenced_var_ids
+     */
+    private static function reconcileNegatedLeft(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        array $negated_type_assertions,
+        array $active_negated_type_assertions,
+        Context $right_context,
+        array &$changed_var_ids,
+        array $left_referenced_var_ids,
+        bool $inside_loop,
+        bool $negated,
+    ): void {
+        $existing_types = $right_context->vars_in_scope;
+        $new_types = $negated_type_assertions;
+        $active_new_types = $active_negated_type_assertions;
+        $reused_changed_var_ids = [];
+
+        $below = $statements_analyzer->node_data->getNegatedLeftReconciliation($stmt->left);
+        $statements_analyzer->node_data->forgetNegatedLeftReconciliation($stmt->left);
+
+        // a nested assertion narrows other variables than its own, in the same reconciliation
+        $isolated = !$right_context->references_in_scope && !self::hasNestedAssertions($negated_type_assertions);
+
+        if ($below
+            && $isolated
+            && $below->inside_loop === $inside_loop
+            && $below->negated === $negated
+        ) {
+            foreach ($below->vars as $var_id => $reconciled) {
+                [$type_before, $assertions, $active_offsets, $referenced, $type, $changed] = $reconciled;
+                $parts = $new_types[$var_id] ?? [];
+                $count = count($assertions);
+                $active_parts = $active_new_types[$var_id] ?? [];
+
+                $excluded = self::getExcludedLiterals($var_id, $parts);
+
+                if ($excluded === null
+                    || count($excluded) < $count
+                    || !isset($existing_types[$var_id])
+                    || !self::isSameType($existing_types[$var_id], $type_before)
+                ) {
+                    continue;
+                }
+
+                foreach ($assertions as $offset => $assertion) {
+                    $excluded_assertion = $excluded[$offset] ?? null;
+
+                    if ($excluded_assertion === null
+                        || !self::isSameAssertion($excluded_assertion, $assertion)
+                        // an assertion reports issues where it is active on a referenced variable
+                        || (isset($left_referenced_var_ids[$var_id], $active_parts[$offset])
+                            && !($referenced && isset($active_offsets[$offset])))
+                    ) {
+                        continue 2;
+                    }
+                }
+
+                if (self::isInOtherKey($var_id, [...$existing_types, ...$new_types])) {
+                    continue;
+                }
+
+                $existing_types[$var_id] = $type;
+                $parts = array_slice($parts, $count);
+
+                // an operand on another variable adds nothing to exclude from this one
+                if ($parts) {
+                    $new_types[$var_id] = $parts;
+                } else {
+                    unset($new_types[$var_id]);
+                }
+
+                $active_parts_left = [];
+
+                foreach ($active_parts as $offset => $part) {
+                    if ($offset >= $count) {
+                        $active_parts_left[$offset - $count] = $part;
+                    }
+                }
+
+                if ($active_parts_left) {
+                    $active_new_types[$var_id] = $active_parts_left;
+                } else {
+                    unset($active_new_types[$var_id]);
+                }
+
+                if ($changed) {
+                    $reused_changed_var_ids[$var_id] = true;
+                }
+            }
+        }
+
+        [$vars_in_scope, $references_in_scope] = Reconciler::reconcileKeyedTypes(
+            $new_types,
+            $active_new_types,
+            $existing_types,
+            $right_context->references_in_scope,
+            $changed_var_ids,
+            $left_referenced_var_ids,
+            $statements_analyzer,
+            [],
+            $inside_loop,
+            new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+            $negated,
+        );
+
+        $changed_var_ids += $reused_changed_var_ids;
+
+        $vars = [];
+
+        if ($isolated) {
+            foreach ($negated_type_assertions as $var_id => $parts) {
+                $type_before = $right_context->vars_in_scope[$var_id] ?? null;
+                $type = $vars_in_scope[$var_id] ?? null;
+
+                if ($type_before === null
+                    || $type === null
+                    || $type_before->possibly_undefined
+                    || $type_before->isFromTypeVariable()
+                    || $type->failed_reconciliation
+                    || $type->isNever()
+                    // what is reconciled for an item or a property of the variable changes it too
+                    || self::isInOtherKey($var_id, [...$right_context->vars_in_scope, ...$negated_type_assertions])
+                ) {
+                    continue;
+                }
+
+                $excluded = self::getExcludedLiterals($var_id, $parts);
+
+                if ($excluded === null) {
+                    continue;
+                }
+
+                $active_offsets = [];
+
+                foreach ($active_negated_type_assertions[$var_id] ?? [] as $offset => $_) {
+                    $active_offsets[$offset] = true;
+                }
+
+                $vars[$var_id] = [
+                    $type_before,
+                    $excluded,
+                    $active_offsets,
+                    isset($left_referenced_var_ids[$var_id]),
+                    $type,
+                    isset($changed_var_ids[$var_id]),
+                ];
+            }
+        }
+
+        $statements_analyzer->node_data->setNegatedLeftReconciliation(
+            $stmt,
+            new NegatedLeftReconciliation($inside_loop, $negated, $vars),
+        );
+
+        $right_context->vars_in_scope = $vars_in_scope;
+        $right_context->references_in_scope = $references_in_scope;
+    }
+
+    /**
+     * The assertions to reconcile in the context of the right side once it was analysed, without the literals the
+     * negated left side already excluded from a type the right side left as it was: excluding them again changes
+     * nothing, and they report no issue there
+     *
+     * @param array<string, list<list<Assertion>>> $new_types
+     * @param array<string, array<int, array<int, Assertion>>> $active_new_types
+     * @param array<string, Union> $existing_types
+     * @return array{array<string, list<list<Assertion>>>, array<string, array<int, array<int, Assertion>>>}
+     * @psalm-pure
+     */
+    private static function withoutExcludedLiterals(
+        ?NegatedLeftReconciliation $reconciliation,
+        array $new_types,
+        array $active_new_types,
+        array $existing_types,
+    ): array {
+        if ($reconciliation === null) {
+            return [$new_types, $active_new_types];
+        }
+
+        foreach ($reconciliation->vars as $var_id => [, $assertions, , , $type]) {
+            $parts = $new_types[$var_id] ?? [];
+            $count = count($assertions);
+            $active_parts = $active_new_types[$var_id] ?? [];
+
+            if (count($parts) < $count || ($existing_types[$var_id] ?? null) !== $type) {
+                continue;
+            }
+
+            foreach ($assertions as $offset => $assertion) {
+                $part = $parts[$offset] ?? [];
+                $part_assertion = reset($part);
+
+                if (count($part) !== 1
+                    || !$part_assertion instanceof IsNotIdentical
+                    || !self::isSameAssertion($part_assertion, $assertion)
+                    || isset($active_parts[$offset])
+                ) {
+                    continue 2;
+                }
+            }
+
+            $parts = array_slice($parts, $count);
+
+            if ($parts) {
+                $new_types[$var_id] = $parts;
+            } else {
+                unset($new_types[$var_id]);
+            }
+
+            if ($active_parts) {
+                $active_parts_left = [];
+
+                foreach ($active_parts as $offset => $part) {
+                    $active_parts_left[$offset - $count] = $part;
+                }
+
+                $active_new_types[$var_id] = $active_parts_left;
+            }
+        }
+
+        return [$new_types, $active_new_types];
+    }
+
+    /**
+     * The literals the assertions exclude from a variable, null unless each assertion excludes one: reconciled one
+     * after the other, the result of the first ones doesn't depend on the others
+     *
+     * @param list<list<Assertion>> $parts
+     * @return list<IsNotIdentical>|null
+     * @psalm-pure
+     */
+    private static function getExcludedLiterals(string $var_id, array $parts): ?array
+    {
+        if ($var_id === '$this' || preg_match('/^\$\w+$/D', $var_id) !== 1) {
+            return null;
+        }
+
+        $excluded = [];
+
+        foreach ($parts as $part) {
+            $assertion = reset($part);
+
+            if (count($part) !== 1
+                || !$assertion instanceof IsNotIdentical
+                || !($assertion->type instanceof TLiteralInt
+                    // the exclusions of '' are reconciled before the ones of '0'
+                    || ($assertion->type instanceof TLiteralString
+                        && $assertion->type->value !== ''
+                        && $assertion->type->value !== '0'))
+            ) {
+                return null;
+            }
+
+            $excluded[] = $assertion;
+        }
+
+        return $excluded;
+    }
+
+    /**
+     * Whether another key contains the variable: the reconciliation of the variable removes what was known of it, and
+     * the reconciliation of an item or property of the variable changes the variable
+     *
+     * @param array<string, mixed> $keys
+     * @psalm-pure
+     */
+    private static function isInOtherKey(string $var_id, array $keys): bool
+    {
+        foreach ($keys as $key => $_) {
+            if ($key !== $var_id && str_contains($key, $var_id)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, list<list<Assertion>>> $new_types
+     * @psalm-pure
+     */
+    private static function hasNestedAssertions(array $new_types): bool
+    {
+        foreach ($new_types as $parts) {
+            foreach ($parts as $part) {
+                foreach ($part as $assertion) {
+                    if ($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isSameAssertion(IsNotIdentical $a, IsNotIdentical $b): bool
+    {
+        return $a === $b || ($a->of_operands === $b->of_operands && (string) $a === (string) $b);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isSameType(Union $a, Union $b): bool
+    {
+        return $a === $b
+            || ($a->getId() === $b->getId()
+                && array_keys($a->getAtomicTypes()) === array_keys($b->getAtomicTypes())
+                && $a == $b);
+    }
+
+    /**
+     * The type a mixed variable keeps when an operand only narrowed it, null when the types are to be combined
+     */
+    private static function getNarrowedMixed(Codebase $codebase, Union $operand_type, Union $type): ?Union
+    {
+        return IfAnalyzer::isNarrowedMixed($codebase, $operand_type, $type)
+            ? $type->addParentNodes($operand_type->parent_nodes)
+            : null;
     }
 }

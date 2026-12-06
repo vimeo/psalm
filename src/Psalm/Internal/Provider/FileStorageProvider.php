@@ -30,24 +30,36 @@ final class FileStorageProvider
      */
     private static array $new_storage = [];
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(public ?FileStorageCacheProvider $cache = null)
     {
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function get(string $file_path): FileStorage
     {
-        $file_path = strtolower($file_path);
+        $key = strtolower($file_path);
 
-        if (!isset(self::$storage[$file_path])) {
+        if (!isset(self::$storage[$key])) {
             throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
         }
 
-        return self::$storage[$file_path];
+        return self::$storage[$key];
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
+     */
     public function remove(string $file_path): void
     {
         unset(self::$storage[strtolower($file_path)]);
+
+        // the copy in the cache's memory was populated in place, a rescan of the file must not get it back
+        $this->cache?->evict($file_path);
     }
 
     public function has(string $file_path, ?string $file_contents = null): bool
@@ -89,7 +101,17 @@ final class FileStorageProvider
     }
 
     /**
+     * Whether scanning the file is likely to find its storage ready: it is in memory, or cached for its contents
+     */
+    public function isCached(string $file_path, FileProvider $file_provider): bool
+    {
+        return isset(self::$storage[strtolower($file_path)])
+            || ($this->cache !== null && $this->cache->hasEntry($file_path, $file_provider));
+    }
+
+    /**
      * @return array<lowercase-string, FileStorage>
+     * @psalm-external-mutation-free
      */
     public static function getAll(): array
     {
@@ -98,6 +120,7 @@ final class FileStorageProvider
 
     /**
      * @return array<string, FileStorage>
+     * @psalm-external-mutation-free
      */
     public function getNew(): array
     {
@@ -106,6 +129,7 @@ final class FileStorageProvider
 
     /**
      * @param array<lowercase-string, FileStorage> $more
+     * @psalm-external-mutation-free
      */
     public function addMore(array $more): void
     {
@@ -113,6 +137,9 @@ final class FileStorageProvider
         self::$storage = [...self::$storage, ...$more];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function create(string $file_path): FileStorage
     {
         $file_path_lc = strtolower($file_path);
@@ -124,11 +151,17 @@ final class FileStorageProvider
         return $storage;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function deleteAll(): void
     {
         self::$storage = [];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function populated(): void
     {
         self::$new_storage = [];

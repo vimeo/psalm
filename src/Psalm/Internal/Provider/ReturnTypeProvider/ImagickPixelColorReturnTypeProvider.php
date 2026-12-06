@@ -21,6 +21,9 @@ use function in_array;
  */
 final class ImagickPixelColorReturnTypeProvider implements MethodReturnTypeProviderInterface
 {
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public static function getClassLikeNames(): array
     {
@@ -42,11 +45,13 @@ final class ImagickPixelColorReturnTypeProvider implements MethodReturnTypeProvi
             return null;
         }
 
+        // the formats that were asked for, whichever of the arguments set them
+        /** @var array<int, true> $formats */
+        $formats = [];
         if (!$call_args) {
-            $formats = [0 => true];
+            $formats[0] = true;
         } else {
             $normalized = $source->node_data->getType($call_args[0]->value) ?? Type::getMixed();
-            $formats = [];
             foreach ($normalized->getAtomicTypes() as $t) {
                 if ($t instanceof TLiteralInt && in_array($t->value, [0, 1, 2], true)) {
                     $formats[$t->value] = true;
@@ -60,7 +65,7 @@ final class ImagickPixelColorReturnTypeProvider implements MethodReturnTypeProvi
         $types = [];
         if (isset($formats[0])) {
             $types []= new Union([
-                new TKeyedArray([
+                TKeyedArray::make([
                     'r' => Type::getIntRange(0, 255),
                     'g' => Type::getIntRange(0, 255),
                     'b' => Type::getIntRange(0, 255),
@@ -70,7 +75,7 @@ final class ImagickPixelColorReturnTypeProvider implements MethodReturnTypeProvi
         }
         if (isset($formats[1])) {
             $types []= new Union([
-                new TKeyedArray([
+                TKeyedArray::make([
                     'r' => Type::getFloat(),
                     'g' => Type::getFloat(),
                     'b' => Type::getFloat(),
@@ -80,7 +85,7 @@ final class ImagickPixelColorReturnTypeProvider implements MethodReturnTypeProvi
         }
         if (isset($formats[2])) {
             $types []= new Union([
-                new TKeyedArray([
+                TKeyedArray::make([
                     'r' => Type::getIntRange(0, 255),
                     'g' => Type::getIntRange(0, 255),
                     'b' => Type::getIntRange(0, 255),

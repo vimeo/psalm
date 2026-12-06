@@ -20,15 +20,20 @@ final class MktimeReturnTypeProvider implements FunctionReturnTypeProviderInterf
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
     {
         return [
             'mktime',
+            'gmmktime',
         ];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {

@@ -5,18 +5,281 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function getcwd;
+
+use const DIRECTORY_SEPARATOR;
 
 final class TypeAnnotationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testTypeAliasOfAParentConstructorAnalysedForAChildInAnotherFile(): void
+    {
+        $this->expectNotToPerformAssertions();
+
+        $parent_path = self::$src_dir_path . 'Shape.php';
+        $child_path = self::$src_dir_path . 'Square.php';
+
+        $this->addFile(
+            $parent_path,
+            '<?php
+                namespace Geometry;
+
+                /**
+                 * @psalm-type Size = array{width: int, height: int}
+                 */
+                class Shape {
+                    protected int $sides;
+
+                    public function __construct() {
+                        $this->sides = 4;
+
+                        /** @var Size $size */
+                        $size = array_replace(["width" => 1], ["height" => 1]);
+                        $this->draw($size);
+
+                        /** @var list<Size> $sizes */
+                        $sizes = [array_replace(["width" => 1], ["height" => 1])];
+
+                        /** @var Size $s */
+                        foreach ($sizes as $s) {
+                            $this->draw($s);
+                        }
+                    }
+
+                    /** @param Size $size */
+                    public function draw(array $size): void {
+                        echo $size["width"];
+                    }
+                }',
+        );
+
+        $this->addFile(
+            $child_path,
+            '<?php
+                namespace Geometry;
+
+                final class Square extends Shape {}',
+        );
+
+        $this->project_analyzer->getCodebase()->addFilesToAnalyze([$parent_path => $parent_path]);
+
+        $this->analyzeFile($child_path, new Context());
+    }
+
+    public function testNullableReturnOfATypeAliasOfAClassScannedLaterContainsNull(): void
+    {
+        // files are scanned in the order of their paths
+        $stage_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'Stage.php';
+        $builder_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'ZBuilder.php';
+
+        $this->addFile(
+            $stage_path,
+            '<?php
+                namespace Lib;
+
+                /** @psalm-import-type StageExpression from Builder */
+                abstract class Stage
+                {
+                    /** @return StageExpression */
+                    abstract public function getExpression(): ?array;
+                }
+
+                /** @var Stage $stage */
+                $x = $stage->getExpression();',
+        );
+
+        $this->addFile(
+            $builder_path,
+            '<?php
+                namespace Lib;
+
+                /** @psalm-type StageExpression = array<string, mixed> */
+                final class Builder {}',
+        );
+
+        // known to exist, as through an autoloader, but scanned after the class that imports the alias
+        $this->project_analyzer->getCodebase()->classlikes->addFullyQualifiedClassName('Lib\Builder', $builder_path);
+
+        $context = new Context();
+
+        $this->analyzeFile($stage_path, $context);
+
+        $this->assertSame('array<string, mixed>|null', $context->vars_in_scope['$x']->getId());
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'typeImportInADocblockSeparateFromTheClassDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{a: int}
+                     */
+                    final class Other {}
+
+                    /**
+                     * @psalm-import-type X from Other
+                     * @psalm-type Y = array{key: X}
+                     */
+
+                    /**
+                     * Class doc
+                     */
+                    final class A {
+                        /** @return Y */
+                        public function y(): array {
+                            return ["key" => ["a" => 1]];
+                        }
+
+                        /** @return X */
+                        public function x(): array {
+                            return ["a" => 1];
+                        }
+                    }
+
+                    $y = (new A())->y();
+                    $x = (new A())->x();',
+                'assertions' => [
+                    '$y===' => 'array{key: array{a: int}}',
+                    '$x===' => 'array{a: int}',
+                ],
+            ],
+            'phpstanTypeImportInADocblockSeparateFromTheClassDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Original = array{a: int}
+                     */
+                    final class Other {}
+
+                    /**
+                     * @phpstan-import-type Original from Other as X
+                     */
+
+                    /**
+                     * Class doc
+                     */
+                    final class A {
+                        /** @return X */
+                        public function x(): array {
+                            return ["a" => 1];
+                        }
+                    }
+
+                    $x = (new A())->x();',
+                'assertions' => [
+                    '$x===' => 'array{a: int}',
+                ],
+            ],
+            'importedTypeAliasInAnIntersectionOfAnotherAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{x: int}
+                     */
+                    class A {}
+
+                    /**
+                     * @psalm-import-type X from A
+                     * @psalm-type Y = array{y: int}
+                     * @psalm-type Q = X&Y
+                     */
+                    class B {
+                        /** @return Q */
+                        public function get(): array {
+                            return ["x" => 1, "y" => 2];
+                        }
+                    }
+
+                    $q = (new B())->get();',
+                'assertions' => [
+                    '$q===' => 'array{x: int, y: int}',
+                ],
+            ],
+            'typeImportRenamedWithAs' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @psalm-type Phone = array{phone: string}
+                         */
+                        final class Phone {}
+                    }
+
+                    namespace B {
+                        use A\Phone;
+
+                        /**
+                         * @psalm-import-type Phone from Phone as PhoneType
+                         */
+                        final class User {
+                            /** @param PhoneType $arg */
+                            public function foo(array $arg): string {
+                                return $arg["phone"];
+                            }
+                        }
+                    }',
+            ],
+            'typeAliasOfAClassWithATemplateNamedLikeAShapeKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-type Shape = array{T: int, U?: string}
+                     */
+                    final class Box {
+                        /**
+                         * @var Shape
+                         */
+                        public array $shape = ["T" => 1];
+                    }',
+            ],
+            'typeAliasOfAClassWithATemplateThatDoesNotUseIt' => [
+                'code' => '<?php
+                    namespace Some\\Ns;
+
+                    /**
+                     * @template T of object
+                     * @psalm-type Items=list<int>
+                     */
+                    final class Box {
+                        /**
+                         * @var Items
+                         */
+                        public array $items = [];
+
+                        /**
+                         * @return T|null
+                         */
+                        public function first(): ?object {
+                            return null;
+                        }
+                    }',
+            ],
+            'typeAliasOfAClassWithATemplateNamedLikeTheOneOfAClassStringMap' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-type Maps = list<class-string-map<T as Exception, T>>
+                     */
+                    final class Registry {
+                        /**
+                         * @var Maps
+                         */
+                        public array $maps = [];
+                    }
+
+                    $maps = (new Registry())->maps;',
+                'assertions' => [
+                    '$maps===' => 'list<class-string-map<T as Exception, T:class-string-map as Exception>>',
+                ],
+            ],
             'atInArrayKey' => [
                 'code' => '<?php
 
@@ -458,6 +721,34 @@ final class TypeAnnotationTest extends TestCase
                     class C implements A {}
                 ',
             ],
+            'importedTypeAliasAsBoundOfAUsedOrExtendedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Conf from Mapper
+                     * @template T of Conf
+                     */
+                    trait ConfTrait {
+                        /** @param T $conf */
+                        public function setConfig(array $conf): void {}
+                    }
+
+                    /**
+                     * @psalm-type Conf = array<string, array{a: int, b: string}>
+                     */
+                    final class Mapper {
+                        /** @use ConfTrait<Conf> */
+                        use ConfTrait;
+                    }
+
+                    /**
+                     * @psalm-import-type Conf from Mapper
+                     * @template T of Conf
+                     */
+                    abstract class ConfHolder {}
+
+                    /** @extends ConfHolder<array<string, array{a: int, b: string}>> */
+                    final class MapperConfHolder extends ConfHolder {}',
+            ],
             'importedTypeAliasAsTypeParameterForExtendedClass' => [
                 'code' => '<?php
                     namespace Bar;
@@ -675,7 +966,7 @@ final class TypeAnnotationTest extends TestCase
                     $output = Foo::$callback;
                 ',
                 'assertions' => [
-                    '$output===' => 'callable():int',
+                    '$output===' => 'callable[impure]():int',
                 ],
             ],
             'callableWithReturnTypeTypeAlias' => [
@@ -688,7 +979,7 @@ final class TypeAnnotationTest extends TestCase
                     $output = Foo::$callback;
                 ',
                 'assertions' => [
-                    '$output===' => 'callable():int',
+                    '$output===' => 'callable[impure]():int',
                 ],
             ],
             'callableFormats' => [
@@ -739,18 +1030,18 @@ final class TypeAnnotationTest extends TestCase
                     $output_ml = $foo->ml();
                 ',
                 'assertions' => [
-                    '$output_ma===' => 'callable(int, int):string',
-                    '$output_mb===' => 'callable(int, int=):string',
-                    '$output_mc===' => 'callable(int, string):void',
-                    '$output_md===' => 'callable(string):mixed',
-                    '$output_me===' => 'callable(string):mixed',
-                    '$output_mf===' => 'callable(float...):(int|null)',
-                    '$output_mg===' => 'callable(float...):(int|null)',
-                    '$output_mh===' => 'callable(array<array-key, int>):array<array-key, string>',
-                    '$output_mi===' => 'callable(array<string, int>):array<int, string>',
-                    '$output_mj===' => 'callable(array<array-key, int>...):string',
-                    '$output_mk===' => 'callable(array<array-key, int>...):string',
-                    '$output_ml===' => 'Closure(int, int):string',
+                    '$output_ma===' => 'callable[impure](int, int):string',
+                    '$output_mb===' => 'callable[impure](int, int=):string',
+                    '$output_mc===' => 'callable[impure](int, string):void',
+                    '$output_md===' => 'callable[impure](string):mixed',
+                    '$output_me===' => 'callable[impure](string):mixed',
+                    '$output_mf===' => 'callable[impure](float...):(int|null)',
+                    '$output_mg===' => 'callable[impure](float...):(int|null)',
+                    '$output_mh===' => 'callable[impure](array<array-key, int>):array<array-key, string>',
+                    '$output_mi===' => 'callable[impure](array<string, int>):array<int, string>',
+                    '$output_mj===' => 'callable[impure](array<array-key, int>...):string',
+                    '$output_mk===' => 'callable[impure](array<array-key, int>...):string',
+                    '$output_ml===' => 'Closure[impure](int, int):string',
                 ],
             ],
             'unionOfStringsContainingBraceChar' => [
@@ -887,9 +1178,12 @@ final class TypeAnnotationTest extends TestCase
                          * @param D<array{b: bool}>|D<C> $_doesNotWork
                          */
                         public function doesNotWork($_doesNotWork): void {
-                            /** @psalm-check-type-exact $_doesNotWork = D<array{b?: bool, c?: string}> */;
+                            /** @psalm-check-type-exact $_doesNotWork = D<array{b: bool}|array{c: string}> */;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'forwardReferencedTypeAliasInSameDocblock' => [
                 'code' => <<<'PHP'
@@ -912,6 +1206,8 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [
                     '$_z===' => 'array{child: array{foo: string}}',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'typeAliasResolvesForwardReferenceWithinSameDocblock' => [
                 'code' => <<<'PHP'
@@ -1093,13 +1389,145 @@ final class TypeAnnotationTest extends TestCase
                     }
                 PHP,
             ],
+            'checkTypeOverSeveralDocblockLines' => [
+                'code' => '<?php
+                    function f(): void {
+                        $response = ["status" => 0, "message" => "success"];
+
+                        /**
+                         * @psalm-check-type $response = array{
+                         *   status: int,
+                         *   message: string
+                         * }
+                         */
+                        echo json_encode($response);
+                    }',
+            ],
+            'checkTypeExactOverSeveralDocblockLines' => [
+                'code' => '<?php
+                    function f(): void {
+                        $response = ["status" => 0, "message" => "success"];
+
+                        /**
+                         * @psalm-check-type-exact $response = array{
+                         *   message: "success",
+                         *   status: 0
+                         * }
+                         */
+                        echo json_encode($response);
+                    }',
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'importedTypeAliasOfAnArrayMixedWithAnObjectInAnIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{x: int}
+                     */
+                    class A {}
+
+                    /**
+                     * @psalm-import-type X from A
+                     * @psalm-type Q = X&Countable
+                     */
+                    class B {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:21 - Intersection types must be all objects or all keyed array',
+            ],
+            'typeImportNamedLikeAnExistingClass' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @psalm-type Phone = array{phone: string}
+                         */
+                        final class Phone {}
+                    }
+
+                    namespace B {
+                        use A\Phone;
+
+                        /**
+                         * @psalm-import-type Phone from Phone
+                         */
+                        final class User {}
+                    }',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:47 - Type alias Phone imported from A\Phone is named like the class A\Phone',
+            ],
+            'typeAliasUsingTheTemplateOfItsClassInANamespace' => [
+                'code' => '<?php
+                    namespace Some\\Ns;
+
+                    interface DataInner {}
+
+                    /**
+                     * @template T of object
+                     *
+                     * @psalm-type DataType=array<class-string<T>, DataInner>
+                     */
+                    final class Data {
+                        /**
+                         * @var DataType
+                         */
+                        private array $inner = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:11:21 - Type alias DataType cannot use the template T of its class',
+            ],
+            'typeAliasUsingTheTemplateOfItsClassAsTheValueOfAShapeKeyOfTheSameName' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-type Shape = array{T: T}
+                     */
+                    final class Box {
+                        /**
+                         * @var Shape
+                         */
+                        public array $shape = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:21 - Type alias Shape cannot use the template T of its class',
+            ],
+            'typeAliasUsingTheTemplateOfItsClassAfterAClassStringMapBindingTheSameName' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-type Shape = array{map: class-string-map<T as Exception, T>, other: T}
+                     */
+                    final class Box {
+                        /**
+                         * @var Shape
+                         */
+                        public array $shape;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:21 - Type alias Shape cannot use the template T of its class',
+            ],
+            'typeAliasUsingTheTemplateOfItsClassWithoutANamespace' => [
+                'code' => '<?php
+                    interface DataInner {}
+
+                    /**
+                     * @template T of object
+                     *
+                     * @psalm-type DataType=array<class-string<T>, DataInner>
+                     */
+                    final class Data {
+                        /**
+                         * @var DataType
+                         */
+                        private array $inner = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:21 - Type alias DataType cannot use the template T of its class',
+            ],
             'invalidTypeAlias' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1399,8 +1827,18 @@ final class TypeAnnotationTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InvalidDocblock',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'typeAliasImportedFromAnExistingClassWithoutTheAliasDoesNotCrash' => [
+                'code' => '<?php
+                    /** @psalm-import-type StageExpression from \\Directory */
+                    abstract class Stage
+                    {
+                        /** @return StageExpression */
+                        abstract public function getExpression(): ?array;
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
             ],
         ];
     }

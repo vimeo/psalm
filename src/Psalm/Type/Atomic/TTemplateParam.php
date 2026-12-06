@@ -11,13 +11,13 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function array_map;
 use function implode;
 
 /**
  * denotes a template parameter that has been previously specified in a `@template` tag.
  *
  * @psalm-immutable
+ * @api
  */
 final class TTemplateParam extends Atomic
 {
@@ -51,6 +51,19 @@ final class TTemplateParam extends Atomic
         return $cloned;
     }
 
+    /**
+     * The same template is a different type once narrowed: `T as Node` is not `T as U`.
+     */
+    #[Override]
+    public function equals(Atomic $other_type, bool $ensure_source_equality): bool
+    {
+        return $other_type instanceof self
+            && $other_type->param_name === $this->param_name
+            && $other_type->defining_class === $this->defining_class
+            && $other_type->as->equals($this->as, $ensure_source_equality, false)
+            && $this->intersectionTypesEqual($other_type->extra_types, $ensure_source_equality);
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -68,7 +81,7 @@ final class TTemplateParam extends Atomic
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         if (!$exact) {
             return $this->param_name;
@@ -76,18 +89,16 @@ final class TTemplateParam extends Atomic
 
         if ($this->extra_types) {
             return '(' . $this->param_name . ':' . $this->defining_class . ' as ' . $this->as->getId($exact)
-                . ')&' . implode('&', array_map(static fn(Atomic $type): string
-                    => $type->getId($exact, true), $this->extra_types));
+                . ')' . $this->getIntersectionTypesId($exact);
         }
 
-        return ($nested ? '(' : '') . $this->param_name
-            . ':' . $this->defining_class
-            . ' as ' . $this->as->getId($exact) . ($nested ? ')' : '');
+        return $this->param_name . ':' . $this->defining_class . ' as ' . $this->as->getId($exact);
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @param array<lowercase-string, string> $aliased_classes
      * @return null
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -128,12 +139,18 @@ final class TTemplateParam extends Atomic
         return $this->param_name . $intersection_types;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {
         return ['as', 'extra_types'];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {

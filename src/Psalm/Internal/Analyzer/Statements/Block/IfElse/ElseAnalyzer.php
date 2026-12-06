@@ -8,22 +8,25 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
+use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function count;
 use function in_array;
-use function preg_match;
-use function preg_quote;
 
 /**
  * @internal
@@ -39,6 +42,7 @@ final class ElseAnalyzer
         IfScope $if_scope,
         Context $else_context,
         Context $outer_context,
+        ?PhpParser\Node\Expr $if_cond = null,
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -48,44 +52,112 @@ final class ElseAnalyzer
             $if_scope->new_vars = [];
             $if_scope->redefined_vars = [];
             $if_scope->reasonable_clauses = [];
+            $if_scope->addBranchReachingTheEnd($else_context);
 
             return null;
         }
 
-        $else_context->clauses = Algebra::simplifyCNF(
-            [...$else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         $else_types = Algebra::getTruthsFromFormula($else_context->clauses);
 
         $original_context = clone $else_context;
 
         if ($else_types) {
-            $changed_var_ids = [];
+            $reconciliation = $if_scope->negated_types_reconciliation;
 
-            [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $else_types,
-                [],
-                $else_context->vars_in_scope,
-                $else_context->references_in_scope,
+            if (!$else
+                && $if_cond !== null
+                && $reconciliation !== null
+                && $reconciliation[0] === $else_types
+                && $reconciliation[1] === $else_context->vars_in_scope
+                && $reconciliation[2] === $else_context->references_in_scope
+                && $reconciliation[3] === $else_context->inside_loop
+                && $reconciliation[4] === $outer_context->check_variables
+            ) {
+                [, , , , , $else_context->vars_in_scope, $else_context->references_in_scope, $changed_var_ids] =
+                    $reconciliation;
+            } else {
+                $changed_var_ids = [];
+
+                [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+                    $else_types,
+                    [],
+                    $else_context->vars_in_scope,
+                    $else_context->references_in_scope,
+                    $changed_var_ids,
+                    [],
+                    $statements_analyzer,
+                    $statements_analyzer->getTemplateTypeMap() ?: [],
+                    $else_context->inside_loop,
+                    match (true) {
+                        $else !== null => new CodeLocation(
+                            $statements_analyzer->getSource(),
+                            $else,
+                            $outer_context->include_location,
+                        ),
+                        // no else: the code after the if where its condition is false, like the else
+                        // IfElseAnalyzer reconciles first
+                        $if_cond !== null && $outer_context->check_variables => new CodeLocation(
+                            $statements_analyzer->getSource(),
+                            $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
+                            $outer_context->include_location,
+                        ),
+                        default => null,
+                    },
+                );
+            }
+
+            // a native type left without any value proves the conditions matched every value (an offset or a
+            // property that may be unset, or is not set, is left as never where it is not set, which is no proof)
+            if (!$else) {
+                foreach ($changed_var_ids as $changed_var_id => $_) {
+                    $original_type = $original_context->vars_in_scope[$changed_var_id] ?? null;
+
+                    if (($else_context->vars_in_scope[$changed_var_id] ?? null)?->isNever()
+                        && $original_type !== null
+                        && !$original_type->isNever()
+                        && !$original_type->from_docblock
+                        && !$original_type->possibly_undefined
+                        && $original_type->initialized
+                        && !self::assertsUnset($else_types[$changed_var_id] ?? [])
+                    ) {
+                        $if_scope->implicit_else_is_impossible = true;
+                        break;
+                    }
+                }
+            }
+
+            $else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+                $else_context->clauses,
                 $changed_var_ids,
-                [],
+                $else_context->vars_in_scope,
                 $statements_analyzer,
-                $statements_analyzer->getTemplateTypeMap() ?: [],
-                $else_context->inside_loop,
-                $else
-                    ? new CodeLocation($statements_analyzer->getSource(), $else, $outer_context->include_location)
-                    : null,
-            );
-
-            $else_context->clauses = Context::removeReconciledClauses($else_context->clauses, $changed_var_ids)[0];
+            )[0];
 
             foreach ($changed_var_ids as $changed_var_id => $_) {
                 foreach ($else_context->vars_in_scope as $var_id => $_) {
-                    if (preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-]/', $var_id)
+                    if (Reconciler::dependsOnNarrowedVar(
+                        $statements_analyzer->getCodebase(),
+                        $var_id,
+                        $changed_var_id,
+                        $else_context->vars_in_scope,
+                    )
                         && !array_key_exists($var_id, $changed_var_ids)
+                        && !Reconciler::narrowingKeepsProperty(
+                            $codebase,
+                            $original_context->vars_in_scope[$changed_var_id] ?? null,
+                            $else_context->vars_in_scope[$changed_var_id] ?? null,
+                            $changed_var_id,
+                            $var_id,
+                        )
                     ) {
-                        $else_context->removePossibleReference($var_id);
+                        Reconciler::updateDependentVarOfBranch(
+                            $statements_analyzer->getCodebase(),
+                            $else_context,
+                            $var_id,
+                            $changed_var_id,
+                        );
                     }
                 }
             }
@@ -109,20 +181,23 @@ final class ElseAnalyzer
             }
         }
 
-        foreach ($else_context->parent_remove_vars as $var_id => $_) {
-            $outer_context->removeVarFromConflictingClauses($var_id);
-        }
+        $outer_context->removeClausesOfVarsChangedIn($else_context, $statements_analyzer);
 
-        /** @var array<string, int> */
         $new_assigned_var_ids = $else_context->assigned_var_ids;
         $else_context->assigned_var_ids += $pre_stmts_assigned_var_ids;
 
-        /** @var array<string, bool> */
         $new_possibly_assigned_var_ids = $else_context->possibly_assigned_var_ids;
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
         if ($else) {
+            $if_scope->references_rebound_in_blocks
+                += $outer_context->mergeConstraintsOfReferencesReboundIn($else_context, $else->stmts, $codebase);
+
             foreach ($else_context->byref_constraints as $var_id => $byref_constraint) {
+                if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
+                    continue;
+                }
+
                 if (isset($outer_context->byref_constraints[$var_id])
                     && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
                     && $byref_constraint->type
@@ -162,17 +237,45 @@ final class ElseAnalyzer
 
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
+        // the classes every block that falls through to the code after the if has proved to exist
+        if ($else) {
+            $phantom_classes_of_blocks = $if_scope->phantom_classes_of_blocks;
+
+            if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
+                $phantom_classes_of_blocks[] = $else_context->phantom_classes;
+            }
+
+            if ($phantom_classes_of_blocks) {
+                $outer_context->phantom_classes = array_intersect_key(...$phantom_classes_of_blocks);
+            }
+        }
+
         // if it doesn't end in a return
         if (!$has_leaving_statements) {
+            // updateIfScope() gets the context from before the else, not the one the code after the if continues in
+            $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
+
+            // what the conditions of the elseifs assigned is assigned in the else too, even with an unchanged type
+            foreach ($if_scope->elseif_cond_assigned_var_ids as $var_id => $_) {
+                if (isset($outer_context->vars_in_scope[$var_id])) {
+                    $original_context->vars_in_scope[$var_id] = $outer_context->vars_in_scope[$var_id];
+                } else {
+                    unset($original_context->vars_in_scope[$var_id]);
+                }
+            }
+
             IfAnalyzer::updateIfScope(
-                $codebase,
+                $statements_analyzer,
                 $if_scope,
                 $else_context,
                 $original_context,
-                $new_assigned_var_ids,
+                $new_assigned_var_ids + $if_scope->elseif_cond_assigned_var_ids,
                 $new_possibly_assigned_var_ids,
                 $if_scope->if_cond_changed_var_ids,
                 true,
+                $if_scope->elseif_cond_assigned_var_ids,
+                branch_nodes: $else->stmts ?? [],
+                detach_references: false,
             );
 
             $if_scope->reasonable_clauses = [];
@@ -235,5 +338,22 @@ final class ElseAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * @param list<list<Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function assertsUnset(array $assertions): bool
+    {
+        foreach ($assertions as $or_assertions) {
+            foreach ($or_assertions as $assertion) {
+                if ($assertion instanceof IsNotIsset || $assertion instanceof ArrayKeyDoesNotExist) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

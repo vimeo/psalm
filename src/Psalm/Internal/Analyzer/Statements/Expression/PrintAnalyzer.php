@@ -7,15 +7,15 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\TaintFlowGraph;
-use Psalm\Internal\DataFlow\TaintSink;
+use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\TaintKind;
@@ -36,25 +36,22 @@ final class PrintAnalyzer
             return false;
         }
 
-        if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph) {
+        if ($statements_analyzer->taint_flow_graph) {
             $call_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-            $print_param_sink = TaintSink::getForMethodArgument(
-                'print',
+            $print_param_sink = DataFlowNode::getForCallableArg(
+                'builtin',
                 'print',
                 0,
-                null,
                 $call_location,
+                (TaintKind::INPUT_HTML
+                    | TaintKind::INPUT_HAS_QUOTES
+                    | TaintKind::USER_SECRET
+                    | TaintKind::SYSTEM_SECRET)
+                & ~(CliOutput::isInCliOnlyCode($statements_analyzer, $context) ? CliOutput::HTML_TAINTS : 0),
             );
 
-            $print_param_sink->taints = [
-                TaintKind::INPUT_HTML,
-                TaintKind::INPUT_HAS_QUOTES,
-                TaintKind::USER_SECRET,
-                TaintKind::SYSTEM_SECRET,
-            ];
-
-            $statements_analyzer->data_flow_graph->addSink($print_param_sink);
+            $statements_analyzer->taint_flow_graph->addSink($print_param_sink);
         }
 
         if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
@@ -69,6 +66,7 @@ final class PrintAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
                 $stmt->expr,
                 $context,
+                null,
                 new FunctionLikeParameter('var', false),
                 false,
                 null,
@@ -83,29 +81,21 @@ final class PrintAnalyzer
         if (isset($codebase->config->forbidden_functions['print'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of print',
+                    $codebase->config->forbidden_function_messages['print']
+                        ?? 'You have forbidden the use of print',
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
 
-        if (!$context->collect_initializations && !$context->collect_mutations) {
-            if ($context->mutation_free || $context->external_mutation_free) {
-                IssueBuffer::maybeAdd(
-                    new ImpureFunctionCall(
-                        'Cannot call print from a mutation-free context',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
-                && $statements_analyzer->getSource()->track_mutations
-            ) {
-                $statements_analyzer->getSource()->inferred_has_mutation = true;
-                $statements_analyzer->getSource()->inferred_impure = true;
-            }
-        }
+        $statements_analyzer->signalMutation(
+            Capabilities::IO,
+            $context,
+            'print',
+            ImpureFunctionCall::class,
+            $stmt,
+        );
 
         $statements_analyzer->node_data->setType($stmt, Type::getInt(false, 1));
 

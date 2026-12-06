@@ -4,39 +4,53 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
-use Amp\Future;
+use Amp\NullCancellation;
 use InvalidArgumentException;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Exception\CodeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
+use Psalm\Internal\FileManipulation\UnifiedDiffRenderer;
 use Psalm\Internal\Fork\AnalyzerTask;
 use Psalm\Internal\Fork\InitAnalyzerTask;
 use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
+use Psalm\Internal\Fork\Snapshot;
+use Psalm\Internal\Fork\TaskCrashedException;
+use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
+use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\IssueBuffer;
+use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
-use SebastianBergmann\Diff\Differ;
-use SebastianBergmann\Diff\Output\StrictUnifiedDiffOutputBuilder;
+use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
 use function array_filter;
 use function array_intersect_key;
+use function array_keys;
 use function array_merge;
+use function array_pop;
+use function array_unique;
 use function array_values;
 use function count;
 use function explode;
@@ -45,7 +59,9 @@ use function ksort;
 use function number_format;
 use function pathinfo;
 use function preg_replace;
+use function sort;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -54,6 +70,7 @@ use function substr;
 use function usort;
 
 use const PATHINFO_EXTENSION;
+use const PHP_EOL;
 use const PHP_INT_MAX;
 
 /**
@@ -68,41 +85,32 @@ use const PHP_INT_MAX;
  * @psalm-type  WorkerData = array{
  *      issues: array<string, list<IssueData>>,
  *      fixable_issue_counts: array<string, int>,
- *      nonmethod_references_to_classes: array<string, array<string,bool>>,
- *      method_references_to_classes: array<string, array<string,bool>>,
- *      file_references_to_class_members: array<string, array<string,bool>>,
- *      file_references_to_class_properties: array<string, array<string,bool>>,
- *      file_references_to_method_returns: array<string, array<string,bool>>,
- *      file_references_to_missing_class_members: array<string, array<string,bool>>,
  *      mixed_counts: array<string, array{0: int, 1: int}>,
  *      mixed_member_names: array<string, array<string, bool>>,
- *      function_timings: array<string, float>,
  *      file_manipulations: array<string, FileManipulation[]>,
- *      method_references_to_class_members: array<string, array<string,bool>>,
  *      method_dependencies: array<string, array<string,bool>>,
- *      method_references_to_method_returns: array<string, array<string,bool>>,
- *      method_references_to_class_properties: array<string, array<string,bool>>,
- *      method_references_to_missing_class_members: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, bool>>>,
  *      analyzed_methods: array<string, array<string, int>>,
  *      file_maps: array<string, FileMapType>,
- *      class_locations: array<string, array<int, CodeLocation>>,
- *      class_method_locations: array<string, array<int, CodeLocation>>,
- *      class_property_locations: array<string, array<int, CodeLocation>>,
  *      possible_method_param_types: array<string, array<int, Union>>,
+ *      code_use_data: CodeUseGraph,
+ *      use_referencing_locations: array<lowercase-string, array<string, CodeLocation>>,
  *      taint_data: ?TaintFlowGraph,
  *      unused_suppressions: array<string, array<int, int>>,
  *      used_suppressions: array<string, array<int, bool>>,
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
- *      mutable_classes: array<string, bool>,
+ *      mutable_classes: array<string, CapabilitySet>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
+ *      perf?: WorkerPerf,
  * }
  */
 
 /**
- * @internal
- *
  * Called in the analysis phase of Psalm's execution
+ *
+ * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
+ * @psalm-import-type WorkerPerf from Perf\Collector
  */
 final class Analyzer
 {
@@ -119,15 +127,6 @@ final class Analyzer
      * @var array<string, array<string, bool>>
      */
     private array $mixed_member_names = [];
-
-    private bool $count_mixed = true;
-
-    /**
-     * Used to store debug performance data
-     *
-     * @var array<string, float>
-     */
-    private array $function_timings = [];
 
     /**
      * We analyze more files than we necessarily report errors in
@@ -150,6 +149,18 @@ final class Analyzer
      * @var array<string>|null
      */
     private ?array $files_to_update = null;
+
+    /**
+     * @var array<string, true>
+     */
+    private array $changed_files = [];
+
+    /**
+     * The contents that the files changed by a dry run have on disk
+     *
+     * @var array<string, string>
+     */
+    private array $original_contents = [];
 
     /**
      * @var array<string, array<string, int>>
@@ -182,10 +193,20 @@ final class Analyzer
     public array $possible_method_param_types = [];
 
     /**
-     * @var array<string, bool>
+     * Whether usage-inferred param types are recorded for a declaring method (lowercase id)
+     *
+     * @var array<lowercase-string, bool>
+     */
+    private array $param_type_inference_targets = [];
+
+    /**
+     * @var array<string, CapabilitySet>
      */
     public array $mutable_classes = [];
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(
         private readonly Config $config,
         private readonly FileProvider $file_provider,
@@ -196,6 +217,7 @@ final class Analyzer
 
     /**
      * @param array<string, string> $files_to_analyze
+     * @psalm-external-mutation-free
      */
     public function addFilesToAnalyze(array $files_to_analyze): void
     {
@@ -205,6 +227,7 @@ final class Analyzer
 
     /**
      * @param array<string, string> $files_to_analyze
+     * @psalm-external-mutation-free
      */
     public function addFilesToShowResults(array $files_to_analyze): void
     {
@@ -213,15 +236,31 @@ final class Analyzer
 
     /**
      * @param array<string> $files_to_update
+     * @psalm-external-mutation-free
      */
     public function setFilesToUpdate(array $files_to_update): void
     {
+        $files_to_update = array_unique($files_to_update);
+        sort($files_to_update);
         $this->files_to_update = $files_to_update;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public function canReportIssues(string $file_path): bool
     {
         return isset($this->files_with_analysis_results[$file_path]);
+    }
+
+    /**
+     * A file of the project, or analysed: its class declarations are not alternatives to those of a dependency
+     *
+     * @psalm-mutation-free
+     */
+    public function isOwnCodeFile(string $file_path): bool
+    {
+        return isset($this->files_with_analysis_results[$file_path]) || $this->config->isInProjectDirs($file_path);
     }
 
     public function analyzeFiles(
@@ -229,10 +268,36 @@ final class Analyzer
         int $pool_size,
         bool $alter_code,
         bool $consolidate_analyzed_data = false,
+        bool $in_copy = false,
     ): void {
-        $this->loadCachedResults($project_analyzer);
+        Perf\Collector::stage('analysis.setup');
 
         $codebase = $project_analyzer->getCodebase();
+
+        $scanned = $codebase->scanner->getScannedFiles();
+        $changed_files = [];
+
+        // a file that was gone when its scan came, and is back, is analysed against a codebase without it, whether
+        // it is a file to analyse or one that a file to analyse depends on
+        foreach ($this->files_to_analyze + $codebase->scanner->getVanishedFiles() as $file_path => $_) {
+            if (!isset($scanned[$file_path])
+                && $this->file_provider->fileExists($file_path)
+                && !$this->file_provider->isDirectory($file_path)
+            ) {
+                $changed_files[] = $this->config->shortenFileName($file_path);
+            }
+        }
+
+        if ($changed_files) {
+            throw new FileChangedDuringRunException(
+                count($changed_files) === 1
+                    ? $changed_files[0] . ' changed while Psalm was running. Run Psalm again.'
+                    : 'These files changed while Psalm was running. Run Psalm again.'
+                        . PHP_EOL . '  ' . implode(PHP_EOL . '  ', $changed_files),
+            );
+        }
+
+        $this->loadCachedResults($project_analyzer);
 
         if ($alter_code) {
             $project_analyzer->interpretRefactors();
@@ -243,21 +308,31 @@ final class Analyzer
             $this->file_provider->fileExists(...),
         );
 
-        $this->doAnalysis($project_analyzer, $pool_size);
+        Perf\Collector::stage('analysis.files');
+        $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
         $scanned_files = $codebase->scanner->getScannedFiles();
 
         if ($codebase->taint_flow_graph) {
-            $codebase->taint_flow_graph->connectSinksAndSources();
+            Perf\Collector::stage('taint');
+            $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
 
+        Perf\Collector::stage('analysis.finish');
+        Perf\Collector::step('mutation_levels');
+        MutationLevelResolver::resolve($project_analyzer);
+
         $this->progress->finish();
+
+        Perf\Collector::step('unused_code');
 
         if ($consolidate_analyzed_data) {
             $project_analyzer->consolidateAnalyzedData();
         }
 
-        foreach (IssueBuffer::getIssuesData() as $file_path => $file_issues) {
+        Perf\Collector::step('reference_cache.write');
+
+        foreach (IssueBuffer::getAllIssuesData() as $file_path => $file_issues) {
             $codebase->file_reference_provider->clearExistingIssuesForFile($file_path);
 
             foreach ($file_issues as $issue_data) {
@@ -270,6 +345,8 @@ final class Analyzer
         $codebase->file_reference_provider->setTypeCoverage($this->mixed_counts);
         $codebase->file_reference_provider->updateReferenceCache($codebase, $scanned_files);
 
+        Perf\Collector::step('unused_suppressions');
+
         if ($codebase->track_unused_suppressions) {
             IssueBuffer::processUnusedSuppressions($codebase->file_provider);
         }
@@ -279,23 +356,38 @@ final class Analyzer
         }
 
         if ($alter_code) {
-            $this->progress->startAlteringFiles();
+            $this->progress->startPhase(Phase::ALTERING);
 
             $project_analyzer->prepareMigration();
 
             $files_to_update = $this->files_to_update ?? $this->files_to_analyze;
 
+            $diff_renderer = new UnifiedDiffRenderer(
+                $project_analyzer->stdout_report_options->use_color ?? false,
+                $project_analyzer->stdout_report_options->in_ci ?? false,
+                $project_analyzer->show_diff,
+            );
+
             foreach ($files_to_update as $file_path) {
-                $this->updateFile($file_path, $project_analyzer->dry_run);
+                $this->updateFile($file_path, $project_analyzer->dry_run, $diff_renderer);
             }
 
-            $project_analyzer->migrateCode();
+            $moved_files = $project_analyzer->migrateCode();
+
+            if ($project_analyzer->dry_run) {
+                $this->renderDryRun($diff_renderer);
+
+                foreach ($moved_files as $from => $to) {
+                    echo "\n" . $this->config->shortenFileName($from) . ' would be moved to '
+                        . $this->config->shortenFileName($to) . "\n";
+                }
+            }
         }
     }
 
-    private function doAnalysis(ProjectAnalyzer $project_analyzer, int $pool_size): void
+    private function doAnalysis(ProjectAnalyzer $project_analyzer, int $pool_size, bool $in_copy): void
     {
-        $this->progress->start(count($this->files_to_analyze));
+        $this->progress->expand(count($this->files_to_analyze));
 
         ksort($this->files_to_analyze);
 
@@ -315,132 +407,203 @@ final class Analyzer
             $this->progress->debug('Forking analysis' . "\n");
 
             // Wait for all tasks to complete and collect the results.
+            Perf\Collector::poolStart('analysis', count($this->files_to_analyze));
             await($pool->runAll(new InitAnalyzerTask));
-            $pool->run($this->files_to_analyze, AnalyzerTask::class, $task_done_closure);
-            $forked_pool_data = $pool->runAll(new ShutdownAnalyzerTask);
-
-            $this->progress->debug('Collecting forked analysis results' . "\n");
-
-            foreach (Future::iterate($forked_pool_data) as $pool_data) {
-                $pool_data = $pool_data->await();
-
-                IssueBuffer::addIssues($pool_data['issues']);
-                IssueBuffer::addFixableIssues($pool_data['fixable_issue_counts']);
-
-                if ($codebase->track_unused_suppressions) {
-                    IssueBuffer::addUnusedSuppressions($pool_data['unused_suppressions']);
-                    IssueBuffer::addUsedSuppressions($pool_data['used_suppressions']);
-                }
-
-                if ($codebase->config->find_unused_issue_handler_suppression) {
-                    $codebase->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
-                }
-
-                if ($codebase->taint_flow_graph && $pool_data['taint_data']) {
-                    $codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
-                }
-
-                $codebase->file_reference_provider->addNonMethodReferencesToClasses(
-                    $pool_data['nonmethod_references_to_classes'],
-                );
-                $codebase->file_reference_provider->addMethodReferencesToClasses(
-                    $pool_data['method_references_to_classes'],
-                );
-                $codebase->file_reference_provider->addFileReferencesToClassMembers(
-                    $pool_data['file_references_to_class_members'],
-                );
-                $codebase->file_reference_provider->addFileReferencesToClassProperties(
-                    $pool_data['file_references_to_class_properties'],
-                );
-                $codebase->file_reference_provider->addFileReferencesToMethodReturns(
-                    $pool_data['file_references_to_method_returns'],
-                );
-                $codebase->file_reference_provider->addMethodReferencesToClassMembers(
-                    $pool_data['method_references_to_class_members'],
-                );
-                $codebase->file_reference_provider->addMethodDependencies(
-                    $pool_data['method_dependencies'],
-                );
-                $codebase->file_reference_provider->addMethodReferencesToClassProperties(
-                    $pool_data['method_references_to_class_properties'],
-                );
-                $codebase->file_reference_provider->addMethodReferencesToMethodReturns(
-                    $pool_data['method_references_to_method_returns'],
-                );
-                $codebase->file_reference_provider->addFileReferencesToMissingClassMembers(
-                    $pool_data['file_references_to_missing_class_members'],
-                );
-                $codebase->file_reference_provider->addMethodReferencesToMissingClassMembers(
-                    $pool_data['method_references_to_missing_class_members'],
-                );
-                $codebase->file_reference_provider->addMethodParamUses(
-                    $pool_data['method_param_uses'],
-                );
-                $this->addMixedMemberNames(
-                    $pool_data['mixed_member_names'],
-                );
-                $this->function_timings += $pool_data['function_timings'];
-                $codebase->file_reference_provider->addClassLocations(
-                    $pool_data['class_locations'],
-                );
-                $codebase->file_reference_provider->addClassMethodLocations(
-                    $pool_data['class_method_locations'],
-                );
-                $codebase->file_reference_provider->addClassPropertyLocations(
-                    $pool_data['class_property_locations'],
-                );
-
-                $this->mutable_classes = array_merge($this->mutable_classes, $pool_data['mutable_classes']);
-
-                FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
-
-                $this->analyzed_methods = array_merge($pool_data['analyzed_methods'], $this->analyzed_methods);
-
-                foreach ($pool_data['mixed_counts'] as $file_path => [$mixed_count, $nonmixed_count]) {
-                    if (!isset($this->mixed_counts[$file_path])) {
-                        $this->mixed_counts[$file_path] = [$mixed_count, $nonmixed_count];
-                    } else {
-                        $this->mixed_counts[$file_path][0] += $mixed_count;
-                        $this->mixed_counts[$file_path][1] += $nonmixed_count;
-                    }
-                }
-
-                foreach ($pool_data['possible_method_param_types'] as $declaring_method_id => $possible_param_types) {
-                    if (!isset($this->possible_method_param_types[$declaring_method_id])) {
-                        $this->possible_method_param_types[$declaring_method_id] = $possible_param_types;
-                    } else {
-                        foreach ($possible_param_types as $offset => $possible_param_type) {
-                            $this->possible_method_param_types[$declaring_method_id][$offset]
-                                = Type::combineUnionTypes(
-                                    $this->possible_method_param_types[$declaring_method_id][$offset] ?? null,
-                                    $possible_param_type,
-                                    $codebase,
-                                );
-                        }
-                    }
-                }
-
-                foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
-                    FileManipulationBuffer::add($file_path, $manipulations);
-                }
-
-                foreach ($pool_data['file_maps'] as $file_path => $file_maps) {
-                    [$reference_map, $type_map, $argument_map] = $file_maps;
-                    $this->reference_map[$file_path] = $reference_map;
-                    $this->type_map[$file_path] = $type_map;
-                    $this->argument_map[$file_path] = $argument_map;
-                }
+            Perf\Collector::poolStep('init_us');
+            try {
+                $pool->run($this->files_to_analyze, AnalyzerTask::class, $task_done_closure);
+            } catch (TaskCrashedException $e) {
+                $this->throwUnlessFileChanged($codebase, $e);
             }
+            Perf\Collector::poolStep('run_us');
+            Perf\Collector::stage('analysis.merge');
+            $this->progress->debug('Collecting forked analysis results' . "\n");
+            $this->progress->startPhase(Phase::MERGING_THREAD_RESULTS);
+            $this->progress->expand($pool->threads);
+
+            foreach ($pool->runAllThenKill(new ShutdownAnalyzerTask) as $pool_data) {
+                $this->mergeWorkerData($codebase, $pool_data);
+
+                $this->progress->taskDone(0);
+
+                Perf\Collector::mergeDone();
+            }
+
+            Perf\Collector::poolEnd();
+        } elseif ($in_copy && Snapshot::isSupported()) {
+            $this->analyzeInCopy($codebase);
         } else {
             foreach ($this->files_to_analyze as $file_path => $_) {
-                $task_done_closure(self::analysisWorker($this->config, $this->progress, $file_path));
+                try {
+                    $task_done_closure(self::analysisWorker($this->config, $this->progress, $file_path));
+                } catch (CodeException $e) {
+                    // an issue that throwExceptionOnError raises is a result, not a crash
+                    throw $e;
+                } catch (Throwable $e) {
+                    $this->throwUnlessFileChanged($codebase, TaskCrashedException::inProcess($file_path, $e));
+                }
             }
         }
     }
 
     /**
-     * @psalm-suppress ComplexMethod
+     * Analyses the files in a copy of this process, so that the event loop of this one goes on meanwhile
      */
+    private function analyzeInCopy(Codebase $codebase): void
+    {
+        $files = $this->files_to_analyze;
+        $serializer = Pool::createSerializer();
+
+        $result = Snapshot::run(
+            function () use ($codebase, $files, $serializer): string {
+                // only the parent writes to the editor
+                if ($this->progress instanceof LanguageServerProgress) {
+                    $this->progress->setServer(null);
+                }
+
+                IssueBuffer::clear();
+                InitAnalyzerTask::reset($codebase);
+
+                foreach ($files as $file_path => $_) {
+                    try {
+                        self::analysisWorker($this->config, $this->progress, $file_path);
+                    } catch (Throwable $e) {
+                        $this->throwUnlessFileChanged($codebase, TaskCrashedException::inProcess($file_path, $e));
+                    }
+                }
+
+                $data = ShutdownAnalyzerTask::collect($codebase);
+
+                // not those of all the files of the project
+                foreach (['analyzed_methods', 'file_maps', 'mixed_counts'] as $key) {
+                    $data[$key] = array_intersect_key($data[$key], $files);
+                }
+
+                return $serializer->serialize($data);
+            },
+            new NullCancellation(),
+        );
+
+        /** @var WorkerData $data */
+        $data = $serializer->unserialize($result);
+
+        foreach ($files as $file_path => $_) {
+            unset(
+                $this->analyzed_methods[$file_path],
+                $this->mixed_counts[$file_path],
+                $this->reference_map[$file_path],
+                $this->type_map[$file_path],
+                $this->argument_map[$file_path],
+            );
+        }
+
+        $this->mergeWorkerData($codebase, $data);
+    }
+
+    /**
+     * @param WorkerData $pool_data
+     */
+    private function mergeWorkerData(Codebase $codebase, array $pool_data): void
+    {
+        Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
+
+        IssueBuffer::addIssues($pool_data['issues']);
+        IssueBuffer::addFixableIssues($pool_data['fixable_issue_counts']);
+
+        if ($codebase->track_unused_suppressions) {
+            IssueBuffer::addUnusedSuppressions($pool_data['unused_suppressions']);
+            IssueBuffer::addUsedSuppressions($pool_data['used_suppressions']);
+        }
+
+        if ($codebase->config->find_unused_issue_handler_suppression) {
+            $codebase->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
+        }
+
+        if ($codebase->taint_flow_graph && $pool_data['taint_data']) {
+            $codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
+        }
+
+        $codebase->code_use_graph->addGraph($pool_data['code_use_data']);
+
+        foreach ($pool_data['use_referencing_locations'] as $fq_class_name_lc => $locations) {
+            $codebase->use_referencing_locations[$fq_class_name_lc] = $locations
+                + ($codebase->use_referencing_locations[$fq_class_name_lc] ?? []);
+        }
+
+        $codebase->file_reference_provider->addMethodDependencies(
+            $pool_data['method_dependencies'],
+        );
+        $codebase->file_reference_provider->addMethodParamUses(
+            $pool_data['method_param_uses'],
+        );
+        $this->addMixedMemberNames(
+            $pool_data['mixed_member_names'],
+        );
+
+        foreach ($pool_data['mutable_classes'] as $class => $capabilities) {
+            $this->addMutableClass($class, $capabilities);
+        }
+
+        FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
+
+        $this->analyzed_methods = array_merge($pool_data['analyzed_methods'], $this->analyzed_methods);
+
+        foreach ($pool_data['mixed_counts'] as $file_path => [$mixed_count, $nonmixed_count]) {
+            if (!isset($this->mixed_counts[$file_path])) {
+                $this->mixed_counts[$file_path] = [$mixed_count, $nonmixed_count];
+            } else {
+                $this->mixed_counts[$file_path][0] += $mixed_count;
+                $this->mixed_counts[$file_path][1] += $nonmixed_count;
+            }
+        }
+
+        foreach ($pool_data['possible_method_param_types'] as $declaring_method_id => $possible_param_types) {
+            if (!isset($this->possible_method_param_types[$declaring_method_id])) {
+                $this->possible_method_param_types[$declaring_method_id] = $possible_param_types;
+            } else {
+                foreach ($possible_param_types as $offset => $possible_param_type) {
+                    $this->possible_method_param_types[$declaring_method_id][$offset]
+                        = self::combinePossibleParamTypes(
+                            $this->possible_method_param_types[$declaring_method_id][$offset] ?? null,
+                            $possible_param_type,
+                            $codebase,
+                        );
+                }
+            }
+        }
+
+        foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
+            FileManipulationBuffer::add($file_path, $manipulations);
+        }
+
+        foreach ($pool_data['file_maps'] as $file_path => $file_maps) {
+            [$reference_map, $type_map, $argument_map] = $file_maps;
+            $this->reference_map[$file_path] = $reference_map;
+            $this->type_map[$file_path] = $type_map;
+            $this->argument_map[$file_path] = $argument_map;
+        }
+    }
+
+    /**
+     * A file that differs from the one that was scanned is analysed against storage built from the scanned contents,
+     * which can crash the analysis. The crash is then reported as that change: the likely cause, not a proven one.
+     */
+    private function throwUnlessFileChanged(Codebase $codebase, TaskCrashedException $crash): never
+    {
+        if (!$codebase->scanner->changedSinceScan($crash->path)) {
+            throw $crash;
+        }
+
+        $this->progress->debug($crash->getMessage() . PHP_EOL);
+
+        throw new FileChangedDuringRunException(
+            'Psalm crashed on ' . $this->config->shortenFileName($crash->path)
+                . ', which changed while Psalm was running. Run Psalm again (--debug shows the crash).',
+            0,
+            $crash,
+        );
+    }
+
     public function loadCachedResults(ProjectAnalyzer $project_analyzer): void
     {
         $codebase = $project_analyzer->getCodebase();
@@ -461,35 +624,11 @@ final class Analyzer
             }
         }
 
-        $method_references_to_class_members = $file_reference_provider->getAllMethodReferencesToClassMembers();
+        $code_use_graph = $codebase->code_use_graph;
 
         $method_dependencies = $file_reference_provider->getAllMethodDependencies();
 
-        $method_references_to_class_properties = $file_reference_provider->getAllMethodReferencesToClassProperties();
-
-        $method_references_to_method_returns = $file_reference_provider->getAllMethodReferencesToMethodReturns();
-
-        $method_references_to_missing_class_members =
-            $file_reference_provider->getAllMethodReferencesToMissingClassMembers();
-
-        $all_referencing_methods = $method_references_to_class_members
-            + $method_references_to_missing_class_members
-            + $method_dependencies;
-
-        $nonmethod_references_to_classes = $file_reference_provider->getAllNonMethodReferencesToClasses();
-
-        $method_references_to_classes = $file_reference_provider->getAllMethodReferencesToClasses();
-
         $method_param_uses = $file_reference_provider->getAllMethodParamUses();
-
-        $file_references_to_class_members = $file_reference_provider->getAllFileReferencesToClassMembers();
-
-        $file_references_to_class_properties = $file_reference_provider->getAllFileReferencesToClassProperties();
-
-        $file_references_to_method_returns = $file_reference_provider->getAllFileReferencesToMethodReturns();
-
-        $file_references_to_missing_class_members
-            = $file_reference_provider->getAllFileReferencesToMissingClassMembers();
 
         $references_to_mixed_member_names = $file_reference_provider->getAllReferencesToMixedMemberNames();
 
@@ -497,6 +636,17 @@ final class Analyzer
         // Finish loading cached data from disk
 
         $changed_members = $statements_provider->getChangedMembers();
+        $unchanged_signature_members = $statements_provider->getUnchangedSignatureMembers();
+
+        $all_referencing_methods = $method_dependencies;
+
+        // only needed to invalidate the references to changed members, which a run with no changed files has none of
+        if ($changed_members || $unchanged_signature_members) {
+            foreach ($code_use_graph->getFunctionLikeReferencesToMembers() as $member_id => $referencing_methods) {
+                $all_referencing_methods[$member_id]
+                    = ($all_referencing_methods[$member_id] ?? []) + $referencing_methods;
+            }
+        }
 
         foreach ($changed_members as $file_path => $members_by_file) {
             foreach ($members_by_file as $changed_member => $_) {
@@ -522,7 +672,7 @@ final class Analyzer
 
         $newly_invalidated_methods = [];
 
-        foreach ($statements_provider->getUnchangedSignatureMembers() as $file_unchanged_signature_members) {
+        foreach ($unchanged_signature_members as $file_unchanged_signature_members) {
             $newly_invalidated_methods = array_merge($newly_invalidated_methods, $file_unchanged_signature_members);
 
             foreach ($file_unchanged_signature_members as $unchanged_signature_member_id => $_) {
@@ -558,6 +708,8 @@ final class Analyzer
             }
         }
 
+        $inheritors = $changed_members ? self::getInheritors($codebase, $changed_members) : [];
+
         foreach ($changed_members as $file_changed_members) {
             foreach ($file_changed_members as $member_id => $_) {
                 $newly_invalidated_methods[$member_id] = true;
@@ -569,16 +721,20 @@ final class Analyzer
                     );
                 }
 
+                // a use of the member through a class inheriting it, like `self::C` in a subclass, references the
+                // member of that class
+                $member_parts = explode('::', $member_id, 2);
+                if (isset($member_parts[1])) {
+                    foreach ($inheritors[$member_parts[0]] ?? [] as $inheritor) {
+                        $inherited_member_id = $inheritor . '::' . $member_parts[1];
+                        foreach ($all_referencing_methods[$inherited_member_id] ?? [] as $method_id => $_) {
+                            $newly_invalidated_methods[$method_id] = true;
+                        }
+                    }
+                }
+
                 unset(
-                    $method_references_to_class_members[$member_id],
                     $method_dependencies[$member_id],
-                    $method_references_to_class_properties[$member_id],
-                    $method_references_to_method_returns[$member_id],
-                    $file_references_to_class_members[$member_id],
-                    $file_references_to_class_properties[$member_id],
-                    $file_references_to_method_returns[$member_id],
-                    $method_references_to_missing_class_members[$member_id],
-                    $file_references_to_missing_class_members[$member_id],
                     $references_to_mixed_member_names[$member_id],
                     $method_param_uses[$member_id],
                 );
@@ -602,31 +758,15 @@ final class Analyzer
                     $newly_invalidated_methods[$method_referencing_deleted] = true;
                 }
             }
+
+            $code_use_graph->removeReferencesFromFile($deleted_file);
         }
 
         foreach ($newly_invalidated_methods as $method_id => $_) {
-            foreach ($method_references_to_class_members as $i => $_) {
-                unset($method_references_to_class_members[$i][$method_id]);
-            }
+            $code_use_graph->removeReferencesFrom(CodeUseGraph::functionLikeNode(strtolower($method_id)));
 
             foreach ($method_dependencies as $i => $_) {
                 unset($method_dependencies[$i][$method_id]);
-            }
-
-            foreach ($method_references_to_class_properties as $i => $_) {
-                unset($method_references_to_class_properties[$i][$method_id]);
-            }
-
-            foreach ($method_references_to_method_returns as $i => $_) {
-                unset($method_references_to_method_returns[$i][$method_id]);
-            }
-
-            foreach ($method_references_to_classes as $i => $_) {
-                unset($method_references_to_classes[$i][$method_id]);
-            }
-
-            foreach ($method_references_to_missing_class_members as $i => $_) {
-                unset($method_references_to_missing_class_members[$i][$method_id]);
             }
 
             foreach ($references_to_mixed_member_names as $i => $_) {
@@ -670,29 +810,11 @@ final class Analyzer
 
             $this->setMixedCountsForFile($file_path, [0, 0]);
 
-            foreach ($file_references_to_class_members as $i => $_) {
-                unset($file_references_to_class_members[$i][$file_path]);
-            }
-
-            foreach ($file_references_to_class_properties as $i => $_) {
-                unset($file_references_to_class_properties[$i][$file_path]);
-            }
-
-            foreach ($file_references_to_method_returns as $i => $_) {
-                unset($file_references_to_method_returns[$i][$file_path]);
-            }
-
-            foreach ($nonmethod_references_to_classes as $i => $_) {
-                unset($nonmethod_references_to_classes[$i][$file_path]);
-            }
-
             foreach ($references_to_mixed_member_names as $i => $_) {
                 unset($references_to_mixed_member_names[$i][$file_path]);
             }
 
-            foreach ($file_references_to_missing_class_members as $i => $_) {
-                unset($file_references_to_missing_class_members[$i][$file_path]);
-            }
+            $this->removeCodeUseReferencesForFile($codebase, $file_path);
         }
 
         foreach ($this->existing_issues as $file_path => $issues) {
@@ -705,109 +827,131 @@ final class Analyzer
             }
         }
 
-        $method_references_to_class_members = array_filter(
-            $method_references_to_class_members,
-        );
-
         $method_dependencies = array_filter(
             $method_dependencies,
-        );
-
-        $method_references_to_class_properties = array_filter(
-            $method_references_to_class_properties,
-        );
-
-        $method_references_to_method_returns = array_filter(
-            $method_references_to_method_returns,
-        );
-
-        $method_references_to_missing_class_members = array_filter(
-            $method_references_to_missing_class_members,
-        );
-
-        $file_references_to_class_members = array_filter(
-            $file_references_to_class_members,
-        );
-
-        $file_references_to_class_properties = array_filter(
-            $file_references_to_class_properties,
-        );
-
-        $file_references_to_method_returns = array_filter(
-            $file_references_to_method_returns,
-        );
-
-        $file_references_to_missing_class_members = array_filter(
-            $file_references_to_missing_class_members,
         );
 
         $references_to_mixed_member_names = array_filter(
             $references_to_mixed_member_names,
         );
 
-        $nonmethod_references_to_classes = array_filter(
-            $nonmethod_references_to_classes,
-        );
-
-        $method_references_to_classes = array_filter(
-            $method_references_to_classes,
-        );
-
         $method_param_uses = array_filter(
             $method_param_uses,
-        );
-
-        $file_reference_provider->setCallingMethodReferencesToClassMembers(
-            $method_references_to_class_members,
         );
 
         $file_reference_provider->setMethodDependencies(
             $method_dependencies,
         );
 
-        $file_reference_provider->setCallingMethodReferencesToClassProperties(
-            $method_references_to_class_properties,
-        );
-
-        $file_reference_provider->setCallingMethodReferencesToMethodReturns(
-            $method_references_to_method_returns,
-        );
-
-        $file_reference_provider->setFileReferencesToClassMembers(
-            $file_references_to_class_members,
-        );
-
-        $file_reference_provider->setFileReferencesToClassProperties(
-            $file_references_to_class_properties,
-        );
-
-        $file_reference_provider->setFileReferencesToMethodReturns(
-            $file_references_to_method_returns,
-        );
-
-        $file_reference_provider->setCallingMethodReferencesToMissingClassMembers(
-            $method_references_to_missing_class_members,
-        );
-
-        $file_reference_provider->setFileReferencesToMissingClassMembers(
-            $file_references_to_missing_class_members,
-        );
 
         $file_reference_provider->setReferencesToMixedMemberNames(
             $references_to_mixed_member_names,
         );
 
-        $file_reference_provider->setCallingMethodReferencesToClasses(
-            $method_references_to_classes,
-        );
-
-        $file_reference_provider->setNonMethodReferencesToClasses(
-            $nonmethod_references_to_classes,
-        );
-
         $file_reference_provider->setMethodParamUses(
             $method_param_uses,
         );
+    }
+
+    /**
+     * Drops the references recorded by the code of a file that is about to be
+     * (re-)analysed, except the references of methods whose cached analysis
+     * is still valid and which will therefore be skipped.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function removeCodeUseReferencesForFile(Codebase $codebase, string $file_path): void
+    {
+        $code_use_graph = $codebase->code_use_graph;
+
+        $keep_nodes = [];
+
+        foreach ($this->analyzed_methods[$file_path] ?? [] as $trait_safe_method_id => $_) {
+            $keep_nodes[CodeUseGraph::functionLikeNode(strtolower(explode('&', $trait_safe_method_id)[0]))] = true;
+        }
+
+        $code_use_graph->removeReferencesFromFile($file_path, $keep_nodes);
+
+        try {
+            $file_storage = $codebase->file_storage_provider->get($file_path);
+        } catch (InvalidArgumentException) {
+            return;
+        }
+
+        foreach ($file_storage->classlikes_in_file as $fq_class_name_lc => $_) {
+            $code_use_graph->removeReferencesFrom(CodeUseGraph::classNode($fq_class_name_lc));
+
+            try {
+                $classlike_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            foreach ($classlike_storage->appearing_method_ids as $appearing_method_id) {
+                if (strtolower($appearing_method_id->fq_class_name) !== $fq_class_name_lc) {
+                    continue;
+                }
+
+                $method_node = CodeUseGraph::functionLikeNode(strtolower((string) $appearing_method_id));
+
+                if (!isset($keep_nodes[$method_node])) {
+                    $code_use_graph->removeReferencesFrom($method_node);
+                }
+            }
+        }
+
+        foreach ($file_storage->functions as $function_id => $_) {
+            $code_use_graph->removeReferencesFrom(CodeUseGraph::functionLikeNode(strtolower($function_id)));
+        }
+    }
+
+    /**
+     * @param array<string, array<string, bool>> $changed_members
+     * @return array<string, list<string>> the class-likes that inherit from each class-like with changed members,
+     *                                    through any chain of parent classes, interfaces and traits
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getInheritors(Codebase $codebase, array $changed_members): array
+    {
+        // a class-like's used_traits holds only the traits it uses itself, so the users of each class-like are walked
+        // transitively to reach e.g. the subclasses of a class using a trait
+        $direct_inheritors = [];
+        foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name_lc => $storage) {
+            $ancestors = $storage->parent_classes
+                + $storage->class_implements
+                + $storage->parent_interfaces
+                + $storage->used_traits;
+
+            foreach ($ancestors as $ancestor => $_) {
+                $direct_inheritors[$ancestor][] = $fq_class_name_lc;
+            }
+        }
+
+        $inheritors = [];
+        foreach ($changed_members as $file_changed_members) {
+            foreach ($file_changed_members as $member_id => $_) {
+                $changed_class = explode('::', $member_id, 2)[0];
+
+                if (isset($inheritors[$changed_class])) {
+                    continue;
+                }
+
+                $found = [];
+                $queue = $direct_inheritors[$changed_class] ?? [];
+                while (($class = array_pop($queue)) !== null) {
+                    if (!isset($found[$class])) {
+                        $found[$class] = true;
+                        foreach ($direct_inheritors[$class] ?? [] as $inheritor) {
+                            $queue[] = $inheritor;
+                        }
+                    }
+                }
+
+                $inheritors[$changed_class] = array_keys($found);
+            }
+        }
+
+        return $inheritors;
     }
 
     public function shiftFileOffsets(StatementsProvider $statements_provider): void
@@ -855,8 +999,9 @@ final class Analyzer
             }
         }
 
+        // a file with no analysed method left is analysed in full, and replaces its maps, but only if it is analysed
         foreach ($this->reference_map as $file_path => $reference_map) {
-            if (!isset($this->analyzed_methods[$file_path])) {
+            if (!isset($this->analyzed_methods[$file_path]) && isset($this->files_to_analyze[$file_path])) {
                 unset($this->reference_map[$file_path]);
                 continue;
             }
@@ -892,7 +1037,7 @@ final class Analyzer
         }
 
         foreach ($this->type_map as $file_path => $type_map) {
-            if (!isset($this->analyzed_methods[$file_path])) {
+            if (!isset($this->analyzed_methods[$file_path]) && isset($this->files_to_analyze[$file_path])) {
                 unset($this->type_map[$file_path]);
                 continue;
             }
@@ -928,7 +1073,7 @@ final class Analyzer
         }
 
         foreach ($this->argument_map as $file_path => $argument_map) {
-            if (!isset($this->analyzed_methods[$file_path])) {
+            if (!isset($this->analyzed_methods[$file_path]) && isset($this->files_to_analyze[$file_path])) {
                 unset($this->argument_map[$file_path]);
                 continue;
             }
@@ -973,11 +1118,17 @@ final class Analyzer
         return $this->mixed_member_names;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function addMixedMemberName(string $member_id, string $reference): void
     {
         $this->mixed_member_names[$member_id][$reference] = true;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public function hasMixedMemberName(string $member_id): bool
     {
         return isset($this->mixed_member_names[$member_id]);
@@ -985,6 +1136,7 @@ final class Analyzer
 
     /**
      * @param array<string, array<string, bool>> $names
+     * @psalm-external-mutation-free
      */
     public function addMixedMemberNames(array $names): void
     {
@@ -1002,6 +1154,7 @@ final class Analyzer
 
     /**
      * @return list{int, int}
+     * @psalm-external-mutation-free
      */
     public function getMixedCountsForFile(string $file_path): array
     {
@@ -1013,19 +1166,19 @@ final class Analyzer
     }
 
     /**
-     * @param  list{int, int} $mixed_counts
+     * @param list{int, int} $mixed_counts
+     * @psalm-external-mutation-free
      */
     public function setMixedCountsForFile(string $file_path, array $mixed_counts): void
     {
         $this->mixed_counts[$file_path] = $mixed_counts;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function incrementMixedCount(string $file_path): void
     {
-        if (!$this->count_mixed) {
-            return;
-        }
-
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1033,12 +1186,11 @@ final class Analyzer
         ++$this->mixed_counts[$file_path][0];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function decrementMixedCount(string $file_path): void
     {
-        if (!$this->count_mixed) {
-            return;
-        }
-
         if (!isset($this->mixed_counts[$file_path])) {
             return;
         }
@@ -1050,12 +1202,11 @@ final class Analyzer
         --$this->mixed_counts[$file_path][0];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function incrementNonMixedCount(string $file_path): void
     {
-        if (!$this->count_mixed) {
-            return;
-        }
-
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1065,6 +1216,7 @@ final class Analyzer
 
     /**
      * @return array<string, array{0: int, 1: int}>
+     * @psalm-mutation-free
      */
     public function getMixedCounts(): array
     {
@@ -1075,19 +1227,6 @@ final class Analyzer
         }
 
         return array_intersect_key($this->mixed_counts, $all_deep_scanned_files);
-    }
-
-    /**
-     * @return array<string, float>
-     */
-    public function getFunctionTimings(): array
-    {
-        return $this->function_timings;
-    }
-
-    public function addFunctionTiming(string $function_id, float $time_per_node): void
-    {
-        $this->function_timings[$function_id] = $time_per_node;
     }
 
     public function addNodeType(
@@ -1106,6 +1245,9 @@ final class Analyzer
         ];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function addNodeArgument(
         string $file_path,
         int $start_position,
@@ -1140,6 +1282,9 @@ final class Analyzer
         ];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function addOffsetReference(string $file_path, int $start, int $end, string $reference): void
     {
         if (!$reference) {
@@ -1154,6 +1299,7 @@ final class Analyzer
 
     /**
      * @return array{int, int}
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function getTotalTypeCoverage(Codebase $codebase): array
     {
@@ -1176,6 +1322,9 @@ final class Analyzer
         return [$mixed_count, $nonmixed_count];
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public function getTypeInferenceSummary(Codebase $codebase): string
     {
         $all_deep_scanned_files = [];
@@ -1244,18 +1393,74 @@ final class Analyzer
         return $stats;
     }
 
-    public function disableMixedCounts(): void
+    /**
+     * @psalm-mutation-free
+     */
+    public function getChangedFilesCount(): int
     {
-        $this->count_mixed = false;
+        return count($this->changed_files);
     }
 
-    public function enableMixedCounts(): void
+    /**
+     * How many files the run reports on, the unchanged ones of a diff run included
+     *
+     * @internal
+     * @return int<0, max>
+     * @psalm-mutation-free
+     */
+    public function getFileCountWithAnalysisResults(): int
     {
-        $this->count_mixed = true;
+        return count($this->files_with_analysis_results);
     }
 
-    public function updateFile(string $file_path, bool $dry_run): void
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function markFileChanged(string $file_path): void
     {
+        $this->changed_files[$file_path] = true;
+    }
+
+    /**
+     * Writes the contents of a changed file. A dry run keeps them in memory, for the next change of the file and for
+     * renderDryRun().
+     */
+    public function setChangedContents(
+        string $file_path,
+        string $original_contents,
+        string $contents,
+        bool $dry_run,
+    ): void {
+        $this->markFileChanged($file_path);
+
+        if ($dry_run) {
+            $this->original_contents[$file_path] ??= $original_contents;
+            $this->file_provider->setOpenContents($file_path, $contents);
+        } else {
+            $this->file_provider->setContents($file_path, $contents);
+        }
+    }
+
+    private function renderDryRun(UnifiedDiffRenderer $diff_renderer): void
+    {
+        $index = 0;
+
+        foreach ($this->original_contents as $file_path => $original_contents) {
+            echo $diff_renderer->render(
+                ++$index,
+                str_replace('\\', '/', $this->config->shortenFileName($file_path)),
+                $file_path,
+                $original_contents,
+                $this->file_provider->getContents($file_path),
+            );
+        }
+    }
+
+    public function updateFile(
+        string $file_path,
+        bool $dry_run,
+        ?UnifiedDiffRenderer $diff_renderer = null,
+    ): void {
         FileManipulationBuffer::add(
             $file_path,
             FunctionDocblockManipulator::getManipulationsForFile($file_path),
@@ -1293,7 +1498,8 @@ final class Analyzer
         );
 
         $last_start = PHP_INT_MAX;
-        $existing_contents = $this->file_provider->getContents($file_path);
+        $original_contents = $this->file_provider->getContents($file_path);
+        $existing_contents = $original_contents;
 
         foreach ($file_manipulations as $manipulation) {
             if ($manipulation->start <= $last_start) {
@@ -1302,28 +1508,37 @@ final class Analyzer
             }
         }
 
-        if ($dry_run) {
-            echo $file_path . ':' . "\n";
-
-            $differ = new Differ(
-                new StrictUnifiedDiffOutputBuilder([
-                    'fromFile' => $file_path,
-                    'toFile' => $file_path,
-                ]),
-            );
-
-            echo $differ->diff($this->file_provider->getContents($file_path), $existing_contents);
-
+        if ($existing_contents === $original_contents) {
             return;
         }
 
-        $this->progress->alterFileDone($file_path);
+        $relative_path = str_replace('\\', '/', $this->config->shortenFileName($file_path));
 
-        $this->file_provider->setContents($file_path, $existing_contents);
+        $this->setChangedContents($file_path, $original_contents, $existing_contents, $dry_run);
+
+        if ($dry_run) {
+            return;
+        }
+
+        if ($diff_renderer) {
+            echo $diff_renderer->render(
+                $this->getChangedFilesCount(),
+                $relative_path,
+                $file_path,
+                $original_contents,
+                $existing_contents,
+            );
+        }
+
+        // the title of a shown diff already tells which file is altered
+        if (!$diff_renderer?->show_diff) {
+            $this->progress->alterFileDone($relative_path);
+        }
     }
 
     /**
      * @return list<IssueData>
+     * @psalm-mutation-free
      */
     public function getExistingIssuesForFile(string $file_path, int $start, int $end, ?string $issue_type = null): array
     {
@@ -1344,6 +1559,9 @@ final class Analyzer
         return $applicable_issues;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function removeExistingDataForFile(string $file_path, int $start, int $end, ?string $issue_type = null): void
     {
         if (isset($this->existing_issues[$file_path])) {
@@ -1391,6 +1609,7 @@ final class Analyzer
 
     /**
      * @return array<string, FileMapType>
+     * @psalm-mutation-free
      */
     public function getFileMaps(): array
     {
@@ -1421,6 +1640,7 @@ final class Analyzer
 
     /**
      * @return FileMapType
+     * @psalm-mutation-free
      */
     public function getMapsForFile(string $file_path): array
     {
@@ -1439,16 +1659,111 @@ final class Analyzer
         return $this->possible_method_param_types;
     }
 
-    public function addMutableClass(string $fqcln): void
-    {
-        $this->mutable_classes[strtolower($fqcln)] = true;
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addPossibleMethodParamType(
+        Codebase $codebase,
+        MethodIdentifier $declaring_method_id,
+        int $offset,
+        Union $type,
+    ): void {
+        $method_id_lc = strtolower((string) $declaring_method_id);
+
+        if (!($this->param_type_inference_targets[$method_id_lc]
+            ??= $this->isParamTypeInferenceTarget($codebase, $declaring_method_id))
+        ) {
+            return;
+        }
+
+        $this->possible_method_param_types[$method_id_lc][$offset] = self::combinePossibleParamTypes(
+            $this->possible_method_param_types[$method_id_lc][$offset] ?? null,
+            $type,
+            $codebase,
+        );
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function combinePossibleParamTypes(?Union $possible_type, Union $type, Codebase $codebase): Union
+    {
+        if ($possible_type !== null && self::holdsAbsorbingMixed($possible_type)) {
+            return $possible_type;
+        }
+
+        if (self::holdsAbsorbingMixed($type)) {
+            return Type::getMixed();
+        }
+
+        return Type::combineUnionTypes($possible_type, $type, $codebase);
+    }
+
+    /**
+     * A plain mixed stays through every later combination (TypeCombiner::scrapeTypeProperties()), so
+     * ClassLikes::findPossibleMethodParamTypes() skips the param whatever else is passed to it. Other mixed types are
+     * not proven to: a mixed from a loop isset is dropped next to other types, and a union that failed reconciliation
+     * is dropped when combined with one that did not.
+     *
+     * @psalm-pure
+     */
+    private static function holdsAbsorbingMixed(Union $type): bool
+    {
+        $mixed = $type->getAtomicTypes()['mixed'] ?? null;
+
+        return $mixed !== null
+            && $mixed::class === TMixed::class
+            && !$mixed->from_loop_isset
+            && !$type->failed_reconciliation;
+    }
+
+    /**
+     * Whether usage-inferred param types are recorded for a method. They are for every method that
+     * ClassLikes::findPossibleMethodParamTypes() can use: it visits the non-trait classes in the project directories
+     * and takes the methods those declare, if they have a location and the file is reportable. The config fixes the
+     * project directories for the whole run, in every process, while the reportable files can still grow (a plugin
+     * hook), so only the part of the reader's test that cannot change is applied here.
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isParamTypeInferenceTarget(Codebase $codebase, MethodIdentifier $declaring_method_id): bool
+    {
+        try {
+            $class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+
+        $method_storage = $class_storage->methods[$declaring_method_id->method_name] ?? null;
+
+        return $method_storage === null
+            || ($method_storage->location !== null
+                && !$class_storage->is_trait
+                && $class_storage->location !== null
+                && $this->config->isInProjectDirs($class_storage->location->file_path));
+    }
+
+    /**
+     * @param CapabilitySet $capabilities
+     * @psalm-external-mutation-free
+     */
+    public function addMutableClass(string $fqcln, int $capabilities): void
+    {
+        $fqcln = strtolower($fqcln);
+        $this->mutable_classes[$fqcln] = ($this->mutable_classes[$fqcln] ?? Capabilities::NONE) | $capabilities;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
     public function setAnalyzedMethod(string $file_path, string $method_id, bool $is_constructor = false): void
     {
         $this->analyzed_methods[$file_path][$method_id] = $is_constructor ? 2 : 1;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public function isMethodAlreadyAnalyzed(string $file_path, string $method_id, bool $is_constructor = false): bool
     {
         if ($is_constructor) {
@@ -1481,13 +1796,37 @@ final class Analyzer
 
         $progress->debug('Analyzing ' . $file_analyzer->getFilePath() . "\n");
 
-        $file_analyzer->analyze();
+        $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
+
+        try {
+            $file_analyzer->analyze();
+        } catch (Throwable $e) {
+            CrashContext::recordFile($e, 'analysing', $file_path);
+            throw $e;
+        }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        // the statements of the file are only needed again by the few analyses of other files that look into it, which
+        // fetch them again. A diff run compares the next version of the file with them, and an editor analyses the file
+        // again on each change.
+        if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
+            $codebase->statements_provider->evictStatements($file_path);
+        }
+
         $has_error = false;
         $has_info = false;
+
+        if ($perf_start !== null) {
+            Perf\Collector::analysisEnd(
+                $file_path,
+                $file_name,
+                $perf_start,
+                count(IssueBuffer::getIssuesDataForFile($file_path)),
+            );
+        }
 
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
             switch ($issue->severity) {

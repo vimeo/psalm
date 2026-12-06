@@ -99,6 +99,7 @@ class DOMImplementation
     // {
     // }
 
+    /** @psalm-capabilities read-props */
     public function hasFeature(string $feature, string $version): bool {}
 
     /**
@@ -156,7 +157,7 @@ class DOMNode
      */
     public ?DOMNamedNodeMap $attributes;
     /** @readonly */
-    public DOMDocument $ownerDocument;
+    public ?DOMDocument $ownerDocument;
     /** @readonly */
     public ?string $namespaceURI;
     public string $prefix;
@@ -169,6 +170,8 @@ class DOMNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function appendChild(DOMNode $node) {}
 
@@ -187,31 +190,43 @@ class DOMNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
      */
     public function cloneNode(bool $deep = false) {}
 
+    /** @psalm-capabilities read-props */
     public function getLineNo(): int {}
 
+    /** @psalm-capabilities read-props */
     public function getNodePath(): ?string {}
 
+    /** @psalm-capabilities read-props */
     public function hasAttributes(): bool {}
 
+    /** @psalm-capabilities read-props */
     public function hasChildNodes(): bool {}
 
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function insertBefore(DOMNode $node, ?DOMNode $child = null) {}
 
+    /** @psalm-capabilities read-props */
     public function isDefaultNamespace(string $namespace): bool {}
 
+    /** @psalm-capabilities read-props */
     public function isSameNode(DOMNode $otherNode): bool {}
 
+    /** @psalm-capabilities read-props */
     public function isSupported(string $feature, string $version): bool {}
 
+    /** @psalm-capabilities read-props */
     public function lookupNamespaceURI(?string $prefix): ?string {}
 
+    /** @psalm-capabilities read-props */
     public function lookupPrefix(string $namespace): ?string {}
 
     public function normalize(): void {}
@@ -225,6 +240,8 @@ class DOMNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($child) -> return
+     * @psalm-taint-specialize
      */
     public function replaceChild(DOMNode $node, DOMNode $child) {}
 }
@@ -244,7 +261,7 @@ class DOMNameSpaceNode
     /** @readonly */
     public ?string $namespaceURI;
     /** @readonly */
-    public DOMDocument $ownerDocument;
+    public ?DOMDocument $ownerDocument;
     /** @readonly */
     public ?DOMNode $parentNode;
 }
@@ -391,18 +408,24 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMCdataSection|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createCDATASection(string $data) {}
 
     /**
      * @return DOMComment|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createComment(string $data) {}
 
     /**
      * @throws DOMException
      * @php-from 8.1
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createComment(string $data): DOMComment {}
 
@@ -421,12 +444,16 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMElement|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($value) -> return
+     * @psalm-taint-specialize
      */
     public function createElement(string $localName, string $value = '') {}
 
     /**
      * @return DOMElement|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($value) -> return
+     * @psalm-taint-specialize
      */
     public function createElementNS(?string $namespace, string $qualifiedName, string $value = '') {}
 
@@ -439,48 +466,70 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMProcessingInstruction|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createProcessingInstruction(string $target, string $data = '') {}
 
     /**
      * @return DOMText|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createTextNode(string $data) {}
 
     /**
      * @throws DOMException
      * @php-from 8.1
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createTextNode(string $data): DOMText {}
 
+    /** @psalm-capabilities read-props */
     public function getElementById(string $elementId): ?DOMElement {}
 
-    /** @return DOMNodeList<DOMElement> */
+    /**
+     * @return DOMNodeList<DOMElement>
+     * @psalm-capabilities read-props
+     */
     public function getElementsByTagName(string $qualifiedName): DOMNodeList {}
 
-    /** @return DOMNodeList<DOMElement> */
+    /**
+     * @return DOMNodeList<DOMElement>
+     * @psalm-capabilities read-props
+     */
     public function getElementsByTagNameNS(string $namespace, string $localName): DOMNodeList {}
 
     /**
      * @return DOMNodeList<DOMElement>
      * @php-from 8.0.3
+     * @psalm-capabilities read-props
      */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
 
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function importNode(DOMNode $node, bool $deep = false) {}
 
     /**
      * @return bool
      * @psalm-ignore-falsable-return
+     *
+     * @psalm-taint-sink file $filename
+     * @psalm-taint-sink ssrf $filename
+     * @psalm-taint-sink url_component $filename
+     * @psalm-taint-sink url_path $filename
      **/
     public function load(string $filename, int $options = 0) {}
 
     /**
+     * @param non-empty-string $source
      * @return bool
      * @psalm-ignore-falsable-return
      */
@@ -496,15 +545,28 @@ class DOMDocument extends DOMNode implements DOMParentNode
      */
     public function save(string $filename, int $options = 0) {}
 
-    /** @return bool */
+    /**
+     * @param non-empty-string $source
+     * @return bool
+     */
     public function loadHTML(string $source, int $options = 0) {}
 
-    /** @return bool */
+    /**
+     * @return bool
+     *
+     * @psalm-taint-sink file $filename
+     * @psalm-taint-sink ssrf $filename
+     * @psalm-taint-sink url_component $filename
+     * @psalm-taint-sink url_path $filename
+     */
     public function loadHTMLFile(string $filename, int $options = 0) {}
 
     /**
      * @return string|false
      * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function saveHTML(?DOMNode $node = null) {}
 
@@ -517,6 +579,9 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return string|false
      * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function saveXML(?DOMNode $node = null, int $options = 0) {}
 
@@ -539,6 +604,8 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function adoptNode(DOMNode $node) {}
 
@@ -567,6 +634,7 @@ class DOMNodeList implements Traversable
     /**
      * @return TNode|null
      * @psalm-ignore-nullable-return
+     * @psalm-capabilities read-props
      */
     public function item(int $index) {}
 }
@@ -582,11 +650,13 @@ class DOMNodeList implements Traversable, Countable
     /** @readonly */
     public int $length;
 
+    /** @psalm-capabilities read-props */
     public function count(): int {}
 
     /**
      * @return TNode|null
      * @psalm-ignore-nullable-return
+     * @psalm-capabilities read-props
      */
     public function item(int $index) {}
 }
@@ -602,14 +672,19 @@ class DOMNodeList implements IteratorAggregate, Countable
     /** @readonly */
     public int $length;
 
+    /** @psalm-capabilities read-props */
     public function count(): int {}
 
-    /** @return Iterator<int, TNode> */
+    /**
+     * @return Iterator<int, TNode>
+     * @psalm-capabilities read-props
+     */
     public function getIterator() : Iterator {}
 
     /**
      * @return TNode|null
      * @psalm-ignore-nullable-return
+     * @psalm-capabilities read-props
      */
     public function item(int $index) {}
 }
@@ -623,18 +698,26 @@ class DOMNamedNodeMap implements Traversable, Countable
     /** @readonly */
     public int $length;
 
-    /** @return TNode|null */
+    /**
+     * @return TNode|null
+     * @psalm-capabilities read-props
+     */
     public function getNamedItem(string $qualifiedName): ?DOMNode {}
 
-    /** @return TNode|null */
+    /**
+     * @return TNode|null
+     * @psalm-capabilities read-props
+     */
     public function getNamedItemNS(?string $namespace, string $localName): ?DOMNode {}
 
     /**
      * @return TNode|null
      * @psalm-ignore-nullable-return
+     * @psalm-capabilities read-props
      */
     public function item(int $index): ?DOMNode {}
 
+    /** @psalm-capabilities read-props */
     public function count(): int {}
 }
 
@@ -649,21 +732,32 @@ class DOMNamedNodeMap implements IteratorAggregate, Countable
     /** @readonly */
     public int $length;
 
-    /** @return TNode|null */
+    /**
+     * @return TNode|null
+     * @psalm-capabilities read-props
+     */
     public function getNamedItem(string $qualifiedName): ?DOMNode {}
 
-    /** @return TNode|null */
+    /**
+     * @return TNode|null
+     * @psalm-capabilities read-props
+     */
     public function getNamedItemNS(?string $namespace, string $localName): ?DOMNode {}
 
     /**
      * @return TNode|null
      * @psalm-ignore-nullable-return
+     * @psalm-capabilities read-props
      */
     public function item(int $index): ?DOMNode {}
 
+    /** @psalm-capabilities read-props */
     public function count(): int {}
 
-    /** @return Iterator<string, TNode> */
+    /**
+     * @return Iterator<string, TNode>
+     * @psalm-capabilities read-props
+     */
     public function getIterator() : Iterator {}
 }
 
@@ -682,6 +776,7 @@ class DOMCharacterData extends DOMNode implements DOMChildNode
     /**
      * @return string|false
      * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
      */
     public function substringData(int $offset, int $count) {}
 
@@ -733,6 +828,7 @@ class DOMAttr extends DOMNode
 
     public function __construct(string $name, string $value = '') {}
 
+    /** @psalm-capabilities read-props */
     public function isId(): bool {}
 }
 
@@ -769,36 +865,49 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
 
     public function __construct(string $qualifiedName, ?string $value = null, string $namespace = '') {}
 
+    /** @psalm-capabilities read-props */
     public function getAttribute(string $qualifiedName): string {}
 
+    /** @psalm-capabilities read-props */
     public function getAttributeNS(?string $namespace, string $localName): string {}
 
     /**
      * @return DOMAttr|DOMNameSpaceNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
      */
     public function getAttributeNode(string $qualifiedName) {}
 
     /**
      * @return DOMAttr|DOMNameSpaceNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
      */
     public function getAttributeNodeNS(?string $namespace, string $localName) {}
 
-    /** @return DOMNodeList<DOMElement> */
+    /**
+     * @return DOMNodeList<DOMElement>
+     * @psalm-capabilities read-props
+     */
     public function getElementsByTagName(string $qualifiedName): DOMNodeList {}
 
-    /** @return DOMNodeList<DOMElement> */
+    /**
+     * @return DOMNodeList<DOMElement>
+     * @psalm-capabilities read-props
+     */
     public function getElementsByTagNameNS(string $namespace, string $localName): DOMNodeList {}
 
     /**
      * @return DOMNodeList<DOMElement>
      * @php-from 8.0.3
+     * @psalm-capabilities read-props
      */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
 
+    /** @psalm-capabilities read-props */
     public function hasAttribute(string $qualifiedName): bool {}
 
+    /** @psalm-capabilities read-props */
     public function hasAttributeNS(?string $namespace, string $localName): bool {}
 
     public function removeAttribute(string $qualifiedName): bool {}
@@ -878,10 +987,12 @@ class DOMText extends DOMCharacterData
 
     public function __construct(string $data = '') {}
 
+    /** @psalm-capabilities read-props */
     public function isWhitespaceInElementContent(): bool {}
 
     /**
      * @alias DOMText::isWhitespaceInElementContent
+     * @psalm-capabilities read-props
      */
     public function isElementContentWhitespace(): bool {}
 
@@ -974,10 +1085,14 @@ class DOMXPath
     public DOMDocument $document;
     public bool $registerNodeNamespaces;
 
+    /**
+     * @psalm-flow ($document) -> return
+     * @psalm-taint-specialize
+     */
     public function __construct(DOMDocument $document, bool $registerNodeNS = true) {}
 
     /**
-     * @return DOMNodeList<DOMNode>|false
+     * @return DOMNodeList<DOMNode>|string|float|bool
      * @psalm-taint-sink xpath $expression
      */
     public function evaluate(string $expression, ?DOMNode $contextNode = null, bool $registerNodeNS = true): mixed {}
@@ -996,6 +1111,8 @@ class DOMXPath
 }
 
 namespace Dom {
+    \class_alias(\DOMException::class, 'Dom\DOMException');
+
     /** @since 8.4 */
     interface ParentNode
     {
@@ -1255,6 +1372,10 @@ namespace Dom {
 
         public static function createFromFile(string $path, int $options = 0, ?string $overrideEncoding = null): HTMLDocument {}
 
+        /**
+         * @psalm-flow ($source) -> return
+         * @psalm-taint-specialize
+         */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): HTMLDocument {}
     }
 
@@ -1271,6 +1392,10 @@ namespace Dom {
 
         public static function createFromFile(string $path, int $options = 0, ?string $overrideEncoding = null): XMLDocument {}
 
+        /**
+         * @psalm-flow ($source) -> return
+         * @psalm-taint-specialize
+         */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): XMLDocument {}
     }
 
@@ -1299,6 +1424,10 @@ namespace Dom {
         public Document $document;
         public bool $registerNodeNamespaces;
 
+        /**
+         * @psalm-flow ($document) -> return
+         * @psalm-taint-specialize
+         */
         public function __construct(Document $document, bool $registerNodeNS = true) {}
 
         /** @psalm-taint-sink xpath $expression */
@@ -1311,5 +1440,198 @@ namespace Dom {
         public function query(string $expression, ?Node $contextNode = null, bool $registerNodeNS = true): NodeList {}
 
         public static function quote(string $str): string {}
+    }
+
+    /** @since 8.4 */
+    class Implementation
+    {
+        /** @psalm-pure */
+        public function createDocumentType(string $qualifiedName, string $publicId, string $systemId): DocumentType {}
+
+        /** @psalm-pure */
+        public function createDocument(
+            ?string $namespace,
+            string $qualifiedName,
+            ?DocumentType $doctype = null
+        ): XMLDocument {}
+
+        /** @psalm-pure */
+        public function createHTMLDocument(?string $title = null): HTMLDocument {}
+    }
+
+    /**
+     * @template-implements \IteratorAggregate<string, Entity|Notation>
+     * @since 8.4
+     */
+    class DtdNamedNodeMap implements \IteratorAggregate, \Countable
+    {
+        /** @readonly */
+        public int $length;
+
+        /** @psalm-capabilities read-props */
+        public function item(int $index): Entity|Notation|null {}
+
+        /** @psalm-capabilities read-props */
+        public function getNamedItem(string $qualifiedName): Entity|Notation|null {}
+
+        /** @psalm-capabilities read-props */
+        public function getNamedItemNS(?string $namespace, string $localName): Entity|Notation|null {}
+
+        /**
+         * @psalm-capabilities read-props
+         * @return int<0, max>
+         */
+        public function count(): int {}
+
+        /**
+         * @psalm-capabilities read-props
+         * @return \Iterator<string, Entity|Notation>
+         */
+        public function getIterator(): \Iterator {}
+    }
+
+    /** @since 8.4 */
+    class CharacterData extends Node implements ChildNode
+    {
+        /** @readonly */
+        public ?Element $previousElementSibling;
+        /** @readonly */
+        public ?Element $nextElementSibling;
+        public string $data;
+        /** @readonly */
+        public int $length;
+
+        /** @psalm-capabilities read-props */
+        public function substringData(int $offset, int $count): string {}
+
+        /** @psalm-capabilities read-props|write-this-props */
+        public function appendData(string $data): void {}
+
+        /** @psalm-capabilities read-props|write-this-props */
+        public function insertData(int $offset, string $data): void {}
+
+        /** @psalm-capabilities read-props|write-this-props */
+        public function deleteData(int $offset, int $count): void {}
+
+        /** @psalm-capabilities read-props|write-this-props */
+        public function replaceData(int $offset, int $count, string $data): void {}
+
+        /** @psalm-capabilities read-props|write-props */
+        public function remove(): void {}
+
+        /**
+         * @psalm-capabilities read-props|write-props
+         * @param Node|string ...$nodes
+         */
+        public function before(...$nodes): void {}
+
+        /**
+         * @psalm-capabilities read-props|write-props
+         * @param Node|string ...$nodes
+         */
+        public function after(...$nodes): void {}
+
+        /**
+         * @psalm-capabilities read-props|write-props
+         * @param Node|string ...$nodes
+         */
+        public function replaceWith(...$nodes): void {}
+    }
+
+    /** @since 8.4 */
+    class Text extends CharacterData
+    {
+        /** @readonly */
+        public string $wholeText;
+
+        /** @psalm-capabilities read-props|write-props */
+        public function splitText(int $offset): Text {}
+    }
+
+    /** @since 8.4 */
+    class CDATASection extends Text {}
+
+    /** @since 8.4 */
+    class ProcessingInstruction extends CharacterData
+    {
+        /** @readonly */
+        public string $target;
+    }
+
+    /** @since 8.4 */
+    class Comment extends CharacterData {}
+
+    /** @since 8.4 */
+    class DocumentType extends Node implements ChildNode
+    {
+        /** @readonly */
+        public string $name;
+        /** @readonly */
+        public DtdNamedNodeMap $entities;
+        /** @readonly */
+        public DtdNamedNodeMap $notations;
+        /** @readonly */
+        public string $publicId;
+        /** @readonly */
+        public string $systemId;
+        /** @readonly */
+        public ?string $internalSubset;
+
+        /** @psalm-capabilities read-props|write-props */
+        public function remove(): void {}
+
+        /**
+         * @psalm-capabilities read-props|write-props
+         * @param Node|string ...$nodes
+         */
+        public function before(...$nodes): void {}
+
+        /**
+         * @psalm-capabilities read-props|write-props
+         * @param Node|string ...$nodes
+         */
+        public function after(...$nodes): void {}
+
+        /**
+         * @psalm-capabilities read-props|write-props
+         * @param Node|string ...$nodes
+         */
+        public function replaceWith(...$nodes): void {}
+    }
+
+    /** @since 8.4 */
+    class Entity extends Node
+    {
+        /** @readonly */
+        public ?string $publicId;
+        /** @readonly */
+        public ?string $systemId;
+        /** @readonly */
+        public ?string $notationName;
+    }
+
+    /** @since 8.4 */
+    class EntityReference extends Node {}
+
+    /** @since 8.4 */
+    class Notation extends Node
+    {
+        /** @readonly */
+        public string $publicId;
+        /** @readonly */
+        public string $systemId;
+    }
+
+    /**
+     * @psalm-immutable
+     * @since 8.4
+     */
+    final class NamespaceInfo
+    {
+        public ?string $prefix;
+        public ?string $namespaceURI;
+        public Element $element;
+
+        private function __construct() {}
     }
 }

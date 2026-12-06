@@ -11,6 +11,7 @@ use Psalm\Storage\MethodStorage;
 
 /**
  * @internal
+ * @psalm-immutable
  */
 final class NoDiscardAnalyzer
 {
@@ -27,6 +28,7 @@ final class NoDiscardAnalyzer
      * so `$context->insideUse()` is already true by the time the call is reached.
      *
      * @param ?ClassLikeStorage $class_storage the class the call resolved through, for methods
+     * @psalm-mutation-free
      */
     public static function isDiscardReported(
         Context $context,
@@ -37,7 +39,6 @@ final class NoDiscardAnalyzer
         if (!$storage->no_discard
             || $is_first_class_callable
             || $context->collect_initializations
-            || $context->collect_mutations
             || $context->inside_unset
             || $context->insideUse()
         ) {

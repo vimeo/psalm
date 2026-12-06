@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace Psalm\Plugin;
 
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\NamedArguments;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+/**
+ * @api
+ * @psalm-mutable
+ * @psalm-import-type CapabilitySet from Capabilities
+ */
 final class DynamicFunctionStorage
 {
     /**
@@ -33,15 +40,16 @@ final class DynamicFunctionStorage
     public array $templates = [];
 
     /**
-     * Determines if a function can be called with named arguments.
+     * Determines how a function can be called with named arguments.
      */
-    public bool $allow_named_arg_calls = true;
+    public ?NamedArguments $named_arguments = null;
 
     /**
      * Function purity.
-     * If function is pure then plugin hook should set it to true.
+     *
+     * @var CapabilitySet
      */
-    public bool $pure = false;
+    public int $capabilities = Capabilities::ALL;
 
     /**
      * Determines if a function can be called with a various number of arguments.
@@ -50,6 +58,7 @@ final class DynamicFunctionStorage
 
     /**
      * @internal
+     * @psalm-capabilities read-props
      */
     public function toFunctionStorage(string $function_cased_name): FunctionStorage
     {
@@ -57,8 +66,8 @@ final class DynamicFunctionStorage
         $storage->cased_name = $function_cased_name;
         $storage->setParams($this->params);
         $storage->return_type = $this->return_type;
-        $storage->allow_named_arg_calls = $this->allow_named_arg_calls;
-        $storage->pure = $this->pure;
+        $storage->named_arguments = $this->named_arguments;
+        $storage->capabilities = $this->capabilities;
         $storage->variadic = $this->variadic;
 
         if (!empty($this->templates)) {

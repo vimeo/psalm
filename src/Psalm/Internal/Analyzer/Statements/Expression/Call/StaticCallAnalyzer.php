@@ -5,35 +5,53 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
+use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\DataFlow\TaintSource;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
-use function array_merge;
+use function assert;
 use function count;
 use function in_array;
-use function md5;
+use function is_string;
+use function str_contains;
 use function strtolower;
 
 /**
@@ -48,12 +66,57 @@ final class StaticCallAnalyzer extends CallAnalyzer
         ?TemplateResult $template_result = null,
     ): bool {
         NullsafeChainState::reset($stmt);
+        MethodCallPurityAnalyzer::resetReturnsThis($stmt);
+
+        if (self::analyzeParentPropertyHookCall($statements_analyzer, $stmt, $context)) {
+            return true;
+        }
 
         $method_id = null;
 
         $lhs_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
+
+        // unlike static::, a class it names (parent::, self::, A::) has the call run that method, and no override
+        if ($stmt->class instanceof PhpParser\Node\Name
+            && $stmt->class->toLowerString() !== 'static'
+            && !$stmt->isFirstClassCallable()
+        ) {
+            foreach ($stmt->getArgs() as $arg) {
+                $arg->value->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+            }
+        }
+
+        // parent::/self::, and A:: naming a class `$this` is an object of, run the method on `$this`, an object of
+        // its class (see InheritedMethodTaints)
+        if ($stmt->class instanceof PhpParser\Node\Name
+            && $stmt->class->toLowerString() !== 'static'
+            && !$stmt->isFirstClassCallable()
+            && isset($context->vars_in_scope['$this'])
+        ) {
+            $named_class = in_array($stmt->class->toLowerString(), ['parent', 'self'], true)
+                ? null
+                : ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->class, $statements_analyzer->getAliases());
+
+            foreach ($context->vars_in_scope['$this']->getAtomicTypes() as $this_atomic) {
+                if ($this_atomic instanceof TNamedObject
+                    && ($named_class === null
+                        || strtolower($named_class) === strtolower($this_atomic->value)
+                        || ($codebase->classlike_storage_provider->has($this_atomic->value)
+                            && $codebase->classlikes->classExtends($this_atomic->value, $named_class)))
+                ) {
+                    $stmt->setAttribute(InheritedMethodTaints::BODY_CLASS_ATTRIBUTE, $this_atomic->value);
+
+                    foreach ($stmt->getArgs() as $arg) {
+                        $arg->value->setAttribute(InheritedMethodTaints::BODY_CLASS_ATTRIBUTE, $this_atomic->value);
+                    }
+                }
+            }
+        }
+
+        // collected by the atomic analyzers; a call nothing describes may do anything
+        $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, null);
         $source = $statements_analyzer->getSource();
 
         $config = $codebase->config;
@@ -86,32 +149,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
                     $fq_class_name = $class_storage->name;
-
-                    if ($context->collect_initializations
-                        && isset($stmt->name->name)
-                        && $stmt->name->name === '__construct'
-                        && isset($class_storage->declaring_method_ids['__construct'])) {
-                        $construct_fq_class_name = $class_storage->declaring_method_ids['__construct']->fq_class_name;
-                        $construct_class_storage = $codebase->classlike_storage_provider->get($construct_fq_class_name);
-                        $construct_fq_class_name = $construct_class_storage->name;
-
-                        foreach ($construct_class_storage->properties as $property_name => $property_storage) {
-                            if ($property_storage->is_promoted
-                                && isset($context->vars_in_scope['$this->' . $property_name])) {
-                                $context_type = $context->vars_in_scope['$this->' . $property_name];
-                                $context->vars_in_scope['$this->' . $property_name] = $context_type->setProperties(
-                                    [
-                                        'initialized_class' => $construct_fq_class_name,
-                                        'initialized' => true,
-                                    ],
-                                );
-                            }
-                        }
-                    }
                 } elseif ($context->self) {
                     if ($stmt->class->getFirst() === 'static' && isset($context->vars_in_scope['$this'])) {
-                        $fq_class_name = (string) $context->vars_in_scope['$this'];
                         $lhs_type = $context->vars_in_scope['$this'];
+                        $this_atomic = $lhs_type->isSingleAtomic() ? $lhs_type->getSingleAtomic() : null;
+                        $fq_class_name = $this_atomic instanceof TNamedObject ? $this_atomic->value : $context->self;
                     } else {
                         $fq_class_name = $context->self;
                     }
@@ -126,27 +168,39 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
 
                 if ($context->isPhantomClass($fq_class_name)) {
+                    self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
                     return true;
                 }
             } else {
                 $aliases = $statements_analyzer->getAliases();
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->file_reference_provider->addMethodReferenceToClassMember(
-                        $context->calling_method_id,
-                        'use:' . $stmt->class->getFirst() . ':' . md5($statements_analyzer->getFilePath()),
-                        false,
-                    );
-                }
 
                 $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
                     $stmt->class,
                     $aliases,
                 );
 
+                if ($context->calling_method_id
+                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
+                ) {
+                    $codebase->addReferenceToUseAlias(
+                        $stmt->class->getFirst(),
+                        $statements_analyzer->getFilePath(),
+                        $context,
+                    );
+                }
+
                 if ($context->isPhantomClass($fq_class_name)) {
+                    self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
+                    ArgumentsAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+                        null,
+                        null,
+                        $context,
+                    );
+
                     return true;
                 }
 
@@ -156,9 +210,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $self_storage = $codebase->classlike_storage_provider->get($context->self);
 
                     if (isset($self_storage->used_traits[strtolower($fq_class_name)])) {
+                        ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class);
+
                         $fq_class_name = $context->self;
                         $does_class_exist = true;
                     }
+                }
+
+                if (!$does_class_exist
+                    && ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
+                ) {
+                    $does_class_exist = true;
                 }
 
                 if (!isset($context->phantom_classes[strtolower($fq_class_name)])
@@ -169,20 +231,56 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $fq_class_name,
                         new CodeLocation($source, $stmt->class),
                         !$context->collect_initializations
-                            && !$context->collect_mutations
-                            ? $context->self
-                            : null,
-                        !$context->collect_initializations
-                            && !$context->collect_mutations
-                            ? $context->calling_method_id
+                            ? $context
                             : null,
                         $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(false, false, false, true, context: $context),
+                        new ClassLikeNameOptions(
+                            false,
+                            false,
+                            false,
+                            true,
+                            context: $context,
+                            required_at_runtime: true,
+                        ),
                         $context->check_classes,
                     );
                 }
 
                 if (!$does_class_exist) {
+                    self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
+                    // PHP resolves the class first: the arguments of a call of a class that is missing are never
+                    // evaluated, but where the classes aren't checked the call may well run
+                    if (!$context->check_classes) {
+                        ArgumentsAnalyzer::analyze(
+                            $statements_analyzer,
+                            $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+                            null,
+                            null,
+                            $context,
+                        );
+                    } elseif ($statements_analyzer->data_flow_graph && !$stmt->isFirstClassCallable()) {
+                        // not evaluated, but written: the variables its arguments name are used by it
+                        $variables = (new NodeFinder())->findInstanceOf(
+                            $stmt->getArgs(),
+                            PhpParser\Node\Expr\Variable::class,
+                        );
+
+                        foreach ($variables as $variable) {
+                            $variable_type = is_string($variable->name)
+                                ? $context->vars_in_scope['$' . $variable->name] ?? null
+                                : null;
+
+                            foreach ($variable_type !== null ? $variable_type->parent_nodes : [] as $parent_node) {
+                                $statements_analyzer->data_flow_graph->addPath(
+                                    $parent_node,
+                                    DataFlowNode::getForVariableUse(),
+                                    'variable-use',
+                                );
+                            }
+                        }
+                    }
+
                     return $does_class_exist !== false;
                 }
             }
@@ -190,7 +288,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
             if ($codebase->store_node_types
                 && $fq_class_name
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 $codebase->analyzer->addNodeReference(
                     $statements_analyzer->getFilePath(),
@@ -207,8 +304,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $context->inside_general_use = true;
             ExpressionAnalyzer::analyze($statements_analyzer, $stmt->class, $context);
             $context->inside_general_use = $was_inside_general_use;
-            $lhs_type = $statements_analyzer->node_data->getType($stmt->class) ?? Type::getMixed();
+            $lhs_type = TypeExpander::expandTemplateKeyOfAndValueOf(
+                $codebase,
+                $statements_analyzer->node_data->getType($stmt->class) ?? Type::getMixed(),
+            );
         }
+
+        self::analyzeMethodName($statements_analyzer, $stmt, $context);
 
         if (!$lhs_type) {
             if (ArgumentsAnalyzer::analyze(
@@ -216,7 +318,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 null,
                 null,
-                true,
                 $context,
             ) === false) {
                 return false;
@@ -228,30 +329,30 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $has_mock = false;
         $moved_call = false;
         $has_existing_method = false;
+        $args_analyzed = false;
 
         // `$a?->b()::c()` short-circuits the whole chain: null is not a class to call, it is the result
         $class_state = $stmt->class instanceof PhpParser\Node\Expr && $lhs_type->isNullable()
             ? NullsafeChainState::of($stmt->class)
             : NullsafeChainState::None;
 
-        foreach ($lhs_type->getAtomicTypes() as $lhs_type_part) {
-            AtomicStaticCallAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $lhs_type_part,
-                $lhs_type->ignore_nullable_issues || $class_state === NullsafeChainState::ShortCircuit,
-                $moved_call,
-                $has_mock,
-                $has_existing_method,
-                $template_result,
-            );
-        }
+        self::analyzeAtomicCalls(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $lhs_type->getAtomicTypes(),
+            $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
+            $moved_call,
+            $has_mock,
+            $has_existing_method,
+            $args_analyzed,
+            $template_result,
+        );
 
         if ($class_state !== NullsafeChainState::None) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
-            $class_state->afterLink($stmt_type && $stmt_type->isNullable())->markOn($stmt);
+            $class_state->afterLink($stmt_type)->markOn($stmt);
 
             if ($stmt_type && !$stmt_type->isNullable()) {
                 $statements_analyzer->node_data->setType(
@@ -262,7 +363,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if (!$stmt->isFirstClassCallable() && !$has_existing_method) {
-            return self::checkMethodArgs(
+            return $args_analyzed || self::checkMethodArgs(
                 $method_id,
                 $stmt->getArgs(),
                 new TemplateResult([], []),
@@ -273,12 +374,320 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
-            $context->removeMutableObjectVars();
+            // a method that cannot write properties or globals leaves every refinement in place
+            $context->removeMutableObjectVars(
+                false,
+                NewAnalyzer::getCalleeCapabilities($stmt) ?? Capabilities::ALL,
+            );
         }
 
         if (!$statements_analyzer->node_data->getType($stmt)) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
+
+        return true;
+    }
+
+    /**
+     * Analyses the call on each class it can be made on, with each method its name can be
+     *
+     * @param array<Atomic> $lhs_type_parts
+     */
+    private static function analyzeAtomicCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        array $lhs_type_parts,
+        bool $ignore_nullable_issues,
+        bool &$moved_call,
+        bool &$has_mock,
+        bool &$has_existing_method,
+        bool &$args_analyzed,
+        ?TemplateResult $template_result,
+    ): void {
+        // `A::$name()` with `$name` one of known strings calls each of those methods
+        $name = $stmt->name;
+        $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
+
+        // a call to one of several methods asserts only what each method it can run asserts
+        $targets_if_true_assertions = [];
+        $targets_if_false_assertions = [];
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall(
+            $stmt,
+            $context,
+            count($lhs_type_parts) * count($method_names),
+        );
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            foreach ($method_names as $method_name) {
+                $union_receiver_assertions?->startReceiver();
+
+                $stmt->name = $method_name;
+                $had_existing_method = $has_existing_method;
+                $has_existing_method = false;
+
+                try {
+                    AtomicStaticCallAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $ignore_nullable_issues,
+                        $moved_call,
+                        $has_mock,
+                        $has_existing_method,
+                        $args_analyzed,
+                        $template_result,
+                    );
+                } finally {
+                    $stmt->name = $name;
+                }
+
+                $found_method = $has_existing_method;
+                $has_existing_method = $had_existing_method || $found_method;
+
+                $fq_class_name = match (true) {
+                    $lhs_type_part instanceof TNamedObject => $lhs_type_part->value,
+                    $lhs_type_part instanceof TLiteralClassString => $lhs_type_part->value,
+                    $lhs_type_part instanceof TClassString => $lhs_type_part->as_type?->value,
+                    default => null,
+                };
+
+                // a method that never returns leaves what the other classes assert
+                $never_returns = $found_method
+                    && $fq_class_name !== null
+                    && $method_name instanceof PhpParser\Node\Identifier
+                    && UnionReceiverAssertions::neverReturn(
+                        $statements_analyzer->getCodebase(),
+                        [$fq_class_name . '::' . $method_name->toLowerString()],
+                    );
+
+                // __callStatic() asserts nothing, and null has no method to call
+                if (!$never_returns && ($found_method || !$lhs_type_part instanceof TNull)) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
+                if (count($lhs_type_parts) * count($method_names) > 1) {
+                    // nor does a call of a class without the method return
+                    if ($found_method && !$never_returns) {
+                        $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
+                            ?? [];
+                        $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
+                            ?? [];
+                    }
+
+                    $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
+                    $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
+                }
+            }
+        }
+
+        $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
+
+        if ($targets_if_true_assertions && $targets_if_false_assertions) {
+            $statements_analyzer->node_data->setIfTrueAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_true_assertions),
+            );
+            $statements_analyzer->node_data->setIfFalseAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_false_assertions),
+            );
+        }
+    }
+
+    /**
+     * `parent::$property::get()` and `parent::$property::set($value)`, in a hook of that property, run the hook
+     * of the parent class, or read and write the property where it has none.
+     */
+    /**
+     * Marks the properties of the class of a constructor that `parent::__construct()` or `Ancestor::__construct()`
+     * runs as initialized, where the analysis of its body doesn't
+     *
+     * @internal
+     */
+    public static function markInitializedByAncestorConstructor(
+        Codebase $codebase,
+        Context $context,
+        ClassLikeStorage $construct_class_storage,
+    ): void {
+        assert($context->self !== null);
+        $self_storage = $codebase->classlike_storage_provider->get($context->self);
+        $construct_fq_class_name = $construct_class_storage->name;
+
+        foreach ($construct_class_storage->properties as $property_name => $property_storage) {
+            if ($property_storage->is_promoted
+                && isset($context->vars_in_scope['$this->' . $property_name])
+                && self::isPropertyOf($self_storage, $property_name, $construct_class_storage)
+            ) {
+                $context_type = $context->vars_in_scope['$this->' . $property_name];
+                $context->vars_in_scope['$this->' . $property_name] = $context_type->setProperties(
+                    [
+                        'initialized_class' => $construct_fq_class_name,
+                        'initialized' => true,
+                    ],
+                );
+            }
+        }
+
+        // the constructor of a stubbed class isn't analysed (a stub has no body, and the real constructor is in
+        // another file): the properties of its class, and of the stubbed classes it extends, are taken as initialized
+        // by it
+        $stubbed_class_storage = $construct_class_storage;
+        while ($stubbed_class_storage->stubbed) {
+            foreach ($stubbed_class_storage->properties as $property_name => $property_storage) {
+                $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
+                if (!$property_storage->is_static
+                    && (!$context_type || !$context_type->initialized)
+                    && self::isPropertyOf($self_storage, $property_name, $stubbed_class_storage)
+                ) {
+                    $context->vars_in_scope['$this->' . $property_name]
+                        = ($property_storage->type ?? Type::getMixed())->setProperties([
+                            'initialized_class' => $construct_fq_class_name,
+                            'initialized' => true,
+                        ]);
+                }
+            }
+
+            if ($stubbed_class_storage->parent_class === null) {
+                break;
+            }
+
+            $stubbed_class_storage = $codebase->classlike_storage_provider->get($stubbed_class_storage->parent_class);
+        }
+    }
+
+    /**
+     * Whether `$this->$property_name` of the class is the property $ancestor_storage declares: a redeclaration of a
+     * public or protected property is that same property, but one shadowing a private property is another
+     *
+     * @psalm-mutation-free
+     */
+    private static function isPropertyOf(
+        ClassLikeStorage $storage,
+        string $property_name,
+        ClassLikeStorage $ancestor_storage,
+    ): bool {
+        $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+
+        if ($declaring_class === null) {
+            return false;
+        }
+
+        return strtolower($declaring_class) === strtolower($ancestor_storage->name)
+            || $ancestor_storage->properties[$property_name]->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
+     * A dynamic method name is analysed whatever the class is: a string, mixed or phantom class included.
+     */
+    private static function analyzeMethodName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->name instanceof PhpParser\Node\Expr) {
+            return;
+        }
+
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+        // the name is read even in isset mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
+
+        $context->inside_general_use = $was_inside_general_use;
+        $context->inside_isset = $was_inside_isset;
+
+        self::addMethodNameSink($statements_analyzer, $stmt, $stmt->name, $context);
+    }
+
+    private static function analyzeParentPropertyHookCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+    ): bool {
+        $property_fetch = $stmt->class;
+
+        if (!$property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            || !$property_fetch->class instanceof PhpParser\Node\Name
+            || $property_fetch->class->toLowerString() !== 'parent'
+            || !$property_fetch->name instanceof PhpParser\Node\VarLikeIdentifier
+            || !$stmt->name instanceof PhpParser\Node\Identifier
+            || $stmt->isFirstClassCallable()
+            || !isset($context->vars_in_scope['$this'])
+        ) {
+            return false;
+        }
+
+        $hook_name = $stmt->name->toLowerString();
+
+        if ($hook_name !== 'get' && $hook_name !== 'set') {
+            return false;
+        }
+
+        // only a hook of that property can call the parent hook, closures of its body included
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof ClosureAnalyzer && $source->getPropertyHookId() === null) {
+            $source = $source->getSource();
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        if (!$source instanceof ClosureAnalyzer
+            || !str_contains((string) $source->getPropertyHookId(), '::$' . $property_fetch->name->name . '::')
+        ) {
+            return false;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        // in a hook a trait declares, the parent is the one of the class using the trait
+        $parent_fq_class_name = $context->self !== null && $codebase->classlike_storage_provider->has($context->self)
+            ? $codebase->classlike_storage_provider->get($context->self)->parent_class
+            : $statements_analyzer->getParentFQCLN();
+
+        if ($parent_fq_class_name === null) {
+            return false;
+        }
+
+        $property_id = $parent_fq_class_name . '::$' . $property_fetch->name->name;
+        $is_get = $hook_name === 'get';
+
+        if (!$codebase->properties->propertyExists($codebase, $property_id, $is_get, $statements_analyzer, $context)) {
+            return false;
+        }
+
+        foreach ($stmt->getArgs() as $arg) {
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $context) === false) {
+                return false;
+            }
+        }
+
+        $property_type = $is_get
+            ? $codebase->properties->getPropertyType($property_id, false, $statements_analyzer, $context)
+            : null;
+
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $is_get
+                ? ($property_type !== null
+                    ? TypeExpander::expandUnion(
+                        $codebase,
+                        $property_type,
+                        $parent_fq_class_name,
+                        $context->self,
+                        $parent_fq_class_name,
+                    )
+                    : Type::getMixed())
+                : Type::getVoid(),
+        );
 
         return true;
     }
@@ -293,71 +702,70 @@ final class StaticCallAnalyzer extends CallAnalyzer
         ?TemplateResult $template_result,
         ?Context $context = null,
     ): void {
-        if (!$statements_analyzer->data_flow_graph) {
-            return;
-        }
-
-        if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph
-            && in_array('TaintedInput', $statements_analyzer->getSuppressedIssues())
-        ) {
+        if (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             return;
         }
 
         $node_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        $method_location = $method_storage
-            ? ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph
-                ? ($method_storage->signature_return_type_location ?: $method_storage->location)
-                : ($method_storage->return_type_location ?: $method_storage->location))
-            : null;
-
-        if ($method_storage && $method_storage->specialize_call) {
-            $method_source = DataFlowNode::getForMethodReturn(
-                (string) $method_id,
-                $cased_method_id,
-                $method_location,
-                $node_location,
-            );
-        } else {
-            $method_source = DataFlowNode::getForMethodReturn(
-                (string) $method_id,
-                $cased_method_id,
-                $method_location,
-            );
-        }
-
-        $statements_analyzer->data_flow_graph->addNode($method_source);
+        $specialization_location = $method_storage && TaintFlowGraph::isCallSpecialized(
+            $statements_analyzer->getTaintFlowGraphWithSuppressed(),
+            $statements_analyzer->getCodebase(),
+            $method_storage,
+            $node_location,
+        ) ? $node_location : null;
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $conditionally_removed_taints = [];
+        // the return of the body the call runs, keyed like the nodes of its parameters: that of the class the
+        // method is analyzed as one of, not the class the call names, which may inherit it
+        $get_return_node = null;
 
-        if ($method_storage && $template_result) {
-            foreach ($method_storage->conditionally_removed_taints as $conditionally_removed_taint) {
-                $conditionally_removed_taint = TemplateInferredTypeReplacer::replace(
-                    $conditionally_removed_taint,
-                    $template_result,
-                    $codebase,
+        if (!$method_storage) {
+            $method_source = DataFlowNode::getForCallableReturn(
+                'builtin',
+                $cased_method_id,
+            );
+        } else {
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+            $cased_body_method_id = $declaring_method_id && $codebase->methods->hasStorage($declaring_method_id)
+                ? FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id)
+                : $cased_method_id;
+
+            /** @var string|null $body_class set above */
+            $body_class = $stmt->getAttribute(InheritedMethodTaints::BODY_CLASS_ATTRIBUTE);
+            $body_suffix = is_string($body_class) && $declaring_method_id
+                ? InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $declaring_method_id)
+                : null;
+
+            $get_return_node = static fn(?CodeLocation $location, int $taints = 0): DataFlowNode
+                => InheritedMethodTaints::withMethodSuffix(
+                    $declaring_method_id ?? $method_id,
+                    $body_suffix,
+                    static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
+                        $cased_body_method_id,
+                        $method_storage,
+                        $location,
+                        $taints,
+                    ),
                 );
 
-                $expanded_type = TypeExpander::expandUnion(
-                    $statements_analyzer->getCodebase(),
-                    $conditionally_removed_taint,
-                    null,
-                    null,
-                    null,
-                    true,
-                    true,
-                );
-
-                foreach ($expanded_type->getLiteralStrings() as $literal_string) {
-                    $conditionally_removed_taints[] = $literal_string->value;
-                }
-            }
+            $method_source = $get_return_node($specialization_location);
         }
 
-        $added_taints = [];
-        $removed_taints = [];
+        $graph->addNode($method_source);
+
+        $conditionally_removed_taints = $method_storage && $template_result
+            ? FunctionCallReturnTypeFetcher::getConditionallyRemovedTaints(
+                $codebase,
+                $method_storage,
+                $template_result,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+            )
+            : 0;
+
+        $added_taints = 0;
+        $removed_taints = 0;
 
         if ($context) {
             $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
@@ -366,53 +774,179 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
         }
 
-        if ($conditionally_removed_taints && $method_location) {
-            $assignment_node = DataFlowNode::getForAssignment(
-                $method_id . '-escaped',
-                $method_location,
-                $method_source->specialization_key,
-            );
+        $call_added_taints = 0;
+        $source_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($source_graph) {
+            $call_event = new AddRemoveCallTaintsEvent($codebase, $cased_method_id, null, null, $node_location);
+            [$call_added_taints, $call_removed_taints] = $codebase->config->eventDispatcher
+                ->dispatchAddRemoveCallTaints($call_event);
+            $added_taints |= $call_added_taints;
+            $removed_taints |= $call_removed_taints;
+        }
 
-            $statements_analyzer->data_flow_graph->addPath(
+        if ($conditionally_removed_taints || $added_taints !== 0 || $removed_taints !== 0) {
+            // a node of this call's own: what it removes depends on its arguments, and $method_source may be
+            // shared with the other calls, the last call deciding for all
+            $assignment_node = DataFlowNode::getForAssignment($method_id . '-escaped', $node_location);
+
+            $graph->addNode($assignment_node);
+
+            $graph->addPath(
                 $method_source,
                 $assignment_node,
                 'conditionally-escaped',
                 $added_taints,
-                [...$conditionally_removed_taints, ...$removed_taints],
+                $conditionally_removed_taints | $removed_taints,
             );
+
+            // what a handler adds to the call is there whatever the call is given
+            $source_taints = $call_added_taints & ~($conditionally_removed_taints | $removed_taints);
+            if ($source_taints !== 0 && $source_graph) {
+                $source_graph->addSource($assignment_node->setTaints($source_taints));
+            }
 
             $return_type_candidate = $return_type_candidate->addParentNodes([$assignment_node->id => $assignment_node]);
         } else {
-            $return_type_candidate = $return_type_candidate->setParentNodes([$method_source->id => $method_source]);
+            // the closure holds the object of the method it calls (see ClosureReturnTypeProvider)
+            if ((string) $method_id !== 'Closure::fromcallable') {
+                $return_type_candidate = $return_type_candidate->setParentNodes([]);
+            }
+
+            $return_type_candidate = $return_type_candidate->addParentNodes([$method_source->id => $method_source]);
         }
 
+        $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if (!$taint_flow_graph) {
+            return;
+        }
+
+        // unlike static::, a class it names (parent::, self::, A::) has the call run that method, and no override
         if ($method_storage
-            && $method_storage->taint_source_types
-            && $statements_analyzer->data_flow_graph instanceof TaintFlowGraph
+            && (!$stmt->class instanceof PhpParser\Node\Name || $stmt->class->toLowerString() === 'static')
         ) {
-            $method_node = TaintSource::getForMethodReturn(
-                (string) $method_id,
-                $cased_method_id,
-                $method_storage->signature_return_type_location ?: $method_storage->location,
+            $dispatch_node = MethodCallReturnTypeFetcher::getReturnDispatchNode(
+                $codebase,
+                $taint_flow_graph,
+                $method_id,
+                $method_storage,
+                $node_location,
             );
 
-            $method_node->taints = $method_storage->taint_source_types;
-
-            $statements_analyzer->data_flow_graph->addSource($method_node);
+            if ($dispatch_node) {
+                $return_type_candidate = $return_type_candidate->addParentNodes([$dispatch_node->id => $dispatch_node]);
+            }
         }
 
-        if ($method_storage && $statements_analyzer->data_flow_graph instanceof TaintFlowGraph) {
-            FunctionCallReturnTypeFetcher::taintUsingFlows(
-                $statements_analyzer,
+        // as for the methods of objects (see MethodCallReturnTypeFetcher)
+        $taint_source_types = 0;
+        if ($method_storage && $get_return_node) {
+            $taint_source_types = $method_storage->taint_source_types
+                ?: MethodCallReturnTypeFetcher::getSourceTaintsOfOverride($codebase, $method_id, $method_storage);
+        }
+
+        if ($method_storage && $get_return_node && $taint_source_types !== 0) {
+            $method_node = $get_return_node(
+                null,
+                $taint_source_types
+                    & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
+            );
+
+            $taint_flow_graph->addSource($method_node);
+        }
+
+        if ($method_storage) {
+            FunctionCallReturnTypeFetcher::addReturnKeySources(
                 $method_storage,
-                $statements_analyzer->data_flow_graph,
+                $taint_flow_graph,
+                $method_source,
+                $codebase->getInputTaints(),
+            );
+
+            FunctionCallReturnTypeFetcher::taintUsingFlows(
+                $method_storage,
+                $taint_flow_graph,
                 (string) $method_id,
                 $stmt->getArgs(),
-                $node_location,
+                $specialization_location,
                 $method_source,
-                array_merge($method_storage->removed_taints, $removed_taints),
+                $codebase->getInputTaints(),
+                $method_storage->removed_taints | $removed_taints,
                 $added_taints,
             );
+
+            FunctionCallReturnTypeFetcher::taintUsingCallableFlows(
+                $codebase,
+                $method_storage,
+                $taint_flow_graph,
+                $cased_method_id,
+                $method_id,
+                $specialization_location,
+                $method_source,
+                $method_storage->removed_taints | $removed_taints,
+                $added_taints,
+            );
+
+            $return_type_candidate = TaintStore::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $node_location,
+                $return_type_candidate,
+                $cased_method_id,
+                $method_id,
+                $specialization_location,
+            );
+
+            $return_type_candidate = DatabaseTaints::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                DatabaseTaints::getSpecs(
+                    (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+                    $method_storage,
+                ),
+                $method_storage,
+                $stmt->getArgs(),
+                $node_location,
+                $return_type_candidate,
+            );
+
+            ConditionalTaintSinks::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $cased_method_id,
+                $node_location,
+            );
+
+            $return_type_candidate = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $cased_method_id,
+                $node_location,
+                $return_type_candidate,
+                $method_id,
+            );
+
+            // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is
+            // `$this`, of the class analyzed, whose properties may be kept per instance when its parent's aren't
+            if ($context !== null && !$method_storage->is_static && isset($context->vars_in_scope['$this'])) {
+                $return_type_candidate = ReceiverPropertyTaints::taintCall(
+                    $statements_analyzer,
+                    $taint_flow_graph,
+                    $method_storage,
+                    $stmt->getArgs(),
+                    $context->self ?? $method_id->fq_class_name,
+                    $context->vars_in_scope['$this']->parent_nodes,
+                    '$this',
+                    $context,
+                    $node_location,
+                    $return_type_candidate,
+                );
+            }
         }
     }
 }

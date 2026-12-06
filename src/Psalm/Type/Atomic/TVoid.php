@@ -12,10 +12,14 @@ use Psalm\Type\Atomic;
  * Denotes the `void` type, normally just used to annotate a function/method that returns nothing
  *
  * @psalm-immutable
+ * @api
  */
 final class TVoid extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -23,7 +27,17 @@ final class TVoid extends Atomic
     }
 
     /**
+     * @psalm-pure
+     */
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return 'void';
+    }
+
+    /**
      * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -32,12 +46,15 @@ final class TVoid extends Atomic
         ?string $this_class,
         int $analysis_php_version_id,
     ): ?string {
-        return $analysis_php_version_id >= 7_01_00 ? $this->getKey() : null;
+        return $analysis_php_version_id >= 7_01_00 ? 'void' : null;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
-        return true;
+        return $analysis_php_version_id >= 7_01_00;
     }
 }

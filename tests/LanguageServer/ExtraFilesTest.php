@@ -13,9 +13,7 @@ use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\LanguageServer\PathMapper;
 use Psalm\Internal\LanguageServer\Progress;
-use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
-use Psalm\Internal\RuntimeCaches;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 
@@ -39,12 +37,8 @@ final class ExtraFilesTest extends TestCase
     private Codebase $codebase;
 
     #[Override]
-    public function setUp(): void
+    protected function setUpProjectAnalyzer(): void
     {
-        RuntimeCaches::clearAll();
-
-        $this->file_provider = new FakeFileProvider();
-
         $config = Config::loadFromXML(
             dirname(__DIR__, 2),
             '<?xml version="1.0"?>
@@ -118,6 +112,27 @@ final class ExtraFilesTest extends TestCase
 
         $this->assertTrue($this->codebase->interfaceExists(self::EXTRA_FILES_INTERFACE));
         $this->assertTrue($this->codebase->classExists(self::EXTRA_FILES_CLASS));
+    }
+
+    public function testExtraFilesAreShallowScannedWhenCheckingADir(): void
+    {
+        $this->project_analyzer->checkDir(self::fixturePath('src'));
+
+        $this->assertExtraFilesAreShallowScanned();
+    }
+
+    public function testExtraFilesAreShallowScannedWhenCheckingAFile(): void
+    {
+        $this->project_analyzer->checkFile(self::fixturePath('src/ConsumesExtraFiles.php'));
+
+        $this->assertExtraFilesAreShallowScanned();
+    }
+
+    private function assertExtraFilesAreShallowScanned(): void
+    {
+        $scanned_files = $this->codebase->scanner->getScannedFiles();
+
+        $this->assertFalse($scanned_files[self::fixturePath('dependency/unreferenced_extra_function.php')] ?? null);
     }
 
     private function enterServerMode(): void

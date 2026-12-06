@@ -10,6 +10,7 @@ use Override;
  * Denotes a `class-string` corresponding to a template parameter previously specified in a `@template` tag.
  *
  * @psalm-immutable
+ * @api
  */
 final class TTemplateParamClass extends TClassString
 {
@@ -33,11 +34,11 @@ final class TTemplateParamClass extends TClassString
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'class-string<' . $this->param_name . '>';
+        return 'class-string<' . $this->param_name . ':' . $this->defining_class . '>';
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         return 'class-string<' . $this->param_name . ':' . $this->defining_class
             . ' as ' . ($this->as_type ? $this->as_type->getId($exact) : $this->as) . '>';

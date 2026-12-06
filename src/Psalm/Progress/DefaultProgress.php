@@ -11,6 +11,9 @@ use function max;
 use function str_repeat;
 use function strlen;
 
+/**
+ * @api
+ */
 class DefaultProgress extends LongProgress
 {
     private const TOO_MANY_FILES = 1_500;
@@ -44,6 +47,7 @@ class DefaultProgress extends LongProgress
             ) {
                 return;
             }
+
             $this->previous_update_seconds = $seconds;
             $this->previous_update_nseconds = $nseconds;
 
@@ -106,8 +110,7 @@ class DefaultProgress extends LongProgress
     {
         if ($this->number_of_tasks > self::TOO_MANY_FILES) {
             $this->write(str_repeat(' ', self::NUMBER_OF_COLUMNS + strlen($this->getOverview()) + 1) . "\r");
-        } else {
-            parent::finish();
         }
+        parent::finish();
     }
 }

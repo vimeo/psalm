@@ -10,12 +10,10 @@ use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
-use Psalm\Internal\RuntimeCaches;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
-use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 
 use function define;
@@ -25,7 +23,7 @@ use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
-final class AddTaintsInterfaceTest extends TestCase
+final class AddTaintsInterfaceTest extends DeferredAnalyzerTestCase
 {
     #[Override]
     public static function setUpBeforeClass(): void
@@ -39,12 +37,14 @@ final class AddTaintsInterfaceTest extends TestCase
         if (!defined('PHP_PARSER_VERSION')) {
             define('PHP_PARSER_VERSION', '4.0.0');
         }
+
+        parent::setUpBeforeClass();
     }
 
     private function getProjectAnalyzerWithConfig(Config $config): ProjectAnalyzer
     {
         $config->setIncludeCollector(new IncludeCollector());
-        return new ProjectAnalyzer(
+        $p = new ProjectAnalyzer(
             $config,
             new Providers(
                 $this->file_provider,
@@ -52,6 +52,9 @@ final class AddTaintsInterfaceTest extends TestCase
             ),
             new ReportOptions(),
         );
+        $p->initExtraFiles();
+        $p->initProjectFiles();
+        return $p;
     }
 
     private function setupProjectAnalyzerWithTaintBadDataPlugin(): void
@@ -70,6 +73,12 @@ final class AddTaintsInterfaceTest extends TestCase
                     <plugins>
                         <plugin filename="tests/Config/Plugin/EventHandler/AddTaints/TaintBadDataPlugin.php" />
                     </plugins>
+                    <issueHandlers>
+                        <UndefinedGlobalVariable errorLevel="suppress"/>
+                        <UndefinedVariable errorLevel="suppress"/>
+                        <MissingPureAnnotation errorLevel="suppress"/>
+                        <ImpureFunctionCall errorLevel="suppress"/>
+                    </issueHandlers>
                 </psalm>',
             ),
         );
@@ -92,6 +101,10 @@ final class AddTaintsInterfaceTest extends TestCase
                     <plugins>
                         <plugin filename="examples/plugins/TaintActiveRecords.php" />
                     </plugins>
+                    <issueHandlers>
+                        <MissingPureAnnotation errorLevel="suppress"/>
+                        <ImpureFunctionCall errorLevel="suppress"/>
+                    </issueHandlers>
                 </psalm>',
             ),
         );
@@ -104,13 +117,6 @@ final class AddTaintsInterfaceTest extends TestCase
 
         $this->expectException(CodeException::class);
         $this->expectExceptionMessage('TaintedHtml');
-    }
-
-    #[Override]
-    public function setUp(): void
-    {
-        RuntimeCaches::clearAll();
-        $this->file_provider = new FakeFileProvider();
     }
 
     public function testTaintBadDataVariables(): void
@@ -184,6 +190,7 @@ final class AddTaintsInterfaceTest extends TestCase
             $file_path,
             '<?php // --taint-analysis
 
+            /** @psalm-pure */
             function genBadData() {
                 return $bad_html;
             }
@@ -208,6 +215,7 @@ final class AddTaintsInterfaceTest extends TestCase
             $file_path,
             '<?php // --taint-analysis
 
+            /** @psalm-mutation-free */
             function genBadData(bool $html) {
                 if ($html) {
                     return $bad_html;
@@ -236,6 +244,7 @@ final class AddTaintsInterfaceTest extends TestCase
             '<?php // --taint-analysis
 
             class Foo {
+                /** @psalm-mutation-free */
                 public function genBadData() {
                     return $bad_html;
                 }
@@ -262,6 +271,7 @@ final class AddTaintsInterfaceTest extends TestCase
             '<?php // --taint-analysis
 
             class Foo {
+                /** @psalm-mutation-free */
                 public static function genBadData() {
                     return $bad_html;
                 }

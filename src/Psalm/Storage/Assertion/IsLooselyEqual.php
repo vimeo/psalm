@@ -11,23 +11,28 @@ use Psalm\Type\Atomic;
 
 /**
  * @psalm-immutable
+ * @api
  */
 final class IsLooselyEqual extends Assertion
 {
     use UnserializeMemoryUsageSuppressionTrait;
-    public function __construct(public readonly Atomic $type)
+    /**
+     * @param ?string $comparand what the value is compared with, when its type has more than one value
+     */
+    public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
     {
     }
 
     #[Override]
     public function getNegation(): Assertion
     {
-        return new IsNotLooselyEqual($this->type);
+        return new IsNotLooselyEqual($this->type, $this->comparand);
     }
 
     public function __toString(): string
     {
-        return '~' . $this->type->getAssertionString();
+        return '~' . IsType::getTypeKey($this->type)
+            . ($this->comparand === null ? '' : '@' . $this->comparand);
     }
 
     #[Override]
@@ -36,6 +41,9 @@ final class IsLooselyEqual extends Assertion
         return $this->type;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function hasEquality(): bool
     {
@@ -48,12 +56,14 @@ final class IsLooselyEqual extends Assertion
     #[Override]
     public function setAtomicType(Atomic $type): self
     {
-        return new static($type);
+        return new static($type, $this->comparand);
     }
 
     #[Override]
     public function isNegationOf(Assertion $assertion): bool
     {
-        return $assertion instanceof IsNotLooselyEqual && $this->type->getId() === $assertion->type->getId();
+        return $assertion instanceof IsNotLooselyEqual
+            && IsType::getTypeKey($this->type) === IsType::getTypeKey($assertion->type)
+            && $this->comparand === $assertion->comparand;
     }
 }

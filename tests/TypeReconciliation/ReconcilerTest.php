@@ -6,6 +6,7 @@ namespace Psalm\Tests\TypeReconciliation;
 
 use Countable;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -26,17 +27,25 @@ use Psalm\Tests\TestCase;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
@@ -56,6 +65,7 @@ final class ReconcilerTest extends TestCase
         $this->statements_analyzer = new StatementsAnalyzer(
             $this->file_analyzer,
             new NodeDataProvider(),
+            false,
         );
 
         $this->addFile('newfile.php', '
@@ -70,9 +80,7 @@ final class ReconcilerTest extends TestCase
         $this->project_analyzer->getCodebase()->scanFiles();
     }
 
-    /**
-     * @dataProvider providerTestReconciliation
-     */
+    #[DataProvider('providerTestReconciliation')]
     public function testReconciliation(string $expected_type, Assertion $assertion, string $original_type): void
     {
         $reconciled = AssertionReconciler::reconcile(
@@ -89,12 +97,10 @@ final class ReconcilerTest extends TestCase
             $reconciled->getId(),
         );
 
-        $this->assertContainsOnlyInstancesOf('Psalm\Type\Atomic', $reconciled->getAtomicTypes());
+        $this->assertContainsOnlyInstancesOf(Atomic::class, $reconciled->getAtomicTypes());
     }
 
-    /**
-     * @dataProvider providerTestTypeIsContainedBy
-     */
+    #[DataProvider('providerTestTypeIsContainedBy')]
     public function testTypeIsContainedBy(string $input, string $container): void
     {
         $this->assertTrue(
@@ -109,7 +115,7 @@ final class ReconcilerTest extends TestCase
     /**
      * @return array<string,array{string,Assertion,string}>
      */
-    public function providerTestReconciliation(): array
+    public static function providerTestReconciliation(): array
     {
         return [
             'notNullWithObject' => ['SomeClass', new IsNotType(new TNull()), 'SomeClass'],
@@ -162,9 +168,9 @@ final class ReconcilerTest extends TestCase
             'nullableClassStringTruthy' => ['class-string<SomeClass>', new Truthy(), 'class-string<SomeClass>|null'],
             'iterableToArray' => ['array<int, int>', new IsType(new TArray([Type::getArrayKey(), Type::getMixed()])), 'iterable<int, int>'],
             'iterableToTraversable' => ['Traversable<int, int>', new IsType(new TNamedObject('Traversable')), 'iterable<int, int>'],
-            'callableToCallableArray' => ['callable-array{class-string|object, non-empty-string}', new IsType(new TArray([Type::getArrayKey(), Type::getMixed()])), 'callable'],
-            'SmallKeyedArrayAndCallable' => ['array{test: string}', new IsType(new TKeyedArray(['test' => Type::getString()])), 'callable'],
-            'BigKeyedArrayAndCallable' => ['array{foo: string, test: string, thing: string}', new IsType(new TKeyedArray(['foo' => Type::getString(), 'test' => Type::getString(), 'thing' => Type::getString()])), 'callable'],
+            'callableToCallableArray' => ['callable-array{0: class-string|object, 1: non-empty-string}', new IsType(new TArray([Type::getArrayKey(), Type::getMixed()])), 'callable'],
+            'SmallKeyedArrayAndCallable' => ['array{test: string}', new IsType(TKeyedArray::make(['test' => Type::getString()])), 'callable'],
+            'BigKeyedArrayAndCallable' => ['array{foo: string, test: string, thing: string}', new IsType(TKeyedArray::make(['foo' => Type::getString(), 'test' => Type::getString(), 'thing' => Type::getString()])), 'callable'],
             'callableOrArrayToCallableArray' => ['array<array-key, mixed>', new IsType(new TArray([Type::getArrayKey(), Type::getMixed()])), 'callable|array'],
             'traversableToIntersection' => ['Countable&Traversable', new IsType(new TNamedObject('Traversable')), 'Countable'],
             'iterableWithoutParamsToTraversableWithoutParams' => ['Traversable', new IsNotType(new TArray([Type::getArrayKey(), Type::getMixed()])), 'iterable'],
@@ -176,6 +182,33 @@ final class ReconcilerTest extends TestCase
             'classAssertionOnClassInterfaceUnion' => ['SomeClass|SomeClass&SomeInterface', new IsType(new TNamedObject('SomeClass')), 'SomeClass|SomeInterface'],
             'stringToNumericStringWithInt' => ['numeric-string', new IsLooselyEqual(new TInt()), 'string'],
             'stringToNumericStringWithFloat' => ['numeric-string', new IsLooselyEqual(new TFloat()), 'string'],
+            'numericLooselyEqualToAStringStaysNumeric' => ['numeric', new IsLooselyEqual(new TString()), 'numeric'],
+            'scalarsLooselyEqualToAStringStayScalars' => ['bool|float|int|null', new IsLooselyEqual(new TString()), 'bool|float|int|null'],
+            'numericLooselyEqualToAnIntStaysNumeric' => ['numeric', new IsLooselyEqual(new TInt()), 'numeric'],
+            'arrayKeyLooselyEqualToAnIntStaysArrayKey' => ['array-key', new IsLooselyEqual(new TInt()), 'array-key'],
+            'scalarLooselyEqualToAnIntStaysScalar' => ['scalar', new IsLooselyEqual(new TInt()), 'scalar'],
+            'literalStringsLooselyEqualToAnIntAreTheNumericOnes' => ["'1'", new IsLooselyEqual(new TInt()), "'1'|'a'"],
+            'classStringIsNotLooselyEqualToAnInt' => ['never', new IsLooselyEqual(new TInt()), 'class-string'],
+            'intLooselyEqualToTrueIsTruthy' => ['int', new IsLooselyEqual(new TTrue()), 'int'],
+            'nullableIntLooselyEqualToFalseIsFalsy' => ['0|null', new IsLooselyEqual(new TFalse()), 'int|null'],
+            'numericLooselyEqualToAFloatStaysNumeric' => ['numeric', new IsLooselyEqual(new TFloat()), 'numeric'],
+            'scalarsLooselyEqualToAFloatStayScalars' => ['bool|int|null', new IsLooselyEqual(new TFloat()), 'bool|int|null'],
+            'literalStringsLooselyEqualToAFloatAreTheNumericOnes' => ["'1'", new IsLooselyEqual(new TFloat()), "'1'|'a'"],
+            'anyTypeLooselyEqualToABoolIsKept' => ['array<array-key, mixed>|float|int|null|string', new IsLooselyEqual(new TBool()), 'array|float|int|null|string'],
+            'mixedLooselyEqualToABoolStaysMixed' => ['mixed', new IsLooselyEqual(new TBool()), 'mixed'],
+            'floatLooselyEqualToANonEmptyStringStaysFloat' => ['float', new IsLooselyEqual(new TNonEmptyString()), 'float'],
+            'floatLooselyEqualToALowercaseStringStaysFloat' => ['float', new IsLooselyEqual(new TLowercaseString()), 'float'],
+            'floatLooselyEqualToANumericStringStaysFloat' => ['float', new IsLooselyEqual(new TNumericString()), 'float'],
+            'nullIsNotLooselyEqualToANonEmptyString' => ['int', new IsLooselyEqual(new TNonEmptyString()), 'int|null'],
+            'nullIsNotLooselyEqualToANonEmptyLiteralString' => ['int', new IsLooselyEqual(new TNonEmptyNonspecificLiteralString()), 'int|null'],
+            'nullIsLooselyEqualToAnEmptyLowercaseString' => ['int|null', new IsLooselyEqual(new TLowercaseString()), 'int|null'],
+            'intIsNotLooselyEqualToAClassString' => ['never', new IsLooselyEqual(new TClassString()), 'int|null'],
+            'stringLooselyEqualToANonEmptyStringIsNarrowed' => ['int|non-empty-string', new IsLooselyEqual(new TNonEmptyString()), 'int|string'],
+            'floatLooselyEqualToAPositiveIntStaysFloat' => ['float', new IsLooselyEqual(new TIntRange(1, null)), 'float'],
+            'stringLooselyEqualToAPositiveIntIsNumeric' => ['numeric-string', new IsLooselyEqual(new TIntRange(1, null)), 'string'],
+            'nullIsNotLooselyEqualToAPositiveInt' => ['bool', new IsLooselyEqual(new TIntRange(1, null)), 'bool|null'],
+            'nullIsLooselyEqualToANonNegativeInt' => ['bool|null', new IsLooselyEqual(new TIntRange(0, null)), 'bool|null'],
+            'intLooselyEqualToAPositiveIntIsNarrowed' => ['float|int<1, max>', new IsLooselyEqual(new TIntRange(1, null)), 'float|int'],
             'filterKeyedArrayWithIterable' => ['array{some: string}',new IsType(new TIterable([Type::getMixed(), Type::getString()])), 'array{some: mixed}'],
             'SimpleXMLElementNotAlwaysTruthy' => ['SimpleXMLElement', new Truthy(), 'SimpleXMLElement'],
             'SimpleXMLElementNotAlwaysTruthy2' => ['SimpleXMLElement', new Falsy(), 'SimpleXMLElement'],
@@ -191,8 +224,9 @@ final class ReconcilerTest extends TestCase
 
     /**
      * @return array<string,array{string,string}>
+     * @psalm-pure
      */
-    public function providerTestTypeIsContainedBy(): array
+    public static function providerTestTypeIsContainedBy(): array
     {
         return [
             'arrayContainsWithArrayOfStrings' => ['array<string>', 'array'],
@@ -223,9 +257,7 @@ final class ReconcilerTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider constantAssertions
-     */
+    #[DataProvider('constantAssertions')]
     public function testReconciliationOfClassConstantInAssertions(Assertion $assertion, string $expected_type): void
     {
         $this->addFile(
@@ -262,8 +294,9 @@ final class ReconcilerTest extends TestCase
 
     /**
      * @return array<non-empty-string,array{Assertion,string}>
+     * @psalm-pure
      */
-    public function constantAssertions(): array
+    public static function constantAssertions(): array
     {
         return [
             'constant-with-prefix' => [

@@ -20,6 +20,7 @@ final class FirstArgStringReturnTypeProvider implements FunctionReturnTypeProvid
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -29,6 +30,9 @@ final class FirstArgStringReturnTypeProvider implements FunctionReturnTypeProvid
         ];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {

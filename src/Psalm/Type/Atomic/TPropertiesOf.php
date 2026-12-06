@@ -14,6 +14,7 @@ use Psalm\Type\Atomic;
  *
  * @psalm-type TokenName = 'properties-of'|'public-properties-of'|'protected-properties-of'|'private-properties-of'
  * @psalm-immutable
+ * @api
  */
 final class TPropertiesOf extends Atomic
 {
@@ -27,6 +28,7 @@ final class TPropertiesOf extends Atomic
 
     /**
      * @return list<TokenName>
+     * @psalm-pure
      */
     public static function tokenNames(): array
     {
@@ -51,6 +53,7 @@ final class TPropertiesOf extends Atomic
 
     /**
      * @return self::VISIBILITY_*|null
+     * @psalm-pure
      */
     public static function filterForTokenName(string $token_name): ?int
     {
@@ -76,6 +79,9 @@ final class TPropertiesOf extends Atomic
         };
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {
@@ -88,8 +94,15 @@ final class TPropertiesOf extends Atomic
         return self::tokenNameForFilter($this->visibility_filter) . '<' . $this->classlike_type . '>';
     }
 
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return self::tokenNameForFilter($this->visibility_filter) . '<' . $this->classlike_type->getId() . '>';
+    }
+
     /**
      * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -98,9 +111,12 @@ final class TPropertiesOf extends Atomic
         ?string $this_class,
         int $analysis_php_version_id,
     ): string {
-        return $this->getKey();
+        return 'array';
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {

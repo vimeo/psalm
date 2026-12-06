@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Psalm\Type;
 
+/**
+ * @api
+ */
 abstract class MutableTypeVisitor
 {
     public const STOP_TRAVERSAL = 1;
     public const DONT_TRAVERSE_CHILDREN = 2;
 
     /**
-     * @template T as TypeNode
-     * @param T $type
-     * @param-out T $type
      * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
      */
     abstract protected function enterNode(TypeNode &$type): ?int;
@@ -21,7 +21,8 @@ abstract class MutableTypeVisitor
      * @template T as TypeNode
      * @param T $node
      * @param-out T $node
-     * @psalm-suppress ReferenceConstraintViolation
+     * @psalm-suppress ReferenceConstraintViolation the visitors replace nodes by others of their kind
+     * @psalm-suppress ArgumentTypeCoercion a node is of its own class
      */
     public function traverse(TypeNode &$node): bool
     {

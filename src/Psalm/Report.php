@@ -8,11 +8,25 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Report\ReportOptions;
 
 use function array_filter;
+use function assert;
 use function htmlspecialchars;
+use function implode;
+use function mb_ord;
+use function ord;
+use function preg_replace_callback;
+use function sprintf;
+use function strlen;
+use function strtoupper;
 
+use const ENT_DISALLOWED;
 use const ENT_QUOTES;
+use const ENT_SUBSTITUTE;
 use const ENT_XML1;
 
+/**
+ * @psalm-external-mutation-free
+ * @api
+ */
 abstract class Report
 {
     final public const TYPE_COMPACT = 'compact';
@@ -25,6 +39,7 @@ abstract class Report
     final public const TYPE_XML = 'xml';
     final public const TYPE_JUNIT = 'junit';
     final public const TYPE_CHECKSTYLE = 'checkstyle';
+    final public const TYPE_TABLE = 'table';
     final public const TYPE_TEXT = 'text';
     final public const TYPE_GITHUB_ACTIONS = 'github';
     final public const TYPE_PHP_STORM = 'phpstorm';
@@ -48,9 +63,14 @@ abstract class Report
 
     protected bool $in_ci;
 
+    protected bool $agent_output;
+
+    protected bool $show_suggestions;
+
     /**
      * @param array<int, IssueData> $issues_data
      * @param array<string, int> $fixable_issue_counts
+     * @psalm-mutation-free
      */
     public function __construct(
         array $issues_data,
@@ -73,17 +93,93 @@ abstract class Report
         $this->show_info = $report_options->show_info;
         $this->pretty = $report_options->pretty;
         $this->in_ci = $report_options->in_ci;
+        $this->agent_output = $report_options->agent_output;
+        $this->show_suggestions = $report_options->show_suggestions;
     }
 
+    /**
+     * The severity shown at the start of an issue in human-readable reports:
+     * SECURITY for security issues, ERROR for other errors, and INFO otherwise.
+     *
+     * @psalm-mutation-free
+     */
+    protected function getSeverityLabel(IssueData $issue_data): string
+    {
+        if ($issue_data->severity !== IssueData::SEVERITY_ERROR) {
+            return strtoupper($issue_data->severity);
+        }
+
+        $label = $issue_data->is_security ? 'SECURITY' : 'ERROR';
+
+        return $this->use_color ? "\e[0;31m" . $label . "\e[0m" : $label;
+    }
+
+    /**
+     * The marker after the issue type of an issue that `--alter` can fix, in the agent output
+     *
+     * @psalm-mutation-free
+     */
+    protected function getFixableMarker(IssueData $issue_data): string
+    {
+        return $this->agent_output && $this->show_suggestions && $issue_data->is_fixable ? ' [*]' : '';
+    }
+
+    /**
+     * Makes text taken from the analyzed code (or from a plugin) safe to print on a terminal: C0 controls (but LF,
+     * TAB and a CR followed by LF), DEL, C1 controls and bidi formatting characters become a visible `\u{NNNN}`, so
+     * what a person sees is what a program reads. Use it on what a human-readable report prints, before Psalm adds
+     * its own escape sequences.
+     *
+     * @psalm-pure
+     */
+    protected function escapeControlCharacters(string $text): string
+    {
+        return (string) preg_replace_callback(
+            '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)|\xC2[\x80-\x9F]|\xD8\x9C'
+                . '|\xE2\x80[\x8E\x8F\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/',
+            static function (array $match): string {
+                $matched = $match[0] ?? '';
+
+                $code_point = strlen($matched) === 1 ? ord($matched) : mb_ord($matched, 'UTF-8');
+
+                // the pattern only matches complete UTF-8 sequences
+                assert($code_point !== false);
+
+                return sprintf('\u{%04X}', $code_point);
+            },
+            $text,
+        );
+    }
+
+    /**
+     * The message of an issue, followed by the CWE weaknesses it flags: `Detected tainted SQL (CWE-89)`
+     *
+     * @psalm-capabilities read-props
+     */
+    protected static function getMessageWithCwe(IssueData $issue_data): string
+    {
+        if (!$issue_data->cwe_ids) {
+            return $issue_data->message;
+        }
+
+        return $issue_data->message . ' (CWE-' . implode(', CWE-', $issue_data->cwe_ids) . ')';
+    }
+
+    /**
+     * Characters XML 1.0 forbids, even as character references, and invalid UTF-8 become U+FFFD.
+     *
+     * @psalm-pure
+     */
     protected function xmlEncode(string $data): string
     {
-        return htmlspecialchars($data, ENT_XML1 | ENT_QUOTES);
+        return htmlspecialchars($data, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8');
     }
 
     abstract public function create(): string;
 
     /**
      * @return array<string, self::TYPE_*>
+     * @psalm-pure
      */
     public static function getMapping(): array
     {

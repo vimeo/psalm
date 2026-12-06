@@ -9,7 +9,8 @@ Psalm uses the following PHPDoc tags to understand your code:
 - [`@var`](https://docs.phpdoc.org/guide/references/phpdoc/tags/var.html)
   Used for specifying the types of properties and variables
 - [`@return`](https://docs.phpdoc.org/guide/references/phpdoc/tags/return.html)
-  Used for specifying the return types of functions, methods and closures
+  Used for specifying the return types of functions, methods and closures. On a constructor, it
+  gives the type of the object `new` creates (see [Constructors](purity_model.md#constructors))
 - [`@param`](https://docs.phpdoc.org/guide/references/phpdoc/tags/param.html)
   Used for specifying types of parameters passed to functions, methods and closures
 - [`@property`](https://docs.phpdoc.org/guide/references/phpdoc/tags/property.html)
@@ -91,8 +92,42 @@ echo $b->b;
 echo $b->a; // works
 ```
 
-Mixins are followed transitively: if `B` mixes in `A` and `C` mixes in `B`, members of `A` are also available on `C`.
-Chains are only followed through non-generic mixins; a generic hop such as `@mixin Collection<T>` is not traversed.
+The members of the class, of its parent classes and of its interfaces, their `@method`s and `@property`s included,
+come first. A member the class lacks is looked up in its mixins in declaration order, then in those of its traits,
+then in those of its parent class, and so on. The mixins of a mixin are looked up right after it, and the first mixin
+with the member wins:
+
+```php
+class Deep { public function a(): int { return 1; } }
+class Near { public function a(): string { return ''; } public function d(): string { return ''; } }
+class Other { public function b(): bool { return true; } }
+class Far { public function b(): float { return 1.0; } public function c(): float { return 1.0; } }
+
+/** @mixin Deep */
+class Middle {}
+
+/** @mixin Other */
+trait Forwards {}
+
+/** @mixin Far */
+abstract class Base { public function __call(string $name, array $args): mixed { return null; } }
+
+/**
+ * @method null d()
+ * @mixin Middle
+ * @mixin Near
+ */
+class Child extends Base { use Forwards; }
+
+$child = new Child();
+$child->a(); // int: Deep, the mixin of Middle, comes before Near
+$child->b(); // bool: the mixin of a trait comes before that of the parent class
+$child->c(); // float
+$child->d(); // null: the class's own `@method` comes first
+```
+
+A mixin's `@method`s are only used through a `__call()`, and its `@property`s through a `__get()`: those of the class,
+or of the mixin when the class is an interface.
 
 
 ## Psalm-specific tags
@@ -209,6 +244,8 @@ function addString(?string $s) {
 
 `@psalm-suppress all` can be used to suppress all issues instead of listing them individually.
 
+Suppressing an unused-code issue (such as `UnusedClass` or `PossiblyUnusedMethod`) only silences the report for that symbol — it does not mark the symbol as used, so code that is only referenced from it is still reported as unused. Redundant `@psalm-suppress` annotations, in any docblock (including on classes, interfaces, traits and enums), are reported by [`--find-unused-psalm-suppress`](../running_psalm/issues/UnusedPsalmSuppress.md).
+
 ### `@psalm-assert`, `@psalm-assert-if-true`, `@psalm-assert-if-false`, `@psalm-if-this-is` and `@psalm-this-out`
 
 See [Adding assertions](adding_assertions.md).
@@ -259,6 +296,98 @@ $a = new A();
 $a->bar = 5; // this call fails
 ```
 
+### `@method` overloads
+
+A magic method can have several `@method` (or `@psalm-method`) lines of the same name: Psalm uses the first one whose parameters accept the arguments of the call, or reports the issues against the last one when none does. A `@psalm-method` of a name replaces the `@method`s of that name.
+
+```php
+<?php
+final class LimitedQuery {}
+final class UnlimitedQuery {}
+final class PagedResult { public function getPageCount(): int { return 1; } }
+final class PlainResult { public function getAllRecords(): array { return []; } }
+
+/**
+ * @method PagedResult search(LimitedQuery $query)
+ * @method PlainResult search(UnlimitedQuery $query)
+ * @method int count(string $table)
+ * @method string count(int $table, int $limit)
+ */
+class Searcher {
+    public function __call(string $name, array $args): mixed {
+        throw new BadMethodCallException($name);
+    }
+}
+
+$searcher = new Searcher();
+$searcher->search(new LimitedQuery())->getPageCount();   // no issue
+$searcher->search(new LimitedQuery())->getAllRecords();  // UndefinedMethod
+$searcher->search(new UnlimitedQuery())->getAllRecords(); // no issue
+$searcher->count("users");                                // int
+$searcher->count(1, 2);                                   // string
+$searcher->count(1.5);                                    // InvalidArgument, TooFewArguments
+```
+
+### `@psalm-overload`
+
+Declares one signature a function or method can be called with, for one whose behaviour depends on the arguments. A call is checked against the first `@psalm-overload` whose parameters accept its arguments (by position and by name), or, when none does, against its own signature if that accepts them (an `int|string` argument for separate `int` and `string` overloads), else against the last overload. A first-class callable (`search(...)`) has the own signature. A method that overrides one with overloads has its own signature unless it declares the overloads again. On a constructor, `new` is checked like a call of a method (the return type of an overload is not used).
+
+```php
+<?php
+/**
+ * @psalm-overload (LimitedQuery $query): PagedResult
+ * @psalm-overload (UnlimitedQuery $query): PlainResult
+ */
+function search(Query $query): Result {
+    // ...
+}
+
+search(new LimitedQuery())->getPageCount();    // no issue
+search(new LimitedQuery())->getAllRecords();   // UndefinedMethod
+search(new UnlimitedQuery())->getAllRecords(); // no issue
+
+/** @var LimitedQuery|UnlimitedQuery $query */
+search($query);                                // Result, from the function's own signature
+
+class Repository {
+    /**
+     * @psalm-overload (string $id): int
+     * @psalm-overload (int $id): string
+     */
+    public static function find(string|int $id): int|string {
+        // ...
+    }
+}
+
+Repository::find("a"); // int
+Repository::find(1);   // string
+
+class Connection {
+    /**
+     * @psalm-overload (string $dsnOrHost)
+     * @psalm-overload (string $dsnOrHost, int $port)
+     */
+    public function __construct(string $dsnOrHost, ?int $port = null) {}
+}
+
+new Connection("sqlite::memory:"); // no issue
+new Connection("localhost", 3306); // no issue
+new Connection(3306);              // InvalidArgument, TooFewArguments
+```
+
+An overload has to fit the signature: the same parameter names at the same positions, and types the signature accepts. By-reference comes from the signature.
+
+```php
+<?php
+/**
+ * @psalm-overload (int $value): int
+ * @psalm-overload (string $other): string
+ */
+function pick(int|string $value): int|string { // InvalidDocblock: $other is at the position of $value
+    return $value;
+}
+```
+
 ### `@psalm-seal-methods`, `@psalm-no-seal-methods`, `@seal-methods`, `@no-seal-methods`
 
 If you have a magic method caller, you can use `@psalm-seal-methods` to instruct Psalm to disallow calling any methods not contained in a list of `@method` annotations.
@@ -280,6 +409,23 @@ class A {
 
 $a = new A();
 $b = $a->bar(); // this call fails
+```
+
+### `@psalm-stub-override`
+
+Used in a [stub file](../running_psalm/configuration.md#stubs) on a class, interface, trait or method that is meant to replace an existing declaration. Psalm stops with an error if there is nothing to replace, so a stub cannot silently go stale (a renamed class, a wrong namespace, a removed method).
+
+```php
+<?php
+// stub file
+/** @psalm-stub-override */
+class ArrayObject {
+    /** @psalm-stub-override */
+    public function count(): int {} // fine: ArrayObject::count() exists
+
+    /** @psalm-stub-override */
+    public function nope(): int {} // error: ArrayObject::nope is marked as stub override, but no original counterpart found
+}
 ```
 
 ### `@psalm-internal`
@@ -348,6 +494,27 @@ namespace Y {
 }
 ```
 
+The code a project doesn't ship is internal without the annotation: classes that only `composer.json`'s
+`autoload-dev` loads, files that `.gitattributes` leaves out of the package with `export-ignore`, and, with
+[psalm/plugin-phpunit](https://github.com/psalm/psalm-plugin-phpunit), the test suites of `phpunit.xml` and the test
+cases. It is internal to the root namespaces of all that code, so test code may use the test code of another namespace.
+Code in the global namespace can't be internal.
+
+```php
+<?php
+namespace Lib\Tests { // autoload-dev: "Lib\\Tests\\": "tests/"
+    final class Helper {}
+}
+
+namespace Lib {
+    new Tests\Helper(); // this is fine
+}
+
+namespace Other {
+    new \Lib\Tests\Helper(); // InternalClass
+}
+```
+
 ### `@psalm-readonly` and `@readonly`
 
 Used to annotate a property that can only be written to in its defining class's constructor.
@@ -368,71 +535,32 @@ echo $b->s;
 $b->s = "boo"; // disallowed
 ```
 
-### `@psalm-mutation-free`
+### Purity and capabilities
 
-Used to annotate a class method that does not mutate state, either internally or externally of the class's scope.
-This requires that the return value depend only on the instance's properties. For example, `random_int` is considered
-mutating here because it mutates the random number generator's internal state.
+Psalm tracks the side effects a function, method or closure may have as a set of capabilities:
+`read-props`, `write-this-props`, `write-props`, `read-globals`, `write-globals`, `write-refs`, `io`,
+`time` and `write-caches`, with `pure` for none of them and `impure` for all of them. [The Purity Model](purity_model.md)
+explains what each capability allows, how calls are charged and how purity templates work. The
+annotations are listed below.
 
-```php
-<?php
-class D {
-  private string $s;
+### `@psalm-pure` and `@psalm-impure`
 
-  public function __construct(string $s) {
-    $this->s = $s;
-  }
+`@psalm-pure` on a function or method gives it no capabilities: its result depends only on its
+arguments. On a class, it applies to every method and bans the use of properties. `@psalm-impure`
+on a function or method gives it every capability, the default for unannotated code, written out.
+See [Annotations](purity_model.md#annotations).
 
-  /**
-   * @psalm-mutation-free
-   */
-  public function getShort() : string {
-    return substr($this->s, 0, 5);
-  }
+### `@psalm-capabilities`
 
-  /**
-   * @psalm-mutation-free
-   */
-  public function getShortMutating() : string {
-    $this->s .= "hello"; // this is a bug
-    return substr($this->s, 0, 5);
-  }
-}
-```
-
-### `@psalm-external-mutation-free`
-
-Used to annotate a class method that does not mutate state externally of the class's scope.
-
-```php
-<?php
-class E {
-  private string $s;
-
-  public function __construct(string $s) {
-    $this->s = $s;
-  }
-
-  /**
-   * @psalm-external-mutation-free
-   */
-  public function getShortMutating() : string {
-    $this->s .= "hello"; // this is fine
-    return substr($this->s, 0, 5);
-  }
-
-  /**
-   * @psalm-external-mutation-free
-   */
-  public function save() : void {
-    file_put_contents("foo.txt", $this->s); // this is a bug
-  }
-}
-```
+`@psalm-capabilities <set>` on a function, method or closure gives the capabilities it may use,
+separated by `|` or commas, as in `@psalm-capabilities read-props|write-this-props`. The set may be
+a [type alias](purity_model.md#capability-aliases). On a class or interface, it is a
+[contract](purity_model.md#class-level-contracts) for every method of the class and of the classes
+extending or implementing it. See [Capabilities](purity_model.md#capabilities).
 
 ### `@psalm-immutable`
 
-Used to annotate a class where every property is treated by consumers as `@psalm-readonly` and every instance method is treated as `@psalm-mutation-free`.
+Used to annotate a class where every property is treated by consumers as `@psalm-readonly` and every instance method is treated as `@psalm-capabilities read-props` (see [Annotations](purity_model.md#annotations)).
 
 ```php
 <?php
@@ -473,48 +601,39 @@ $anonymous = new /** @psalm-immutable */ class extends Foo
 };
 ```
 
-### `@psalm-pure`
+### `@psalm-mutable`
 
-Used to annotate a [pure function](https://en.wikipedia.org/wiki/Pure_function) - one whose output is just a function of its input.
+Used to annotate a class where at least one property is mutable: this is the default behavior, but it can be explicitly marked for clarity.
 
-```php
-<?php
-class Arithmetic {
-  /** @psalm-pure */
-  public static function add(int $left, int $right) : int {
-    return $left + $right;
-  }
+### `@psalm-purity-template`
 
-  /** @psalm-pure - this is wrong */
-  public static function addCumulative(int $left) : int {
-    /** @var int */
-    static $i = 0; // this is a side effect, and thus a bug
-    $i += $left;
-    return $i;
-  }
-}
+`@psalm-purity-template P` on a class, function or method declares a purity template: a template
+parameter whose values are capability sets rather than types. It is used as the purity of a
+callable (`Closure[P](int): int`) or as the purity argument of a class (`Box[P]<int>`,
+`@extends Box[pure]`). Bounds and a default are written as a chain,
+`@psalm-purity-template lower <= P(default) <= upper`, and `Closure[_](...)` in a `@param` type
+declares an unnamed one. See [Purity templates](purity_model.md#purity-templates).
 
-echo Arithmetic::add(40, 2);
-echo Arithmetic::add(40, 2); // same value is emitted
+### Iterators and generators
 
-echo Arithmetic::addCumulative(3); // outputs 3
-echo Arithmetic::addCumulative(3); // outputs 6
-```
+`Traversable`, `Iterator`, `IteratorAggregate`, `Generator` and `iterable` have a purity template,
+`TPurity`: what iterating over them may do, as in `Iterator[pure]<int, string>` or
+`iterable[pure]<int, string>` (`impure` by default). See
+[Iterators and generators](purity_model.md#iterators-and-generators).
 
-On the other hand, `pure-callable` can be used to denote a callable which needs to be pure.
+### `@psalm-purity-from-template`
 
-```php
-/**
- * @param pure-callable(mixed): int $callback
- */
-function foo(callable $callback) {...}
+`@psalm-purity-from-template P` on a function or method: each call needs the function-like's own
+capabilities plus whatever `P`, a purity template or a type template bound to a closure type, is
+bound to at that call. See
+[`@psalm-purity-from-template`](purity_model.md#psalm-purity-from-template).
 
-// this fails since random_int is not pure
-foo(
-    /** @param mixed $p */
-    fn($p) => random_int(1, 2)
-);
-```
+### `@psalm-return-fresh`
+
+`@psalm-return-fresh` on a function or method: it returns an object nothing else holds, so its
+callers may mutate the result as freely as an object they create with `new`. Each `return`
+statement is checked, and overrides must declare it too. See
+[Fresh return values](purity_model.md#fresh-return-values).
 
 ### `@psalm-allow-private-mutation`
 
@@ -724,6 +843,51 @@ Incidentally, it will change the inferred type for the following code:
 ```
 The type of `$a` is `array<array-key, int>` without `@no-named-arguments` but becomes `list<int>` with it, because it excludes the case where the offset would be a string with the name of the parameter
 
+This annotation can also be used in the docblock of a class, an interface, a trait or an enum. It then applies to all the methods of that class, unless a method has `@arguments-by-name`, `@optional-arguments-by-name` or `@stable-parameter-names`.
+
+### `@optional-arguments-by-name`
+
+Callers must pass the arguments of optional parameters (the ones that have a default value) by name. Psalm emits a `PositionalArgumentNotAllowed` issue when such an argument is passed by position.
+
+The names of optional parameters are stable, but not their order. An optional parameter can be added, moved or removed without breaking callers. For required parameters, the order is stable and the names are not.
+
+```php
+<?php
+final class Configuration
+{
+    /**
+     * @optional-arguments-by-name
+     */
+    public function __construct(
+        string $dialect,
+        array $groups = [],
+        bool $allowExtraAttributes = true,
+    ) {
+    }
+}
+
+new Configuration('openapi-3.1', groups: ['read']); // OK
+new Configuration('openapi-3.1', ['read']); // PositionalArgumentNotAllowed
+```
+
+This annotation, `@arguments-by-name` and `@stable-parameter-names` can also be used in the docblock of a class, an interface, a trait or an enum. They then apply to the public and protected methods of that class. In a trait, they apply to private methods too, because the classes that use the trait can call them. A tag on a method replaces the tag on the class. A method that overrides or implements a tagged method keeps the tag of the parent method, unless the overriding method declares another tag. These annotations can't be combined with each other, nor with `@no-named-arguments`. They also apply to `@internal` code when `allowInternalNamedArgumentCalls` is `false`.
+
+Variadic parameters are not affected. But a variadic parameter gets arguments passed by position only when the parameters before it are passed by position too. When one of these parameters must be passed by name, the type of `...$args` is `array<string, T>` instead of `array<array-key, T>`.
+
+When arguments are unpacked from an array, integer keys are passed by position and string keys are passed by name.
+
+### `@arguments-by-name`
+
+Callers must pass all arguments by name, except the ones of variadic parameters. Psalm emits a `PositionalArgumentNotAllowed` issue for each argument passed by position.
+
+Parameter names are stable, but not their order. See `@optional-arguments-by-name` for where this annotation can be used.
+
+### `@stable-parameter-names`
+
+Callers can pass arguments by name or by position. Both the names and the order of the parameters are stable. Psalm doesn't report anything at call sites.
+
+A method that overrides a method with this annotation and renames a parameter is reported as `ParamNameMismatch`, even when `allowNamedArgumentCalls` is `false`. See `@optional-arguments-by-name` for where this annotation can be used.
+
 ### `@psalm-ignore-variable-property` and `@psalm-ignore-variable-method`
 
 Instructs Psalm to ignore variable property fetch / variable method call when looking for dead code.
@@ -779,13 +943,15 @@ function fetch(): Promise {
     return new Success('{"data":[]}');
 }
 
-function (): Generator {
+function decode(): Generator {
     $data = yield fetch();
-    
+
     // this is fine, Psalm knows that $data is a string
     return json_decode($data);
-};
+}
 ```
+Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
+
 This annotation supports only generic types, meaning that e.g. `@psalm-yield string` would be ignored.
 
 ### `@api`, `@psalm-api`
@@ -802,6 +968,40 @@ any explicit references to them in your code. You should mark these classes with
  */
 class UnreferencedClass {}
 ```
+
+When an [`Unused*` issue](../running_psalm/issues.md) is reported, there are only
+two correct fix paths:
+
+ * The symbol is genuinely **public surface** — consumed from outside the
+   analysed codebase, e.g. a library entry point, or a class instantiated only
+   by a framework, container or plugin loader. Mark it with `@api`/`@psalm-api`.
+   Use this *only* for real public surface.
+ * Otherwise the symbol is **dead code** — remove it, along with anything that
+   was only reachable through it.
+
+For a reported method or property, `@api` may be placed either on that member or
+on the whole class, but marking the **whole class** is almost always the right
+choice: an externally-consumed member belongs to an externally-consumed class,
+and one class-level annotation then covers its entire public API. Conversely, if
+a member is reported as unused inside a class that is *not* marked `@api`, it is
+almost always genuinely dead code — remove it rather than annotating the lone
+member. Annotating an individual member is only correct in the uncommon case
+where the class is not public API but that one member genuinely is.
+
+A class that implements an interface (or extends a class) defined outside the
+project is treated as public surface automatically, since it can be instantiated
+and invoked through that external type: its overriding methods are considered
+used without an explicit `@api`.
+
+A library can make unused-code detection treat all of its code that isn't
+`@internal` as `@api` with
+[`markAllNonInternalCodeAsApi`](../running_psalm/configuration.md#markallnoninternalcodeasapi),
+at the cost of unused-code detection for internal code that lacks `@internal`.
+
+Do not reach for `@psalm-suppress UnusedClass` (or another `Unused*`
+suppression) in place of `@api`: as noted above, a suppression only silences the
+report, it does not mark the symbol as used, so symbols it references may still
+be reported as unused.
 
 ### `@psalm-inheritors`
 

@@ -7,10 +7,12 @@ namespace Psalm\Tests\LanguageServer;
 use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\Provider\FakeFileProvider;
@@ -41,10 +43,10 @@ final class SymbolLookupTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', false),
+            new ParserCacheProvider($config, '', CacheMode::Memory),
             null,
             null,
-            new FileReferenceCacheProvider($config, '', false),
+            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
 
@@ -88,14 +90,17 @@ final class SymbolLookupTest extends TestCase
                     }
                 }
 
+                /** @psalm-mutation-free */
                 function bar() : int {
                     return 5;
                 }
 
+                /** @psalm-pure */
                 function baz(int $a) : int {
                     return $a;
                 }
 
+                /** @psalm-pure */
                 function qux(int $a, int $b) : int {
                     return $a + $b;
                 }
@@ -189,7 +194,7 @@ final class SymbolLookupTest extends TestCase
             ),
         );
         $this->assertNotNull($information);
-        $this->assertSame("array<string, mixed>", $information->code);
+        $this->assertSame("array<non-empty-string, mixed>", $information->code);
         $this->assertSame('$_SESSION', $information->title);
         $this->assertNull($information->description);
 
@@ -229,7 +234,7 @@ final class SymbolLookupTest extends TestCase
             ),
         );
         $this->assertNotNull($information);
-        $this->assertSame("const APPLE string", $information->code);
+        $this->assertSame("const APPLE '🍏'", $information->code);
         $this->assertSame("APPLE", $information->title);
         $this->assertNull($information->description);
 
@@ -241,9 +246,41 @@ final class SymbolLookupTest extends TestCase
             ),
         );
         $this->assertNotNull($information);
-        $this->assertSame("const BANANA string", $information->code);
+        $this->assertSame("const BANANA '🍌'", $information->code);
         $this->assertSame("BANANA", $information->title);
         $this->assertNull($information->description);
+    }
+
+    public function testSymbolLookupOfAPromotedPropertyShowsItsDescription(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    public function __construct(
+                        /** Some description */
+                        public int $a = 0,
+                    ) {}
+                }',
+        );
+
+        new FileAnalyzer($this->project_analyzer, 'somefile.php', 'somefile.php');
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $information = $this->codebase->getMarkupContentForSymbolByReference(
+            new Reference(
+                'somefile.php',
+                'B\A::$a',
+                new Range(new Position(1, 1), new Position(1, 1)),
+            ),
+        );
+        $this->assertNotNull($information);
+        $this->assertSame('B\A::$a', $information->title);
+        $this->assertSame('Some description', $information->description);
     }
 
     public function testSimpleSymbolLocation(): void
@@ -265,6 +302,7 @@ final class SymbolLookupTest extends TestCase
                     }
                 }
 
+                /** @psalm-mutation-free */
                 function bar() : int {
                     return 5;
                 }',
@@ -314,7 +352,7 @@ final class SymbolLookupTest extends TestCase
         ));
 
         $this->assertNotNull($function_symbol_location);
-        $this->assertSame(16, $function_symbol_location->getLineNumber());
+        $this->assertSame(17, $function_symbol_location->getLineNumber());
         $this->assertSame(26, $function_symbol_location->getColumn());
 
         $function_symbol_location = $this->codebase->getSymbolLocationByReference(new Reference(
@@ -609,6 +647,90 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame('B\AClass', $reference->symbol);
     }
 
+    public function testGetSymbolPositionStaticReturnType(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class AClass {
+                    public function make(): static {
+                        return $this;
+                    }
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(3, 47));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\AClass', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionStaticCall(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class AClass {
+                    public static function make(): void {}
+
+                    public function run(): void {
+                        static::make();
+                    }
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, 27));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\AClass', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionOfAClassWhoseStaticCallResultHasAConstantFetched(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class Product {
+                    const C = 1;
+                }
+                class Factory {
+                    public static function make(): Product {
+                        return new Product();
+                    }
+                }
+                echo Factory::make()::C;',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(10, 22));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\Factory', $reference->symbol);
+    }
+
     public function testGetSymbolPositionMethodWrongReturnType(): void
     {
         $config = $this->codebase->config;
@@ -719,8 +841,9 @@ final class SymbolLookupTest extends TestCase
 
     /**
      * @return array<int, array{0: Position, 1: ?string, 2: ?int, 3: ?int}>
+     * @psalm-pure
      */
-    public function providerGetSignatureHelp(): array
+    public static function providerGetSignatureHelp(): array
     {
         return [
             [new Position(5, 34), null, null, null],
@@ -745,9 +868,7 @@ final class SymbolLookupTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider providerGetSignatureHelp
-     */
+    #[DataProvider('providerGetSignatureHelp')]
     public function testGetSignatureHelp(
         Position $position,
         ?string $expected_symbol,

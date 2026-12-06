@@ -13,10 +13,11 @@ use function substr;
  * `int-mask<1, 2, 4>` corresponds to `0|1|2|3|4|5|6|7`
  *
  * @psalm-immutable
+ * @api
  */
 final class TIntMask extends TInt
 {
-    /** @param non-empty-array<TLiteralInt|TClassConstant> $values */
+    /** @param non-empty-array<TLiteralInt|TClassConstant|TGlobalConstant> $values */
     public function __construct(public array $values, bool $from_docblock = false)
     {
         parent::__construct($from_docblock);
@@ -35,7 +36,7 @@ final class TIntMask extends TInt
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         $s = '';
 
@@ -69,9 +70,21 @@ final class TIntMask extends TInt
         return 'int-mask<' . substr($s, 0, -2) . '>';
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    protected function getChildNodeKeys(): array
+    {
+        return ['values'];
     }
 }

@@ -10,11 +10,15 @@ use Override;
  * Denotes a `scalar` type that is also empty.
  *
  * @psalm-immutable
+ * @api
  */
 final class TEmptyScalar extends TScalar
 {
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         return 'empty-scalar';
     }

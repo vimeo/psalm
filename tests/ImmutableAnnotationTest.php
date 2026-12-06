@@ -8,15 +8,189 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ImmutableAnnotationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'memoizedImmutableCallSurvivesTheConstructorInitializationPass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private ?DateTimeImmutable $date = null;
+
+                        public function getDate(): ?DateTimeImmutable {
+                            return $this->date;
+                        }
+                    }
+
+                    final class Bar {
+                        public ?string $tz;
+
+                        public function __construct(Foo $foo) {
+                            if ($foo->getDate()) {
+                                $this->tz = $foo->getDate()->getTimezone()->getName();
+                            } else {
+                                $this->tz = null;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+            ],
+            'memoizedImmutableCallInTernaryAssignedToAProperty' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Context {}
+
+                    /** @psalm-immutable */
+                    final class Container {
+                        public function getContext(): ?Context {
+                            throw new RuntimeException("no");
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function mapContext(Context $ctx): array {
+                        return [$ctx];
+                    }
+
+                    /** @psalm-immutable */
+                    final class Holder {
+                        public null|array $ctx;
+
+                        public function __construct(Container $container) {
+                            $this->ctx = $container->getContext() ? mapContext($container->getContext()) : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.0',
+            ],
+            'memoizedImmutableCallSurvivesAConstructorCalledMethod' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private ?DateTimeImmutable $date = null;
+
+                        public function getDate(): ?DateTimeImmutable {
+                            return $this->date;
+                        }
+                    }
+
+                    final class Bar {
+                        public ?string $tz;
+
+                        public function __construct(Foo $foo) {
+                            $this->init($foo);
+                        }
+
+                        private function init(Foo $foo): void {
+                            if ($foo->getDate()) {
+                                $this->tz = $foo->getDate()->getTimezone()->getName();
+                            } else {
+                                $this->tz = null;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+            ],
+            'memoizedCallStaysNullableAfterAnAssigningCondition' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Im {
+                        public function random(): ?string {
+                            return null;
+                        }
+
+                        public function flag(): bool {
+                            return true;
+                        }
+                    }
+
+                    $o = new Im();
+                    if ($p = $o->random()) {
+                        echo $p;
+                    }
+                    $n = $o->random();',
+                'assertions' => [
+                    '$n===' => 'null|string',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'MissingPureAnnotation'],
+            ],
+            'memoizedCallIsFalsyInTheElseOfAnAssigningCondition' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Im {
+                        public function random(): ?string {
+                            return null;
+                        }
+
+                        public function flag(): bool {
+                            return true;
+                        }
+                    }
+
+                    $o = new Im();
+                    if ($p = $o->random()) {
+                        $m = "a";
+                    } else {
+                        $m = $o->random();
+                    }',
+                'assertions' => [
+                    '$m===' => "''|'0'|'a'|null",
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'MissingPureAnnotation'],
+            ],
+            'memoizedCallsStayUnnarrowedInTheElseOfAnAssigningConjunction' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Im {
+                        public function random(): ?string {
+                            return null;
+                        }
+
+                        public function flag(): bool {
+                            return true;
+                        }
+                    }
+
+                    $o = new Im();
+                    if ($p = $o->random() && $o->flag()) {
+                        $m = "a";
+                    } else {
+                        $m = $o->random();
+                    }',
+                'assertions' => [
+                    '$m===' => 'null|string',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'MissingPureAnnotation'],
+            ],
+            'noMissing' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    abstract class test {
+                        abstract public function somePure(int $a) : int;
+                    }',
+            ],
+            'noMissingWithClassCapabilities' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-props|write-this-props */
+                    abstract class test {
+                        abstract public function some(int $a) : int;
+                        abstract protected static function someStatic(int $a) : int;
+                    }',
+            ],
             'immutableClassGenerating' => [
                 'code' => '<?php
                     /**
@@ -96,7 +270,7 @@ final class ImmutableAnnotationTest extends TestCase
                         return $c->addItem(new CartItem($name, $price));
                     }',
             ],
-            'allowImpureStaticMethod' => [
+            'allowStaticFactoryMethod' => [
                 'code' => '<?php
                     /**
                      * @psalm-immutable
@@ -112,9 +286,11 @@ final class ImmutableAnnotationTest extends TestCase
 
                         public static function fromString(string $id): self
                         {
-                            return new self($id . rand(0, 1));
+                            return new self($id);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
             ],
             'allowPropertySetOnNewInstance' => [
                 'code' => '<?php
@@ -128,8 +304,30 @@ final class ImmutableAnnotationTest extends TestCase
                             $this->bar = $bar;
                         }
 
+                        /** @psalm-pure */
                         public function withBar(string $bar): self {
                             $new = new Foo("hello");
+                            $new->bar = $bar;
+
+                            return $new;
+                        }
+                    }',
+            ],
+            'allowPropertySetOnClonedInstance' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    class Foo {
+                        protected string $bar;
+
+                        public function __construct(string $bar) {
+                            $this->bar = $bar;
+                        }
+
+                        /** @psalm-pure */
+                        public function withBar(Foo $f, string $bar): self {
+                            $new = clone $f;
                             $new->bar = $bar;
 
                             return $new;
@@ -147,6 +345,7 @@ final class ImmutableAnnotationTest extends TestCase
                         private $line2;
                         private $city;
 
+                        /** @psalm-mutation-free */
                         public function __construct(
                             string $line1,
                             ?string $line2,
@@ -199,6 +398,8 @@ final class ImmutableAnnotationTest extends TestCase
                             return $this->data;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedInterface'],
             ],
             'allowPropertyAssignmentInMagicUnserialize' => [
                 'code' => '<?php
@@ -232,6 +433,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class A {
                         private string $a;
 
+                        /** @psalm-mutation-free */
                         public function __construct(string $a) {
                             $this->a = $a;
                         }
@@ -284,6 +486,7 @@ final class ImmutableAnnotationTest extends TestCase
             ],
             'memoizeImmutableCalls' => [
                 'code' => '<?php
+                    /** @psalm-mutation-free */
                     function takesString(string $s) : void {}
 
                     /**
@@ -335,6 +538,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class Item {
                         private int $i;
 
+                        /** @psalm-mutation-free */
                         public function __construct(int $i) {
                             $this->i = $i;
                         }
@@ -351,6 +555,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class Immutable {
                         private $item;
 
+                        /** @psalm-mutation-free */
                         public function __construct(Item $item) {
                             $this->item = $item;
                         }
@@ -410,6 +615,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class Item {
                         private int $i = 0;
 
+                        /** @psalm-external-mutation-free */
                         public function mutate(): void {
                             $this->i++;
                         }
@@ -470,6 +676,7 @@ final class ImmutableAnnotationTest extends TestCase
                         public const TEST = "test";
                     }
 
+                    /** @psalm-mutation-free */
                     function foo(TestEnum $e): void {
                         if ($e->getValue() === TestEnum::TEST
                             && $e->getValue() === TestEnum::TEST
@@ -505,6 +712,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class Immutable {
                         private $item;
 
+                        /** @psalm-mutation-free */
                         public function __construct(Item $item) {
                             $this->item = $item;
                         }
@@ -517,6 +725,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class Item {
                         private int $i = 0;
 
+                        /** @psalm-external-mutation-free */
                         public function mutate(): void {
                             $this->i++;
                         }
@@ -526,6 +735,63 @@ final class ImmutableAnnotationTest extends TestCase
                             return $this->i;
                         }
                     }',
+            ],
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    public static function providerInvalidCodeParse(): iterable
+    {
+        return [
+            'mutatedCallResultIsNotKeptByTheConstructorInitializationPass' => [
+                'code' => '<?php
+                    final class Foo {
+                        private ?DateTimeImmutable $date = null;
+
+                        public function getDate(): ?DateTimeImmutable {
+                            return $this->date;
+                        }
+
+                        public function setDate(?DateTimeImmutable $date): void {
+                            $this->date = $date;
+                        }
+                    }
+
+                    final class Bar {
+                        public ?string $tz;
+
+                        public function __construct(Foo $foo) {
+                            if ($foo->getDate()) {
+                                $foo->setDate(null);
+                                if ($foo->getDate() === null) {
+                                    return;
+                                }
+                                $this->tz = "x";
+                            } else {
+                                $this->tz = "y";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'impureGlobalImmutable' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    class A {
+                        /**
+                         * @global string $bar
+                         */
+                        public function foo() : string {
+                            global $bar;
+                            return $bar;
+                        }
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
             ],
             'allowMutationFreeCallInMutationFreeContext' => [
                 'code' => '<?php
@@ -547,14 +813,32 @@ final class ImmutableAnnotationTest extends TestCase
                     function getDataItem(string $key) {
                         return getData()[$key] ?? null;
                     }',
+                'error_message' => 'ImpureGlobalVariable',
             ],
-        ];
-    }
+            'disallowOnlyMutationFreeInPureContext' => [
+                'code' => '<?php
 
-    #[Override]
-    public function providerInvalidCodeParse(): iterable
-    {
-        return [
+                    /**
+                     * @psalm-mutation-free
+                     */
+                    function getData(): array {
+                        /** @psalm-suppress ImpureGlobalVariable */
+                        /** @var mixed $arr */
+                        $arr = $GLOBALS["cachedData"] ?? [];
+
+                        return is_array($arr) ? $arr : [];
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @return mixed
+                     */
+                    function getDataItem(string $key) {
+                        return getData()[$key] ?? null;
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+
             'immutablePropertyAssignmentInternally' => [
                 'code' => '<?php
                     /**
@@ -652,6 +936,56 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],/*
+            'mustBeImmutableInferred' => [
+                'code' => '<?php
+                    interface SomethingThatCouldBeImmutable {
+                        /** @psalm-mutation-free * /
+                        public function someInteger() : int;
+                    }',
+                'error_message' => 'MissingImmutableAnnotation',
+            ],*/
+            'mustBePure' => [
+                'code' => '<?php
+                    abstract class test {
+                        abstract public function somePure(int $a) : int;
+                    }',
+                'error_message' => 'MissingAbstractPureAnnotation',
+            ],
+            'mustBePure2' => [
+                'code' => '<?php
+                    interface test {
+                        public function somePure(int $a) : int;
+                    }',
+                'error_message' => 'MissingAbstractPureAnnotation',
+            ],
+            'mustBePureWhenOnlyTheImplementerIsAnnotated' => [
+                'code' => '<?php
+                    interface test {
+                        public function somePure(int $a) : int;
+                    }
+
+                    /** @psalm-immutable */
+                    abstract class impl implements test {}',
+                'error_message' => 'MissingAbstractPureAnnotation',
+            ],
+            'mustBePureWhenOnlyTheTraitUserIsAnnotated' => [
+                'code' => '<?php
+                    /** @psalm-mutable */
+                    trait T {
+                        abstract public function ok(int $a) : int;
+                    }
+
+                    trait U {
+                        abstract public function somePure(int $a) : int;
+                    }
+
+                    /** @psalm-mutable */
+                    abstract class test {
+                        use T;
+                        use U;
+                    }',
+                'error_message' => 'MissingAbstractPureAnnotation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:50',
             ],
             'mustBeImmutableLikeInterfaces' => [
                 'code' => '<?php
@@ -666,22 +1000,14 @@ final class ImmutableAnnotationTest extends TestCase
                             return ++$this->counter;
                         }
                     }',
-                'error_message' => 'MissingImmutableAnnotation',
+                'error_message' => 'ImmutableDependency',
             ],
-            'inheritImmutabilityFromParent' => [
+            'couldBePure' => [
                 'code' => '<?php
-                    /** @psalm-immutable */
-                    abstract class SomethingImmutable {
-                        abstract public function someInteger() : int;
-                    }
-
-                    class MutableImplementation extends SomethingImmutable {
-                        private int $counter = 0;
-                        public function someInteger() : int {
-                            return ++$this->counter;
-                        }
+                    function couldBePure(int $a) : int {
+                        return $a * 2;
                     }',
-                'error_message' => 'MissingImmutableAnnotation',
+                'error_message' => 'MissingPureAnnotation',
             ],
             'preventNonImmutableTraitInImmutableClass' => [
                 'code' => '<?php
@@ -706,6 +1032,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class MutableParent {
                         public int $i = 0;
 
+                        /** @psalm-external-mutation-free */
                         public function increment() : void {
                             $this->i++;
                         }
@@ -722,6 +1049,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class D {
                         private string $s;
 
+                        /** @psalm-mutation-free */
                         public function __construct(string $s) {
                             $this->s = $s;
                         }
@@ -748,6 +1076,7 @@ final class ImmutableAnnotationTest extends TestCase
                     class D {
                         private string $s;
 
+                        /** @psalm-mutation-free */
                         public function __construct(string $s) {
                             $this->s = $s;
                         }
@@ -780,6 +1109,7 @@ final class ImmutableAnnotationTest extends TestCase
                          */
                         public array $values;
 
+                        /** @psalm-mutation-free */
                         public function __construct(array $values)
                         {
                             $this->values = $values;
@@ -787,6 +1117,7 @@ final class ImmutableAnnotationTest extends TestCase
 
                         /**
                          * @return mixed
+                         * @psalm-mutation-free
                          */
                         public function bar()
                         {
@@ -834,6 +1165,8 @@ final class ImmutableAnnotationTest extends TestCase
                     }
 
                     /**
+                     * @psalm-mutation-free
+                     * 
                      * @param string $a
                      * @param array $b
                      * @return void
@@ -861,6 +1194,88 @@ final class ImmutableAnnotationTest extends TestCase
                     $a = new A("hello");
                     unset($a->b);',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'disallowGlobalMutationInMutationFreeContext' => [
+                'code' => '<?php
+
+                    /**
+                     * @psalm-mutation-free
+                     */
+                    function getData(): string {
+                        $GLOBALS["cachedData"] = "asd";
+
+                        return "asd";
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
+            ],
+            'disallowGlobalMutationInMutationFreeContext2' => [
+                'code' => '<?php
+
+                    /**
+                     * @psalm-mutation-free
+                     */
+                    function getData(): string {
+                        if (isset($GLOBALS["cachedData"])) {
+                            $GLOBALS["cachedData"] = "asd";
+                        }
+
+                        return "asd";
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
+            ],
+            'disallowGlobalMutationUnsetInMutationFreeContext' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     */
+                    function getData(): string {
+                        unset($GLOBALS["cachedData"]);
+
+                        return "asd";
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
+            ],
+            'disallowGlobalMutationUnsetInMutationFreeContext2' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     */
+                    function getData(): string {
+                        global $asd;
+                        unset($asd);
+
+                        return "asd";
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
+            ],
+            'disallowGlobalMutationInMutationFreeContext3' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     */
+                    function getData(): string {
+                        global $asd;
+
+                        $asd = "asd";
+
+                        return "asd";
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
+            ],
+            'disallowGlobalMutationInMutationFreeContext4' => [
+                'code' => '<?php
+                    /**
+                     * @global string $asd
+                     * @psalm-mutation-free
+                     */
+                    function getData(): string {
+                        global $asd;
+
+                        $asd = "asd";
+
+                        return "asd";
+                    }',
+                'error_message' => 'ImpureGlobalVariable',
             ],
         ];
     }

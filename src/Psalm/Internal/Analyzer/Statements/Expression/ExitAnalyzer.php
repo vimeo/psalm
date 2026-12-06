@@ -7,15 +7,15 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser\Node\Expr\Exit_;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\TaintFlowGraph;
-use Psalm\Internal\DataFlow\TaintSink;
+use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TInt;
@@ -52,7 +52,8 @@ final class ExitAnalyzer
         if ($forbidden) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of ' . $forbidden,
+                    $config->forbidden_function_messages[$forbidden]
+                        ?? 'You have forbidden the use of ' . $forbidden,
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -66,25 +67,23 @@ final class ExitAnalyzer
                 return false;
             }
 
-            if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph) {
+            if ($statements_analyzer->taint_flow_graph) {
                 $call_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-                $echo_param_sink = TaintSink::getForMethodArgument(
-                    'exit',
+                $echo_param_sink = DataFlowNode::getForCallableArg(
+                    'builtin',
                     'exit',
                     0,
-                    null,
                     $call_location,
+                    // it prints a string like echo, to a terminal in code only running from the command line
+                    (TaintKind::INPUT_HTML
+                        | TaintKind::INPUT_HAS_QUOTES
+                        | TaintKind::USER_SECRET
+                        | TaintKind::SYSTEM_SECRET)
+                    & ~(CliOutput::isInCliOnlyCode($statements_analyzer, $context) ? CliOutput::HTML_TAINTS : 0),
                 );
 
-                $echo_param_sink->taints = [
-                    TaintKind::INPUT_HTML,
-                    TaintKind::INPUT_HAS_QUOTES,
-                    TaintKind::USER_SECRET,
-                    TaintKind::SYSTEM_SECRET,
-                ];
-
-                $statements_analyzer->data_flow_graph->addSink($echo_param_sink);
+                $statements_analyzer->taint_flow_graph->addSink($echo_param_sink);
             }
 
             if ($expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
@@ -104,6 +103,7 @@ final class ExitAnalyzer
                     new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
                     $stmt->expr,
                     $context,
+                    null,
                     $exit_param,
                     false,
                     null,
@@ -118,27 +118,15 @@ final class ExitAnalyzer
             $context->inside_call = false;
         }
 
-        if ($expr_type
-            && !$expr_type->isInt()
-            && !$context->collect_mutations
-            && !$context->collect_initializations
-        ) {
-            if ($context->mutation_free || $context->external_mutation_free) {
-                $function_name = $stmt->getAttribute('kind') === Exit_::KIND_DIE ? 'die' : 'exit';
-
-                IssueBuffer::maybeAdd(
-                    new ImpureFunctionCall(
-                        'Cannot call ' . $function_name . ' with a non-integer argument from a mutation-free context',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
-                && $statements_analyzer->getSource()->track_mutations
-            ) {
-                $statements_analyzer->getSource()->inferred_has_mutation = true;
-                $statements_analyzer->getSource()->inferred_impure = true;
-            }
+        if ($expr_type && !$expr_type->isInt()) {
+            $function_name = $stmt->getAttribute('kind') === Exit_::KIND_DIE ? 'die' : 'exit';
+            $statements_analyzer->signalMutation(
+                Capabilities::IO,
+                $context,
+                $function_name . ' with a non-integer argument',
+                ImpureFunctionCall::class,
+                $stmt,
+            );
         }
 
         $statements_analyzer->node_data->setType($stmt, Type::getNever());

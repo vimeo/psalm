@@ -9,13 +9,15 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function array_keys;
-
 /**
  * @internal
+ * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 final class ClosedInheritanceToUnion
 {
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public static function map(Union $input, Codebase $codebase): Union
     {
         $new_types = [];
@@ -38,6 +40,11 @@ final class ClosedInheritanceToUnion
                     $codebase,
                 );
 
+                // a class that can be instantiated is one of the objects too
+                if (!$storage->abstract && !$storage->is_interface) {
+                    $new_types[] = $atomic_type;
+                }
+
                 foreach ($replaced_inheritors->getAtomicTypes() as $replaced_atomic_type) {
                     $new_types[] = $replaced_atomic_type;
                 }
@@ -52,9 +59,12 @@ final class ClosedInheritanceToUnion
             return $input;
         }
 
-        return $new_types ? $input->setTypes($new_types) : $input;
+        return $input->setTypes($new_types);
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     private static function getTemplateResult(TNamedObject $object, Codebase $codebase): TemplateResult
     {
         if (!$object instanceof TGenericObject) {
@@ -71,8 +81,8 @@ final class ClosedInheritanceToUnion
         $offset = 0;
 
         foreach ($storage->template_types as $template_name => $templates) {
-            foreach (array_keys($templates) as $defining_class) {
-                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++];
+            foreach ($templates as $defining_class => $as_type) {
+                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++] ?? $as_type;
             }
         }
 

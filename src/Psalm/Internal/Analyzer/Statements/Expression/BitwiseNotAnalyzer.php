@@ -7,11 +7,12 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Issue\ImplicitFloatToIntCast;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\PossiblyInvalidOperand;
 use Psalm\IssueBuffer;
@@ -22,6 +23,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 /**
@@ -59,6 +61,17 @@ final class BitwiseNotAnalyzer
                     $acceptable_types[] = $type_part;
                     $has_valid_operand = true;
                 } elseif ($type_part instanceof TFloat) {
+                    if ($type_part instanceof TLiteralFloat && !ArithmeticOpAnalyzer::isExactInt($type_part->value)) {
+                        IssueBuffer::maybeAdd(
+                            new ImplicitFloatToIntCast(
+                                'The operand of a bitwise operation is converted to an int, got '
+                                    . $type_part->getId(),
+                                new CodeLocation($statements_analyzer, $stmt->expr),
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+
                     $int = $type_part instanceof TLiteralFloat ? LiteralCast::toInt($type_part->value) : null;
                     $type_part = $int === null ? new TInt : new TLiteralInt(~$int);
 
@@ -109,13 +122,13 @@ final class BitwiseNotAnalyzer
         PhpParser\Node\Expr $value,
     ): void {
         $result_type = $statements_analyzer->node_data->getType($stmt);
-        if ($statements_analyzer->data_flow_graph instanceof VariableUseGraph && $result_type) {
+        if (($graph = $statements_analyzer->data_flow_graph) && $result_type) {
             $var_location = new CodeLocation($statements_analyzer, $stmt);
 
             $stmt_value_type = $statements_analyzer->node_data->getType($value);
 
             $new_parent_node = DataFlowNode::getForAssignment('bitwisenot', $var_location);
-            $statements_analyzer->data_flow_graph->addNode($new_parent_node);
+            $graph->addNode($new_parent_node);
             $result_type = $result_type->setParentNodes([
                 $new_parent_node->id => $new_parent_node,
             ]);
@@ -123,7 +136,7 @@ final class BitwiseNotAnalyzer
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
                 foreach ($stmt_value_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath($parent_node, $new_parent_node, 'bitwisenot');
+                    $graph->addPath($parent_node, $new_parent_node, 'bitwisenot', 0, TaintKind::ALL);
                 }
             }
         }

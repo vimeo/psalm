@@ -14,8 +14,11 @@ final class FunctionTemplateAssertTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
             'assertTemplatedType' => [
@@ -944,8 +947,11 @@ final class FunctionTemplateAssertTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'detectRedundantCondition' => [
@@ -1072,8 +1078,7 @@ final class FunctionTemplateAssertTest extends TestCase
                     assertEqual($c, $d);',
                 'error_message' => 'TypeDoesNotContainType',
             ],
-            // Ignoring this to put the behaviour on par with regular equality checks
-            'SKIPPED-detectIntFloatNeverCanBeEqualAfterAssertion' => [
+            'detectIntFloatNeverCanBeEqualAfterAssertion' => [
                 'code' => '<?php
 
                     /**
@@ -1202,7 +1207,7 @@ final class FunctionTemplateAssertTest extends TestCase
                     }',
                 'error_message' => 'string, string',
             ],
-            'SKIPPED-noCrashWhenOnUnparsableTemplatedAssertion' => [
+            'noCrashWhenOnUnparsableTemplatedAssertion' => [
                 'code' => '<?php
                     /**
                      * @template TCandidateKey as array-key

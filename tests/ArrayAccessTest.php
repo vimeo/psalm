@@ -8,15 +8,52 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
+use function array_keys;
+use function array_map;
+use function array_merge;
+use function array_values;
+use function explode;
+use function ksort;
+use function sort;
+use function str_contains;
+
 use const DIRECTORY_SEPARATOR;
+use const PHP_VERSION_ID;
 
 final class ArrayAccessTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testEmptyBranchOffsetMayBeUndefined(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset - somefile.php:8');
+
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<string, int> $arr
+                 * @psalm-suppress RiskyTruthyFalsyComparison
+                 */
+                function f(array $arr): void {
+                    if (empty($arr["x"])) {
+                        echo $arr["x"];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
 
     public function testEnsureArrayOffsetsExist(): void
     {
@@ -28,9 +65,13 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
+                /** @psalm-mutation-free */
                 function takesString(string $s): void {}
 
-                /** @param array<string, string> $arr */
+                /**
+                 * @param array<string, string> $arr
+                 * @psalm-mutation-free
+                 */
                 function takesArrayIteratorOfString(array $arr): void {
                     echo $arr["hello"];
                 }',
@@ -46,9 +87,12 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
+                /** @psalm-mutation-free */
                 function takesString(string $s): void {}
 
-                /** @param array<string, string> $arr */
+                /**
+                 * @param array<string, string> $arr
+                 */
                 function takesArrayIteratorOfString(array $arr): void {
                     if (isset($arr["hello"])) {
                         echo $arr["hello"];
@@ -59,6 +103,156 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayOffsetsExistAfterNarrowingTheIssetKey(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, string> $arr */
+                function takesArray(array $arr, string $key): void {
+                    if (isset($arr[$key])) {
+                        if ("foo" === $key) {
+                            echo $arr[$key];
+                        } elseif ("bar" === $key) {
+                            echo $arr[$key];
+                        } else {
+                            echo $arr[$key];
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEnsureArrayOffsetsExistAfterAssigningTheIssetKey(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset');
+
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, string> $arr */
+                function takesArray(array $arr, string $key): void {
+                    if (isset($arr[$key])) {
+                        $key = "foo";
+                        echo $arr[$key];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEnsureArrayOffsetsExistForOffsetsPassedByReference(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<string, int>|null $dst
+                 * @param-out array<string, int> $dst
+                 */
+                function fill(?array &$dst): void {
+                    $dst = ["n" => 1];
+                }
+
+                /**
+                 * @param array<string, array<string, int>> $loc
+                 * @param list<array<string, int>> $list
+                 */
+                function f(array $loc, array $list, string $k): void {
+                    fill($loc["a"]);
+                    fill($loc[$k]);
+                    fill($list[0]);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testOffsetPassedByReferenceIsNullWhenItMayBeMissing(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyNullArgument');
+
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, int> $dst */
+                function sortIt(array &$dst): void {}
+
+                /** @param array<string, array<string, int>> $loc */
+                function f(array $loc): void {
+                    sortIt($loc["a"]);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testOffsetPassedByReferenceOnlyByAStubIsStillChecked(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset');
+
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<int, resource> $pipes */
+                function f(array $pipes): void {
+                    fclose($pipes[1]);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testPropertyOfAMixedVariableAssignedEarlierIsKeptInTheBodyOfAnAndCondition(): void
+    {
+        Config::getInstance()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function get_post_m() { return null; }
+                function can(mixed ...$args): bool { return $args !== []; }
+
+                function f(string $base): void {
+                    $post = get_post_m();
+                    $pto = $base ? new stdClass() : null;
+
+                    if (\'post\' === $base && $pto && can($post->ID) && $pto->public) {
+                        echo (string) $post->ID;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['MixedAssignment 7', 'MixedPropertyFetch 10'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testDontEnsureArrayOffsetsExist(): void
     {
         Config::getInstance()->ensure_array_string_offsets_exist = false;
@@ -66,6 +260,7 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
+                /** @psalm-mutation-free */
                 function takesString(string $s): void {}
 
                 /** @param array<string, string> $arr */
@@ -84,7 +279,10 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
-                /** @param array<string, mixed> $s */
+                /**
+                 * @param array<string, mixed> $s
+                 * @psalm-mutation-free
+                 */
                 function foo(array $s) : void {
                     if (isset($s["a"]) && \is_array($s["a"])) {}
                 }',
@@ -111,6 +309,79 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testComplainAboutAStringOffsetThatMayBeAKeyNotCheckedYet(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset');
+
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<string, string> $input
+                 * @param "foo"|"bar" $key
+                 */
+                function show(array $input, string $key): void {
+                    if (array_key_exists("foo", $input)) {
+                        echo $input["foo"];
+                        echo $input[$key];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testComplainAboutAnIntOffsetThatMayBeAKeyNotCheckedYet(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset');
+
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<int, string> $input
+                 * @param 1|2 $key
+                 */
+                function show(array $input, int $key): void {
+                    if (isset($input[1])) {
+                        echo $input[$key];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNoIssueWhenEachKeyTheOffsetMayBeIsSet(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<array-key, string> $input
+                 * @param "foo"|"bar" $key
+                 * @param 1|2 $index
+                 */
+                function show(array $input, string $key, int $index): void {
+                    if (isset($input["foo"], $input["bar"], $input[1], $input[2])) {
+                        echo $input[$key];
+                        echo $input[$index];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayIntOffsetsExist(): void
     {
         $this->expectException(CodeException::class);
@@ -121,9 +392,13 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
+                /** @psalm-mutation-free */
                 function takesString(string $s): void {}
 
-                /** @param array<int, string> $arr */
+                /**
+                 * @param array<int, string> $arr
+                 * @psalm-mutation-free
+                 */
                 function takesArrayIteratorOfString(array $arr): void {
                     echo $arr[4];
                 }',
@@ -139,7 +414,10 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
-                /** @param string[][] $arr */
+                /**
+                 * @psalm-mutation-free
+                 * @param string[][] $arr
+                 */
                 function foo(array $arr) : void {
                     if (count($arr) === 1 && count(array_values($arr)[0]) === 1) {}
                 }',
@@ -155,7 +433,10 @@ final class ArrayAccessTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
-                /** @param string[][] $arr */
+                /**
+                 * @param string[][] $arr
+                 * @psalm-mutation-free
+                 */
                 function foo(array $arr) : void {
                     if (sizeof($arr) === 1 && sizeof(array_values($arr)[0]) === 1) {}
                 }',
@@ -173,6 +454,7 @@ final class ArrayAccessTest extends TestCase
             '<?php
                 /**
                  * @return mixed
+                 * @psalm-pure
                  */
                 function f(array $a) {
                     if (isset($a[1])
@@ -254,6 +536,7 @@ final class ArrayAccessTest extends TestCase
                 }
 
                 /**
+                 * @psalm-mutation-free
                  * @param array<string, A> $value
                  */
                 function test(array $value): int
@@ -449,10 +732,2615 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAFalseOffsetIsReportedOnceAndOnlyWhenItIsTheOnlyProblem(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<int, string> $a */
+                function onlyFalse(array $a): string { return $a[false]; }
+
+                /** @param array{a: int, b: int} $s */
+                function shape(array $s, string|false $k): int { return $s[$k]; }
+
+                /** @param array<int, string> $a */
+                function floatFalse(array $a, float|false $k): void { $a[$k] = "y"; }
+
+                /** @param array<int, string> $a */
+                function coalesceAssign(array $a, int|false $k): void { $a[$k] ??= "x"; }
+
+                /** @param list<string> $l */
+                function search(array $l): string { return $l[array_search("a", $l)]; }
+
+                /** @param array<int, string> $a */
+                function narrowed(array $a): string {
+                    $k = array_search("a", $a);
+                    if ($k !== false) {
+                        return $a[$k];
+                    }
+
+                    return "";
+                }
+
+                function byRef(array &$x): void {}
+
+                /** @param array<int, array> $a */
+                function refArg(array $a, int|false $k): void { byRef($a[$k]); }
+
+                /** @param array<int, int> $a */
+                function incr(array $a, int|false $k): void { $a[$k]++; }
+
+                /** @param array<int, int> $a */
+                function plusEq(array $a, int|false $k): void { $a[$k] += 1; }
+
+                /** @param array<string, array> $a */
+                function refArgStrFalse(array $a, string|false $k): void { byRef($a[$k]); }
+
+                /** @param array<int, string> $a */
+                function readInLoop(array $a, int|false $k): void {
+                    for ($i = 0; $i < 3; $i++) {
+                        echo $a[$k];
+                    }
+                }
+
+                /** @param array<int, string> $a */
+                function writeInLoop(array $a, int|false $k): void {
+                    while (rand(0, 1)) {
+                        $a[$k] = "x";
+                    }
+                }
+
+                /** @param array<int, int> $a */
+                function incrInLoop(array $a, int|false $k): void {
+                    foreach ([1, 2] as $_) {
+                        $a[$k]++;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_contains($issue->message, 'Cannot access')) {
+                $messages[] = $issue->line_from . ' ' . $issue->type . ': ' . $issue->message;
+            }
+        }
+
+        $this->assertSame(
+            [
+                '3 InvalidArrayOffset: Cannot access value on variable $a using a false offset, expecting array-key',
+                '6 InvalidArrayOffset: Cannot access value on variable $s using a false|string offset, '
+                    . 'expecting \'a\'|\'b\'',
+                '9 InvalidArrayOffset: Cannot access value on variable $a[$k] using a false|float offset, '
+                    . 'expecting array-key',
+                '12 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using possibly false offset '
+                    . 'false|int, which is 0',
+                '15 PossiblyInvalidArrayOffset: Cannot access value on variable $l using possibly false offset '
+                    . 'false|int<0, max>, which is 0',
+                '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
+                    . 'false|int, which is 0',
+                '33 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
+                    . 'false|int, which is 0',
+                '36 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
+                    . 'false|int, which is 0',
+                '39 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a false|string offset, '
+                    . 'expecting string',
+                '44 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
+                    . 'false|int, which is 0',
+                '51 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using possibly false offset '
+                    . 'false|int, which is 0',
+                '58 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
+                    . 'false|int, which is 0',
+            ],
+            $messages,
+        );
+    }
+
+    public function testAnOffsetReadAndWrittenIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<string, int> $a */
+                function incr(array $a, mixed $k): void { $a[$k]++; }
+
+                /** @param array<string, int> $a */
+                function plusEq(array $a, mixed $k): void { $a[$k] += 1; }
+
+                function byRef(?int &$i): void { $i = 1; }
+
+                /** @param array<string, int> $a */
+                function refArg(array $a, mixed $k): void { byRef($a[$k]); }
+
+                /** @param array<string, int> $a */
+                function invalid(array $a, stdClass $k): void { $a[$k]++; }
+
+                /** @param array<string, int> $a */
+                function possiblyInvalid(array $a, stdClass|string $k): void { $a[$k] += 1; }
+
+                /** @param array<string, array<string, int>> $a */
+                function nested(array $a, mixed $k, mixed $j): void { $a[$k][$j]++; }
+
+                /** @param array<string, int> $a */
+                function incrInLoop(array $a, mixed $k): void {
+                    foreach ([1, 2] as $_) {
+                        $a[$k]++;
+                    }
+                }
+
+                /** @param array<string, int> $a */
+                function coalesceAssign(array $a, stdClass|string $k): void { $a[$k] ??= 1; }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_contains($issue->message, 'Cannot access')) {
+                $messages[] = $issue->line_from . ' ' . $issue->type . ': ' . $issue->message;
+            }
+        }
+
+        $this->assertSame(
+            [
+                '3 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
+                '6 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
+                '11 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
+                '14 InvalidArrayOffset: Cannot access value on variable $a using a stdClass offset, '
+                    . 'expecting array-key',
+                '17 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a stdClass|string offset, '
+                    . 'expecting string',
+                '20 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
+                '20 MixedArrayOffset: Cannot access value on variable $a[$k] using mixed offset',
+                '25 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
+                '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using a stdClass|string offset, '
+                    . 'expecting array-key',
+            ],
+            $messages,
+        );
+    }
+
+    public function testMessagesNameAnArrayWithoutVariable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return array{11: string} */
+                function shape(): array { return [11 => "foo"]; }
+                /** @return ?array<string, string> */
+                function nullableArr() { return []; }
+                function mixedVal(): mixed { return 1; }
+                function plainInt(): int { return 1; }
+                /** @return array<string, string>|false */
+                function falsable() { return []; }
+                /** @return array{} */
+                function emptyArr(): array { return []; }
+
+                function t(?string $n, mixed $m): void {
+                    shape()[null];
+                    shape()[$n];
+                    shape()["a"];
+                    shape()[$m];
+                    nullableArr()["a"];
+                    mixedVal()["a"];
+                    plainInt()["a"];
+                    falsable()["a"];
+                    emptyArr()["a"];
+                    shape()[1.5];
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_contains($issue->message, 'Cannot access')) {
+                $messages[$issue->type][] = $issue->message;
+            }
+        }
+
+        ksort($messages);
+        $this->assertSame([], array_filter(
+            array_merge(...array_values($messages)),
+            static fn(string $message): bool => !str_contains($message, '(expression)'),
+        ));
+        $this->assertSame(
+            [
+                'EmptyArrayAccess',
+                'InvalidArrayAccess',
+                'InvalidArrayOffset',
+                'MixedArrayOffset',
+                'NullArrayOffset',
+                'PossiblyInvalidArrayAccess',
+                'PossiblyNullArrayAccess',
+                'PossiblyNullArrayOffset',
+            ],
+            array_keys($messages),
+        );
+    }
+
+    public function testOffsetOfANullableArrayIsReportedWhereItIsFirstRead(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<string, string>|null $a */
+                function truthy(?array $a): void {
+                    if ($a["k"] && strlen($a["k"]) > 1) { echo 1; }
+                }
+
+                /** @param array<string, string|null>|null $a */
+                function notNull(?array $a): void {
+                    if ($a["k"] !== null && strlen($a["k"]) > 1) { echo 1; }
+                }
+
+                /** @param array<string, list<string>|int>|null $a */
+                function isArr(?array $a): void {
+                    if (is_array($a["k"]) && count($a["k"]) > 0) { echo 1; }
+                }
+
+                /** @param array<string, list<string>>|null $lists */
+                function unguarded(?array $lists): void {
+                    if (isset($lists["codes"]) && is_array($lists["codes"])) { echo 1; }
+                    if (is_array($lists["codes"])) { echo 2; }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyNullArrayAccess') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        $this->assertSame([4, 9, 14, 20], $lines);
+    }
+
+    public function testRepeatedReadOfAnOffsetOfANullableArrayIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<string>|null $m */
+                function repeated(?array $m): void {
+                    echo $m[0];
+                    echo $m[0];
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyNullArrayAccess') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        $this->assertSame([4], $lines);
+    }
+
+    public function testALoopThatDoesNotAssignTheArrayKeepsTheDeduplicationOfItsNull(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /** @return list<int>|null */
+                function get(): ?array {
+                    return null;
+                }
+
+                /** @param list<int> $xs */
+                function loopWithoutAssignment(array $xs): void {
+                    $m = get();
+                    echo $m[0]; // issue
+                    foreach ($xs as $x) {
+                        echo $x;
+                    }
+                    echo $m[0];
+                }
+
+                /** @param list<int> $xs */
+                function loopAssigningAnotherVariable(array $xs): void {
+                    $m = get();
+                    echo $m[0]; // issue
+                    while ($xs) {
+                        $other = array_pop($xs);
+                    }
+                    echo $m[0];
+                }
+
+                /** @param list<int> $xs */
+                function loopAssigningTheArray(array $xs): void {
+                    $m = get();
+                    echo $m[0]; // issue
+                    foreach ($xs as $x) {
+                        $m = get();
+                    }
+                    echo $m[0]; // issue
+                }',
+        );
+    }
+
+    public function testAnAssignmentOfTheArrayInASwitchCaseEndsTheDeduplicationOfItsNull(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function assignedInACase(?array $m, ?array $n, int $k): void {
+                    echo $m[0]; // issue
+                    switch ($k) {
+                        case 1:
+                            $m = $n;
+                            break;
+                        default:
+                    }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function assignedInTheDefaultOnly(?array $m, ?array $n, int $k): void {
+                    echo $m[0]; // issue
+                    switch ($k) {
+                        case 1:
+                            echo 1;
+                            break;
+                        default:
+                            $m = $n;
+                    }
+                    echo $m[0]; // issue
+                }
+
+                /** @param list<string>|null $m */
+                function notAssignedInTheSwitch(?array $m, int $k): void {
+                    echo $m[0]; // issue
+                    switch ($k) {
+                        case 1:
+                            echo 1;
+                            break;
+                        default:
+                    }
+                    echo $m[0];
+                }',
+        );
+    }
+
+    public function testAnAssignmentOfTheArrayInACatchEndsTheDeduplicationOfItsNull(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function assignedInACatch(?array $m, ?array $n): void {
+                    echo $m[0]; // issue
+                    try {
+                        echo 1;
+                    } catch (Exception $e) {
+                        $m = $n;
+                    }
+                    echo $m[0]; // issue
+                }
+
+                /** @param list<string>|null $m */
+                function notAssignedInTheCatch(?array $m): void {
+                    echo $m[0]; // issue
+                    try {
+                        echo 1;
+                    } catch (Exception $e) {
+                        echo 2;
+                    }
+                    echo $m[0];
+                }',
+        );
+    }
+
+    public function testAnAssignmentOfTheArrayInATernaryOrMatchEndsTheDeduplicationOfItsNull(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function assignedInATernary(?array $m, ?array $n): void {
+                    echo $m[0]; // issue
+                    $x = rand(0, 1) ? ($m = $n) : null;
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function assignedInAMatchArm(?array $m, ?array $n, int $k): void {
+                    echo $m[0]; // issue
+                    $x = match ($k) {
+                        1 => ($m = $n),
+                        default => null,
+                    };
+                    echo $m[0]; // issue
+                }
+
+                /** @param list<string>|null $m */
+                function notAssignedInTheTernary(?array $m): void {
+                    echo $m[0]; // issue
+                    $x = rand(0, 1) ? 1 : 2;
+                    echo $m[0];
+                }',
+            '8.1',
+        );
+    }
+
+    public function testAnAssignmentNestedInABranchOfAnIfOrALoopEndsTheDeduplicationOfItsNull(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 * @param list<int> $xs
+                 */
+                function switchInALoop(?array $m, ?array $n, array $xs): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $k) { switch ($k) { case 1: $m = $n; break; default: } }
+                    if (isset($m[0]) && is_string($m[0])) { echo 1; }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function switchInAnIf(?array $m, ?array $n, int $k): void {
+                    echo $m[0]; // issue
+                    if (rand(0, 1)) { switch ($k) { case 1: $m = $n; break; default: } }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function ternaryInAnIf(?array $m, ?array $n): void {
+                    echo $m[0]; // issue
+                    if (rand(0, 1)) { $x = rand(0, 1) ? ($m = $n) : null; }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 * @param list<int> $xs
+                 */
+                function loopInAnIf(?array $m, ?array $n, array $xs): void {
+                    echo $m[0]; // issue
+                    if (rand(0, 1)) { foreach ($xs as $_) { $m = $n; } }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 * @param list<int> $xs
+                 */
+                function catchInALoop(?array $m, ?array $n, array $xs): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $_) { try { echo 1; } catch (Exception $e) { $m = $n; } }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 * @param list<int> $xs
+                 */
+                function assignedBeforeABreak(?array $m, ?array $n, array $xs): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $_) { if (rand(0, 1)) { $m = $n; break; } }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function ifInAFinally(?array $m, ?array $n): void {
+                    echo $m[0]; // issue
+                    try { echo 1; } finally { if (rand(0, 1)) { $m = $n; } }
+                    echo $m[0]; // issue
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<int> $xs
+                 */
+                function notAssignedInTheNestedBranches(?array $m, array $xs, int $k): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $_) { switch ($k) { case 1: echo 1; break; default: } }
+                    if (rand(0, 1)) { $x = rand(0, 1) ? 1 : 2; }
+                    echo $m[0];
+                }',
+        );
+    }
+
+    public function testAReadInTheAndConditionOfATernaryIsKeptAfterTheTernary(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /** @param array{generation: array{expression: string|null, type: string}|null}|null $column */
+                function g(?array $column): void {
+                    $a = ! is_null($column["generation"]) && $column["generation"]["type"] === "v" ? 1 : null; // issue
+                    $b = ! is_null($column["generation"]) ? 1 : null;
+                    echo $a, $b;
+                }',
+        );
+    }
+
+    public function testABreakThatOnlyLeavesASwitchKeepsTheReadAtTheEndOfTheLoopBody(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 * @param list<int> $xs
+                 */
+                function f(?array $m, ?array $n, array $xs, int $k): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $_) {
+                        switch ($k) { case 1: $m = $n; break; default: }
+                        echo $m[0]; // issue
+                    }
+                    echo $m[0];
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<int> $xs
+                 */
+                function continueInASwitch(?array $m, array $xs, int $k): void {
+                    foreach ($xs as $_) {
+                        switch ($k) { case 1: continue; default: }
+                        echo $m[0]; // issue
+                    }
+                    echo $m[0]; // issue
+                }',
+        );
+    }
+
+    public function testAReadInTheOrConditionOfAnIfOrATernaryIsKeptAfterIt(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /** @param array{g: array{t: string}|null}|null $c */
+                function inAnIf(?array $c): void {
+                    if (is_null($c["g"]) || $c["g"]["t"] === "v") { echo 1; } // issue
+                    echo $c["g"] === null ? 1 : 2;
+                }
+
+                /** @param array{g: array{t: string}|null}|null $c */
+                function inATernary(?array $c): void {
+                    $a = is_null($c["g"]) || $c["g"]["t"] === "v" ? 1 : null; // issue
+                    echo $c["g"] === null ? 1 : 2;
+                    echo $a;
+                }
+
+                /** @param array{g: array{t: string}|null}|null $c */
+                function withFiveOperands(?array $c, bool $a, bool $b, bool $d): void {
+                    if (is_null($c["g"]) || $a || $b || $d || $c["g"]["t"] === "v") { echo 1; } // issue
+                    echo $c["g"] === null ? 1 : 2;
+                }
+
+                /** @param array{g: array{t: string}|null}|null $c */
+                function onTheRight(?array $c, bool $b): void {
+                    if ($b || $c["g"] === null) { echo 1; } // issue
+                    echo $c["g"] === null ? 1 : 2; // issue
+                }',
+        );
+    }
+
+    public function testAnOffsetReadInEveryBranchIsReadAfterTheMerge(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /** @param list<string>|null $m */
+                function ifElse(?array $m, int $k): void {
+                    if ($k > 0) {
+                        echo $m[0]; // issue
+                    } else {
+                        echo $m[0]; // issue
+                    }
+                    echo $m[0];
+                }
+
+                /** @param list<string>|null $m */
+                function ifElseifElse(?array $m, int $k): void {
+                    if ($k > 0) {
+                        echo $m[0]; // issue
+                    } elseif ($k < 0) {
+                        echo $m[0]; // issue
+                    } else {
+                        echo $m[0]; // issue
+                    }
+                    echo $m[0];
+                }
+
+                /** @param list<string>|null $m */
+                function ifWithoutElse(?array $m, int $k): void {
+                    if ($k > 0) { echo $m[0]; } // issue
+                    echo $m[0]; // issue
+                }
+
+                /** @param list<string>|null $m */
+                function switchWithADefault(?array $m, int $k): void {
+                    switch ($k) {
+                        case 1: echo $m[0]; break; // issue
+                        default: echo $m[0]; // issue
+                    }
+                    echo $m[0];
+                }
+
+                /** @param list<string>|null $m */
+                function switchWithoutADefault(?array $m, int $k): void {
+                    switch ($k) {
+                        case 1: echo $m[0]; break; // issue
+                        case 2: echo $m[0]; break; // issue
+                    }
+                    echo $m[0]; // issue
+                }
+
+                /** @param list<string>|null $m */
+                function breakBeforeTheRead(?array $m, int $k): void {
+                    switch ($k) {
+                        case 1:
+                            if (rand(0, 1)) { break; }
+                            echo $m[0]; // issue
+                            break;
+                        default: echo $m[0]; // issue
+                    }
+                    echo $m[0]; // issue
+                }',
+        );
+    }
+
+    public function testALoopThatChangesTheTypeOfTheArrayKeepsTheReadItDoesAfterTheAssignment(): void
+    {
+        $this->assertPossiblyNullArrayAccessLines(
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<int> $xs
+                 */
+                function switchInTheBody(?array $m, array $xs, int $k): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $_) {
+                        switch ($k) {
+                            case 1:
+                                $m = ["x"];
+                                break;
+                            default:
+                        }
+                        echo $m[0]; // issue
+                    }
+                    echo $m[0];
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<int> $xs
+                 */
+                function assignedAtTheEndOfTheBody(?array $m, array $xs): void {
+                    echo $m[0]; // issue
+                    foreach ($xs as $_) {
+                        $m = ["x"];
+                    }
+                    echo $m[0]; // issue
+                }',
+            '8.1',
+        );
+    }
+
+    /**
+     * Asserts that PossiblyNullArrayAccess is reported on the lines of the code marked `// issue`, and nowhere else
+     */
+    private function assertPossiblyNullArrayAccessLines(string $code, string $php_version = '8.1'): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $expected = [];
+        foreach (explode("\n", $code) as $index => $line) {
+            if (str_contains($line, '// issue')) {
+                $expected[] = $index + 1;
+            }
+        }
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyNullArrayAccess') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        $this->assertSame($expected, $lines);
+    }
+
+    public function testOffsetOfANullableArrayIsReportedAgainAfterTheArrayChanged(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function branch(?array $m, ?array $n): void {
+                    echo $m[0];
+                    if (rand(0, 1)) { $m = $n; }
+                    if (isset($m[0]) && is_string($m[0])) { echo 1; }
+                    echo $m[0];
+                }
+
+                final class P {
+                    /** @var list<string>|null */
+                    public ?array $d = null;
+                    public function mutate(): void { $this->d = null; }
+                    public function f(): void {
+                        echo $this->d[0];
+                        $this->mutate();
+                        if (isset($this->d[0]) && is_string($this->d[0])) { echo 1; }
+                        echo $this->d[0];
+                    }
+                }
+
+                /** @param list<string>|null $m */
+                function loop(?array $m): void {
+                    echo $m[0];
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) { $m = null; }
+                    }
+                    if (isset($m[0]) && is_string($m[0])) { echo 1; }
+                    echo $m[0];
+                }
+
+                /** @param list<string>|null $m */
+                function unchangedByTheBranch(?array $m): void {
+                    echo $m[0];
+                    if (rand(0, 1)) { echo 2; }
+                    echo $m[0];
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyNullArrayAccess') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        sort($lines);
+
+        $this->assertSame([7, 10, 18, 21, 27, 32, 37], $lines);
+    }
+
+    public function testTheFlagOfAReadOffsetFollowsTheFlowOfTheBranches(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function f(?array $m, ?array $n): void {
+                    echo $m[0];
+                    if (rand(0, 1)) { $m = $n; } else { echo $m[0]; }
+                }
+
+                /**
+                 * @param list<string>|null $m
+                 * @param list<string>|null $n
+                 */
+                function g(?array $m, ?array $n): void {
+                    echo $m[0];
+                    if (rand(0, 1)) { $m = $n; return; }
+                    echo $m[0];
+                }
+
+                final class G {
+                    /** @var list<string>|null */
+                    public ?array $p = null;
+                    public int $n = 0;
+                    public function wrap(): void { $this->n++; }
+                    public function f(): void {
+                        echo $this->p[0];
+                        $this->wrap();
+                        echo $this->p[0];
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyNullArrayAccess') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        sort($lines);
+
+        // each offset is reported where it is first read: the branch that assigns `$m` and returns does not end the
+        // flag after the if, a call that only writes `$this->n` does not end it for `$this->p`
+        $this->assertSame([7, 16, 27], $lines);
+    }
+
+    public function testAnAssertionDoesNotEndTheDeduplicationOfTheNullOfAnArray(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<string, string|int>|null $b */
+                function asserted(?array $b): void {
+                    echo $b["a"];
+                    if (is_string($b["c"])) { echo 1; }
+                    echo $b["a"];
+                }
+
+                final class S {
+                    /** @var list<string>|null */
+                    public static ?array $d = null;
+                    public function f(): void {
+                        echo self::$d[0];
+                        echo self::$d[0];
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyNullArrayAccess') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        sort($lines);
+
+        // `$b["a"]` and `self::$d[0]` are reported where they are first read, `$b["c"]` where it is read
+        $this->assertSame([4, 5, 13], $lines);
+    }
+
+    /**
+     * With data flow tracked, the branches of the check redefine the list, and their merge gives its first item a
+     * type that is not from the docblock, unlike its other items.
+     */
+    public function testListOffsetAfterIssetCheckWithTaintAnalysis(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->testValidCode(
+            '<?php
+                /**
+                 * @param list<mixed> $l
+                 * @return mixed
+                 */
+                function f(array $l) {
+                    if (isset($l[0])) {}
+                    return $l[0];
+                }',
+        );
+    }
+
+    public function testListOffsetFromVariableAfterIssetCheckWithTaintAnalysis(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->testValidCode(
+            '<?php
+                /**
+                 * @param list<mixed> $l
+                 * @return mixed
+                 */
+                function g(array $l) {
+                    if (isset($l[0])) {}
+                    $i = 0;
+                    return $l[$i];
+                }',
+        );
+    }
+
+    public function testListOffsetAfterAssignmentInABranchWithTaintAnalysis(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->testValidCode(
+            '<?php
+                /**
+                 * @param list<string> $l
+                 * @param string $s
+                 */
+                function g(array $l, $s): string {
+                    if (rand(0, 1)) {
+                        $l[0] = $s;
+                    }
+                    $i = 0;
+                    return $l[$i];
+                }',
+        );
+    }
+
+    public function testOffsetsOfDomNamespaceCollectionsAreReadByPositionOrName(): void
+    {
+        if (PHP_VERSION_ID < 8_04_00) {
+            $this->markTestSkipped('The Dom namespace needs PHP 8.4');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function domAttributeAt(Dom\\NamedNodeMap $attributes): ?Dom\\Attr {
+                    return $attributes[0];
+                }
+
+                function domAttributeNamed(Dom\\NamedNodeMap $attributes): ?Dom\\Attr {
+                    return $attributes["href"];
+                }
+
+                function childAt(Dom\\NodeList $children): ?Dom\\Node {
+                    return $children[0];
+                }
+
+                function elementAt(Dom\\HTMLCollection $elements): ?Dom\\Element {
+                    return $elements[0];
+                }
+
+                function elementNamed(Dom\\HTMLCollection $elements): ?Dom\\Element {
+                    return $elements["main"];
+                }
+
+                function entityAt(Dom\\DocumentType $doctype): ?Dom\\Node {
+                    return $doctype->entities[0];
+                }
+
+                function entityNamed(Dom\\DocumentType $doctype): ?Dom\\Node {
+                    return $doctype->entities["e"];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+        $this->assertTrue(true);
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
+                'code' => '<?php
+                    /**
+                     * @template Tk of array-key
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return array<Tk, Tv>
+                     */
+                    function my_to_array(iterable $iterable): array
+                    {
+                        $result = [];
+                        foreach ($iterable as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param array<K, V> $array
+                     * @return array<K, V>
+                     */
+                    function keyOfAnArray(array $array): array
+                    {
+                        $result = [];
+                        foreach ($array as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $k
+                     * @return array<array-key, int>
+                     */
+                    function narrowed(mixed $k): array
+                    {
+                        $result = [];
+                        if (is_string($k) || is_int($k)) {
+                            $result[$k] = 1;
+                        }
+
+                        return $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfTheSameArrayAsAnOffsetOfAnArrayKeyedByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     * @param array<K, V> $a
+                     * @return list<V>
+                     */
+                    function f(array $a): array
+                    {
+                        $values = [];
+
+                        $first = array_key_first($a);
+                        if ($first !== null) {
+                            $values[] = $a[$first];
+                        }
+
+                        foreach (array_keys($a) as $k) {
+                            $values[] = $a[$k];
+                        }
+
+                        $found = array_search(1, $a, true);
+                        if ($found !== false) {
+                            $values[] = $a[$found];
+                        }
+
+                        $match = array_find_key($a, static fn(mixed $v): bool => $v === 1);
+                        if ($match !== null) {
+                            $values[] = $a[$match];
+                        }
+
+                        return $values;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.4',
+            ],
+            'keyOfTheArrayAsAnOffsetItIsWrittenAt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param array<K, int> $a
+                     * @return array<K, int>
+                     */
+                    function f(array $a): array
+                    {
+                        foreach (array_keys($a) as $k) {
+                            echo $a[$k];
+                            $a[$k] = 0;
+                            $a[$k]++;
+                        }
+
+                        return $a;
+                    }
+
+                    /** @template K */
+                    final class Counts
+                    {
+                        /** @var array<K, int> */
+                        private array $counts = [];
+
+                        /** @param K $k */
+                        public function add(mixed $k): void
+                        {
+                            $this->counts[$k] = 1;
+                        }
+
+                        public function reset(): void
+                        {
+                            foreach (array_keys($this->counts) as $k) {
+                                $this->counts[$k] = 0;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'templateWithoutABoundAsAnOffsetOfAKnownArrayIsOnlyACoercion' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @param Tk $k
+                     * @param array<string, int> $known
+                     */
+                    function read(mixed $k, array $known): int
+                    {
+                        return $known[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'listReadByARangeOnlyPartlyWithinItsKeysGivesItsValues' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ranked
+                     * @param int<-4, max> $i
+                     */
+                    function read(array $ranked, int $i): int {
+                        /** @psalm-suppress PossiblyInvalidArrayOffset */
+                        return $ranked[$i];
+                    }
+
+                    /**
+                     * @param array<int, bool> $kept
+                     * @param list<int> $ranked
+                     * @return array<int, bool>
+                     */
+                    function keep(array $kept, array $ranked, int $count, int $limit): array {
+                        while ($limit > 1) {
+                            $next = max(1, $limit - $count);
+                            for ($i = $limit - 1; $i >= $next; --$i) {
+                                $kept[$ranked[$i]] = false;
+                                if ($count > 5) {
+                                    --$count;
+                                }
+                            }
+                            $limit = $next;
+                        }
+
+                        return $kept;
+                    }',
+            ],
+            'stringOffsetCombinedWithOtherNonEmptyStrings' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-string $non_empty
+                     * @param non-falsy-string $non_falsy
+                     * @param numeric-string $numeric
+                     */
+                    function f(string $s, string $non_empty, string $non_falsy, string $numeric): void {
+                        if ($s === "") {
+                            return;
+                        }
+
+                        $letter = $s[0];
+                        $with_non_empty = rand(0, 1) ? $letter : $non_empty;
+                        $non_empty_first = rand(0, 1) ? $non_empty : $letter;
+                        $with_non_falsy = rand(0, 1) ? $letter : $non_falsy;
+                        $with_numeric = rand(0, 1) ? $numeric : $letter;
+                        $with_empty = rand(0, 1) ? $letter : "";
+
+                        /** @psalm-check-type-exact $with_non_empty = non-empty-string */;
+                        /** @psalm-check-type-exact $non_empty_first = non-empty-string */;
+                        /** @psalm-check-type-exact $with_non_falsy = non-empty-string */;
+                        /** @psalm-check-type-exact $with_numeric = non-empty-string */;
+                        /** @psalm-check-type-exact $with_empty = string */;
+                    }',
+            ],
+            'offsetOfADomNamedNodeMapOfEitherKindIsRead' => [
+                'code' => '<?php
+                    function either(DOMNamedNodeMap $attributes, int|string $key): ?DOMNode {
+                        return $attributes[$key];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function tplCoalesce($p): int {
+                        return $p["a"] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetThenReadOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplIsset($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["a"];
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAnOffsetOfATemplateBoundedByLiteralsThatPartlyMatchTheKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'|\'z\'
+                     * @param array{a: int, b: int} $array
+                     * @param T $o
+                     */
+                    function partialIsset(array $array, $o): bool {
+                        return isset($array[$o]);
+                    }
+
+                    /**
+                     * @template T of \'x\'|\'y\'
+                     * @param array{a: true, b: true} $array
+                     * @param T|\'a\' $o
+                     */
+                    function unionWithTemplate(array $array, $o): bool {
+                        return isset($array[$o]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetsOfADomNamedNodeMapAreReadByPositionOrName' => [
+                'code' => '<?php
+                    function attributeAt(DOMNamedNodeMap $attributes): ?DOMNode {
+                        return $attributes[0];
+                    }
+
+                    function attributeNamed(DOMNamedNodeMap $attributes): ?DOMNode {
+                        return $attributes["href"];
+                    }',
+            ],
+            'issetOfASealedArrayWithATemplateOffsetBoundedByAUnion' => [
+                'code' => '<?php
+                    final class Types {
+                        const SCALAR = ["int" => true, "bool" => true];
+
+                        /**
+                         * @template TObject of object
+                         * @template TType of string|class-string<TObject>
+                         * @param TType $type
+                         */
+                        public static function isScalar(string $type): bool {
+                            return isset(self::SCALAR[$type]);
+                        }
+                    }',
+            ],
+            'issetOfASealedArrayWithATemplateOffsetBoundedByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of int|string
+                     * @template TOffset of TKey
+                     * @param array{a: true, b: true} $array
+                     * @param TOffset $offset
+                     */
+                    function has(array $array, $offset): bool {
+                        return isset($array[$offset]);
+                    }',
+            ],
+            'issetOfAStringOffsetOfIntKeysLooksForANumericString' => [
+                'code' => '<?php
+                    function label(string $id): string {
+                        $labels = ["1" => "foo", "2" => "bar"];
+
+                        if (isset($labels[$id])) {
+                            return $labels[$id];
+                        }
+
+                        return "";
+                    }
+
+                    function labelOrEmpty(string $id): string {
+                        $labels = ["1" => "foo", "2" => "bar"];
+
+                        return $labels[$id] ?? "";
+                    }
+
+                    /** @param array<int, string> $names */
+                    function name(array $names, string $id): string {
+                        if (isset($names[$id])) {
+                            return $names[$id];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'appendToATypedArrayObjectOrArrayIterator' => [
+                'code' => '<?php
+                    final class Bag {
+                        public ArrayObject $items;
+                        /** @var ArrayObject<int, int> */
+                        public ArrayObject $typed;
+                        /** @var ArrayIterator<int, int> */
+                        public ArrayIterator $iterator;
+
+                        public function __construct() {
+                            $this->items = new ArrayObject();
+                            $this->typed = new ArrayObject();
+                            $this->iterator = new ArrayIterator();
+                        }
+                    }
+
+                    $bag = new Bag();
+                    $bag->items[] = 1;
+                    $bag->typed[] = 1;
+                    $bag->iterator[] = 1;
+                    $bag->typed->offsetSet(null, 2);',
+            ],
+            'writeUnderAKeyOfANewArrayObjectOrArrayIterator' => [
+                'code' => '<?php
+                    final class Storage {
+                        /** @var ArrayObject */
+                        private $config;
+
+                        public function __construct(string $collection) {
+                            $this->config = new ArrayObject();
+                            $this->config[$collection] = [];
+                        }
+                    }
+
+                    $object = new ArrayObject();
+                    $object["x"] = 1;
+                    $object[] = 2;
+                    $iterator = new ArrayIterator();
+                    $iterator["y"] = 3;',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedProperty'],
+            ],
+            'issetOnArrayOrArrayAccessKeepsTheArrayValueType' => [
+                'code' => '<?php
+                    /** @var array<string, string>|ArrayAccess<string, string> $test */
+                    $test = $_GET["x"];
+                    $a = $test["a"] ?? "a";',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+            ],
+            'isArrayOfAnOffsetByAVariableIsKeptAfterAnIfThatNarrowsTheVariableAndHasALoop' => [
+                'code' => '<?php
+                    final class Parts {
+                        /** @var array<string, mixed> */
+                        private array $parts = ["select" => [], "join" => []];
+
+                        public function add(string $name, array $part, bool $append = false): void {
+                            $isMultiple = is_array($this->parts[$name]) && ! ($name === "join" && ! $append);
+
+                            if ($name === "join") {
+                                $new = [];
+
+                                foreach ($part as $k => $v) {
+                                    $new[$k] = $v;
+                                }
+
+                                $part = $new;
+                            }
+
+                            if ($append && $isMultiple) {
+                                $this->parts[$name][] = 1;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'refinementOfAnOffsetOfAShapeIsKeptWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param array{foo: ?string, bar: int}|array{foo: string|false, bar: float} $u
+                     * @param list{?string, int} $l
+                     * @param "foo"|"bar" $k
+                     * @param 0|1 $i
+                     * @return list<mixed>
+                     */
+                    function f(array $a, array $u, array $l, string $k, int $i): array {
+                        $same_condition = $nested = $else = $union = $list = false;
+
+                        if ($a[$k] !== null && $k === "foo") {
+                            $same_condition = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            if ($k === "foo") {
+                                $nested = $a[$k];
+                            } else {
+                                $else = $a[$k];
+                            }
+                        }
+
+                        if ($u[$k] !== null && $k === "foo") {
+                            $union = $u[$k];
+                        }
+
+                        if ($l[$i] !== null && $i === 0) {
+                            $list = $l[$i];
+                        }
+
+                        /** @psalm-check-type-exact $same_condition = false|string */;
+                        /** @psalm-check-type-exact $nested = false|string */;
+                        /** @psalm-check-type-exact $else = false|int */;
+                        /** @psalm-check-type-exact $union = false|string */;
+                        /** @psalm-check-type-exact $list = false|string */;
+
+                        return [$same_condition, $nested, $else, $union, $list];
+                    }',
+            ],
+            'refinementOfAnOffsetOfAShapeIsDroppedWhenTheIndexOrTheShapeChanges' => [
+                'code' => '<?php
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    /** @param "foo"|"bar" $k */
+                    function changeKey(string &$k): bool {
+                        $k = "foo";
+
+                        return true;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     * @return list<mixed>
+                     */
+                    function f(array $a, string $k): array {
+                        $reassigned = $written = $reassigned_in_another_conjunct = $by_ref_in_another_conjunct = "";
+                        $by_ref_in_a_nested_condition = "";
+
+                        if ($a[$k] !== null && ($k = getKey()) === "foo") {
+                            $reassigned = $a[$k];
+                        }
+
+                        if ($a[$k] !== null && ($k = getKey()) && $k === "foo") {
+                            $reassigned_in_another_conjunct = $a[$k];
+                        }
+
+                        if ($a[$k] !== null && changeKey($k) && $k === "foo") {
+                            $by_ref_in_another_conjunct = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            if (changeKey($k) && $k === "foo") {
+                                $by_ref_in_a_nested_condition = $a[$k];
+                            }
+                        }
+
+                        if ($a[$k] !== null) {
+                            $a["foo"] = null;
+
+                            if ($k === "foo") {
+                                $written = $a[$k];
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $reassigned = null|string */;
+                        /** @psalm-check-type-exact $written = \'\'|null */;
+                        /** @psalm-check-type-exact $reassigned_in_another_conjunct = null|string */;
+                        /** @psalm-check-type-exact $by_ref_in_another_conjunct = null|string */;
+                        /** @psalm-check-type-exact $by_ref_in_a_nested_condition = null|string */;
+
+                        return [
+                            $reassigned,
+                            $written,
+                            $reassigned_in_another_conjunct,
+                            $by_ref_in_another_conjunct,
+                            $by_ref_in_a_nested_condition,
+                        ];
+                    }',
+            ],
+            'checkOfAnOffsetSaysNothingOnceAnOperandAfterItReassignsTheIndex' => [
+                'code' => '<?php
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    /** @param "foo"|"bar" $k */
+                    function changeKey(string &$k): bool {
+                        $k = "foo";
+
+                        return true;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function assigned(array $a, string $k): bool {
+                        return $a[$k] !== null && ($k = getKey()) && $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function byRef(array $a, string $k): bool {
+                        return $a[$k] !== null && changeKey($k) && $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function elseOfAnOr(array $a, string $k): bool {
+                        if ($a[$k] === null || !changeKey($k)) {
+                            return false;
+                        }
+
+                        return $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function laterCase(array $a, string $k): bool {
+                        switch (true) {
+                            case $a[$k] === null:
+                                return false;
+                            case changeKey($k):
+                                return $a[$k] === null;
+                        }
+
+                        return false;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function byRefInAnAssignedCallOfAnEnclosingCondition(array $a, string $k): bool {
+                        if ($a[$k] !== null) {
+                            return ($changed = changeKey($k)) && $a[$k] === null;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAShapeIsRecomputedWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    /** @return array{foo: string, bar: int} */
+                    function getShape(): array {
+                        return ["foo" => "a", "bar" => 1];
+                    }
+
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    $a = getShape();
+                    $k = getKey();
+                    $narrowed = "";
+                    echo (string) $a[$k];
+                    if ($k === "foo") {
+                        takesString($a[$k]);
+                        $narrowed = $a[$k];
+                    }
+
+                    $b = getShape();
+                    $l = getKey();
+                    $narrowedAfterIsset = "";
+                    if (isset($b[$l]) && $l === "foo") {
+                        takesString($b[$l]);
+                        $narrowedAfterIsset = $b[$l];
+                    }',
+                'assertions' => [
+                    '$narrowed===' => 'string',
+                    '$narrowedAfterIsset===' => 'string',
+                ],
+            ],
+            'offsetOfAShapeIsRecomputedWhateverTheOrderOfItsNameAndOfTheConditions' => [
+                'code' => '<?php
+                    /** @return array{foo: string, bar: int} */
+                    function getShape(): array {
+                        return ["foo" => "a", "bar" => 1];
+                    }
+
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    $z = getShape();
+                    $a = getKey();
+                    $indexSortedFirst = "";
+                    if (isset($z[$a]) && $a === "foo") {
+                        $indexSortedFirst = $z[$a];
+                    }
+
+                    $b = getShape();
+                    $l = getKey();
+                    $indexCheckedFirst = "";
+                    if ($l === "foo" && isset($b[$l])) {
+                        $indexCheckedFirst = $b[$l];
+                    }',
+                'assertions' => [
+                    '$indexSortedFirst===' => 'string',
+                    '$indexCheckedFirst===' => 'string',
+                ],
+            ],
+            'issetOnAnIndexIsKeptWhenTheIndexIsNarrowedInALoop' => [
+                'code' => '<?php
+                    /** @param string[] $in */
+                    function strip(array $in): array {
+                        $out = [];
+                        foreach (["foo", "bar"] as $key) {
+                            if (isset($in[$key])) {
+                                if ("foo" === $key) {
+                                    $out["baz"] = 1;
+                                } else {
+                                    $out[$key] = substr($in[$key], 0, -1);
+                                }
+                            }
+                        }
+                        return $out;
+                    }',
+                'assertions' => [],
+            ],
+            'issetOnANullableObjectOffsetKeepsTheOffsetUnknown' => [
+                'code' => '<?php
+                    function f(?SimpleXMLElement $a, bool $b): void {
+                        if (!(isset($a["r"]) || $b)) {
+                            return;
+                        }
+                        echo isset($a["r"]) && $a["r"] ? 1 : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'issetOnAnObjectOrFalseOffsetKeepsTheOffsetUnknown' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class SomeObject implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): mixed {
+                            return 1;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(SomeObject|false $a, bool $b): void {
+                        if (!(isset($a["r"]) || $b)) {
+                            return;
+                        }
+                        echo isset($a["r"]) && $a["r"] ? 1 : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseReference', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'issetOnArrayOrArrayAccessNarrowsTheArray' => [
+                'code' => '<?php
+                    /** @var array<string, string>|ArrayAccess<string, string> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"])) {
+                        $a = $test;
+                    } else {
+                        $a = null;
+                    }',
+                'assertions' => [
+                    '$a===' => 'ArrayAccess<string, string>|array{a: string, ...<string, string>}|null',
+                ],
+            ],
+            'issetOnArrayOrArrayAccessWithKnownOffset' => [
+                'code' => '<?php
+                    /** @var array{a: int}|ArrayAccess<string, int> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"])) {
+                        $a = $test;
+                    } else {
+                        $a = null;
+                    }',
+                'assertions' => [
+                    '$a===' => 'ArrayAccess<string, int>|array{a: int}|null',
+                ],
+            ],
+            'issetOnMixedArrayOrArrayAccessHasNoValueType' => [
+                'code' => '<?php
+                    /** @var array<string, mixed>|ArrayAccess<string, mixed> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"])) {
+                        $a = $test;
+                    } else {
+                        $a = null;
+                    }',
+                'assertions' => [
+                    '$a===' => 'ArrayAccess<string, mixed>|array{a: mixed, ...<string, mixed>}|null',
+                ],
+            ],
+            'issetOnNestedArrayOrArrayAccess' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int>|ArrayAccess<string, int>> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"]["b"])) {
+                        $a = $test["a"];
+                    } else {
+                        $a = null;
+                    }',
+                'assertions' => [
+                    '$a===' => 'ArrayAccess<string, int>|array{b: int, ...<string, int>}|null',
+                ],
+            ],
+            'issetOnANestedOffsetOfAnArrayOrArrayAccessDefinesTheOuterOffset' => [
+                'code' => '<?php
+                    /** @var array{a?: array{b?: int}}|ArrayAccess<string, int> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"]["b"])) {
+                        $a = $test["a"]["b"];
+                    } else {
+                        $a = 0;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+            ],
+            'issetOnANestedOffsetOfAnArrayOrArrayAccessKeepsTheValueTypeOfTheObject' => [
+                'code' => '<?php
+                    /** @var array{a?: array{b?: int}}|ArrayAccess<string, array{b?: string}> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"]["b"])) {
+                        $a = $test["a"]["b"];
+                    } else {
+                        $a = 0;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int|string',
+                ],
+            ],
+            'issetOnArrayOrArrayAccessKeepsTheValueTypeOfTheObject' => [
+                'code' => '<?php
+                    /** @var array{a?: int}|ArrayAccess<string, string> $test */
+                    $test = $_GET["x"];
+                    if (isset($test["a"])) {
+                        $a = $test["a"];
+                    } else {
+                        $a = 0;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int|null|string',
+                ],
+            ],
+            'destructuringAndForeachIntoAnArrayAccessItemHaveNoValueToCheck' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, list<int>> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @return list<int> */
+                        #[Override]
+                        public function offsetGet(mixed $offset): array {
+                            return [];
+                        }
+
+                        /** @param list<int> $value */
+                        #[Override]
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function fill(Bag $bag): void {
+                        [$bag["a"]] = [[1]];
+
+                        foreach ([[2]] as $bag["b"]) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'nullOffsetOfAnObjectThatAcceptsItInArrayAccess' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string|null, int> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(mixed $offset): bool {
+                            return $offset === null;
+                        }
+
+                        #[Override]
+                        public function offsetGet(mixed $offset): int {
+                            return $offset === null ? 1 : 2;
+                        }
+
+                        #[Override]
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Bag $bag, ?string $key): int {
+                        $bag[null] = 3;
+                        unset($bag[null]);
+
+                        return $bag[null] + $bag[$key] + (isset($bag[null]) ? 1 : 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'nullOffsetOfAnArrayAccessInterfaceOrItsChild' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string|null, int> */
+                    interface Bag extends ArrayAccess {}
+
+                    /** @param ArrayAccess<string|null, int> $a */
+                    function f(ArrayAccess $a, Bag $bag, Countable&ArrayAccess $c): void {
+                        echo $a[null];
+                        echo $bag[null];
+                        echo (string) $c[null];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'emptyNestedOffsetIsForgottenWhenItsParentOffsetIsAssigned' => [
+                'code' => '<?php
+                    function g(array $m, string $l, string $p): string {
+                        if (!empty($m[$l][$p])) {
+                            return $p;
+                        }
+
+                        $m[$l] = array_merge($m[$l] ?? [], ["x" => 1]);
+
+                        if (!empty($m[$l][$p])) {
+                            return $p;
+                        }
+
+                        return $p;
+                    }
+
+                    final class B {
+                        /** @var array */
+                        protected $m = [];
+
+                        public function h(string $l, string $p): string {
+                            if (!empty($this->m[$l][$p])) {
+                                return $p;
+                            }
+
+                            $this->m[$l] = ["x" => 1];
+
+                            if (!empty($this->m[$l][$p])) {
+                                return $p;
+                            }
+
+                            return $p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment', 'MixedArrayAccess', 'MixedArrayAssignment', 'MixedArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'emptyOffsetOfArrayKeepsValueType' => [
+                'code' => '<?php
+                    /** @var array<string, int> $arr */
+                    $arr = [];
+                    /** @var array<int, string> $list */
+                    $list = [];
+
+                    $v = empty($arr["x"]) ? $arr["x"] : 0;
+                    $w = empty($list[0]) ? $list[0] : "";
+                    $x = !empty($arr["x"]) ? 0 : $arr["x"];',
+                'assertions' => [
+                    '$v' => 'int',
+                    '$w' => 'string',
+                    '$x' => 'int',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'emptyNestedOffsetOfArrayKeepsValueType' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int>> $arr */
+                    $arr = [];
+
+                    $v = empty($arr["x"]["y"]) ? $arr["x"]["y"] : 0;',
+                'assertions' => [
+                    '$v' => 'int',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'destructureNullableShapeByKey' => [
+                'code' => '<?php
+                    /** @return array{x: int}|null */
+                    function f(): ?array {
+                        return null;
+                    }
+
+                    ["x" => $a] = f();',
+                'assertions' => ['$a' => 'int|null'],
+            ],
+            'destructureNullableShapeByKeyKeepsTheTypesOfTheOtherShapes' => [
+                'code' => '<?php
+                    /** @return array{x: int}|array{x: string}|null */
+                    function f(): ?array {
+                        return null;
+                    }
+
+                    ["x" => $a] = f();',
+                'assertions' => ['$a' => 'int|null|string'],
+            ],
+            'directWriteToAnArrayAccessObjectDoesNotCallOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        /** @deprecated */
+                        public function offsetGet(mixed $offset): int { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Box $b): void {
+                        $b["k"] = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemOfAnObjectNotImplementingArrayAccessDoesNotLeakIntoTheItemOfAUnion' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /** @return ArrayObject<string, int>|Markup */
+                    function u() {
+                        return new Markup();
+                    }
+
+                    $u = u();
+                    /** @psalm-suppress PossiblyInvalidArrayAccess */
+                    $v = $u["k"];',
+                'assertions' => [
+                    '$v===' => 'int',
+                ],
+            ],
+            'arrayAccessOnAnIntersectionWithArrayAccess' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /** @param I&ArrayAccess<string, int> $x */
+                    function f($x): ?int {
+                        return $x["k"];
+                    }',
+            ],
+            'falseOffsetOfAnArrayAccessObjectIsNotReportedAsZero' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|false, string> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        #[Override]
+                        public function offsetGet(mixed $offset): string {
+                            return "x";
+                        }
+
+                        #[Override]
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function read(Bag $bag): string {
+                        $key = array_search("a", ["a"]);
+                        $bag[$key] = "y";
+                        unset($bag[$key]);
+
+                        return $bag[$key];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetNarrowedInIfAndForgottenInElseIsNotNarrowedAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $options */
+                    function f(array $options): string {
+                        if ($options["with_minutes"]) {
+                            echo "m";
+                        }
+                        if ("single_text" === $options["widget"]) {
+                            if (null !== $options["reference_date"]) {
+                                echo "r";
+                            }
+                        } else {
+                            if (isset($options["invalid_message_parameters"])) {
+                                foreach ($options["hours"] as $_) {
+                                    echo "h";
+                                }
+                            }
+                            if ($options["with_minutes"]) {
+                                echo "m";
+                            }
+                        }
+                        return "text" === $options["widget"] ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetNarrowedInIfAndForgottenInElseifIsNotNarrowedAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $o */
+                    function f(array $o, bool $b): string {
+                        if ($o["m"]) {
+                            echo "m";
+                        }
+                        if ("single_text" === $o["w"]) {
+                            if (null !== $o["r"]) {
+                                echo "r";
+                            }
+                        } elseif ($b) {
+                            if (isset($o["i"])) {
+                                foreach ($o["h"] as $_) {
+                                    echo "h";
+                                }
+                            }
+                            if ($o["m"]) {
+                                echo "m";
+                            }
+                        } else {
+                            if ($o["m"]) {
+                                echo "m";
+                            }
+                        }
+                        return "text" === $o["w"] ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetNarrowedInIfAndForgottenInElseIsNotNarrowedAfterTheIfInLoop' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $o */
+                    function f(array $o): void {
+                        $i = 0;
+                        while ($i < 3) {
+                            $i++;
+                            if ($o["m"]) {
+                                echo "m";
+                            }
+                            if ("single_text" === $o["w"]) {
+                                if (null !== $o["r"]) {
+                                    echo "r";
+                                }
+                            } else {
+                                if (isset($o["i"])) {
+                                    foreach ($o["h"] as $_) {
+                                        echo "h";
+                                    }
+                                }
+                                if ($o["m"]) {
+                                    echo "m";
+                                }
+                            }
+                            echo "text" === $o["w"] ? "a" : "b";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'propertyOffsetNarrowedInIfAndForgottenInElseIsNotNarrowedAfterTheIf' => [
+                'code' => '<?php
+                    final class Q {
+                        /** @var array<string, mixed> */
+                        private array $o = [];
+
+                        public function f(): string {
+                            if ($this->o["m"]) {
+                                echo "m";
+                            }
+                            if ("single_text" === $this->o["w"]) {
+                                if (null !== $this->o["r"]) {
+                                    echo "r";
+                                }
+                            } else {
+                                if (isset($this->o["i"])) {
+                                    foreach ($this->o["h"] as $_) {
+                                        echo "h";
+                                    }
+                                }
+                                if ($this->o["m"]) {
+                                    echo "m";
+                                }
+                            }
+                            return "text" === $this->o["w"] ? "a" : "b";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetWithAVariableKeyKeepsWhatEveryBranchLeavesIt' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $config */
+                    function implicitElse(array $config, string $key): void {
+                        if (!is_array($config[$key])) {
+                            $config[$key] = [$config[$key]];
+                        }
+
+                        $t = $config[$key];
+                        /** @psalm-check-type-exact $t = array<array-key, mixed> */
+                        $config[$key][] = 1;
+                    }
+
+                    /** @param array<string, mixed> $config */
+                    function inElseif(array $config, string $key, bool $b): void {
+                        if (!is_array($config[$key])) {
+                            $config[$key] = [$config[$key]];
+                        } elseif ($b) {
+                            $config[$key] = [];
+                        }
+
+                        $t = $config[$key];
+                        /** @psalm-check-type-exact $t = array<array-key, mixed> */
+                    }
+
+                    final class C {
+                        /** @var array<string, mixed> */
+                        public array $config = [];
+
+                        public function f(string $key): void {
+                            if (!is_array($this->config[$key])) {
+                                $this->config[$key] = [$this->config[$key]];
+                            }
+
+                            $t = $this->config[$key];
+                            /** @psalm-check-type-exact $t = array<array-key, mixed> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetIsUnknownAfterABranchChangingWhatItDependsOn' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function keyChanged(array $a, string $k, bool $c): void {
+                        if (is_int($a[$k])) {
+                            if ($c) {
+                                $k = "zz";
+                            }
+                            $t = $a[$k];
+                            /** @psalm-check-type-exact $t = mixed */
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function arrayReassigned(array $a, string $k, bool $c): void {
+                        if (is_int($a[$k])) {
+                            if ($c) {
+                                $a = ["other" => "s"];
+                            }
+                            $t = $a[$k];
+                            /** @psalm-check-type-exact $t = mixed */
+                        }
+                    }
+
+                    /** @param array<string, int|string> $a */
+                    function offsetUnset(array $a, string $k, bool $c): void {
+                        if (!is_int($a[$k])) {
+                            return;
+                        }
+                        if ($c) {
+                            unset($a[$k]);
+                        }
+                        $t = $a[$k];
+                        /** @psalm-check-type-exact $t = int|string */
+                    }
+
+                    final class O {
+                        public ?int $p = null;
+                    }
+
+                    function objectReassigned(O $o, bool $c): void {
+                        if ($o->p !== null) {
+                            if ($c) {
+                                $o = new O();
+                            }
+                            $t = $o->p;
+                            /** @psalm-check-type-exact $t = int|null */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyUndefinedArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'propertyIsKeptAfterABranchOnlyNarrowingItsObject' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    class S {
+                        public ?Foo $r = null;
+                    }
+
+                    final class M extends S {
+                        public bool $h = false;
+                    }
+
+                    function f(S $s): void {
+                        $s->r = new Foo();
+                        if ($s instanceof M) {
+                            $s->h = true;
+                        }
+                        $s->r->bar();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWithAVariableKeyIsUnknownAfterABranchReassigningItsArray' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $config */
+                    function f(array $config, string $key): void {
+                        if (!is_array($config[$key])) {
+                            $config[$key] = [$config[$key]];
+                        } else {
+                            $config = [$key => 5];
+                        }
+
+                        $t = $config[$key];
+                        /** @psalm-check-type-exact $t = 5|list{mixed}|mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $o */
+                    function f(array $o): string {
+                        if ($o["m"]) {
+                            echo "m";
+                        }
+                        if (is_string($o["w"])) {
+                            if (null !== $o["r"]) {
+                                echo "r";
+                            }
+                        } else {
+                            $o["w"] = "x";
+                            if (isset($o["i"])) {
+                                foreach ($o["h"] as $_) {
+                                    echo "h";
+                                }
+                            }
+                            if ($o["m"]) {
+                                echo "m";
+                            }
+                        }
+                        return $o["w"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetOfAnArrayUnionCombinedWithAShapeDeclaringItIsNotOptional' => [
+                'code' => '<?php
+                    function f(array $a, bool $c): int {
+                        $x = $c ? $a + ["alpha" => 0] : ["red" => 1, "alpha" => 2];
+                        return (int) $x["red"];
+                    }',
+            ],
+            'offsetOfAnIntArrayUnionCombinedWithAShapeDeclaringItIsNotOptional' => [
+                'code' => '<?php
+                    /** @param array<array-key, int> $a */
+                    function f(array $a, bool $c): int {
+                        $x = $c ? $a + ["alpha" => 0] : ["red" => 1, "alpha" => 2];
+                        return $x["red"];
+                    }',
+            ],
+            'offsetOfUnsealedArrayNarrowedInIfWithoutElseIsNotOptional' => [
+                'code' => '<?php
+                    function f(array $a): string {
+                        if ($a["c"] === null) {
+                            if (is_string($a["k"])) {
+                                echo "x";
+                            }
+                            return (string) $a["k"];
+                        }
+                        return "";
+                    }',
+            ],
+            'offsetOfUnsealedArrayNarrowedInIfAndElseifIsNotOptional' => [
+                'code' => '<?php
+                    function f(array $a): string {
+                        if ($a["c"] === null) {
+                            if (is_string($a["k"])) {
+                                echo "x";
+                            } elseif (is_int($a["j"])) {
+                                echo "y";
+                            }
+                            return (string) $a["k"] . (string) $a["j"];
+                        }
+                        return "";
+                    }',
+            ],
+            'offsetOfUnsealedArrayNarrowedInLoopIsNotOptional' => [
+                'code' => '<?php
+                    function f(array $a): void {
+                        if ($a["c"] === null) {
+                            foreach ([1, 2] as $_) {
+                                if (is_string($a["k"])) {
+                                    echo "x";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'offsetOfGenericArrayAssignedItsValueTypeInIfWithoutElseIsNotOptional' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a, bool $b): int {
+                        $a["c"] = 1;
+                        if ($b) {
+                            $a["k"] = 5;
+                        }
+                        return $a["k"];
+                    }',
+            ],
+            'offsetOfUnsealedArrayComparedInIfWithoutElseStaysDefined' => [
+                'code' => '<?php
+                    /** @param array{c: null, ...<string, int>} $a */
+                    function f(array $a): int {
+                        if ($a["k"] === 5) {
+                            echo "x";
+                        }
+                        return $a["k"];
+                    }',
+            ],
+            'nullCoalesceOnArrayAccessObjectIsNeverNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+
+                    /** @implements ArrayAccess<string, Foo> */
+                    final class FooMap implements ArrayAccess
+                    {
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                        public function offsetExists(mixed $offset): bool { return false; }
+                        public function offsetGet(mixed $offset): ?Foo { return null; }
+                    }
+
+                    $map = new FooMap();
+                    $key = (string) rand();
+                    $foo = $map[$key] ?? new Foo();
+                    $int = $map[$key] ?? 5;
+                    $null = $map[$key] ?? null;
+                    PHP,
+                'assertions' => [
+                    '$foo===' => 'Foo',
+                    '$int===' => '5|Foo',
+                    '$null===' => 'Foo|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfANullableArrayIsReadInsideTheGuardsThatNarrowIt' => [
+                'code' => '<?php
+                    /** @param array<string, list<string>>|null $lists */
+                    function guarded(?array $lists): int {
+                        if (isset($lists["codes"]) && is_array($lists["codes"])) {
+                            return count($lists["codes"]);
+                        }
+
+                        if ($lists !== null && is_array($lists["codes"] ?? null)) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType', 'DocblockTypeContradiction'],
+                'php_version' => '8.1',
+            ],
+            'coalesceOnAnIntKeyThatMayBeMissingKeepsTheFoundType' => [
+                'code' => '<?php
+                    $a = [1 => "Hello"];
+                    $s = $a[rand(0, 1) ? 1 : 0] ?? "World";',
+                'assertions' => [
+                    '$s===' => "'Hello'|'World'",
+                ],
+            ],
+            'coalesceOnAStringKeyThatMayBeMissingKeepsTheFoundType' => [
+                'code' => '<?php
+                    $a = ["x" => 5];
+                    $s = $a[rand(0, 1) ? "x" : "y"] ?? 0;',
+                'assertions' => [
+                    '$s===' => '0|5',
+                ],
+            ],
+            'issetOnAKeyThatMayBeMissingIsNotRedundant' => [
+                'code' => '<?php
+                    $a = [1 => "Hello"];
+                    if (isset($a[rand(0, 1) ? 1 : 0])) {
+                        $s = $a[1];
+                    } else {
+                        $s = null;
+                    }',
+                'assertions' => [
+                    '$s===' => "'Hello'|null",
+                ],
+            ],
+            'coalesceOnAKeyOfOneShapeOfAUnionKeepsItsType' => [
+                'code' => '<?php
+                    /** @param array{a: int}|array{b: string} $x */
+                    function f(array $x): int {
+                        return $x["a"] ?? 0;
+                    }',
+            ],
+            'appendToASplDoublyLinkedList' => [
+                'code' => '<?php
+                    /** @var SplDoublyLinkedList<int> $dll */
+                    $dll = new SplDoublyLinkedList();
+                    $dll[] = 42;
+                    $dll[0] = 43;
+
+                    $queue = new SplQueue();
+                    $queue[] = "a";',
+            ],
+            'coalesceOnOptionalKeysWithComputedOffset' => [
+                'code' => '<?php
+                    /** @return array{a?: int, b?: int} */
+                    function getKeys(): array {
+                        return [];
+                    }
+
+                    /** @return "a"|"b" */
+                    function getKey(): string {
+                        return "a";
+                    }
+
+                    $keys = getKeys();
+                    $call = $keys[getKey()] ?? "none";
+                    $concat = $keys[getKey() . ""] ?? 0;
+                    $nullable = rand(0, 1) ? getKey() : null;
+                    $nested = $keys[$nullable ?? "a"] ?? 0;
+                ',
+                'assertions' => [
+                    '$call===' => "'none'|int",
+                    '$concat' => 'int',
+                    '$nested' => 'int',
+                ],
+            ],
+            'coalesceOffsetAssignmentsStayInContext' => [
+                'code' => '<?php
+                    /** @var array<int, int> $arr */
+                    $arr = [];
+                    $value = $arr[($key = rand(0, 9)) + 1] ?? 1;
+                    $used = $key;
+                ',
+                'assertions' => [
+                    '$value' => 'int',
+                    '$used' => 'int<0, 9>',
+                ],
+            ],
+            'missingOffsetPassedByReferenceIsNull' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|null $dst
+                     * @param-out array<string, int> $dst
+                     */
+                    function fill(?array &$dst): void {
+                        $dst = ["n" => 1];
+                    }
+
+                    /** @param list<int> $dst */
+                    function sortIt(array &$dst): void {}
+
+                    function f(): void {
+                        $empty = [];
+                        fill($empty["x"]);
+
+                        $nested = [];
+                        fill($nested["a"]["b"]);
+
+                        $shape = ["present" => [1]];
+                        fill($shape["missing"]);
+                        sortIt($shape["present"]);
+                    }',
+            ],
+            'issetArrayAccessOffsetHasTheValueTypeOfTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements ArrayAccess<int, T>
+                     */
+                    abstract class Coll implements ArrayAccess {
+                        /** @return T|null */
+                        abstract public function offsetGet(mixed $offset): mixed;
+                    }
+
+                    /** @param ArrayAccess<string, stdClass> $a */
+                    function f(ArrayAccess $a): bool {
+                        return !empty($a["x"]);
+                    }
+
+                    /** @param ArrayObject<int, stdClass> $a */
+                    function h(ArrayObject $a): bool {
+                        return !empty($a[0]);
+                    }
+
+                    /** @param Coll<stdClass> $c */
+                    function i(Coll $c): bool {
+                        return !empty($c[0]);
+                    }
+
+                    function j(ArrayAccess $a): bool {
+                        return !empty($a[0]);
+                    }
+
+                    /** @param mixed $owner */
+                    function g($owner): bool {
+                        return empty($owner["type"]) || empty($owner["id"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'destructureArrayAccessObjectThatIsNotTraversable' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, string> */
@@ -475,7 +3363,107 @@ final class ArrayAccessTest extends TestCase
                     '$first===' => 'string',
                     '$second===' => 'string',
                 ],
-                'ignored_issues' => ['MissingPureAnnotation', 'MissingImmutableAnnotation', 'MissingOverrideAttribute'],
+            ],
+            'destructureArrayAccessObjectOfSelf' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, self> */
+                    final class Bag implements ArrayAccess {
+                        /** @param int $offset */
+                        public function offsetExists($offset): bool { return true; }
+                        /** @param int $offset */
+                        public function offsetGet($offset): self { return $this; }
+                        /**
+                         * @param ?int $offset
+                         * @param self $value
+                         */
+                        public function offsetSet($offset, $value): void {}
+                        /** @param int $offset */
+                        public function offsetUnset($offset): void {}
+                        public function value(): int { return 1; }
+                    }
+
+                    function f(Bag $b): int {
+                        [$v] = $b;
+                        return $v->value();
+                    }
+
+                    [$first] = new Bag();',
+                'assertions' => [
+                    '$first===' => 'Bag',
+                ],
+            ],
+            'destructureArrayAccessObjectOfSelfDeclaredInParent' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, self> */
+                    class Bag implements ArrayAccess {
+                        /** @param int $offset */
+                        public function offsetExists($offset): bool { return true; }
+                        /** @param int $offset */
+                        public function offsetGet($offset): self { return $this; }
+                        /**
+                         * @param ?int $offset
+                         * @param self $value
+                         */
+                        public function offsetSet($offset, $value): void {}
+                        /** @param int $offset */
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    final class SubBag extends Bag {}
+
+                    [$first] = new SubBag();',
+                'assertions' => [
+                    '$first===' => 'Bag',
+                ],
+            ],
+            'destructureArrayAccessObjectOfStatic' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, static> */
+                    abstract class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): static { return $this; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    final class SubBag extends Bag {}
+
+                    [$first] = new SubBag();',
+                'assertions' => [
+                    '$first===' => 'SubBag',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureTraversableArrayAccessInterfaceOfSelf' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayAccess<int, self>
+                     * @extends Traversable<int, self>
+                     */
+                    interface Bag extends ArrayAccess, Traversable {
+                        public function value(): int;
+                    }
+
+                    function f(Bag $b): int {
+                        [$v] = $b;
+                        return $v->value();
+                    }',
+            ],
+            'allowEmptyList' => [
+                'code' => '<?php
+                    function test(): void {
+                        $a = [];
+                        /** @psalm-suppress RedundantFunctionCall */
+                        $a = array_values($a);
+
+                        /** @psalm-suppress RedundantConditionGivenDocblockType, NoValue, NullArrayOffset, PossiblyNullArrayOffset */
+                        if (empty($a)
+                            || count($a) > 1
+                            || empty($a[array_key_first($a)])
+                        ) {
+                        }
+                    }',
             ],
             'testBuildList' => [
                 'code' => '<?php
@@ -1149,19 +4137,18 @@ final class ArrayAccessTest extends TestCase
                             return null;
                     }
 
-                    /** @psalm-suppress PossiblyNullArrayAccess */
                     [1 => $foo] = bar(0);
 
                     if ($foo !== null) {}',
             ],
-            'SKIPPED-accessKnownArrayWithPositiveInt' => [
+            'accessKnownArrayWithPositiveInt' => [
                 'code' => '<?php
                     /** @param list<int> $arr */
                     function foo(array $arr) : void {
                         $o = [4, 15, 18, 21, 51];
                         $i = 0;
                         foreach ($arr as $a) {
-                            if ($o[$i] === $a) {}
+                            if ($i < 5 && $o[$i] === $a) {}
                             $i++;
                         }
                     }',
@@ -1194,6 +4181,213 @@ final class ArrayAccessTest extends TestCase
                     $test = new test(1);
                     $a = [1 => $test];
                     unset($a[$test->value]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nestedUnsetAfterIssetOnMixedArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @return array<string, mixed>
+                     * @psalm-suppress MixedArrayAccess
+                     */
+                    function clean(array $data): array {
+                        if (isset($data["d"]["items"]["list"])) {
+                            echo "has items";
+                        }
+                        unset($data["d"]["result"]["meta"]);
+                        return $data;
+                    }
+                    echo count(clean([]));',
+            ],
+            'unsetOnPossiblyNullIntermediateArray' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, int>|null> $data */
+                    function clearNested(array $data): array {
+                        unset($data["d"]["meta"]);
+                        return $data;
+                    }
+                    clearNested(["d" => null]);',
+            ],
+            'unsetOnNullArray' => [
+                'code' => '<?php
+                    function clearNull(): void {
+                        $data = null;
+                        unset($data["d"]["meta"]);
+                    }
+                    clearNull();',
+            ],
+            'unsetThroughPropertyOfPossiblyNullArray' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+                    /** @param array<string, Holder>|null $holders */
+                    function clearHeld(?array $holders): void {
+                        unset($holders["h"]->items["x"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullPropertyFetch'],
+            ],
+            'nestedUnsetUpdatesRootArray' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: array{c: int}} $a */
+                    function f(array $a): void {
+                        unset($a["b"]["c"]);
+                        /** @psalm-check-type-exact $a = array{a: int, b: array<never, never>} */;
+                    }',
+            ],
+            'nestedUnsetInLoopReachesLoopCondition' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: array{c: int}} $a */
+                    function f(array $a): void {
+                        while ($a["b"]) {
+                            if (rand(0, 1)) {
+                                unset($a["b"]["c"]);
+                            }
+                        }
+                    }',
+            ],
+            'nestedUnsetInBranchUpdatesRootArray' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: array{c: int}} $a */
+                    function f(array $a): void {
+                        if (rand(0, 1)) {
+                            unset($a["b"]["c"]);
+                        }
+                        /** @psalm-check-type-exact $a = array{a: int, b: array{c?: int}} */;
+                    }',
+            ],
+            'deeplyNestedUnsetUpdatesEveryHoldingArray' => [
+                'code' => '<?php
+                    /** @param array{x: array{y: array{z: int, w: int}}} $a */
+                    function f(array $a): void {
+                        unset($a["x"]["y"]["z"]);
+                        /** @psalm-check-type-exact $a = array{x: array{y: array{w: int}}} */;
+                        /** @psalm-check-type-exact $a[\'x\'] = array{y: array{w: int}} */;
+                    }',
+            ],
+            'nestedUnsetUnderPossiblyUndefinedKeyKeepsItPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a: int, b?: array{c: int, d: string}} $a */
+                    function f(array $a): void {
+                        unset($a["b"]["c"]);
+                        /** @psalm-check-type-exact $a = array{a: int, b?: array{d: string}} */;
+                    }',
+            ],
+            'nestedUnsetFromNullableArray' => [
+                'code' => '<?php
+                    /** @param array{b: array{c: int}}|null $a */
+                    function f(?array $a): void {
+                        unset($a["b"]["c"]);
+                        /** @psalm-check-type-exact $a = array{b: array<never, never>}|null */;
+                    }',
+            ],
+            'nestedUnsetUnderNonLiteralKeyOfGenericArray' => [
+                'code' => '<?php
+                    /** @param array<string, array{c: int, d: int}> $a */
+                    function f(array $a, string $k): void {
+                        unset($a[$k]["c"]);
+                        /** @psalm-check-type-exact $a = array<string, array{c?: int, d: int}> */;
+                    }',
+            ],
+            'nestedUnsetUnderOneOfSeveralLiteralKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array{c: int, d: int}, y: array{c: int, d: int}, z: array{c: int}} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): void {
+                        unset($a[$k]["c"]);
+                        /** @psalm-check-type-exact $a = array{x: array{c?: int, d: int}, y: array{c?: int, d: int}, z: array{c: int}} */;
+                    }',
+            ],
+            'nestedUnsetUnderSeveralKeysKeepsTheShapeOfEachElement' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array{c: int, d: int}, y: array{c: int, e: string}} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): int {
+                        unset($a[$k]["c"]);
+                        /** @psalm-check-type-exact $a = array{x: array{c?: int, d: int}, y: array{c?: int, e: string}} */;
+                        return $a["x"]["d"];
+                    }',
+            ],
+            'nestedUnsetUnderNonLiteralKeyKeepsTheShapeOfEachElement' => [
+                'code' => '<?php
+                    /** @param array{x: array{c: int, d: int}, z: array{c: int}} $a */
+                    function f(array $a, string $k): void {
+                        unset($a[$k]["c"]);
+                        /** @psalm-check-type-exact $a = array{x: array{c?: int, d: int}, z: array{c?: int}} */;
+                    }',
+            ],
+            'deeplyNestedUnsetUnderSeveralKeysKeepsTheShapeOfEachElement' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array{m: array{c: int, d: int}}, y: array{m: array{c: int, e: string}}} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): void {
+                        unset($a[$k]["m"]["c"]);
+                        /** @psalm-check-type-exact $a = array{x: array{m: array{c?: int, d: int}}, y: array{m: array{c?: int, e: string}}} */;
+                    }',
+            ],
+            'nestedUnsetKeepsACallableArrayCallable' => [
+                'code' => '<?php
+                    /** @param callable-list{ArrayAccess<string, int>, "run"} $cb */
+                    function f(array $cb): callable {
+                        unset($cb[0]["x"]);
+                        return $cb;
+                    }',
+            ],
+            'nestedUnsetUnderUndeclaredKeyOfUnsealedArray' => [
+                'code' => '<?php
+                    /** @param array{a: array{c: int, d: int}, ...<string, array{c: int, d: int}>} $a */
+                    function f(array $a): void {
+                        unset($a["other"]["c"]);
+                        /** @psalm-check-type-exact $a = array{a: array{c: int, d: int}, ...<string, array{c?: int, d: int}>} */;
+                    }',
+            ],
+            'nestedUnsetInListKeepsItAList' => [
+                'code' => '<?php
+                    /** @param list{array{c: int, d: int}, array{c: int}} $a */
+                    function f(array $a): void {
+                        unset($a[0]["c"]);
+                        /** @psalm-check-type-exact $a = list{array{d: int}, array{c: int}} */;
+                    }',
+            ],
+            'nestedUnsetUpdatesArrayProperty' => [
+                'code' => '<?php
+                    final class O {
+                        /** @var array{b: array{c: int, d: int}} */
+                        public array $p = ["b" => ["c" => 1, "d" => 2]];
+
+                        public function m(): void {
+                            unset($this->p["b"]["c"]);
+                            /** @psalm-check-type-exact $this->p = array{b: array{d: int}} */;
+                        }
+                    }',
+            ],
+            'nestedUnsetOfAnOptionalKeyKeepsTheShapeOfAByRefParam' => [
+                'code' => '<?php
+                    /** @param array{b: array{c?: int}} $a */
+                    function f(array &$a): void {
+                        unset($a["b"]["c"]);
+                    }',
+            ],
+            'nestedUnsetThroughArrayAccessKeepsTheObject' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, array{c: int}>|array{b: array{c: int}} $a */
+                    function f(ArrayAccess|array $a): void {
+                        unset($a["b"]["c"]);
+                        /** @psalm-check-type-exact $a = ArrayAccess<string, array{c: int}>|array{b: array<never, never>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'arrayAssertionShouldNotBeNull' => [
                 'code' => '<?php
@@ -1272,8 +4466,16 @@ final class ArrayAccessTest extends TestCase
                 // ArrayAccess::offsetSet(mixed $offset, mixed $value) : void;
                 // and yet ArrayObject implements ArrayAccess
 
-                /** @extends ArrayObject<int, int> */
+                /**
+                 * @psalm-purity-template TStorage(write-props) <= write-props
+                 * @extends ArrayObject[TStorage]<int, int>
+                 * @psalm-capabilities read-props|write-this-props
+                 */
                 class C extends ArrayObject {
+                    /**
+                     * @psalm-capabilities read-props|write-this-props
+                     * @psalm-purity-from-template TStorage
+                     */
                     public function offsetSet(mixed $key, mixed $value): void {
                         parent::offsetSet($key, $value);
                     }
@@ -1283,13 +4485,1116 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'coalesceOnArrayFetchWithFunctionCallKeyDropsNullFromValue' => [
+                'code' => '<?php
+                    function bar(string $key): string {
+                        return "aa" . $key;
+                    }
+
+                    /** @param array<string, ?string> $foo */
+                    function foo(array $foo, string $key, string $default): string {
+                        return $foo[bar($key)] ?? $default;
+                    }',
+            ],
+            'falseOffsetOfInternalFunctionIsIgnoredWhenConfigured' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, string $file): string {
+                        return $a[filesize($file)];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'falseOffsetInIssetIsNotReported' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, int|false $k): string {
+                        return $a[$k] ?? "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'listOffsetAfterIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        if (isset($l[0])) {}
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterCoalesce' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        $x = $l[0] ?? false;
+                        return $l[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'stringArrayOffsetAfterIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        if (isset($a["x"])) {}
+                        return $a["x"];
+                    }',
+            ],
+            'intArrayOffsetAfterIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, mixed> $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        if (isset($a[0])) {}
+                        return $a[0];
+                    }',
+            ],
+            'listOffsetAfterIssetCheckInACondition' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l, bool $b) {
+                        if (isset($l[0]) && $b) {}
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterIssetCheckInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l, bool $b) {
+                        if ($b) {} elseif (isset($l[0])) {}
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterForBreakingOnIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (isset($l[0])) {
+                                break;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterDoBreakingOnIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        do {
+                            if (isset($l[0])) {
+                                break;
+                            }
+                        } while (rand(0, 1));
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterForeachBreakingOnIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @param non-empty-list<int> $items
+                     * @return mixed
+                     */
+                    function f(array $l, array $items) {
+                        foreach ($items as $_) {
+                            if (isset($l[0])) {
+                                break;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterForBreakingOnNotIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (!isset($l[0])) {
+                                break;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterForWithABreakBeforeTheIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            if (isset($l[0])) {
+                                break;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterForWithABreakThatDoesNotCheckIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($i === 1) {
+                                if (isset($l[0])) {
+                                    break;
+                                }
+                            } else {
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            }
+                            if (isset($l[0])) {
+                                return null;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'nestedOffsetAfterDoBreakingOnIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, mixed>> $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        do {
+                            if (isset($a["x"]["y"])) {
+                                break;
+                            }
+                        } while (rand(0, 1));
+                        return $a["x"]["y"];
+                    }',
+            ],
+            'listOffsetAfterDoLeftByABreakOfANestedLoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        do {
+                            foreach ([1, 2] as $_) {
+                                if (isset($l[0])) {
+                                    break 2;
+                                }
+                            }
+                        } while (rand(0, 1));
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterWhileWithAContinueBeforeTheIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        $i = 0;
+                        while ($i < 3) {
+                            $i++;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if (isset($l[0])) {
+                                break;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterForBreakingOnIssetInATryWithFinally' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        for ($i = 0; $i < 3; $i++) {
+                            try {
+                                if (isset($l[0])) {
+                                    break;
+                                }
+                            } finally {
+                                echo $i;
+                            }
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listPropertyOffsetAfterForBreakingOnIsset' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<mixed> */
+                        public array $l = [];
+
+                        /** @return mixed */
+                        public function f() {
+                            for ($i = 0; $i < 3; $i++) {
+                                if (isset($this->l[0])) {
+                                    break;
+                                }
+                            }
+                            return $this->l[0];
+                        }
+                    }',
+            ],
+            'optionalOffsetSetOnEveryWayOutOfAFor' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $a */
+                    function f(array $a): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (!isset($a["a"])) {
+                                return 0;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        return $a["a"];
+                    }',
+            ],
+            'offsetCheckedAgainAfterNotEmptyCheck' => [
+                'code' => '<?php
+                    /** @param array{s?: mixed} $o */
+                    function f(array $o): void {
+                        if (!empty($o["s"])) {
+                            echo 1;
+                        }
+                        if (!empty($o["s"])) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'offsetCheckedAgainInALoopAfterNotEmptyCheck' => [
+                'code' => '<?php
+                    /** @param array{s?: mixed} $o */
+                    function f(array $o): void {
+                        if (!empty($o["s"])) {
+                            echo 1;
+                        }
+                        foreach ([1, 2] as $_) {
+                            if (!empty($o["s"])) {
+                                echo 2;
+                            }
+                        }
+                    }',
+            ],
+            'nestedOffsetInACoalesceAfterIssetCheck' => [
+                'code' => '<?php
+                    function f(array $arr, int $bank, int $code): string {
+                        if (!isset($arr[$bank])) {
+                            echo 1;
+                        }
+                        return (string) ($arr[$bank][$code] ?? "?");
+                    }',
+            ],
+            'listOffsetAfterIssetCheckInASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        switch (true) {
+                            case isset($l[0]):
+                                break;
+                            default:
+                                break;
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'listOffsetAfterIssetCheckInASwitchCaseFallingToTheEnd' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        switch (true) {
+                            case isset($l[0]):
+                                echo 1;
+                                break;
+                            default:
+                                echo 2;
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'arrayAccessOnCoalesceAssignmentEvaluatesItOnce' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class AA implements ArrayAccess {
+                        /** @param int $o */
+                        public function offsetExists($o): bool { return true; }
+                        /** @param int $o */
+                        public function offsetGet($o): string { return ""; }
+                        /**
+                         * @param ?int $o
+                         * @param string $v
+                         */
+                        public function offsetSet($o, $v): void {}
+                        /** @param int $o */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    final class C {
+                        private ?AA $a = null;
+
+                        public function get(): string {
+                            return ($this->a ??= new AA())[0];
+                        }
+
+                        public function getOrNull(): ?string {
+                            return ($this->a ??= new AA())[0] ?? null;
+                        }
+                    }',
+            ],
+            'domNodeListItemOnCoalesceAssignmentEvaluatesItOnce' => [
+                'code' => '<?php
+                    final class C {
+                        private ?DOMNodeList $l = null;
+
+                        public function first(DOMDocument $d): ?DOMNode {
+                            return ($this->l ??= $d->getElementsByTagName("a"))[0];
+                        }
+                    }',
+            ],
+            'offsetOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    $x = $b[0];',
+                'assertions' => ['$x===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfStringOrIterableHasTheIterableValue' => [
+                'code' => '<?php
+                    /** @var string|iterable<int, int> $b */
+                    $x = $b[0] ?? null;',
+                'assertions' => ['$x===' => 'int|null|string'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfStringOrIterableMayBeAnArray' => [
+                'code' => '<?php
+                    function h(string|iterable $b): bool {
+                        return is_array($b[0] ?? null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+                'php_version' => '8.0',
+            ],
+            'issetOffsetNarrowsIterableToItsArray' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    if (isset($b[0])) {
+                        $c = $b;
+                    }',
+                'assertions' => ['$c===' => 'array{0: int, ...<int, int>}'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'issetOffsetOfStringOrIterableIsValidForTheString' => [
+                'code' => '<?php
+                    /** @param string|iterable<string, int> $b */
+                    function f($b): bool {
+                        return isset($b[0]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetStringOffsetOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<string, int> $b */
+                    if (isset($b["a"])) {
+                        $c = $b["a"];
+                    }',
+                'assertions' => ['$c===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'offsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): int {
+                        return $b[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): ?int {
+                        return $b[0] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetOffsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): int {
+                        if (isset($b[0])) {
+                            return $b[0];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetOfTemplateOfIterableOrStringIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>|string
+                     * @param T $b
+                     * @return int|string
+                     */
+                    function f($b) {
+                        return $b[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetWrittenIntoIterableMakesItsArrayAShape' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    $b[0] = 1;',
+                'assertions' => ['$b===' => 'Traversable<int, int>|array{0: 1, ...<int, int>}'],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'destructuredIterableGivesItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    [$a] = $b;
+
+                    foreach ([$b] as [$c]) {}',
+                'assertions' => ['$a===' => 'int', '$c===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'templateWithoutABoundAsAnArrayOffset' => [ // #11477
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return array<Tk, Tv>
+                     */
+                    function my_to_array(iterable $iterable): array
+                    {
+                        $result = [];
+                        foreach ($iterable as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
+                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-my_to_array as'
+                    . ' mixed, which may be anything',
+            ],
+            'keyOfAnotherArrayKeyedByATemplateAsAnArrayOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param array<K, int> $b
+                     */
+                    function f(array $b): array
+                    {
+                        $r = [];
+                        $first = array_key_first($b);
+                        if ($first !== null) {
+                            $r[$first] = 1;
+                        }
+
+                        return $r;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29'
+                    . ' - Cannot access value on variable $r[$first] using an offset of type K:fn-f as mixed,'
+                    . ' which may be anything',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'keyOfAnotherArrayAsAnOffsetItIsWrittenAt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template L
+                     * @param array<K, int> $a
+                     * @param array<L, int> $b
+                     * @return array<K, int>
+                     */
+                    function f(array $a, array $b): array
+                    {
+                        foreach (array_keys($b) as $k) {
+                            $a[$k] = 0;
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
+                    . ' - Cannot access value on variable $a[$k] using an offset of type L:fn-f as mixed,'
+                    . ' which may be anything',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'templateWithoutABoundAsAnOffsetWrittenInNestedLoops' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @param iterable<iterable<Tk, Tv>> $rows
+                     * @return array<Tk, Tv>
+                     */
+                    function merge(iterable $rows): array
+                    {
+                        $result = [];
+                        foreach ($rows as $row) {
+                            foreach ($row as $k => $v) {
+                                $result[$k] = $v;
+                            }
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33'
+                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-merge as'
+                    . ' mixed, which may be anything',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAnOffsetOfADomNamedNodeMapIsInvalid' => [
+                'code' => '<?php
+                    function a(DOMNamedNodeMap $m, DOMAttr $a): void { $m["x"] = $a; }',
+                'error_message' => 'InvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'appendToADomNodeListIsInvalid' => [
+                'code' => '<?php
+                    function b(DOMNodeList $l, DOMNode $n): void { $l[] = $n; }',
+                'error_message' => 'InvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'unsetAnOffsetOfADomNamedNodeMapIsInvalid' => [
+                'code' => '<?php
+                    function c(DOMNamedNodeMap $m): void { unset($m[0]); }',
+                'error_message' => 'InvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'otherOffsetOfATemplateBoundedByAnObjectAndAShapeIsStillReportedAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplOther($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["b"];
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfATemplateBoundedByLiteralsOutsideIssetIsStillReported' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'x\'|\'y\'
+                     * @param array{a: int, b: int} $array
+                     * @param T $o
+                     */
+                    function outside(array $array, $o): int {
+                        return $array[$o];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANonDecimalIntStringOffsetOfIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $names
+                     * @param non-decimal-int-string $id
+                     */
+                    function has(array $names, string $id): bool {
+                        return isset($names[$id]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfASealedArrayWithATemplateOffsetBoundedByATypeOfNoKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param array{a: true, b: true} $array
+                     * @param T $offset
+                     */
+                    function has(array $array, $offset): bool {
+                        return isset($array[$offset]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'issetOfAMixedOrStringOffsetIsStillACoercion' => [
+                'code' => '<?php
+                    /** @param array<array-key, string> $names */
+                    function has(array $names, mixed $id, string $default, bool $useId): bool {
+                        $key = $useId ? $id : $default;
+
+                        return isset($names[$key]);
+                    }',
+                'error_message' => 'MixedArrayTypeCoercion',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'plainWriteOfAWrongValueIntoAnArrayAccessItemIsStillChecked' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, list<int>> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @return list<int> */
+                        #[Override]
+                        public function offsetGet(mixed $offset): array {
+                            return [];
+                        }
+
+                        /** @param list<int> $value */
+                        #[Override]
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function fill(Bag $bag): void {
+                        $bag["a"] = "x";
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'destructuringAWronglyTypedItemIntoAnArrayAccessItemIsChecked' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, list<int>> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @return list<int> */
+                        #[Override]
+                        public function offsetGet(mixed $offset): array {
+                            return [];
+                        }
+
+                        /** @param list<int> $value */
+                        #[Override]
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function fill(Bag $bag): void {
+                        [$bag["a"]] = [["x"]];
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'foreachWithAWronglyTypedValueIntoAnArrayAccessItemIsChecked' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, list<int>> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @return list<int> */
+                        #[Override]
+                        public function offsetGet(mixed $offset): array {
+                            return [];
+                        }
+
+                        /** @param list<int> $value */
+                        #[Override]
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function fill(Bag $bag): void {
+                        foreach ([["x"]] as $bag["a"]) {
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'stringOffsetOfAnIntKeyedArrayObject' => [
+                'code' => '<?php
+                    /** @var ArrayObject<int, int> */
+                    $typed = new ArrayObject();
+                    $typed["x"] = 1;',
+                'error_message' => 'InvalidArgument',
+            ],
+            'offsetSetOfAnItemOfAnArrayChecksTheValue' => [
+                'code' => '<?php
+                    final class Dog {}
+                    final class Cat {}
+
+                    /** @implements ArrayAccess<int, Dog> */
+                    final class Dogs implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return false; }
+                        public function offsetGet(mixed $offset): Dog { return new Dog(); }
+                        public function offsetSet(mixed $offset, mixed $value): void { echo "set"; }
+                        public function offsetUnset(mixed $offset): void { echo "unset"; }
+                    }
+
+                    /** @param array<string, Dogs> $packs */
+                    function addCat(array $packs): void {
+                        $packs["k"][] = new Cat();
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'isArrayClauseOfAVariableTheLoopChangesIsDroppedAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param array<int, mixed> $items */
+                    function f(array $items, mixed $m): void {
+                        $isArray = is_array($m);
+
+                        foreach ($items as $item) {
+                            $m = $item;
+                        }
+
+                        if ($isArray) {
+                            $m[] = 1;
+                        }
+                    }',
+                'error_message' => 'MixedArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'nullOffsetOfAnObjectThatRejectsItInArrayAccess' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Bag implements ArrayAccess {
+                        #[Override]
+                        public function offsetExists(string $offset): bool {
+                            return true;
+                        }
+
+                        #[Override]
+                        public function offsetGet(string $offset): int {
+                            return strlen($offset);
+                        }
+
+                        #[Override]
+                        public function offsetSet(?string $offset, mixed $value): void {}
+
+                        #[Override]
+                        public function offsetUnset(string $offset): void {}
+                    }
+
+                    function f(Bag $bag): int {
+                        return $bag[null];
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'nullOffsetOfAnArrayIsStillReported' => [
+                'code' => '<?php
+                    /** @param array<string, int> $values */
+                    function f(array $values): void {
+                        echo $values[null];
+                    }',
+                'error_message' => 'NullArrayOffset',
+            ],
+            'destructureNullableShapeAndGenericArrayByKey' => [
+                'code' => '<?php
+                    /** @return array{x: int}|array<string, string>|null */
+                    function f(): ?array {
+                        return null;
+                    }
+
+                    ["x" => $a] = f();',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'destructureNullableUnionOfShapesWhereOneLacksTheKey' => [
+                'code' => '<?php
+                    /** @return array{x: int}|array{y: int}|null */
+                    function f(): ?array {
+                        return null;
+                    }
+
+                    ["x" => $a] = f();',
+                'error_message' => 'PossiblyNullArrayAccess',
+                'error_levels' => ['PossiblyUndefinedArrayOffset'],
+            ],
+            'destructureNullableShapeByAMissingKey' => [
+                'code' => '<?php
+                    /** @return array{x: int}|null */
+                    function f(): ?array {
+                        return null;
+                    }
+
+                    ["y" => $a] = f();',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'destructureNullableShapeWithAnEmptyStringKeyByADynamicKey' => [
+                'code' => '<?php
+                    /** @param array{"": int}|null $l */
+                    function f(?array $l, string $k): void {
+                        [$k => $a] = $l;
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'possiblyFalseOffsetOfAnArrayVariableNamesTheVariable' => [
+                'code' => '<?php
+                    function read(array $items): void {
+                        $key = array_search("a", $items);
+
+                        echo $items[$key];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access value on variable $items using possibly false offset array-key|false, which is 0',
+            ],
+            'offsetOfAnArrayUnionCombinedWithAShapeLackingItIsOptional' => [
+                'code' => '<?php
+                    function f(array $a, bool $c): int {
+                        $x = $c ? $a + ["red" => 1, "alpha" => 0] : ["alpha" => 2];
+                        return (int) $x["red"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetOfAnArrayUnionCombinedWithAShapeDeclaringItOptionalIsOptional' => [
+                'code' => '<?php
+                    function f(array $a, bool $c, bool $d): int {
+                        $x = $c ? $a + ["alpha" => 0] : ($d ? ["red" => 1, "alpha" => 2] : ["alpha" => 3]);
+                        return (int) $x["red"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'declaredOptionalOffsetOfUnsealedArrayNarrowedInIfWithoutElseStaysOptional' => [
+                'code' => '<?php
+                    /** @param array{c: null, k?: string, ...<array-key, mixed>} $a */
+                    function f(array $a): string {
+                        if (is_string($a["k"] ?? null)) {
+                            echo "x";
+                        }
+                        return $a["k"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetOfUnsealedArrayAssignedOutsideItsFallbackInIfWithoutElseIsOptional' => [
+                'code' => '<?php
+                    /** @param array{c: null, ...<string, int>} $a */
+                    function f(array $a, bool $b): void {
+                        if ($b) {
+                            $a["k"] = "str";
+                        }
+                        echo $a["k"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedUnsetBreaksTheShapeOfAByRefParam' => [
+                'code' => '<?php
+                    /** @param array{b: array{c: int}} $a */
+                    function f(array &$a): void {
+                        unset($a["b"]["c"]);
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'offsetOfANullableArrayAfterAnIssetGuardIsPossiblyNull' => [
+                'code' => '<?php
+                    /** @param array<string, list<string>>|null $lists */
+                    function unguarded(?array $lists): int {
+                        if (isset($lists["codes"]) && is_array($lists["codes"])) {
+                            echo count($lists["codes"]);
+                        }
+
+                        if (is_array($lists["codes"])) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+                'php_version' => '8.1',
+            ],
+            'intRangeOffsetPartlyInsideTheKeysOfAList' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $list = [1, 21, 22];
+
+                        if ($i > 0) {
+                            echo $list[$i];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'intRangeOffsetPartlyInsideTheKeysOfSeveralLists' => [
+                'code' => '<?php
+                    /**
+                     * @param list{1, 21, 22}|list{3, 33} $links
+                     */
+                    function f(array $links, int $i): void {
+                        if ($i > 0) {
+                            echo $links[$i];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'intRangeOffsetPartlyInsideTheLiteralKeysOfAnArray' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $array = [0 => 1, 2 => 3];
+
+                        if ($i > 1 && $i < 4) {
+                            echo $array[$i];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'intRangeOffsetOutsideTheKeysOfAList' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $list = [1, 21, 22];
+
+                        if ($i > 5) {
+                            echo $list[$i];
+                        }
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'invalidOffsetOfConstantNamesTheConstant' => [
+                'code' => '<?php
+                    const ARR = [11 => "foo"];
+                    echo ARR["a"];',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:26 - Cannot access value on variable ARR using',
+            ],
+            'invalidOffsetOfClassConstantNamesTheConstant' => [
+                'code' => '<?php
+                    class A {
+                        const ARR = [11 => "foo"];
+                    }
+                    echo A::ARR["a"];',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26 - Cannot access value on variable A::ARR using',
+            ],
+            'invalidOffsetOfCallResultNamesNoVariable' => [
+                'code' => '<?php
+                    /** @return array{11: string} */
+                    function f(): array { return [11 => "foo"]; }
+                    echo f()["a"];',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access value on variable (expression) using',
+            ],
+            'missingOffsetPassedByReferenceToANonNullableParam' => [
+                'code' => '<?php
+                    /** @param list<int> $dst */
+                    function sortIt(array &$dst): void {}
+
+                    $shape = ["present" => [1]];
+                    sortIt($shape["missing"]);',
+                'error_message' => 'NullArgument',
+            ],
+            'issetArrayAccessOffsetOfFalsyValueType' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, int> $a */
+                    function f(ArrayAccess $a): bool {
+                        return !empty($a["x"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Operand of type int|null contains type int',
+            ],
+            'issetArrayAccessOffsetOfFalsyValueTypeOfParentTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements ArrayAccess<int, T>
+                     */
+                    abstract class Coll implements ArrayAccess {
+                        /** @return T|null */
+                        abstract public function offsetGet(mixed $offset): mixed;
+                    }
+
+                    /** @extends Coll<int> */
+                    abstract class IntColl extends Coll {}
+
+                    function f(IntColl $c): bool {
+                        return !empty($c[0]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:33 - Operand of type int|null contains type int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'invalidArrayAccess' => [
                 'code' => '<?php
                     $a = 5;
@@ -1301,6 +5606,12 @@ final class ArrayAccessTest extends TestCase
                     $x = ["a"];
                     $y = $x["b"];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'possiblyInvalidArrayOffsetWithTernaryKeyOutsideIsset' => [
+                'code' => '<?php
+                    $a = [1 => "Hello"];
+                    $s = $a[rand(0, 1) ? 1 : 0];',
+                'error_message' => 'PossiblyInvalidArrayOffset',
             ],
             'possiblyInvalidArrayOffsetWithInt' => [
                 'code' => '<?php
@@ -1326,6 +5637,174 @@ final class ArrayAccessTest extends TestCase
                     $v = $result[0]["key"];',
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],
+            'arrayAccessOnAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    function f(Markup $m): void {
+                        echo $m["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access array value on non-array variable $m of type Markup',
+            ],
+            'arrayAssignmentOnAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    function f(Markup $m): void {
+                        $m["k"] = 1;
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Cannot access array value on non-array variable $m[\'k\'] of type Markup',
+            ],
+            'arrayAppendOnAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    function f(Markup $m): void {
+                        $m[] = 1;
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Cannot access array value on non-array variable $m of type Markup',
+            ],
+            'issetOnAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    function f(Markup $m): bool {
+                        return isset($m["k"]);
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:38 - Cannot access array value on non-array variable $m of type Markup',
+            ],
+            'unsetOnAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    function f(Markup $m): void {
+                        unset($m["k"]);
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31 - Cannot access array value on non-array variable $m of type Markup',
+            ],
+            'arrayAccessOnAnInterfaceNotExtendingArrayAccess' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function f(I $i): void {
+                        echo $i["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access array value on non-array variable $i of type I',
+            ],
+            'arrayAccessOnAnObjectWithMagicCall' => [
+                'code' => '<?php
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    function f(Magic $m): void {
+                        echo $m["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Cannot access array value on non-array variable $m of type Magic',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayAccessOnATemplatedObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /**
+                     * @template T of Markup
+                     * @param T $t
+                     */
+                    function f($t): void {
+                        echo $t["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Cannot access array value on non-array variable $t of type Markup',
+            ],
+            'arrayAccessOnAnArrayOrAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /** @param Markup|array<string, int> $u */
+                    function f($u): void {
+                        echo $u["k"];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30 - Cannot access array value on non-array variable $u of type Markup',
+            ],
+            'arrayAssignmentOnAnArrayOrAnObjectNotImplementingArrayAccess' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /** @param Markup|array<string, int> $u */
+                    function f($u): void {
+                        $u["k"] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot access array value on non-array variable $u[\'k\'] of type Markup',
+            ],
+            'arrayAccessOnAnArrayAccessObjectOrAnObjectNotImplementingIt' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /** @param ArrayObject<string, int>|Markup $u */
+                    function f($u): void {
+                        echo $u["k"];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30 - Cannot access array value on non-array variable $u of type Markup',
+            ],
+            'arrayAssignmentOnAnArrayAccessObjectOrAnObjectNotImplementingIt' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /** @param ArrayObject<string, int>|Markup $u */
+                    function f($u): void {
+                        $u["k"] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot access array value on non-array variable $u[\'k\'] of type Markup',
+            ],
+            'issetOnAnArrayAccessObjectOrAnObjectNotImplementingIt' => [
+                'code' => '<?php
+                    final class Markup {}
+
+                    /** @param ArrayObject<string, int>|Markup $u */
+                    function f($u): bool {
+                        return isset($u["k"]);
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:38 - Cannot access array value on non-array variable $u of type Markup',
+            ],
+            'compoundWriteToAnArrayAccessObjectCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        /** @deprecated */
+                        public function offsetGet(mixed $offset): int { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Box $b): void {
+                        $b["k"] += 1;
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The method Box::offsetGet has been marked as deprecated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'itemOfAnArrayAccessObjectPassedByReferenceResolvesOffsetSet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, list<int>> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): array { return [2, 1]; }
+                        /** @deprecated */
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Box $b): void {
+                        sort($b[0]);
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:30 - The method Box::offsetSet has been marked as deprecated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyInvalidArrayAccess' => [
                 'code' => '<?php
                     $a = rand(0, 10) > 5 ? 5 : ["hello"];
@@ -1343,7 +5822,6 @@ final class ArrayAccessTest extends TestCase
                     $a = [];
                     echo $a[0];',
                 'error_message' => 'MixedArrayAccess',
-                'ignored_issues' => ['MixedAssignment'],
             ],
             'mixedArrayOffset' => [
                 'code' => '<?php
@@ -1351,7 +5829,6 @@ final class ArrayAccessTest extends TestCase
                     $a = 5;
                     echo [1, 2, 3, 4][$a];',
                 'error_message' => 'MixedArrayOffset',
-                'ignored_issues' => ['MixedAssignment'],
             ],
             'nullArrayAccess' => [
                 'code' => '<?php
@@ -1364,6 +5841,86 @@ final class ArrayAccessTest extends TestCase
                     $a = rand(0, 1) ? [1, 2] : null;
                     echo $a[0];',
                 'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'nullableArrayReadAsUnsetOffset' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $data
+                     * @param array{key: string}|null $keys
+                     */
+                    function removeByKey(array $data, ?array $keys): void {
+                        unset($data[$keys["key"]]);
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'nullableArrayReadInUnsetCallArgument' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function fetch(?string $key): array {
+                        return ["entry" => 1];
+                    }
+                    /** @param array{key: string}|null $keys */
+                    function remove(?array $keys): void {
+                        unset(fetch($keys["key"])["entry"]);
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'nullArrayReadInUnsetCallArgument' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function fetch(?string $key): array {
+                        return ["entry" => 1];
+                    }
+                    function remove(): void {
+                        $keys = null;
+                        unset(fetch($keys["key"])["entry"]);
+                    }',
+                'error_message' => 'NullArrayAccess',
+            ],
+            'cannotUnsetOffsetOfInt' => [
+                'code' => '<?php
+                    function invalidUnset(int $data): void {
+                        unset($data["key"]);
+                    }',
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'nullableArrayReadAsUnsetMethodReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @return array<string, int> */
+                        public function items(): array {
+                            return [];
+                        }
+                    }
+                    /** @param array{box: Box}|null $boxes */
+                    function remove(?array $boxes): void {
+                        unset($boxes["box"]->items()["x"]);
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'nullableArrayReadAsUnsetPropertyName' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+                    /** @param array{name: "items"}|null $names */
+                    function remove(Bag $bag, ?array $names): void {
+                        unset($bag->{$names["name"]}["x"]);
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
+            ],
+            'nullArrayReadAsUnsetStaticPropertyClass' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array<string, int> */
+                        public static array $items = [];
+                    }
+                    function remove(): void {
+                        $classes = null;
+                        unset($classes["registry"]::$items["x"]);
+                    }',
+                'error_message' => 'NullArrayAccess',
             ],
             'specificErrorMessage' => [
                 'code' => '<?php
@@ -1436,7 +5993,14 @@ final class ArrayAccessTest extends TestCase
                     function foo(iterable $i) {
                         echo $i[0];
                     }',
-                'error_message' => 'InvalidArrayAccess',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Cannot access array value on non-array variable $i of type Traversable',
+            ],
+            'arrayAssignmentOnIterable' => [
+                'code' => '<?php
+                    function foo(iterable $i): void {
+                        $i[0] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $i[0] of type Traversable',
             ],
             'arrayKeyCannotBeBool' => [
                 'code' => '<?php
@@ -1500,7 +6064,6 @@ final class ArrayAccessTest extends TestCase
             ],
             'recogniseBadVar' => [
                 'code' => '<?php
-                    /** @psalm-suppress MixedAssignment */
                     $array = $_GET["foo"] ?? [];
 
                     $array[$a] = "b";',
@@ -1620,6 +6183,170 @@ final class ArrayAccessTest extends TestCase
                 }
                 PHP,
                 'error_message' => 'NamedArgumentNotAllowed',
+            ],
+            'possiblyFalseOffsetOfArraySearch' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        $found = array_search("d", $a);
+                        unset($a[$found]);
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'possiblyFalseOffsetRead' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, int|false $k): string {
+                        return $a[$k];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'possiblyFalseOffsetAssignment' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, int|false $k): void {
+                        $a[$k] = "x";
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'possiblyUndefinedKeyedArrayOffsetAfterIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: mixed} $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        if (isset($a["a"])) {}
+                        return $a["a"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'listOffsetInsideNegatedIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        if (!isset($l[0])) {
+                            return $l[0];
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'stringArrayOffsetInsideNegatedIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        if (!isset($a["x"])) {
+                            return $a["x"];
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedArrayOffsetInsideNegatedIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array> $a
+                     * @return mixed
+                     */
+                    function f(array $a, string $k) {
+                        if (!isset($a[$k]["x"])) {
+                            return $a[$k]["x"];
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'listOffsetAfterLeavingIssetCheck' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        if (isset($l[0])) {
+                            return null;
+                        }
+                        return $l[0];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'listOffsetAfterLeavingIssetCheckInASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $l
+                     * @return mixed
+                     */
+                    function f(array $l) {
+                        switch (true) {
+                            case isset($l[0]):
+                                return null;
+                            default:
+                                break;
+                        }
+                        return $l[0];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'optionalOffsetAfterForBreakingOnIsset' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $a */
+                    function f(array $a): ?int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (isset($a["a"])) {
+                                break;
+                            }
+                        }
+                        return $a["a"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetCheckedBeforeOnlyOneBreakOfADo' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k): int {
+                        do {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            if (!isset($a[$k]) || !is_int($a[$k])) {
+                                return 0;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        } while (rand(0, 1));
+                        if (isset($a[$k])) {
+                            return $a[$k];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+            ],
+            'variableDefinedBeforeOneBreakOfAFor' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                break;
+                            }
+                        }
+                        return $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
         ];
     }

@@ -33,6 +33,16 @@ Configuration file may be split into several files using [XInclude](https://www.
 </projectFiles>
 ```
 
+## Keep the configuration private
+
+`psalm.xml` lists the layout of your code, and a [baseline](dealing_with_code_issues.md#using-a-baseline-file) lists the issues Psalm found, with taint analysis the places that are vulnerable. Don't leave them where a web server serves them (the document root of a web project):
+
+```nginx
+location ~ /(psalm.*|.*baseline.*)\.xml$ {
+    deny all;
+}
+```
+
 ## Different configuration file
 
 You can also create a different configuration file, then run Psalm with:
@@ -62,6 +72,22 @@ This corresponds to Psalm‘s [error-detection level](error_levels.md).
 ```
 Setting this to `"false"` hides all issues with `Mixed` types in Psalm’s output. If not given, this defaults to `"false"` when `errorLevel` is 3 or higher, and `"true"` when the error level is 1 or 2.
 
+`"true"` only stops Psalm from hiding them: above level 2 they are reported as `info`, so give the issue the error level you want in `<issueHandlers>`. For a `mixed` value passed to `strtolower()` (`MixedArgument`; `MixedAssignment` behaves the same):
+
+```xml
+<psalm errorLevel="1" />                                  <!-- MixedArgument: error -->
+<psalm errorLevel="2" />                                  <!-- MixedArgument: info -->
+<psalm errorLevel="5" />                                  <!-- nothing -->
+<psalm errorLevel="5" reportMixedIssues="true" />         <!-- MixedArgument: info -->
+<psalm errorLevel="5" reportMixedIssues="true">           <!-- MixedArgument: error -->
+  <issueHandlers><MixedArgument errorLevel="error" /></issueHandlers>
+</psalm>
+<psalm errorLevel="5" reportMixedIssues="false">          <!-- nothing, even with the handler -->
+  <issueHandlers><MixedArgument errorLevel="error" /></issueHandlers>
+</psalm>
+<psalm errorLevel="1" reportMixedIssues="false" />        <!-- nothing -->
+```
+
 #### totallyTyped
 
 \(Deprecated\) This setting has been replaced by `reportMixedIssues` which is automatically enabled when `errorLevel` is 1.
@@ -73,8 +99,8 @@ Setting this to `"false"` hides all issues with `Mixed` types in Psalm’s outpu
   resolveFromConfigFile="[bool]"
 />
 ```
-If this is enabled, relative directories mentioned in the config file will be resolved relative to the location
-of the config file. If it is disabled, or absent they will be resolved relative to the working directory of the Psalm process.
+If this is enabled (the default), relative directories mentioned in the config file will be resolved relative to the location
+of the config file. If it is disabled, they will be resolved relative to the working directory of the Psalm process.
 
 New versions of Psalm enable this option when generating config files. Older versions did not include it.
 
@@ -152,6 +178,16 @@ If true we force strict typing on numerical and string operations (see https://g
 
 If false, disallows comparing a boolean to a literal boolean (mostly a codestyle rule, not a bug detection rule; see [RedundantIdentityWithTrue](https://psalm.dev/docs/running_psalm/issues/RedundantIdentityWithTrue/)). Defaults to `true`.
 
+#### strictNullableComparison
+
+```xml
+<psalm
+  strictNullableComparison="[bool]"
+>
+```
+
+If true, `<`, `>`, `<=` and `>=` report [PossiblyNullOperand](https://psalm.dev/docs/running_psalm/issues/PossiblyNullOperand/) (or [NullOperand](https://psalm.dev/docs/running_psalm/issues/NullOperand/)) for an operand that can be `null`, so the `null` case has to be handled explicitly. Defaults to `false`.
+
 #### rememberPropertyAssignmentsAfterCall
 
 ```xml
@@ -159,7 +195,7 @@ If false, disallows comparing a boolean to a literal boolean (mostly a codestyle
   rememberPropertyAssignmentsAfterCall="[bool]"
 >
 ```
-Setting this to `false` means that any function calls will cause Psalm to forget anything it knew about object properties within the scope of the function it's currently analysing. This duplicates functionality that Hack has. Defaults to `true`.
+Setting this to `false` means that function calls will cause Psalm to forget what it knew about object properties within the scope of the function it's currently analysing, unless the callee can't write them (see [property refinements after calls](../annotating_code/purity_model.md#property-refinements-after-calls)). This duplicates functionality that Hack has. Defaults to `true`.
 
 #### allowStringToStandInForClass
 
@@ -168,7 +204,12 @@ Setting this to `false` means that any function calls will cause Psalm to forget
   allowStringToStandInForClass="[bool]"
 >
 ```
-When `true`, strings can be used as classes, meaning `$some_string::someMethod()` is allowed. If `false`, only class constant strings (of the form `Foo\Bar::class`) can stand in for classes, otherwise an `InvalidStringClass` issue is emitted. Defaults to `false`.
+When `true`, string literals naming existing, compatible classes are accepted in `class-string`
+arguments and return values, dynamic class expressions, and comparisons against class strings.
+When `false`, prefer `Foo\Bar::class` to a literal class name. Class expressions and
+comparisons emit `InvalidStringClass`; type-checked class-string arguments and returns
+emit the usual type diagnostics. Ordinary strings outside class-name contexts are unaffected.
+Defaults to `false`.
 
 #### disableSuppressAll
 
@@ -186,7 +227,7 @@ When `true`, disables wildcard suppression of all issues with `@psalm-suppress a
   memoizeMethodCallResults="[bool]"
 >
 ```
-When `true`, the results of method calls without arguments passed are remembered between repeated calls of that method on a given object. Defaults to `false`.
+When `true`, the results of method calls without arguments passed are [memoized](https://en.wikipedia.org/wiki/Memoization) between repeated calls of that method on a given object. Defaults to `false`.
 
 #### hoistConstants
 
@@ -195,7 +236,7 @@ When `true`, the results of method calls without arguments passed are remembered
   hoistConstants="[bool]"
 >
 ```
-When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called)
+When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function, and constants declared with `const` are assumed to be available from the start of their file, so code that uses one before its declaration isn't reported. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called, and a `const` only from its declaration on)
 
 #### addParamDefaultToDocblockType
 
@@ -255,7 +296,7 @@ When `true`, Psalm infers property types from assignments seen in straightforwar
   findUnusedVariablesAndParams="[bool]"
 >
 ```
-When `true`, Psalm will attempt to find all unused variables, the equivalent of running with `--find-unused-variables`. Defaults to `false`.
+When `true`, Psalm will attempt to find all unused variables, the equivalent of running with `--find-unused-variables`. If not given, it takes the value of `findUnusedCode` when that is set; otherwise it is `true` at `errorLevel="1"` (unless `reportMixedIssues="false"`) and `false` at the other levels.
 
 #### findUnusedCode
 ```xml
@@ -265,7 +306,41 @@ When `true`, Psalm will attempt to find all unused variables, the equivalent of 
 ```
 When `true`, Psalm will attempt to find all unused code (including unused variables), the equivalent of running with `--find-unused-code`. Defaults to `true`.
 
+Unused-code detection is based on a graph of references between code elements, resolved by reachability from the program's entry points (the public API, top-level code, free functions, and code outside of the project directories). As a result, a class, method, property or constant that is referenced only by other unused code — including cycles of otherwise unreferenced code — is reported as unused. Suppressing an unused-code issue (e.g. `@psalm-suppress UnusedClass`) only silences the report for that symbol; it does not turn the symbol into an entry point, so code that only it references is still reported.
+
 This is enabled by default since Psalm 6, so unused code issues are reported even without passing `--find-unused-code` (or `--find-dead-code`). Set `findUnusedCode="false"` to turn it off.
+
+#### markAllNonInternalCodeAsApi
+```xml
+<psalm
+  markAllNonInternalCodeAsApi="[bool]"
+>
+```
+**For libraries only.** When `true`, unused-code detection treats every class that isn't marked `@internal` or `@psalm-internal` as if it were marked [`@api`](../annotating_code/supported_annotations.md#api-psalm-api), except for its members that are marked internal. Other checks, like `ClassMustBeFinal`, are not affected. Defaults to `false`.
+
+```php
+<?php // findUnusedCode="true" markAllNonInternalCodeAsApi="true"
+namespace Lib;
+
+class Client {                           // ClassMustBeFinal, but no UnusedClass
+    public function send(): void {       // no issue
+        $this->encode();
+    }
+    private function encode(): void {}   // no issue, used by an API method
+    private function unused(): void {}   // UnusedMethod
+    /** @internal */
+    public function reset(): void {}     // PossiblyUnusedMethod
+}
+
+/** @internal */
+final class Helper {}                    // UnusedClass
+```
+
+The code the library doesn't ship, such as its tests, [is internal](../annotating_code/supported_annotations.md#psalm-internal) without the annotation.
+
+**This breaks unused-code detection for internal code that isn't marked `@internal`**: Psalm treats it as public API, so it is never reported as unused, and neither is any code that only it uses. Mark every class and member that isn't meant for users of the library with `@internal` (or `@psalm-internal`) before enabling this.
+
+Don't enable it in applications: almost all of their code is internal, so it would turn off most of unused-code detection. Code that a framework calls (controllers, commands, …) is already marked as used by the framework's Psalm plugin; mark any other such code with `@api` instead.
 
 #### forceJit
 ```xml
@@ -293,6 +368,8 @@ When `false`, Psalm will disable usage of the array cache.
 
 The array cache is used together with the file cache to avoid re-loading cache entries when re-scanning the same file, which offers a nice performance improvement.
 
+A cache created by [`--consolidate-cache`](./command_line_usage.md#consolidating-the-cache) is only read when the array cache is enabled.
+
 Defaults to `true`.
 
 #### disallowLiteralKeysOnUnshapedArrays
@@ -318,7 +395,7 @@ When `true`, Psalm will treat all functions declared in scanned files as availab
 >
 ```
 
-When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`.
+When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`. The constants of a namespace (`namespace Lib; const LIMIT = 5;`) are available to all files either way.
 
 #### findUnusedPsalmSuppress
 ```xml
@@ -344,6 +421,22 @@ When `true`, Psalm will complain when referencing an explicit string offset on a
 ```
 When `true`, Psalm will complain when referencing an explicit integer offset on an array e.g. `$arr[7]` without a user first asserting that it exists (either via an `isset` check or via an object-like array). Defaults to `false`.
 
+#### strictOptionalCallableParams
+```xml
+<psalm
+  strictOptionalCallableParams="[bool]"
+>
+```
+When `true`, a callable whose parameter is required is not accepted where a `callable` type declares that parameter optional (`callable(string=): string`), because the receiver may call it without the argument. Defaults to `false`.
+
+```php
+/** @param callable(string=): string $c */
+function map(callable $c): string { return $c(); }
+
+map(fn(string $a): string => $a); // InvalidArgument
+map(fn(string $a = "d"): string => $a); // no issue
+```
+
 #### ensureOverrideAttribute
 ```xml
 <psalm
@@ -352,13 +445,81 @@ When `true`, Psalm will complain when referencing an explicit integer offset on 
 ```
 When `true`, Psalm will report class and interface methods that override a method on a parent, but do not have an `Override` attribute. Defaults to `true`.
 
+#### suggestPurityAnnotations
+```xml
+<psalm
+  suggestPurityAnnotations="[bool]"
+>
+```
+When `true`, Psalm will report code that could carry a purity annotation: [MissingPureAnnotation](issues/MissingPureAnnotation.md), [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md), [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md) and [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md). Defaults to `false`. Running `psalm --alter --issues=MissingPureAnnotation` or `--issues=MissingImmutableAnnotation` turns it on for that run. Capability checks (`ImpureFunctionCall` and the like) compare a call with what the callee declares, whatever this is set to.
+
+#### assumeGettersMutationFree
+```xml
+<psalm
+  assumeGettersMutationFree="[bool]"
+>
+```
+When `true`, a method with no purity annotation whose body is `return $this->property;` (of a property with a type) is taken as mutation-free, so it can be called from a `@psalm-pure` function or a mutation-free method. Set it to `false` to take such a method as any other method without an annotation (it needs `@psalm-pure`, `@psalm-mutation-free` or `@psalm-capabilities` to be called from there), for example when the classes you call may change their getters. Defaults to `true`.
+
+```php
+<?php
+
+final class Lib
+{
+    private string $name = '';
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}
+
+/** @psalm-pure */
+function name(Lib $lib): string
+{
+    return $lib->getName(); // no issue; ImpureMethodCall with assumeGettersMutationFree="false"
+}
+```
+
+#### loadLibraryStubs
+```xml
+<psalm
+  loadLibraryStubs="[bool]"
+>
+```
+When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. Defaults to `true`.
+
+#### loadLibraryPlugins
+```xml
+<psalm
+  loadLibraryPlugins="[bool]"
+>
+```
+When `true`, Psalm enables these plugins without listing them in [`<plugins>`](plugins/using_plugins.md). Defaults to `true`.
+
+| Plugin | Enabled when |
+|---|---|
+| `psalm/plugin-phpunit` | `composer.json` requires `phpunit/phpunit` |
+| `psalm/plugin-mockery` | `composer.json` requires `mockery/mockery` |
+| `psalm/plugin-symfony` | `composer.json` requires a Symfony package (`symfony/*`) other than a polyfill |
+| `psalm/plugin-laravel` | `composer.json` requires `laravel/framework` or `orchestra/testbench` |
+| `weirdan/doctrine-psalm-plugin` | `composer.json` requires `doctrine/orm`, `doctrine/dbal`, `doctrine/collections` or `doctrine/persistence` |
+| the plugin of `webmozart/assert` (2.4 and later) | `webmozart/assert` is installed |
+
+Psalm itself requires these plugins, so they don't need installing.
+
 #### phpVersion
 ```xml
 <psalm
   phpVersion="[string]"
 >
 ```
-Set the php version Psalm should assume when checking and/or fixing the project. If this attribute is not set, Psalm uses the declaration in `composer.json` if one is present. It will check against the earliest version of PHP that satisfies the declared `php` dependency
+Set the php version Psalm should assume when checking and/or fixing the project. If this attribute is not set, Psalm uses the declaration in `composer.json` if one is present. It will check against the earliest version of PHP that satisfies the declared `php` dependency. If `composer.json` has no `php` requirement, Psalm uses the version set in `config.platform.php`:
+
+```json
+{"require": {"php": "^8.1"}, "config": {"platform": {"php": "8.3.0"}}} // 8.1
+{"config": {"platform": {"php": "8.3.0"}}} // 8.3
+```
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
 
@@ -401,7 +562,7 @@ When `true`, Psalm will treat all classes as if they had sealed properties, mean
 >
 ```
 
-When `true`, Psalm will run [Taint Analysis](../security_analysis/index.md) on your codebase. This config is the same as if you were running Psalm with `--taint-analysis`.
+When `true` (the default), Psalm will run [Taint Analysis](../security_analysis/index.md) on your codebase. This config is the same as if you were running Psalm with `--taint-analysis`. `--no-taint-analysis` turns it off for one run.
 
 #### reportInfo
 
@@ -473,9 +634,9 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data - if you specify one (and it does not already exist), its parent directory must already exist, otherwise Psalm will throw an error.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache.
 
-Defaults to `$XDG_CACHE_HOME/psalm`. If `$XDG_CACHE_HOME` is either not set or empty, a default equal to `$HOME/.cache/psalm` is used or `sys_get_temp_dir() . '/psalm'` when not defined.
+Defaults to `$XDG_CACHE_HOME/psalm`. If `$XDG_CACHE_HOME` is either not set or empty, `$HOME/.cache/psalm` is used (on Windows, `%HOMEDRIVE%%HOMEPATH%` is used when `$HOME` is not set). If no home directory is set, or it is not writable (for example `$HOME` is `/` or does not exist), `sys_get_temp_dir() . '/psalm'` is used.
 
 #### allowFileIncludes
 ```xml
@@ -515,15 +676,17 @@ Defaults to `false`.
   serializer="['igbinary'|'default']"
 >
 ```
-Allows you to hard-code a serializer for Psalm to use when caching data. By default, Psalm uses `ext-igbinary` *if* the version is greater than or equal to 2.0.5, otherwise it defaults to PHP's built-in serializer.
+Allows you to hard-code a serializer for Psalm to use when caching data. By default, Psalm uses `ext-igbinary` *if* the version is greater than or equal to 2.0.5, otherwise it defaults to PHP's built-in serializer. The value `default` means PHP's built-in serializer, not the automatic choice.
 
 #### compressor
 ```xml
 <psalm
-  compressor="['lz4'|'deflate'|'off']"
+  compressor="['auto'|'zstd'|'lz4'|'deflate'|'off']"
 >
 ```
-Allows you to hard-code a compressor for Psalm's cache. By default, Psalm uses `ext-zlib` deflate, if it's enabled.
+Allows you to hard-code a compressor for Psalm's cache. The default is `auto`: `ext-zstd` (version 0.15.0 or later) if it's enabled, otherwise `ext-zlib` deflate if it's enabled, otherwise no compression.
+If the extension of the compressor you ask for is missing, Psalm warns and uses `auto`.
+Caches are stored per compressor, so to restore a cache built on another machine (for example on CI), set the compressor explicitly.
 
 #### threads
 ```xml
@@ -561,6 +724,18 @@ Please note that changing this setting might introduce unwanted side effects and
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
 
+A `count()` check on a list adds at most this many keys to its shape:
+```php
+/** @return list<int> */
+function getList(): array {
+    return [];
+}
+$c = getList();
+assert(count($c) < 3);   // $c: list{0?: int, 1?: int}
+$d = getList();
+assert(count($d) < 500); // $d: list<int>
+```
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### longScanWarning
@@ -573,6 +748,15 @@ Please note that changing this setting might introduce unwanted side effects and
 Specifies the maximum scan and analysis duration for individual files; files which take longer than the specified amount of seconds (as a floating point, so values smaller than one second are also accepted) will print out a warning to CLI (the scan will **not** be interrupted).  
 
 Only used in multithreaded mode, defaults to 10 seconds.  
+
+#### minTypeCoverage
+```xml
+<psalm
+  minTypeCoverage="95"
+>
+```
+
+Fails a full run whose [type coverage](command_line_usage.md#minimum-type-coverage) is below this percentage. By default there is no minimum.
 
 #### restrictReturnTypes
 
@@ -643,7 +827,7 @@ is not being used to suppress an issue. Defaults to `true`.
 ## Project settings
 
 #### &lt;projectFiles&gt;
-Contains a list of all the directories that Psalm should inspect. You can also specify a set of files and folders to ignore with the `<ignoreFiles>` directive.  By default, ignored files/folders are required to exist.  An `allowMissingFiles` attribute can be added for ignored files/folders than may or may not exist.
+Contains a list of all the directories that Psalm should inspect. You can also specify a set of files and folders to ignore with the `<ignoreFiles>` directive. Psalm fails to load the config when a listed file or directory does not exist. Add `allowMissingFiles="true"` to `<projectFiles>` or `<ignoreFiles>` to skip the paths that do not exist instead. The attribute only applies to the paths listed directly in the element that has it.
 ```xml
 <projectFiles>
   <directory name="src" />
@@ -656,6 +840,18 @@ Contains a list of all the directories that Psalm should inspect. You can also s
 </projectFiles>
 ```
 
+The `name` of a `<directory>` or `<file>` can contain `*`, which matches any part of a single file or directory name, and `**` as a whole path segment, which matches any number of nested directories. A pattern that matches nothing is a missing path. This works in `<projectFiles>`, `<extraFiles>`, `<ignoreFiles>` (also the one of `<taintAnalysis>`) and the `<errorLevel>` of an [issue handler](dealing_with_code_issues.md#config-suppression), not in other paths of the config such as `<stubs>` or `autoloader`.
+```xml
+<projectFiles>
+  <directory name="src" />
+  <ignoreFiles allowMissingFiles="true">
+    <directory name="src/*/Generated" />  <!-- src/Foo/Generated, src/Bar/Generated -->
+    <directory name="src/**/cache" />     <!-- src/cache, src/Foo/cache, src/Foo/Bar/cache -->
+    <file name="src/**/*.tpl.php" />      <!-- src/a.tpl.php, src/Foo/b.tpl.php -->
+  </ignoreFiles>
+</projectFiles>
+```
+
 #### &lt;extraFiles&gt;
 Optional. Same format as `<projectFiles>`. Directories Psalm should load but not inspect.
 
@@ -663,27 +859,42 @@ Optional. Same format as `<projectFiles>`. Directories Psalm should load but not
 Optional. A list of extensions to search over. See [Checking non-PHP files](checking_non_php_files.md) to understand how to extend this.
 
 #### &lt;enableExtensions&gt;
-Optional. A list of extensions to enable. By default, only extensions required by your composer.json will be enabled.
+Optional. Extensions the project uses besides those `composer.json` declares, so that [MissingExtensionRequirement](issues/MissingExtensionRequirement.md) doesn't report their use.
 ```xml
 <enableExtensions>
   <extension name="decimal"/>
+  <extension name="imagick"/>
   <extension name="pdo"/>
 </enableExtensions>
 ```
 
 #### &lt;disableExtensions&gt;
-Optional. A list of extensions to disable. By default, only extensions required by your composer.json will be enabled.
-```xml
-<disableExtensions>
-  <extension name="gmp"/>
-</disableExtensions>
-```
+Deprecated, and ignored. Psalm loads the stub of an extension it has one for (`stubs/extensions`) when the code uses one of its classes, functions or constants (the language server loads all of them), whether or not `composer.json` requires the extension.
 
 #### &lt;plugins&gt;
 Optional. A list of `<plugin filename="path_to_plugin.php" />` entries. See the [Plugins](plugins/using_plugins.md) section for more information.
 
 #### &lt;issueHandlers&gt;
 Optional. If you don't want Psalm to complain about every single issue it finds, the issueHandler tag allows you to configure that. [Dealing with code issues](dealing_with_code_issues.md) tells you more.
+
+#### &lt;unsuppressibleIssues&gt;
+Optional. A list of issues that can't be suppressed: Psalm reports them as errors whatever `@psalm-suppress`, `<issueHandlers>`, the [error level](error_levels.md), `reportMixedIssues` and the baseline say.
+
+```xml
+<unsuppressibleIssues>
+  <!-- every taint issue -->
+  <issue name="TaintedInput" />
+  <issue name="PossiblyNullReference" />
+  <!-- an issue of a plugin -->
+  <issue name="Vendor\Plugin\Issue\SomeIssue" />
+</unsuppressibleIssues>
+```
+
+An entry names an issue, or a class or interface several issues extend, which makes all of them unsuppressible: `SecurityIssue` for every security issue (the taint issues, `WeakHash`, `WeakRandom`, `WeakCipher`, `InsecureCookie` and `XmlExternalEntity`), `TaintedInput` for every taint issue, `MixedIssue` for every `Mixed*` issue, `ClassIssue`, `MethodIssue`, `PropertyIssue`, `ArgumentIssue`, `FunctionIssue`, `ClassConstantIssue`, `VariableIssue`, `PluginIssue` for every issue of a plugin, or `CodeIssue` for every issue. An issue of a plugin is named by the fully qualified name of its class.
+
+Taint issues can only be suppressed in docblocks all at once, with `@psalm-suppress TaintedInput`, which stops tracking taints in the function or the statement it annotates: if any taint issue is unsuppressible, it doesn't, and every taint issue found there is reported.
+
+The issues are still only reported in the files of `<projectFiles>` that aren't ignored. A `@psalm-suppress` of an unsuppressible issue is never used, so [findUnusedPsalmSuppress](#findunusedpsalmsuppress) reports it, and a baseline entry for one is never used either: `--set-baseline` and `--update-baseline` leave them out, and [findUnusedBaselineEntry](#findunusedbaselineentry) reports those of an existing baseline.
 
 #### &lt;mockClasses&gt;
 Optional. Do you use mock classes in your tests? If you want Psalm to ignore them when checking files, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`
@@ -708,7 +919,22 @@ or interfaces defined in a stub file, this stub should be configured with attrib
 </stubs>
 ```
 
-Note: some extension stubs are already built into Psalm, and can be enabled by requiring the extension in your `composer.json` or by using the [enableExtensions](https://psalm.dev/docs/running_psalm/configuration/#enableextensions) config key.  
+A `<directory name="path/to/stubs" />` adds every `.php` and `.phpstub` file below it, in alphabetical order, and takes
+the same `preloadClasses` attribute:
+
+```xml
+<stubs>
+  <directory name="path/to/stubs" />
+  <directory name="path/to/base-classes" preloadClasses="true" />
+</stubs>
+```
+
+Stubs aren't analyzed, but the issues of their docblocks (e.g. `InvalidDocblock`) are reported, also for the stubs
+plugins add, so that an annotation a stub gets wrong isn't silently dropped.
+
+Psalm also ships stubs for some libraries, loaded when your code uses them (see [loadLibraryStubs](#loadlibrarystubs)).
+
+Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
 Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
@@ -725,6 +951,17 @@ Optional. If your codebase uses global variables that are accessed with the `glo
 <globals>
   <var name="globalVariableName" type="type" />
 </globals>
+```
+
+In a function, `global` gives the variable this type, whatever the file scope assigned to it:
+```php
+// <var name="x" type="int|null" />
+$x = null;
+
+function f(): void {
+    global $x;
+    $x ??= 1; // no issue
+}
 ```
 
 Some frameworks and libraries expose functionalities through e.g. `$GLOBALS[DB]->query($query)`.
@@ -746,12 +983,13 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
   <function name="var_dump" />
-  <function name="dd" />
+  <function name="dd" message="Remove debugging calls." />
+  <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead." />
 </forbiddenFunctions>
 ```
 
@@ -762,6 +1000,26 @@ Optional. Allows you to specify a list of constants that should emit the [`Forbi
 <forbiddenConstants>
   <constant name="FILTER_VALIDATE_URL" />
 </forbiddenConstants>
+```
+
+#### &lt;taintAnalysis&gt;
+Optional. Settings of the [security analysis](../security_analysis/index.md):
+- `<ignoreFiles>`: the files and directories whose taint paths are not reported (see
+  [Ignoring files](../security_analysis/index.md#ignoring-files)).
+- `<taints>`: custom taints, which the annotations can then name without a plugin registering them. Each can be added
+  to aliases of built-in taints (`input`, `tainted`, `input_except_sleep`) with `<alias>`: a taint added to `input` is
+  user input, which the built-in sources give (see
+  [Custom taints declared in the configuration](../security_analysis/custom_taint_sources.md#custom-taints-declared-in-the-configuration)).
+
+```xml
+<taintAnalysis>
+  <taints>
+    <taint name="file_upload">
+      <alias name="input" />
+    </taint>
+    <taint name="session_id" />
+  </taints>
+</taintAnalysis>
 ```
 
 ## Accessing Psalm configuration in plugins

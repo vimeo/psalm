@@ -18,6 +18,8 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
+use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidClone;
 use Psalm\Issue\InvalidNamedArgument;
@@ -30,6 +32,7 @@ use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedPropertyAssignment;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFalse;
@@ -50,6 +53,11 @@ use function count;
  */
 final class CloneAnalyzer
 {
+    /**
+     * Only these hand `$this` to someone else: writing another object, global state or a by-reference parameter
+     */
+    private const KEEPS_REFERENCE = Capabilities::WRITE_PROPS | Capabilities::WRITE_GLOBALS | Capabilities::WRITE_REFS;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Clone_ $stmt,
@@ -63,11 +71,20 @@ final class CloneAnalyzer
         $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         if ($stmt_expr_type) {
+            $stmt_expr_type = TypeVariableResolver::resolveTopLevel(
+                $stmt_expr_type,
+                $statements_analyzer->getCodebase(),
+            );
+            $stmt_expr_type = TypeExpander::expandTemplateKeyOfAndValueOf(
+                $statements_analyzer->getCodebase(),
+                $stmt_expr_type,
+            );
             $result_type = self::analyzeClonedType(
                 $statements_analyzer,
                 $context,
                 $location,
                 $stmt_expr_type,
+                $stmt,
             );
 
             if ($result_type !== null) {
@@ -195,7 +212,7 @@ final class CloneAnalyzer
             : null;
 
         $result_type = $object_type !== null
-            ? self::analyzeClonedType($statements_analyzer, $context, $location, $object_type)
+            ? self::analyzeClonedType($statements_analyzer, $context, $location, $object_type, $stmt)
             : null;
 
         if ($with_properties_arg !== null) {
@@ -222,11 +239,13 @@ final class CloneAnalyzer
         Context $context,
         CodeLocation $location,
         Union $clone_type,
+        PhpParser\Node $stmt,
     ): ?Union {
         $codebase = $statements_analyzer->getCodebase();
-        $codebase_methods = $codebase->methods;
 
         $immutable_cloned = false;
+        // whether the __clone of a class of the object may keep a reference to the copy
+        $keeps_reference = false;
 
         $invalid_clones = [];
         $mixed_clone = false;
@@ -242,7 +261,7 @@ final class CloneAnalyzer
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
-                if (!$codebase->classlikes->classOrInterfaceExists($clone_type_part->value)) {
+                if (!$codebase->classlikes->classOrInterfaceExists($clone_type_part->value, $location, $context)) {
                     $invalid_clones[] = $clone_type_part->getId();
                 } else {
                     $clone_method_id = new MethodIdentifier(
@@ -250,7 +269,7 @@ final class CloneAnalyzer
                         '__clone',
                     );
 
-                    $does_method_exist = $codebase_methods->methodExists(
+                    $does_method_exist = $codebase->methodExists(
                         $clone_method_id,
                         $context->calling_method_id,
                         $location,
@@ -264,13 +283,46 @@ final class CloneAnalyzer
                         $invalid_clones[] = $clone_type_part->getId();
                     } else {
                         MethodCallProhibitionAnalyzer::analyze(
-                            $codebase,
+                            $statements_analyzer,
                             $context,
                             $clone_method_id,
-                            $statements_analyzer->getNamespace(),
+                            $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
                             $location,
                             $statements_analyzer->getSuppressedIssues(),
                         );
+
+                        $declaring_clone_method_id = $does_method_exist
+                            ? $codebase->methods->getDeclaringMethodId($clone_method_id)
+                            : null;
+
+                        if ($declaring_clone_method_id !== null
+                            && $codebase->methods->hasStorage($declaring_clone_method_id)
+                        ) {
+                            // __clone only mutates the copy: what it does to it is fine
+                            $clone_method_storage = $codebase->methods->getStorage($declaring_clone_method_id);
+
+                            // the copy is a new object, unless __clone may hand it to someone else, as a
+                            // constructor may (see NewAnalyzer::analyzeConstructorPurity())
+                            if (($clone_method_storage->capabilities & self::KEEPS_REFERENCE) !== 0
+                                && !$codebase->classlike_storage_provider->get($clone_type_part->value)
+                                    ->isExternalMutationFree()
+                            ) {
+                                $keeps_reference = true;
+                            }
+
+                            $statements_analyzer->signalMutation(
+                                $clone_method_storage->capabilities & ~Capabilities::RECEIVER_LOCAL,
+                                $context,
+                                'method ' . $clone_type_part->value . '::__clone',
+                                ImpureMethodCall::class,
+                                $stmt,
+                                null,
+                                false,
+                                $clone_method_storage,
+                                true,
+                            );
+                        }
+
                         $possibly_valid = true;
                         $immutable_cloned = true;
                     }
@@ -326,7 +378,7 @@ final class CloneAnalyzer
             return null;
         }
 
-        if ($immutable_cloned) {
+        if ($immutable_cloned && !$keeps_reference) {
             $clone_type = $clone_type->setProperties([
                 'reference_free' => true,
                 'allow_mutations' => true,
@@ -382,7 +434,7 @@ final class CloneAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
         foreach ($with_properties_value->items as $item) {
-            if ($item === null || $item->unpack || $item->key === null) {
+            if ($item->unpack || $item->key === null) {
                 continue;
             }
 
@@ -419,7 +471,7 @@ final class CloneAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $property_id = $fq_class_name . '::$' . $prop_name;
 
-        if (!$codebase->properties->propertyExists($property_id, false, $statements_analyzer, $context)) {
+        if (!$codebase->propertyExists($property_id, false, $statements_analyzer, $context)) {
             // A declared @property-write key is accepted, and its write type is checked.
             $pseudo_set_type = $class_storage->pseudo_property_set_types['$' . $prop_name] ?? null;
 
@@ -444,7 +496,7 @@ final class CloneAnalyzer
             }
 
             // Otherwise only a magic __set can accept the unknown key.
-            if (!$codebase->methods->methodExists(new MethodIdentifier($fq_class_name, '__set'))) {
+            if (!$codebase->methodExists(new MethodIdentifier($fq_class_name, '__set'))) {
                 IssueBuffer::maybeAdd(
                     new UndefinedPropertyAssignment(
                         'Instance property ' . $property_id . ' is not defined',
@@ -526,7 +578,14 @@ final class CloneAnalyzer
             return;
         }
 
-        if (UnionTypeComparator::canBeContainedBy($codebase, $value_type, $declared_type, true, true)) {
+        if (UnionTypeComparator::canBeContainedBy(
+            $codebase,
+            $value_type,
+            $declared_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        )) {
             IssueBuffer::maybeAdd(
                 new PossiblyInvalidPropertyAssignmentValue(
                     $property_id . ' with declared type \'' . $declared_type->getId()
@@ -554,7 +613,7 @@ final class CloneAnalyzer
     /** Returns the single named class behind $object_type, or null if not exactly one. */
     private static function getClonedClassName(Codebase $codebase, ?Union $object_type): ?string
     {
-        if ($object_type === null || !$object_type->isSingle()) {
+        if ($object_type === null || !$object_type->isSingleAtomic()) {
             return null;
         }
 
@@ -570,6 +629,9 @@ final class CloneAnalyzer
         return $atomic->value;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getLiteralPropertyName(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $key,

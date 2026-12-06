@@ -4,8 +4,14 @@
  * Interface to detect if a class is traversable using &foreach;.
  * @link http://php.net/manual/en/class.traversable.php
  *
+ * TPurity is what iterating over the object may do (the capabilities of the Iterator methods
+ * foreach calls, or of getIterator() and of the iterator it returns): `Iterator[pure]<int, string>`
+ * can be iterated by a pure function. Classes implementing Iterator or IteratorAggregate that do not
+ * bind it get it from their own methods.
+ *
  * @template-covariant TKey
  * @template-covariant TValue
+ * @psalm-purity-template TPurity(impure)
  */
 interface Traversable {
 }
@@ -15,42 +21,63 @@ interface Traversable {
  * @template-covariant TValue
  * @template TSend
  * @template-covariant TReturn
+ * @psalm-purity-template TPurity(impure)
  *
- * @template-implements Traversable<TKey, TValue>
+ * @template-implements Iterator[TPurity]<TKey, TValue>
+ *
+ * TPurity is what running the generator body may do: a generator function binds it to its own
+ * capabilities (and purity templates) in its return type, so consuming the generator costs what
+ * the body costs and nothing else: its position is internal engine state, not an effect.
  */
-class Generator implements Traversable {
+final class Generator implements Iterator {
+    private function __construct() {}
+
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @psalm-ignore-nullable-return
      * @return ?TValue Can return any type.
      */
     public function current() {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @return void Any returned value is ignored.
      */
     public function next() {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @return TKey scalar on success, or null on failure.
      */
     public function key() {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @return bool The return value will be casted to boolean and then evaluated.
      */
     public function valid() {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @return void Any returned value is ignored.
      */
     public function rewind() {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @return TReturn Can return any type.
      */
     public function getReturn() {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @param TSend $value
      * @psalm-ignore-nullable-return
      * @return ?TValue Can return any type.
@@ -58,6 +85,8 @@ class Generator implements Traversable {
     public function send($value) {}
 
     /**
+     * @psalm-pure
+     * @psalm-purity-from-template TPurity
      * @psalm-ignore-nullable-return
      * @return ?TValue Can return any type.
      */
@@ -129,10 +158,18 @@ interface ArrayAccess {
  * This class allows objects to work as arrays.
  * @link http://php.net/manual/en/class.arrayobject.php
  *
+ * TStorage is what writing the storage costs besides writing the ArrayObject itself: nothing when
+ * the storage is an array, write-props when it is another object, whose properties the mutators
+ * then write. The constructor binds it from what it is given. exchangeArray() can't rebind it, as
+ * other references to the ArrayObject would keep the old binding, so it charges write-props itself.
+ *
  * @template TKey of array-key
  * @template TValue
+ * @psalm-purity-template TStorage(write-props) <= write-props
  * @template-implements IteratorAggregate<TKey, TValue>
  * @template-implements ArrayAccess<TKey, TValue>
+ *
+ * @psalm-capabilities read-props|write-this-props
  */
 class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Countable {
     /**
@@ -149,63 +186,77 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * Construct a new array object
      * @link http://php.net/manual/en/arrayobject.construct.php
      *
-     * @param array<TKey, TValue>|object $input The input parameter accepts an array or an Object.
+     * @param array<TKey, TValue>|object $array The input parameter accepts an array or an Object.
      * @param int $flags Flags to control the behaviour of the ArrayObject object.
-     * @param string $iterator_class Specify the class that will be used for iteration of the ArrayObject object. ArrayIterator is the default class used.
-     * @psalm-param class-string<ArrayIterator<TKey,TValue>>|class-string<ArrayObject<TKey,TValue>> $iterator_class
+     * @param string $iteratorClass Specify the class that will be used for iteration of the ArrayObject object. ArrayIterator is the default class used.
+     * @psalm-param class-string<ArrayIterator<TKey,TValue>>|class-string<ArrayObject<TKey,TValue>> $iteratorClass
+     * @return self[$array is array ? pure : write-props]<TKey, TValue>
      *
      * @since 5.0.0
+     * @psalm-flow ($array) -> return
+     *
+     * @psalm-pure
      */
-    public function __construct($input = null, $flags = 0, $iterator_class = "ArrayIterator") { }
+    public function __construct($array = [], $flags = 0, $iteratorClass = "ArrayIterator") { }
 
     /**
      * Returns whether the requested index exists
      * @link http://php.net/manual/en/arrayobject.offsetexists.php
      *
-     * @param TKey $offset The index being checked.
+     * @param TKey $key The index being checked.
      * @return bool true if the requested index exists, otherwise false
      *
      * @since 5.0.0
      * @no-named-arguments because of conflict with ArrayAccess
+     *
+     * @psalm-mutation-free
      */
-    public function offsetExists($offset) { }
+    public function offsetExists($key) { }
 
     /**
      * Returns the value at the specified index
      * @link http://php.net/manual/en/arrayobject.offsetget.php
      *
-     * @param TKey $offset The index with the value.
+     * @param TKey $key The index with the value.
      * @return TValue The value at the specified index or false.
      *
      * @since 5.0.0
      * @no-named-arguments because of conflict with ArrayAccess
+     *
+     * @psalm-mutation-free
      */
-    public function offsetGet($offset) { }
+    public function offsetGet($key) { }
 
     /**
      * Sets the value at the specified index to newval
      * @link http://php.net/manual/en/arrayobject.offsetset.php
      *
-     * @param TKey $offset  The index being set.
+     * @param TKey|null $key The index being set, null to append.
      * @param TValue $value The new value for the index.
      * @return void
      *
      * @since 5.0.0
      * @no-named-arguments because of conflict with ArrayAccess
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
-    public function offsetSet($offset, $value) { }
+    public function offsetSet($key, $value) { }
 
     /**
      * Unsets the value at the specified index
      * @link http://php.net/manual/en/arrayobject.offsetunset.php
      *
-     * @param TKey $offset The index being unset.
+     * @param TKey $key The index being unset.
      * @return void
      *
      * @since 5.0.0
      * @no-named-arguments because of conflict with ArrayAccess
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
-    public function offsetUnset($offset) { }
+    public function offsetUnset($key) { }
 
     /**
      * Appends the value
@@ -215,6 +266,9 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @return void
      *
      * @since 5.0.0
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
     public function append($value) { }
 
@@ -226,6 +280,8 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      *                              an array of the public properties of that object will be returned.
      *
      * @since 5.0.0
+     *
+     * @psalm-mutation-free
      */
     public function getArrayCopy() { }
 
@@ -237,6 +293,8 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @return int The number of public properties in the ArrayObject.
      *
      * @since 5.0.0
+     *
+     * @psalm-mutation-free
      */
     public function count() { }
 
@@ -247,6 +305,8 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @return int the behavior flags of the ArrayObject.
      *
      * @since 5.1.0
+     *
+     * @psalm-mutation-free
      */
     public function getFlags() { }
 
@@ -287,6 +347,8 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @return void
      *
      * @since 5.1.0
+     *
+     * @psalm-capabilities read-props|write-this-props
      */
     public function setFlags($flags) { }
 
@@ -294,21 +356,27 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * Sort the entries by value
      * @link http://php.net/manual/en/arrayobject.asort.php
      *
-     * @return void
+     * @return true
      *
      * @since 5.2.0
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
-    public function asort() { }
+    public function asort(int $flags = SORT_REGULAR) { }
 
     /**
      * Sort the entries by key
      * @link http://php.net/manual/en/arrayobject.ksort.php
      *
-     * @return void
+     * @return true
      *
      * @since 5.2.0
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
-    public function ksort() { }
+    public function ksort(int $flags = SORT_REGULAR) { }
 
     /**
      * Sort the entries with a user-defined comparison function and maintain key association
@@ -321,12 +389,17 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * be respectively less than, equal to, or greater than the
      * second.
      *
-     * @param callable(TValue, TValue):int $cmp_function
-     * @return void
+     * @psalm-purity-template P
+     * @param callable[P](TValue, TValue):int $callback
+     * @return true
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P, TStorage
      *
      * @since 5.2.0
+     * @psalm-flow ($this) -(arrayvalue-fetch)-> $callback()
      */
-    public function uasort($cmp_function) { }
+    public function uasort($callback) { }
 
     /**
      * Sort the entries by keys using a user-defined comparison function
@@ -339,20 +412,28 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * be respectively less than, equal to, or greater than the
      * second.
      *
-     * @param callable(TKey, TKey):int $cmp_function The callable comparison function.
-     * @return void
+     * @psalm-purity-template P
+     * @param callable[P](TKey, TKey):int $callback The callable comparison function.
+     * @return true
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P, TStorage
      *
      * @since 5.2.0
+     * @psalm-flow ($this) -(arraykey-fetch)-> $callback()
      */
-    public function uksort($cmp_function) { }
+    public function uksort($callback) { }
 
     /**
      * Sort entries using a "natural order" algorithm
      * @link http://php.net/manual/en/arrayobject.natsort.php
      *
-     * @return void
+     * @return true
      *
      * @since 5.2.0
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
     public function natsort() { }
 
@@ -360,9 +441,12 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * Sort an array using a case insensitive "natural order" algorithm
      * @link http://php.net/manual/en/arrayobject.natcasesort.php
      *
-     * @return void
+     * @return true
      *
      * @since 5.2.0
+     *
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template TStorage
      */
     public function natcasesort() { }
 
@@ -370,12 +454,14 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * Unserialize an ArrayObject
      * @link http://php.net/manual/en/arrayobject.unserialize.php
      *
-     * @param string $serialized  The serialized ArrayObject
+     * @param string $data  The serialized ArrayObject
      * @return void The unserialized ArrayObject
      *
      * @since 5.3.0
+     *
+     * @psalm-impure
      */
-    public function unserialize($serialized) { }
+    public function unserialize($data) { }
 
     /**
      * Serialize an ArrayObject
@@ -384,6 +470,8 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @return string The serialized representation of the ArrayObject.
      *
      * @since 5.3.0
+     *
+     * @psalm-impure
      */
     public function serialize() { }
 
@@ -394,6 +482,8 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @return ArrayIterator<TKey, TValue> An iterator from an ArrayObject.
      *
      * @since 5.0.0
+     *
+     * @psalm-mutation-free
      */
     public function getIterator() { }
 
@@ -401,24 +491,31 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * Exchange the array for another one.
      * @link http://php.net/manual/en/arrayobject.exchangearray.php
      *
-     * @param mixed $input The new array or object to exchange with the current array.
+     * It costs write-props whatever it is given, as it may be given an object, which the mutators
+     * then write whatever TStorage says.
+     *
+     * @param mixed $array The new array or object to exchange with the current array.
      * @return array the old array.
      *
      * @since 5.1.0
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props
      */
-    public function exchangeArray($input) { }
+    public function exchangeArray($array) { }
 
     /**
      * Sets the iterator classname for the ArrayObject.
      * @link http://php.net/manual/en/arrayobject.setiteratorclass.php
      *
-     * @param string $iterator_class The classname of the array iterator to use when iterating over this object.
-     * @psalm-param class-string<ArrayIterator<TKey,TValue>>|class-string<ArrayObject<TKey,TValue>> $iterator_class
+     * @param string $iteratorClass The classname of the array iterator to use when iterating over this object.
+     * @psalm-param class-string<ArrayIterator<TKey,TValue>>|class-string<ArrayObject<TKey,TValue>> $iteratorClass
      * @return void
      *
      * @since 5.1.0
+     *
+     * @psalm-capabilities read-props|write-this-props
      */
-    public function setIteratorClass($iterator_class) { }
+    public function setIteratorClass($iteratorClass) { }
 
     /**
      * Gets the iterator classname for the ArrayObject.
@@ -428,8 +525,31 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @psalm-return class-string<ArrayIterator<TKey,TValue>>|class-string<ArrayObject<TKey,TValue>>
      *
      * @since 5.1.0
+     *
+     * @psalm-mutation-free
      */
     public function getIteratorClass() { }
+
+    /**
+     * @return array<array-key, mixed>
+     *
+     * @psalm-mutation-free
+     */
+    public function __serialize(): array {}
+
+    /**
+     * @param array<array-key, mixed> $data
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function __unserialize(array $data): void {}
+
+    /**
+     * @return array<array-key, mixed>
+     *
+     * @psalm-mutation-free
+     */
+    public function __debugInfo(): array {}
 }
 
 interface Serializable {
@@ -450,8 +570,7 @@ interface Serializable {
  */
 final class WeakReference
 {
-    // always fail
-    public function __construct() {}
+    private function __construct() {}
 
     /**
      * @template TIn as object
@@ -472,36 +591,55 @@ final class WeakReference
  * @implements Traversable<TKey,TVal>
  *
  * @since 8.0.0
+ *
+ * @psalm-capabilities read-props|write-this-props
  */
 final class WeakMap implements ArrayAccess, Countable, IteratorAggregate, Traversable
 {
     /**
-     * @param TKey $offset
+     * @param TKey $object
      * @return bool
+     *
+     * @psalm-mutation-free
      */
-    public function offsetExists($offset) {}
+    public function offsetExists($object) {}
 
     /**
-     * @param TKey $offset
+     * @param TKey $object
      * @return TVal|null
      * @psalm-ignore-nullable-return
+     *
+     * @psalm-mutation-free
      */
-    public function offsetGet($offset) {}
+    public function offsetGet($object) {}
 
     /**
-     * @param TKey $offset
+     * @param TKey $object
      * @param TVal $value
      * @return void
      */
-    public function offsetSet($offset, $value) {}
+    public function offsetSet($object, $value) {}
 
     /**
-     * @param TKey $offset
+     * @param TKey $object
      * @return void
      */
-    public function offsetUnset($offset) {}
+    public function offsetUnset($object) {}
 
-    /** @return Traversable<TKey, TVal> */
+    /**
+     * @return int<0, max>
+     *
+     * @psalm-mutation-free
+     */
+    public function count(): int {}
+
+    /**
+     * Iterating over the map reads it
+     *
+     * @return Traversable[read-props]<TKey, TVal>
+     *
+     * @psalm-mutation-free
+     */
     public function getIterator() { }
 }
 
@@ -510,7 +648,7 @@ class mysqli
     /**
      * @psalm-pure
      *
-     * @psalm-taint-escape sql
+     * @psalm-taint-escape sql_in_quotes
      * @psalm-flow ($string) -> return
      */
     function escape_string($string) {}
@@ -518,10 +656,20 @@ class mysqli
     /**
      * @psalm-pure
      *
-     * @psalm-taint-escape sql
+     * @psalm-taint-escape sql_in_quotes
      * @psalm-flow ($string) -> return
      */
     function real_escape_string($string) {}
+
+    /**
+     * Escapes the string and puts it in quotes
+     *
+     * @psalm-pure
+     *
+     * @psalm-taint-escape sql
+     * @psalm-flow ($string) -> return
+     */
+    function quote_string($string) {}
 }
 
 class SQLite3
@@ -529,7 +677,7 @@ class SQLite3
     /**
      * @psalm-pure
      *
-     * @psalm-taint-escape sql
+     * @psalm-taint-escape sql_in_quotes
      * @psalm-flow ($string) -> return
      */
     static function escapeString($string) {}
@@ -610,6 +758,7 @@ class DateInterval
     /**
      * @throws Exception when the $duration cannot be parsed as an interval.
      * @link https://php.net/manual/en/dateinterval.construct.php
+     * @psalm-pure
      */
     public function __construct(string $duration = '') {}
 
@@ -618,6 +767,7 @@ class DateInterval
      * @return string
      * @link https://php.net/manual/en/dateinterval.format.php
      * @psalm-pure
+     * @psalm-flow ($format) -> return
      */
     public function format(string $format = ''): string {}
 
@@ -631,3 +781,17 @@ class DateInterval
     public static function createFromDateString(string $datetime = ''): DateInterval|false {}
 }
 
+class DateTime implements DateTimeInterface
+{
+    /**
+     * @psalm-capabilities time
+     */
+    public function __construct(string $datetime = "now", ?DateTimeZone $timezone = null) {}
+
+    /**
+     * @psalm-mutation-free
+     * @psalm-ignore-falsable-return
+     * @return static|false
+     */
+    public static function createFromFormat(string $format, string $datetime, ?DateTimeZone $timezone = null) {}
+}

@@ -7,7 +7,11 @@ namespace Psalm\Internal\Codebase;
 use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Expr\ConstFetch;
 use Psalm\Codebase;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\DynamicFunctionStorageProvider;
@@ -16,8 +20,8 @@ use Psalm\Internal\Provider\FunctionExistenceProvider;
 use Psalm\Internal\Provider\FunctionParamsProvider;
 use Psalm\Internal\Provider\FunctionReturnTypeProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
-use Psalm\NodeTypeProvider;
 use Psalm\StatementsSource;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use UnexpectedValueException;
@@ -29,18 +33,17 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_bool;
-use function pathinfo;
 use function rtrim;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcmp;
 use function strtolower;
 use function substr;
 
-use const PATHINFO_EXTENSION;
-
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class Functions
 {
@@ -71,6 +74,7 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function getStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -174,6 +178,9 @@ final class Functions
         }
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
@@ -183,14 +190,16 @@ final class Functions
      * Whether scanned PHP code (a project or autoloaded file, not a stub) declares the function, as
      * a polyfill of a native function does. The native storage (a stub or the runtime's reflection)
      * usually takes precedence over such a declaration, so the scanned files are asked directly.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function isDeclaredInCode(string $function_id): bool
+    public function isDeclaredInCode(string $function_id, Scanner $scanner): bool
     {
         $function_id = strtolower($function_id);
 
         foreach (FileStorageProvider::getAll() as $file_path => $file_storage) {
             if (isset($file_storage->functions[$function_id])
-                && pathinfo($file_path, PATHINFO_EXTENSION) !== 'phpstub'
+                && !$scanner->isStubFile($file_path)
             ) {
                 return true;
             }
@@ -200,13 +209,44 @@ final class Functions
     }
 
     /**
+     * Whether a scanned file other than the given one, and not a stub, has given the global function its
+     * declaration. Of the declarations of several files, the first one scanned is kept, as for classes.
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    public function isDeclaredInAnotherCodeFile(string $function_id, string $file_path, Scanner $scanner): bool
+    {
+        $declaring_file_path = (self::$stubbed_functions[strtolower($function_id)] ?? null)?->location?->file_path;
+
+        return $declaring_file_path !== null
+            && $declaring_file_path !== $file_path
+            && !$scanner->isStubFile($declaring_file_path);
+    }
+
+    /**
+     * Adds the functions a scanning process declared. Of the declarations of several processes, the one in the
+     * smallest path is kept, which is the one a single process keeps: it takes its files in path order.
+     *
      * @param array<lowercase-string, FunctionStorage> $stubs
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function addGlobalFunctions(array $stubs): void
     {
-        self::$stubbed_functions += $stubs;
+        foreach ($stubs as $function_id => $storage) {
+            $file_path = $storage->location?->file_path;
+            $kept_file_path = (self::$stubbed_functions[$function_id] ?? null)?->location?->file_path;
+
+            if (!isset(self::$stubbed_functions[$function_id])
+                || ($file_path !== null && $kept_file_path !== null && strcmp($file_path, $kept_file_path) < 0)
+            ) {
+                self::$stubbed_functions[$function_id] = $storage;
+            }
+        }
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function hasStubbedFunction(string $function_id): bool
     {
         return isset(self::$stubbed_functions[strtolower($function_id)]);
@@ -214,6 +254,7 @@ final class Functions
 
     /**
      * @return array<lowercase-string, FunctionStorage>
+     * @psalm-external-mutation-free
      */
     public function getAllStubbedFunctions(): array
     {
@@ -419,6 +460,9 @@ final class Functions
         return $matching_functions;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public static function isVariadic(Codebase $codebase, string $function_id, string $file_path): bool
     {
         $file_storage = $codebase->file_storage_provider->get($file_path);
@@ -438,51 +482,140 @@ final class Functions
 
     /**
      * @param ?list<Arg> $args
+     * @return CapabilitySet
      */
-    public function isCallMapFunctionPure(
+    public function getCallMapFunctionCapabilities(
+        ?StatementsAnalyzer $statements_analyzer,
+        ?Context $context,
         Codebase $codebase,
-        ?NodeTypeProvider $type_provider,
         string $function_id,
         ?array $args,
         bool &$must_use = true,
-    ): bool {
-        if (ImpureFunctionsList::isImpure($function_id)) {
-            return false;
+    ): int {
+        // a builtin whose stub says which templates its purity comes from is taken at its word
+        // (calls resolve them, see FunctionCallAnalyzer); without a call, they count for their bounds
+        $stub_storage = self::$stubbed_functions[strtolower($function_id)] ?? null;
+
+        if ($stub_storage !== null && $stub_storage->purity_from_templates !== []) {
+            return $stub_storage->getWorstCaseCapabilities();
         }
 
-        if ($function_id === 'serialize' && isset($args[0]) && $type_provider) {
+        $listed_capabilities = ImpureFunctionsList::getCapabilities($function_id);
+
+        if ($listed_capabilities !== Capabilities::NONE) {
+            return $listed_capabilities;
+        }
+
+        // A builtin whose stub declares what it may do with a purity annotation (`@psalm-pure`, or the subscriber
+        // functions of stubs/extensions/mongodb.phpstub: `@psalm-capabilities read-globals|write-globals`) is charged
+        // exactly that, instead of what the guesses below make of it: all capabilities for a call without arguments,
+        // or for a function returning void, write-refs for its by-reference parameters. ImpureFunctionsList, above,
+        // still takes precedence. A stub writing through its by-reference parameters declares write-refs.
+        if ($stub_storage !== null && $stub_storage->has_mutations_annotation) {
+            return $stub_storage->capabilities;
+        }
+
+        $type_provider = $statements_analyzer?->node_data;
+        // they call the __serialize()/__sleep() of the objects they are given
+        if (($function_id === 'serialize' || $function_id === 'igbinary_serialize')
+            && isset($args[0])
+            && $type_provider
+        ) {
             $serialize_type = $type_provider->getType($args[0]->value);
 
             if ($serialize_type && $serialize_type->canContainObjectType($codebase)) {
-                return false;
+                return Capabilities::IO;
             }
         }
 
+        // like class_exists(), they trigger the autoloader for a class name, unless told not to
+        if ($function_id === 'class_implements' || $function_id === 'class_parents' || $function_id === 'class_uses') {
+            $class_type = isset($args[0]) ? $type_provider?->getType($args[0]->value) : null;
+            $autoload_type = isset($args[1]) ? $type_provider?->getType($args[1]->value) : null;
+
+            return $class_type?->isObjectType() === true || $autoload_type?->isFalse() === true
+                ? Capabilities::NONE
+                : Capabilities::ALL;
+        }
+
         if (str_starts_with($function_id, 'image')) {
-            return false;
+            return Capabilities::IO;
         }
 
         if (str_starts_with($function_id, 'readline')) {
-            return false;
+            return Capabilities::IO;
         }
 
-        if (($function_id === 'var_export' || $function_id === 'print_r') && !isset($args[1])) {
-            return false;
+        if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
+            // they print, unless they are told to return what they print
+            && !(isset($args[1])
+                && (($args[1]->value instanceof ConstFetch
+                        && $args[1]->value->name->toLowerString() === 'true')
+                    || $type_provider?->getType($args[1]->value)?->isTrue()))
+        ) {
+            return Capabilities::IO;
+        }
+
+        // the date functions read the clock when no timestamp is given, or a null one
+        $reads_clock =
+            /** @psalm-capabilities read-props */
+            static function (int $offset) use ($args, $type_provider): bool {
+                if (!isset($args[$offset])) {
+                    return true;
+                }
+
+                $arg_type = $type_provider?->getType($args[$offset]->value);
+
+                return $arg_type === null || $arg_type->isNullable() || $arg_type->hasMixed();
+            };
+
+        if (in_array($function_id, ['date', 'gmdate', 'idate', 'strtotime'], true) && $reads_clock(1)) {
+            return Capabilities::TIME;
+        }
+
+        if (($function_id === 'localtime' || $function_id === 'getdate') && $reads_clock(0)) {
+            return Capabilities::TIME;
+        }
+
+        // each of their arguments left out or null is taken from the clock
+        if (($function_id === 'mktime' || $function_id === 'gmmktime')
+            && ($reads_clock(0) || $reads_clock(1) || $reads_clock(2)
+                || $reads_clock(3) || $reads_clock(4) || $reads_clock(5))
+        ) {
+            return Capabilities::TIME;
         }
 
         if ($function_id === 'assert') {
             $must_use = false;
-            return true;
+            return Capabilities::NONE;
         }
 
-        if ($function_id === 'func_num_args' || $function_id === 'func_get_args') {
-            return true;
+        // they read only the current scope, like compact() and static::class
+        if (in_array($function_id, ['func_num_args', 'func_get_args', 'get_defined_vars', 'get_called_class'], true)) {
+            return Capabilities::NONE;
         }
 
-        if (in_array($function_id, ['count', 'sizeof']) && isset($args[0]) && $type_provider) {
-            $count_type = $type_provider->getType($args[0]->value);
+        // they write the array they are given by reference only to move its internal pointer,
+        // engine state that is not an effect (like where a generator is paused); a call made only
+        // to move it is not unused either
+        if (in_array($function_id, ['reset', 'end', 'next', 'prev'], true)) {
+            $must_use = false;
+            return Capabilities::NONE;
+        }
+
+        if ((
+                $function_id === 'count'
+                || $function_id === 'sizeof'
+            )
+            && isset($args[0]) && $type_provider
+            && $statements_analyzer
+            && $context
+        ) {
+            $var = $args[0]->value;
+            $count_type = $type_provider->getType($var);
 
             if ($count_type) {
+                $mutations = Capabilities::NONE;
                 foreach ($count_type->getAtomicTypes() as $atomic_count_type) {
                     if ($atomic_count_type instanceof TNamedObject) {
                         $count_method_id = new MethodIdentifier(
@@ -491,12 +624,27 @@ final class Functions
                         );
 
                         try {
-                            return $codebase->methods->getStorage($count_method_id)->mutation_free;
+                            $storage = $codebase->methods->getStorage($count_method_id);
                         } catch (Exception) {
-                            // do nothing
+                            continue;
                         }
+                        $mutations |= MethodCallPurityAnalyzer::getMethodCapabilities(
+                            $statements_analyzer,
+                            $var,
+                            $storage,
+                        );
+
+                        $statements_analyzer->signalMutationOnlyInferred(
+                            $storage->capabilities,
+                            $storage,
+                            MethodCallPurityAnalyzer::receiverAllowsInternalMutations(
+                                $statements_analyzer,
+                                $var,
+                            ),
+                        );
                     }
                 }
+                return $mutations;
             }
         }
 
@@ -511,25 +659,37 @@ final class Functions
             || ($args !== null && count($args) === 0)
             || ($function_callable->return_type && $function_callable->return_type->isVoid())
         ) {
-            return false;
+            return Capabilities::ALL;
         }
 
         $must_use = $function_id !== 'array_map'
             || (isset($args[0]) && !$args[0]->value instanceof ClosureNode);
 
+        $mutations = Capabilities::NONE;
+        $writes_refs = false;
         foreach ($function_callable->params as $i => $param) {
             if ($type_provider && $param->type && $param->type->hasCallableType() && isset($args[$i])) {
                 $arg_type = $type_provider->getType($args[$i]->value);
 
-                if ($arg_type) {
+                // a closure literal: without what it does to the variables it captured by reference
+                $argument_purity = $statements_analyzer
+                    ? CallPurityResolver::getArgumentPurity($statements_analyzer, $args[$i])
+                    : null;
+
+                if ($argument_purity !== null && $statements_analyzer) {
+                    $mutations |= CallPurityResolver::resolvePurity($argument_purity, $statements_analyzer);
+                } elseif ($arg_type) {
                     foreach ($arg_type->getAtomicTypes() as $possible_callable) {
                         $possible_callable = CallableTypeComparator::getCallableFromAtomic(
                             $codebase,
                             $possible_callable,
                         );
 
-                        if ($possible_callable && !$possible_callable->is_pure) {
-                            return false;
+                        if ($possible_callable) {
+                            // a purity template the caller inherits its purity from requires nothing here
+                            $mutations |= $statements_analyzer
+                                ? CallPurityResolver::resolvePurity($possible_callable->purity, $statements_analyzer)
+                                : $possible_callable->getCapabilities();
                         }
                     }
                 }
@@ -537,12 +697,17 @@ final class Functions
 
             if ($param->by_ref && isset($args[$i])) {
                 $must_use = false;
+                $writes_refs = true;
             }
         }
 
-        return true;
+        // what this costs depends on the argument: see ByRefArgumentAnalyzer
+        return $writes_refs ? $mutations | Capabilities::WRITE_REFS : $mutations;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function clearCache(): void
     {
         self::$stubbed_functions = [];

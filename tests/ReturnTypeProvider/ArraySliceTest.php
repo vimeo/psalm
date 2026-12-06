@@ -12,8 +12,11 @@ final class ArraySliceTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'arraySliceWithTemplatedArrayParameter' => [
             'code' => '<?php

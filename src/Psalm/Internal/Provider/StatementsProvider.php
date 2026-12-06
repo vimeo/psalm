@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Override;
 use PhpParser;
 use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeVisitorAbstract;
 use PhpParser\Parser;
 use PhpParser\PhpVersion;
 use Psalm\CodeLocation\ParseErrorLocation;
@@ -14,8 +17,11 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
+use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
+use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\PhpVisitor\PartialParserVisitor;
 use Psalm\Internal\PhpVisitor\SimpleNameResolver;
 use Psalm\Issue\ParseError;
@@ -29,11 +35,17 @@ use function array_fill_keys;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_values;
 use function count;
-use function md5;
+use function hash;
+use function ini_set;
+use function max;
+use function serialize;
+use function str_contains;
+use function str_replace;
 use function str_starts_with;
 use function strlen;
-use function strpos;
+use function unserialize;
 
 /**
  * @internal
@@ -70,12 +82,37 @@ final class StatementsProvider
      */
     private array $deletion_ranges = [];
 
+    /**
+     * The statements of vendor files, which the parser cache doesn't keep, by path: the PHP version and the hash of
+     * the contents they were parsed from, and from the second request on the serialized statements
+     *
+     * @var array<string, array{array{int, string}, ?string}>
+     */
+    private array $vendor_statements = [];
+
+    /**
+     * Statements nesting deeper are not kept, as (un)serializing them could exhaust a small stack; vendor code
+     * hardly ever nests more than 32 levels
+     */
+    private const MAX_KEPT_NESTING = 128;
+
     private static ?Parser $parser = null;
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(
         private readonly FileProvider $file_provider,
         public ?ParserCacheProvider $parser_cache_provider = null,
     ) {
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->evictStatements($file_path);
     }
 
     /**
@@ -86,6 +123,7 @@ final class StatementsProvider
         int $analysis_php_version_id,
         bool $do_diff,
         ?Progress $progress = null,
+        bool $is_stub_file = false,
     ): array {
         unset($this->errors[$file_path]);
 
@@ -97,26 +135,60 @@ final class StatementsProvider
 
         $config = Config::getInstance();
 
+        // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
-            || (!$config->isInProjectDirs($file_path) && strpos($file_path, 'vendor'))
+            || (!$is_stub_file
+                && !$config->isInProjectDirs($file_path)
+                && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
         ) {
+            // ProjectAnalyzer::getMethodMutations() asks for the same vendor parent classes over and over. Without a
+            // parser cache provider every project file comes this way too, and keeping all of them is what made the
+            // former StatementsVolatileCache use 8GB+ (#9899).
+            $parsed_from = $this->parser_cache_provider
+                ? [$analysis_php_version_id, hash('xxh128', $file_contents)]
+                : null;
+            [$kept_parsed_from, $kept_statements] = $this->vendor_statements[$file_path] ?? [null, null];
+
+            if ($kept_statements !== null && $kept_parsed_from === $parsed_from) {
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::parserCacheHit();
+                }
+
+                return self::unserializeStatements($kept_statements);
+            }
+
             $progress->debug('Parsing ' . $file_path . " because we cannot use cache\n");
 
-            $has_errors = false;
+            $parse_errors = [];
 
-            return self::parseStatements($file_contents, $analysis_php_version_id, $has_errors, $file_path);
+            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parsed();
+            }
+
+            self::reportParseErrors($parse_errors, $file_contents, $file_path);
+
+            // most vendor files are only requested by the scanner, so they are kept from their second request on
+            if ($parsed_from !== null && $parse_errors === []) {
+                $this->vendor_statements[$file_path] = [
+                    $parsed_from,
+                    $kept_parsed_from === $parsed_from && self::getNesting($stmts) <= self::MAX_KEPT_NESTING
+                        ? self::serializeStatements($stmts)
+                        : null,
+                ];
+            }
+
+            return $stmts;
         }
 
-        $stmts = $this->parser_cache_provider->loadStatementsFromCache(
+        $cached = $this->parser_cache_provider->loadStatementsFromCache(
             $file_path,
             $file_contents,
         );
 
-        if ($stmts !== null) {
-            $this->diff_map[$file_path] = [];
-            $this->deletion_ranges[$file_path] = [];
-
-            return $stmts;
+        if ($cached !== null) {
+            return $this->useCachedStatements($file_path, $file_contents, ...$cached);
         }
 
         $progress->debug("Parsing $file_path because the cache is absent or outdated\n");
@@ -128,22 +200,28 @@ final class StatementsProvider
         if ($do_diff) {
             $existing_file_contents = $this->parser_cache_provider->getHash($file_path);
 
-            $existing_statements = $this->parser_cache_provider->loadStatementsFromCache(
+            $existing = $this->parser_cache_provider->loadStatementsFromCache(
                 $file_path,
                 $existing_file_contents,
             );
 
-            // Race condition, another thread wrote the same data we already have
-            if ($existing_file_contents === $file_contents && $existing_statements !== null) {
-                $this->diff_map[$file_path] = [];
-                $this->deletion_ranges[$file_path] = [];
+            $existing_statements = $existing[0] ?? null;
 
-                return $existing_statements;
+            // Race condition, another thread wrote the same data we already have
+            if ($existing_file_contents === $file_contents && $existing !== null) {
+                return $this->useCachedStatements($file_path, $file_contents, ...$existing);
             }
 
             $file_changes = null;
 
             $existing_statements_copy = null;
+
+            if ($existing_statements !== null
+                && $existing_file_contents !== null
+                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
+            ) {
+                Perf\Collector::cap('parser.partial_reparse_size');
+            }
 
             if ($existing_statements !== null
                 && $existing_file_contents  !== null
@@ -158,24 +236,30 @@ final class StatementsProvider
                     /** @var list<PhpParser\Node\Stmt> */
                     $existing_statements_copy = $traverser->traverse($existing_statements);
                 } else {
+                    Perf\Collector::cap('parser.partial_reparse_changes');
                     $file_changes = null;
                 }
             }
         }
 
-        $has_errors = false;
+        $parse_errors = [];
 
         $stmts = self::parseStatements(
             $file_contents,
             $analysis_php_version_id,
-            $has_errors,
-            $file_path,
+            $parse_errors,
             $existing_file_contents,
             $existing_statements_copy,
             $file_changes,
         );
 
-        if ($existing_file_contents !== null && $existing_statements !== null && (!$has_errors || $stmts)) {
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parsed();
+        }
+
+        self::reportParseErrors($parse_errors, $file_contents, $file_path);
+
+        if ($existing_file_contents !== null && $existing_statements !== null && ($parse_errors === [] || $stmts)) {
             [$unchanged_members, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
                 = FileStatementsDiffer::diff(
                     $existing_statements,
@@ -187,8 +271,7 @@ final class StatementsProvider
             $unchanged_members = array_fill_keys($unchanged_members, true);
             $unchanged_signature_members = array_fill_keys($unchanged_signature_members, true);
 
-            // do NOT change this to hash, it will fail on Windows for whatever reason
-            $file_path_hash = md5($file_path);
+            $file_path_hash = hash('xxh3', $file_path);
 
             $changed_members = array_map(
                 static function (string $key) use ($file_path_hash): string {
@@ -232,11 +315,11 @@ final class StatementsProvider
 
             $this->diff_map[$file_path] = $diff_map;
             $this->deletion_ranges[$file_path] = $deletion_ranges;
-        } elseif ($has_errors && !$stmts) {
+        } elseif ($parse_errors !== [] && !$stmts) {
             $this->errors[$file_path] = true;
         }
 
-        $this->parser_cache_provider->saveStatementsToCache($file_path, $file_contents, $stmts);
+        $this->parser_cache_provider->saveStatementsToCache($file_path, $file_contents, $stmts, $parse_errors);
 
         return $stmts;
     }
@@ -251,6 +334,7 @@ final class StatementsProvider
 
     /**
      * @param array<string, array<string, bool>> $more_changed_members
+     * @psalm-external-mutation-free
      */
     public function addChangedMembers(array $more_changed_members): void
     {
@@ -267,6 +351,7 @@ final class StatementsProvider
 
     /**
      * @param array<string, array<string, bool>> $more_unchanged_members
+     * @psalm-external-mutation-free
      */
     public function addUnchangedSignatureMembers(array $more_unchanged_members): void
     {
@@ -283,12 +368,16 @@ final class StatementsProvider
 
     /**
      * @param array<string, bool> $errors
+     * @psalm-external-mutation-free
      */
     public function addErrors(array $errors): void
     {
         $this->errors += $errors;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function setUnchangedFile(string $file_path): void
     {
         if (!isset($this->diff_map[$file_path])) {
@@ -318,6 +407,7 @@ final class StatementsProvider
 
     /**
      * @param array<string, array<int, array{int, int, int, int}>> $diff_map
+     * @psalm-external-mutation-free
      */
     public function addDiffMap(array $diff_map): void
     {
@@ -326,12 +416,16 @@ final class StatementsProvider
 
     /**
      * @param array<string, array<int, array{int, int}>> $deletion_ranges
+     * @psalm-external-mutation-free
      */
     public function addDeletionRanges(array $deletion_ranges): void
     {
         $this->deletion_ranges = [...$deletion_ranges, ...$this->deletion_ranges];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function resetDiffs(): void
     {
         $this->changed_members = [];
@@ -342,6 +436,9 @@ final class StatementsProvider
     }
 
     /**
+     * @param  list<PhpParser\Error>|null $parse_errors the errors the parser recovered from,
+     *     and the compile errors found while resolving names (e.g. a duplicate import)
+     * @param-out list<PhpParser\Error> $parse_errors
      * @param  list<Stmt> $existing_statements
      * @param  array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $file_changes
      * @return list<Stmt>
@@ -349,8 +446,7 @@ final class StatementsProvider
     public static function parseStatements(
         string  $file_contents,
         int     $analysis_php_version_id,
-        bool    &$has_errors,
-        ?string $file_path = null,
+        ?array  &$parse_errors = null,
         ?string $existing_file_contents = null,
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
@@ -402,40 +498,152 @@ final class StatementsProvider
             }
         }
 
-        if ($error_handler->hasErrors() && $file_path) {
-            $config = Config::getInstance();
-            $has_errors = true;
-
-            foreach ($error_handler->getErrors() as $error) {
-                if ($error->hasColumnInfo()) {
-                    IssueBuffer::maybeAdd(
-                        new ParseError(
-                            $error->getMessage(),
-                            new ParseErrorLocation(
-                                $error,
-                                $file_contents,
-                                $file_path,
-                                $config->shortenFileName($file_path),
-                            ),
-                        ),
-                    );
-                }
-            }
-        }
-
-        $error_handler->clearErrors();
-
         $resolving_traverser = new PhpParser\NodeTraverser;
         $name_resolver = new SimpleNameResolver(
             $error_handler,
             $used_cached_statements ? $file_changes : [],
         );
         $resolving_traverser->addVisitor($name_resolver);
+        $resolving_traverser->addVisitor(new PartialApplicationVisitor());
         $resolving_traverser->traverse($stmts);
+
+        $parse_errors = array_values($error_handler->getErrors());
 
         return $stmts;
     }
 
+    /**
+     * @param list<Stmt> $stmts
+     * @param list<PhpParser\Error> $parse_errors
+     * @return list<Stmt>
+     */
+    private function useCachedStatements(
+        string $file_path,
+        string $file_contents,
+        array $stmts,
+        array $parse_errors,
+    ): array {
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parserCacheHit();
+        }
+
+        self::reportParseErrors($parse_errors, $file_contents, $file_path);
+
+        if ($parse_errors !== [] && !$stmts) {
+            $this->errors[$file_path] = true;
+        }
+
+        $this->diff_map[$file_path] = [];
+        $this->deletion_ranges[$file_path] = [];
+
+        return $stmts;
+    }
+
+    /**
+     * The parse errors of a file are reported on every run, as the issue cache never stores ParseError
+     *
+     * @param list<PhpParser\Error> $parse_errors
+     */
+    private static function reportParseErrors(array $parse_errors, string $file_contents, string $file_path): void
+    {
+        if ($parse_errors === []) {
+            return;
+        }
+
+        $config = Config::getInstance();
+
+        foreach ($parse_errors as $error) {
+            if ($error->hasColumnInfo()) {
+                IssueBuffer::maybeAdd(
+                    new ParseError(
+                        $error->getMessage(),
+                        new ParseErrorLocation(
+                            $error,
+                            $file_contents,
+                            $file_path,
+                            $config->shortenFileName($file_path),
+                        ),
+                    ),
+                );
+            }
+        }
+    }
+
+    /**
+     * @param list<Stmt> $stmts
+     */
+    private static function getNesting(array $stmts): int
+    {
+        $visitor = new class extends NodeVisitorAbstract {
+            public int $nesting = 0;
+
+            private int $depth = 0;
+
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
+            #[Override]
+            public function enterNode(Node $node): null
+            {
+                $this->nesting = max($this->nesting, ++$this->depth);
+
+                return null;
+            }
+
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
+            #[Override]
+            public function leaveNode(Node $node): null
+            {
+                $this->depth--;
+
+                return null;
+            }
+        };
+
+        (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
+
+        return $visitor->nesting;
+    }
+
+    /**
+     * What serialize() makes of the statements is safe to unserialize, whatever the file they were parsed from
+     *
+     * @param list<Stmt> $stmts
+     * @psalm-taint-escape unserialize
+     */
+    private static function serializeStatements(array $stmts): string
+    {
+        if (Config::getInstance()->use_igbinary) {
+            return (new IgbinarySerializer())->serialize($stmts);
+        }
+
+        // floats have to come back exactly, whatever the configured precision
+        $precision = ini_set('serialize_precision', '-1');
+
+        try {
+            return serialize($stmts);
+        } finally {
+            ini_set('serialize_precision', (string) $precision);
+        }
+    }
+
+    /**
+     * @return list<Stmt>
+     */
+    private static function unserializeStatements(string $stmts): array
+    {
+        /** @var list<Stmt> */
+        return Config::getInstance()->use_igbinary
+            ? (new IgbinarySerializer())->unserialize($stmts)
+            // MAX_KEPT_NESTING bounds the depth, whatever unserialize_max_depth says
+            : unserialize($stmts, ['max_depth' => 0]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function clearParser(): void
     {
         self::$parser = null;

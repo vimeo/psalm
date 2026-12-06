@@ -8,15 +8,116 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ThisOutTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticSelfOutOfACallOnAnObjectIsItsClass' => [
+                'code' => '<?php
+                    class S {
+                        /** @psalm-self-out static */
+                        public function touch(): void {}
+                    }
+
+                    /** @var S */
+                    $s = null;
+                    $s->touch();',
+                'assertions' => [
+                    '$s===' => 'S',
+                ],
+            ],
+            'fluentMethodReturnsTheThisOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    class ObjectProphecy {
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $parentClass
+                         * @return $this
+                         * @psalm-this-out static<T&U>
+                         */
+                        public function willExtend(string $parentClass): static {
+                            return $this;
+                        }
+                    }
+
+                    $prophecy = new ObjectProphecy();
+                    $returned = $prophecy->willExtend(Countable::class);
+                    $chained = (new ObjectProphecy())->willExtend(Countable::class);',
+                'assertions' => [
+                    '$prophecy===' => 'ObjectProphecy<Countable>',
+                    '$returned===' => 'ObjectProphecy<Countable>',
+                    '$chained===' => 'ObjectProphecy<Countable>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'finalMethodReturningOnlyThisReturnsTheThisOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    class Box {
+                        /**
+                         * @template U
+                         * @param U $v
+                         * @psalm-this-out static<T|U>
+                         */
+                        final public function add(mixed $v): static {
+                            return $this;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function makeBox(): Box {
+                        /** @var Box<int> */
+                        return new Box();
+                    }
+
+                    $added = makeBox()->add("x");',
+                'assertions' => [
+                    '$added===' => 'Box<\'x\'|int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticReturnIsNotTheThisOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    class Builder {
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $class
+                         * @return static
+                         * @psalm-this-out static<U>
+                         */
+                        public function with(string $class): static {
+                            return clone $this;
+                        }
+                    }
+
+                    /** @var Builder<Exception> $builder */
+                    $copy = $builder->with(Countable::class);',
+                'assertions' => [
+                    '$copy===' => 'Builder<Exception>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'changeInterface' => [
                 'code' => '<?php
                       interface Foo {
@@ -58,7 +159,6 @@ final class ThisOutTest extends TestCase
                          * @psalm-this-out self<NewT>
                          */
                         public function setData($data): void {
-                            /** @psalm-suppress InvalidPropertyAssignmentValue */
                             $this->data = [$data];
                         }
                         /**
@@ -68,7 +168,6 @@ final class ThisOutTest extends TestCase
                          * @psalm-this-out self<T|NewT>
                          */
                         public function addData($data): void {
-                            /** @psalm-suppress InvalidPropertyAssignmentValue */
                             $this->data []= $data;
                         }
                         /**
@@ -92,6 +191,28 @@ final class ThisOutTest extends TestCase
                     '$data2===' => 'list<2>',
                     '$data3===' => 'list<2|3>',
                 ],
+            ],
+            'propertyAssignmentFitsTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out Box<T|U>
+                         */
+                        public function add(mixed $item): void {
+                            $this->items[] = $item;
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }',
             ],
             'parameterConditionalTypeIsResolvedFromCallArguments' => [
                 'code' => '<?php
@@ -134,8 +255,8 @@ final class ThisOutTest extends TestCase
                     $c2->prepend(true, 0);
                 ',
                 'assertions' => [
-                    '$c1===' => 'Coll<int|string, bool>&static',
-                    '$c2===' => 'Coll<string, bool>&static',
+                    '$c1===' => 'Coll<int|string, bool>',
+                    '$c2===' => 'Coll<string, bool>',
                 ],
             ],
             'parameterConditionalOnBothReturnAndSelfOutForSameParam' => [
@@ -158,9 +279,9 @@ final class ThisOutTest extends TestCase
                     $r2 = $h2->m(5);
                 ',
                 'assertions' => [
-                    '$h1===' => 'H<int>&static',
+                    '$h1===' => 'H<int>',
                     '$r1===' => 'int',
-                    '$h2===' => 'H<string>&static',
+                    '$h2===' => 'H<string>',
                     '$r2===' => 'string',
                 ],
             ],
@@ -224,11 +345,43 @@ final class ThisOutTest extends TestCase
 
     /**
      * @return array<string, array{code: string, error_message: string}>
+     * @psalm-pure
      */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyAssignmentNotFittingTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @psalm-self-out Box<T|string> */
+                        public function add(int $item): void {
+                            $this->items[] = $item;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'propertyAssignmentInAMethodWithoutSelfOut' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /**
+                         * @template U
+                         * @param U $item
+                         */
+                        public function add(mixed $item): void {
+                            $this->items[] = $item;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
             'unparseableTypeIsReportedInsteadOfCrashing' => [
                 'code' => '<?php
                     class A {
@@ -260,6 +413,15 @@ final class ThisOutTest extends TestCase
                         public function m(?int $key = null): void {}
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'selfOutTypeWithAnUndefinedClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @psalm-self-out self<UndefinedValue> */
+                        public function fill(): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined class, interface or enum named UndefinedValue does not exist',
             ],
         ];
     }

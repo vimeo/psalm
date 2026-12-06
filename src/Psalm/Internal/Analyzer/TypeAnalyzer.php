@@ -12,15 +12,17 @@ use function array_unique;
 
 /**
  * @internal
+ * @psalm-external-mutation-free
  */
 final class TypeAnalyzer
 {
     /**
      * Takes two arrays of types and merges them
      *
-     * @param  array<string, Union>  $new_types
-     * @param  array<string, Union>  $existing_types
+     * @param array<string, Union>  $new_types
+     * @param array<string, Union>  $existing_types
      * @return array<string, Union>
+     * @psalm-external-mutation-free
      */
     public static function combineKeyedTypes(array $new_types, array $existing_types): array
     {
@@ -51,7 +53,9 @@ final class TypeAnalyzer
             $existing_var_types = $existing_types[$key];
             $new_var_types = $new_types[$key];
 
-            if ($new_var_types->getId() === $existing_var_types->getId()) {
+            if ($new_var_types->getId() === $existing_var_types->getId()
+                && $new_var_types->containsFromTypeVariable() === $existing_var_types->containsFromTypeVariable()
+            ) {
                 $result_types[$key] = $new_var_types;
             } else {
                 $result_types[$key] = Type::combineUnionTypes($new_var_types, $existing_var_types);

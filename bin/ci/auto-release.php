@@ -1,15 +1,19 @@
 <?php
 
 /**
- * Releases the given branches of Psalm when they have unreleased commits and every check of their head passed.
+ * Releases the given branches of Psalm once a day, when they have unreleased commits and every check of their head
+ * passed.
  *
  * Usage: php bin/ci/auto-release.php [--dry-run] <branch>...
  *
  * Run hourly by .github/workflows/auto-release.yml. For each branch:
  *  - the last release is the highest version tagged on the branch (master also contains the 6.x tags);
- *  - nothing happens if the branch has no commits since, or if a workflow run or a commit status of its head
- *    is still running, failed, or the unit tests haven't run yet. A failed check is reported as a warning, and
- *    fails the run once the head has been blocked for a day, so that the maintainers are notified;
+ *  - a branch is released at most once a day (UTC): nothing happens if its last release was published today, so
+ *    the first run of the day whose head passed every check releases it;
+ *  - nothing happens if the branch has no commits since, or if a workflow run (on a push, or dispatched in its
+ *    stead) or a commit status of its head is still running, failed, or the unit tests haven't run yet. A failed
+ *    check is reported as a warning, and fails the run once the head has been blocked for a day, so that the
+ *    maintainers are notified;
  *  - the next version keeps the readiness of the last one: 7.0.0-alpha1 is followed by 7.0.0-alpha2, likewise
  *    for betas and release candidates, and a stable 7.0.0 by 7.1.0 if a feature or deprecation was merged, else
  *    by 7.0.1. A removal needs a new major version, which is left to the maintainers;
@@ -17,7 +21,8 @@
  *    (.github/release.yml);
  *  - a release made with the workflow's token doesn't trigger other workflows, so the phar and docker builds
  *    and the announcement (announce-release.php) are dispatched on the new tag, and dispatched again next hour
- *    on the last tag of each branch if they never ran (if dispatching failed).
+ *    on the last tag of each branch if they never ran (if dispatching failed). A workflow is only dispatched
+ *    on a tag whose version of it has a workflow_dispatch trigger, so not on releases made before it existed.
  *
  * Needs the GitHub CLI, authenticated (GH_TOKEN), and GITHUB_REPOSITORY (default: vimeo/psalm).
  */
@@ -78,11 +83,28 @@ $getLastTag = static function (string $branch) use ($run, $version_pattern): ?st
     return $tags[0] ?? null;
 };
 
-// dispatches the phar and docker builds of a release that have never run, also when dispatching them right after
+// dispatches the workflows of a release tagged at $commit that have never run, also when dispatching them right after
 // publishing it failed; returns whether they all ran or were dispatched
-$dispatchBuilds = static function (string $tag) use ($api, $run, $repository, $dispatched_workflows, $dry_run): bool {
+$dispatchBuilds = static function (
+    string $tag,
+    string $commit,
+) use (
+    $api,
+    $run,
+    $repository,
+    $dispatched_workflows,
+    $dry_run,
+): bool {
     $dispatched = true;
     foreach ($dispatched_workflows as $workflow) {
+        // GitHub runs the workflow file of the dispatched ref, which may not exist or not be dispatchable there
+        $path = ".github/workflows/$workflow";
+        if (trim($run(['git', 'ls-tree', '--name-only', $commit, $path])) === ''
+            || preg_match('/^\s*workflow_dispatch:/m', $run(['git', 'show', "$commit:$path"])) !== 1
+        ) {
+            continue;
+        }
+
         if ($api("actions/workflows/$workflow/runs?branch=" . rawurlencode($tag) . '&per_page=1')['total_count'] > 0) {
             continue;
         }
@@ -107,14 +129,17 @@ $dispatchBuilds = static function (string $tag) use ($api, $run, $repository, $d
 // or null if every workflow run and commit status of it passed
 /** @return ?array{bool, string} */
 $getChecksFailure = static function (string $sha) use ($api, $required_workflows, $own_workflow): ?array {
-    // the latest attempt of each workflow
+    // the latest attempt of each workflow, run on a push or dispatched in its stead: merges made with a workflow's
+    // token don't trigger pushes, so bin/ci/apply-queued-changes.php dispatches the push workflows after merging
     $latest = [];
-    foreach ($api("actions/runs?head_sha=$sha&event=push&per_page=100")['workflow_runs'] as $workflow_run) {
-        $name = $workflow_run['name'];
-        if ($name !== $own_workflow
-            && (!isset($latest[$name]) || $workflow_run['created_at'] > $latest[$name]['created_at'])
-        ) {
-            $latest[$name] = $workflow_run;
+    foreach (['push', 'workflow_dispatch'] as $event) {
+        foreach ($api("actions/runs?head_sha=$sha&event=$event&per_page=100")['workflow_runs'] as $workflow_run) {
+            $name = $workflow_run['name'];
+            if ($name !== $own_workflow
+                && (!isset($latest[$name]) || $workflow_run['created_at'] > $latest[$name]['created_at'])
+            ) {
+                $latest[$name] = $workflow_run;
+            }
         }
     }
 
@@ -163,6 +188,15 @@ $getNextVersion = static function (string $tag, bool $minor) use ($version_patte
 
 $isPrerelease = static fn(string $version): bool => preg_match('/-(alpha|beta|rc)/', $version) === 1;
 
+// the UTC day each of the latest releases was published, by tag; a tag missing from it either has no release, or one
+// published long before today. Not reading it fails the run, rather than risking a second release in a day
+$release_days = [];
+foreach ($api('releases?per_page=100') as $release) {
+    if (is_string($release['published_at'] ?? null)) {
+        $release_days[(string) $release['tag_name']] = substr($release['published_at'], 0, 10);
+    }
+}
+
 $generateNotes = static fn(string $tag, string $target, string $previous_tag): string => $run([
     'gh', 'api', "repos/$repository/releases/generate-notes",
     '-f', "tag_name=$tag",
@@ -187,7 +221,7 @@ foreach ($branches as $branch) {
         continue;
     }
 
-    $stuck = !$dispatchBuilds($last_tag) || $stuck;
+    $stuck = !$dispatchBuilds($last_tag, $last_tag) || $stuck;
 
     $unreleased = (int) trim($run(['git', 'rev-list', '--count', "$last_tag..$head"]));
     if ($unreleased === 0) {
@@ -208,6 +242,12 @@ foreach ($branches as $branch) {
         $stuck = $stuck || $level === 'error';
         echo "::$level::Not releasing $branch at $head ($unreleased commits since $last_tag, committed "
             . intdiv($blocked_seconds, 3600) . " hours ago): $reason" . PHP_EOL;
+        continue;
+    }
+
+    // after the checks, so that failing ones are still reported
+    if (($release_days[$last_tag] ?? null) === gmdate('Y-m-d')) {
+        echo "Not releasing $unreleased commits since $last_tag until tomorrow: $last_tag was released today" . PHP_EOL;
         continue;
     }
 
@@ -250,7 +290,7 @@ foreach ($branches as $branch) {
         ...($isPrerelease($next) ? ['--prerelease'] : []),
     ]);
 
-    $stuck = !$dispatchBuilds($next) || $stuck;
+    $stuck = !$dispatchBuilds($next, $head) || $stuck;
 }
 
 exit($stuck ? 1 : 0);

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
-use Amp\PHPUnit\AsyncTestCase as BaseAsyncTestCase;
 use Override;
+use PHPUnit\Framework\TestCase as BaseTestCase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -32,7 +32,10 @@ use function is_string;
 use const ARRAY_FILTER_USE_KEY;
 use const DIRECTORY_SEPARATOR;
 
-abstract class AsyncTestCase extends BaseAsyncTestCase
+/**
+ * A test case for code using amphp: awaiting from a test runs the event loop.
+ */
+abstract class AsyncTestCase extends BaseTestCase
 {
     protected static string $src_dir_path;
     protected ProjectAnalyzer $project_analyzer;
@@ -85,6 +88,9 @@ abstract class AsyncTestCase extends BaseAsyncTestCase
         $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     #[Override]
     public function tearDown(): void
     {
@@ -92,6 +98,10 @@ abstract class AsyncTestCase extends BaseAsyncTestCase
         RuntimeCaches::clearAll();
     }
 
+    /**
+     * @psalm-suppress PossiblyUnusedMethod general async-test helper, called from reflection-invoked test methods
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public function addFile(string $file_path, string $contents): void
     {
         $this->file_provider->registerFile($file_path, $contents);
@@ -129,7 +139,7 @@ abstract class AsyncTestCase extends BaseAsyncTestCase
         $file_analyzer->analyze($context);
 
         if ($codebase->taint_flow_graph) {
-            $codebase->taint_flow_graph->connectSinksAndSources();
+            $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
 
         if ($track_unused_suppressions) {
@@ -142,7 +152,7 @@ abstract class AsyncTestCase extends BaseAsyncTestCase
      */
     protected function getTestName(bool $withDataSet = true): string
     {
-        return $this->getName($withDataSet);
+        return $withDataSet ? $this->nameWithDataSet() : $this->name();
     }
 
     /**

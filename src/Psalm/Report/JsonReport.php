@@ -12,8 +12,15 @@ use Psalm\Report;
 use function array_map;
 use function array_values;
 
+/**
+ * @psalm-external-mutation-free
+ * @api
+ */
 final class JsonReport extends Report
 {
+    /**
+     * @psalm-mutation-free
+     */
     #[Override]
     public function create(): string
     {
@@ -22,7 +29,7 @@ final class JsonReport extends Report
         $issues_data = array_map(
             static function (IssueData $issue_data): array {
                 $issue_data = (array) $issue_data;
-                unset($issue_data['dupe_key']);
+                unset($issue_data['dupe_key'], $issue_data['group_key'], $issue_data['is_fixable']);
                 return $issue_data;
             },
             $this->issues_data,

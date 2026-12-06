@@ -14,6 +14,7 @@ use function array_values;
  * Represents an offset of an array.
  *
  * @psalm-immutable
+ * @api
  */
 final class TKeyOf extends TArrayKey
 {
@@ -22,14 +23,30 @@ final class TKeyOf extends TArrayKey
         parent::__construct($from_docblock);
     }
 
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    protected function getChildNodeKeys(): array
+    {
+        return ['type'];
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
         return 'key-of<' . $this->type . '>';
     }
 
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return 'key-of<' . $this->type->getId() . '>';
+    }
+
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -41,18 +58,27 @@ final class TKeyOf extends TArrayKey
         return null;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
         return false;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getAssertionString(): string
     {
         return 'mixed';
     }
 
+    /**
+     * @psalm-pure
+     */
     public static function isViableTemplateType(Union $template_type): bool
     {
         foreach ($template_type->getAtomicTypes() as $type) {
@@ -60,6 +86,7 @@ final class TKeyOf extends TArrayKey
                 && !$type instanceof TClassConstant
                 && !$type instanceof TKeyedArray
                 && !$type instanceof TPropertiesOf
+                && !$type instanceof TTypeAlias
             ) {
                 return false;
             }
@@ -67,6 +94,9 @@ final class TKeyOf extends TArrayKey
         return true;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public static function getArrayKeyType(
         Union $type,
         bool $keep_template_params = false,

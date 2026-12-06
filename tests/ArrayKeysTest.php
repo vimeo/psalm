@@ -13,8 +13,11 @@ final class ArrayKeysTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
             'arrayKeysOfEmptyArrayReturnsListOfEmpty' => [
@@ -22,7 +25,7 @@ final class ArrayKeysTest extends TestCase
                     $keys = array_keys([]);
                 ',
                 'assertions' => [
-                    '$keys' => 'list<never>',
+                    '$keys' => 'array<never, never>',
                 ],
             ],
             'arrayKeysOfKeyedArrayReturnsNonEmptyListOfStrings' => [
@@ -212,8 +215,11 @@ final class ArrayKeysTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'arrayKeysOfStringArrayDoesntConformsToIntList' => [

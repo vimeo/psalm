@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Comment\Doc;
 use PhpParser\Node\Stmt\Class_;
 use Psalm\Aliases;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeDocblockParser;
+use Psalm\Storage\TemplateVariance;
 
 use function array_values;
 
@@ -37,13 +39,89 @@ final class ClassLikeDocblockParserTest extends TestCase
         $node = new Class_(null);
         $php_parser_doc = new Doc($doc);
         $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
-        $this->assertSame([['T', 'of', 'string', true, 33]], $class_docblock->templates);
+        $this->assertSame(
+            [['T', 'of', 'string', TemplateVariance::Covariant, 33]],
+            $class_docblock->templates,
+        );
+    }
+
+    public function testTemplateDefaults(): void
+    {
+        $doc = '/**
+ * @psalm-template TA of int = 5
+ * @phpstan-template TA = 6
+ * @phpstan-template TB = \'a=b\'
+ * @template-covariant TC of callable(int=): void = callable(int=): void
+ * @template TD of array{x?: int} = array{x?: int} description text
+ * @template TE of string
+ */
+';
+        $node = new Class_(null);
+        $php_parser_doc = new Doc($doc, 10);
+        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+
+        $this->assertSame(
+            [
+                ['TA', 'of', 'int', TemplateVariance::Invariant, 23],
+                ['TB', null, null, TemplateVariance::Invariant, 86],
+                ['TC', 'of', 'callable(int=): void', TemplateVariance::Covariant, 120],
+                ['TD', 'of', 'array{x?: int}', TemplateVariance::Invariant, 183],
+                ['TE', 'of', 'string', TemplateVariance::Invariant, 251],
+            ],
+            $class_docblock->templates,
+        );
+        $this->assertSame(
+            [
+                'TA' => ['type' => '5', 'line_number' => 11],
+                'TB' => ['type' => '\'a=b\'', 'line_number' => 13],
+                'TC' => ['type' => 'callable(int=): void', 'line_number' => 14],
+                'TD' => ['type' => 'array{x?: int}', 'line_number' => 15],
+            ],
+            $class_docblock->template_defaults,
+        );
+    }
+
+    public function testTemplateDefaultsWithEscapedQuotesAndEmptyDefault(): void
+    {
+        $doc = <<<'DOC'
+            /**
+             * @template TA of 'a\'=b'
+             * @template TB of "c\"=d" = "c\"=d"
+             * @template TC of 'e\\' = 'e\\'
+             * @template TD of "f\\" description = text
+             * @template TE of int =
+             * @template TF of string
+             */
+            DOC;
+        $node = new Class_(null);
+        $class_docblock = ClassLikeDocblockParser::parse($node, new Doc($doc, 10), new Aliases());
+
+        $this->assertSame(
+            [
+                ['TA', 'of', '\'a\\\'=b\'', TemplateVariance::Invariant, 17],
+                ['TB', 'of', '"c\\"=d"', TemplateVariance::Invariant, 44],
+                ['TC', 'of', '\'e\\\\\'', TemplateVariance::Invariant, 81],
+                ['TD', 'of', '"f\\\\" description = text', TemplateVariance::Invariant, 114],
+                ['TE', 'of', 'int', TemplateVariance::Invariant, 158],
+                ['TF', 'of', 'string', TemplateVariance::Invariant, 183],
+            ],
+            $class_docblock->templates,
+        );
+        $this->assertSame(
+            [
+                'TB' => ['type' => '"c\\"=d"', 'line_number' => 12],
+                'TC' => ['type' => '\'e\\\\\'', 'line_number' => 13],
+                'TE' => ['type' => '', 'line_number' => 15],
+            ],
+            $class_docblock->template_defaults,
+        );
     }
 
     /**
      * @return iterable<array-key, array{annotation: string, expected: array}>
+     * @psalm-pure
      */
-    public function providerMethodAnnotation(): iterable
+    public static function providerMethodAnnotation(): iterable
     {
         $data = [
             'foo()' => [
@@ -160,13 +238,13 @@ final class ClassLikeDocblockParserTest extends TestCase
             ],
             '(callable() : string) getCallable()' => [
                 'name' => 'getCallable',
-                'returnType' => 'callable():string',
+                'returnType' => 'callable[impure]():string',
                 'is_static' => false,
                 'params' => [],
             ],
             'static (callable() : string) getCallable()' => [
                 'name' => 'getCallable',
-                'returnType' => 'callable():string',
+                'returnType' => 'callable[impure]():string',
                 'is_static' => true,
                 'params' => [],
             ],
@@ -244,9 +322,7 @@ final class ClassLikeDocblockParserTest extends TestCase
         return $res;
     }
 
-    /**
-     * @dataProvider providerMethodAnnotation
-     */
+    #[DataProvider('providerMethodAnnotation')]
     public function testMethodAnnotation(string $annotation, array $expected): void
     {
         $full_content = <<<EOF

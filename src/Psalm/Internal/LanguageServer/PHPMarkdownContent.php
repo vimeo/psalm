@@ -18,6 +18,9 @@ use function get_object_vars;
  */
 final class PHPMarkdownContent extends MarkupContent implements JsonSerializable
 {
+    /**
+     * @psalm-capabilities read-props
+     */
     public function __construct(public string $code, public ?string $title = null, public ?string $description = null)
     {
         $markdown = '';
@@ -36,6 +39,8 @@ final class PHPMarkdownContent extends MarkupContent implements JsonSerializable
     /**
      * This is needed because VSCode Does not like nulls
      * meaning if a null is sent then this will not compute
+     *
+     * @psalm-mutation-free
      */
     #[Override]
     #[ReturnTypeWillChange]

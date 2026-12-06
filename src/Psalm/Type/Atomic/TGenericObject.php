@@ -7,19 +7,31 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_values;
 use function count;
 use function implode;
-use function strrpos;
+use function in_array;
+use function sort;
 use function substr;
 
 /**
  * Denotes an object type that has generic parameters e.g. `ArrayObject<string, Foo\Bar>`
  *
+ * The arguments of the purity templates of the class, if any, are the last type parameters, like
+ * the templates in the class storage; they are written in brackets before the others:
+ * `Traversable[pure]<int, string>` has the type parameters `int`, `string` and `pure`.
+ *
  * @psalm-immutable
+ * @api
  */
 final class TGenericObject extends TNamedObject
 {
@@ -32,6 +44,14 @@ final class TGenericObject extends TNamedObject
      * @var non-empty-list<Union>
      */
     public array $type_params;
+
+    /**
+     * What each type argument stands for besides its type, by offset: the type of a `*` or a left out argument is
+     * the bound of its template, with the other arguments applied
+     *
+     * @var array<int, TypeArgumentProjection>
+     */
+    private array $projections = [];
 
     /**
      * @param string                $value the name of the object
@@ -61,46 +81,186 @@ final class TGenericObject extends TNamedObject
         );
     }
 
-    #[Override]
-    public function getKey(bool $include_extra = true): string
+    /**
+     * @return array{list<Union>, list<Union>}
+     */
+    public function getTypeParamsAndPurityArgs(): array
     {
-        $s = '';
-
-        foreach ($this->type_params as $type_param) {
-            $s .= $type_param->getKey() . ', ';
-        }
-
-        $extra_types = '';
-
-        if ($include_extra && $this->extra_types) {
-            $extra_types = '&' . implode('&', $this->extra_types);
-        }
-
-        return $this->value . '<' . substr($s, 0, -2) . '>' . $extra_types;
+        return PurityArguments::split($this->type_params);
     }
 
     #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
+    public function getId(bool $exact = true): string
     {
+        return $this->value . $this->getTypeParamsId($exact) . ($this->is_static ? '&static' : '')
+            . $this->getIntersectionTypesId($exact);
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getProjection(int $offset): ?TypeArgumentProjection
+    {
+        return $this->projections[$offset] ?? null;
+    }
+
+    /**
+     * @internal
+     * @return array<int, TypeArgumentProjection>
+     * @psalm-mutation-free
+     */
+    public function getProjections(): array
+    {
+        return $this->projections;
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasStarProjection(): bool
+    {
+        return in_array(TypeArgumentProjection::Star, $this->projections, true);
+    }
+
+    /**
+     * Whether an argument is a `*`, a `covariant` or a `contravariant` one: one unknown type
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasUnknownArgument(): bool
+    {
+        foreach ($this->projections as $projection) {
+            if ($projection->isUnknown()) {
+                return true;
+            }
+        }
+
         return false;
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @internal
+     * @param array<int, TypeArgumentProjection> $projections
+     */
+    public function setProjections(array $projections): self
+    {
+        if ($this->projections === $projections) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->projections = $projections;
+
+        return $cloned;
+    }
+
+    /**
+     * The object with other type arguments. An argument that is replaced by a different type is no `*` or left out
+     * argument any more: a plugin that rebuilds an argument (`Relation<User, *>` with a pivot class) means that type,
+     * while one that rebuilds an equal type keeps the marker. A `covariant` or `contravariant` argument keeps its
+     * variance, which is written next to the type it holds.
+     *
+     * @param non-empty-list<Union> $type_params
+     * @return static
+     */
+    public function setTypeParams(array $type_params): self
+    {
+        if ($this->type_params === $type_params) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->type_params = $type_params;
+
+        foreach ($cloned->projections as $offset => $projection) {
+            if (isset($type_params[$offset])
+                && ($projection === TypeArgumentProjection::Covariant
+                    || $projection === TypeArgumentProjection::Contravariant)
+            ) {
+                continue;
+            }
+
+            if (!isset($type_params[$offset], $this->type_params[$offset])
+                || !$type_params[$offset]->equals($this->type_params[$offset])
+            ) {
+                unset($cloned->projections[$offset]);
+            }
+        }
+
+        return $cloned;
+    }
+
+    /**
+     * The object with the same projections holding other types, for what only refines the type a `*` holds
+     *
+     * @internal
+     * @param non-empty-list<Union> $type_params
+     * @return static
+     */
+    public function setHeldTypes(array $type_params): self
+    {
+        if ($this->type_params === $type_params) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->type_params = $type_params;
+
+        return $cloned;
+    }
+
+    #[Override]
+    public function getKey(bool $include_extra = true): string
+    {
+        [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
+
+        // the types a `contravariant` argument fits are not those of the union of what the arguments hold, so only
+        // equal ones are merged
+        $to_string = in_array(TypeArgumentProjection::Contravariant, $this->projections, true)
+            ? static fn(Union $type_param): string => $type_param->getId()
+            : self::getTypeParamKey(...);
+
+        return $this->value
+            . self::formatTypeParams($type_params, $purity_args, $to_string, $this)
+            . ($include_extra ? $this->getIntersectionTypesId(true) : '');
+    }
+
+    /**
+     * TypeCombiner merges the generic objects of the same key: those whose type arguments only differ by their
+     * literals or by what their atomic types' keys leave out (`Foo<5>` and `Foo<6>`, `Foo<array{a: int}>` and
+     * `Foo<list<int>>`)
+     *
+     * @psalm-pure
+     */
+    private static function getTypeParamKey(Union $type_param): string
+    {
+        $keys = [];
+
+        foreach ($type_param->getAtomicTypes() as $atomic_type) {
+            $key = match (true) {
+                $atomic_type instanceof TLiteralInt => 'int',
+                $atomic_type instanceof TLiteralFloat => 'float',
+                $atomic_type instanceof TLiteralString => 'string',
+                default => $atomic_type->getKey(),
+            };
+            $keys[$key] = $key;
+        }
+
+        sort($keys);
+
+        return implode('|', $keys);
+    }
+
+    /**
+     * @psalm-pure
      */
     #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        $result = $this->toNamespacedString($namespace, $aliased_classes, $this_class, true);
-        $intersection = strrpos($result, '&');
-        if ($intersection === false || $analysis_php_version_id >= 8_01_00) {
-            return $result;
-        }
-        return substr($result, $intersection+1);
+    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
+    {
+        return false;
     }
 
     #[Override]
@@ -110,12 +270,28 @@ final class TGenericObject extends TNamedObject
             return false;
         }
 
+        if ($this->value !== $other_type->value
+            || $this->is_static !== $other_type->is_static
+            || !$this->intersectionTypesEqual($other_type->extra_types, $ensure_source_equality)
+        ) {
+            return false;
+        }
+
         if (count($this->type_params) !== count($other_type->type_params)) {
             return false;
         }
 
         foreach ($this->type_params as $i => $type_param) {
-            if (!$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false)) {
+            $projection = $this->getProjection($i);
+            $other_projection = $other_type->getProjection($i);
+
+            // a left out argument is the type it holds; the type of a `*` is a function of the class and the other
+            // arguments
+            if (($projection !== $other_projection
+                    && ($projection?->isUnknown() || $other_projection?->isUnknown()))
+                || ($projection !== TypeArgumentProjection::Star
+                    && !$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false))
+            ) {
                 return false;
             }
         }
@@ -129,6 +305,9 @@ final class TGenericObject extends TNamedObject
         return $this->value;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {
@@ -178,13 +357,13 @@ final class TGenericObject extends TNamedObject
         if (!$types && !$intersection) {
             return $this;
         }
-        return new static(
+        return (new static(
             $this->value,
             $types ?? $this->type_params,
             $this->remapped_params,
             $this->is_static,
             $intersection ?? $this->extra_types,
-        );
+        ))->setIsStatic($this->is_static, $this->is_static_resolved)->setProjections($this->projections);
     }
 
     /**
@@ -204,12 +383,88 @@ final class TGenericObject extends TNamedObject
         if (!$type_params && !$intersection) {
             return $this;
         }
-        return new static(
+
+        $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
+        // an argument that mentions a template bound to an unknown type takes the marker of what is read from it
+        $projections = $star_bound_projections + $this->projections;
+        $type_params ??= $this->type_params;
+
+        // a new `*` holds the bound of the template of this class, which resolve() computes from `mixed`; a new
+        // `covariant X` holds the type the arguments were replaced with
+        foreach ($star_bound_projections as $offset => $projection) {
+            if ($projection === TypeArgumentProjection::Star) {
+                $type_params[$offset] = Type::getMixed();
+            }
+        }
+
+        return (new static(
             $this->value,
-            $type_params ?? $this->type_params,
+            array_values($type_params),
             true,
             $this->is_static,
             $intersection ?? $this->extra_types,
-        );
+        ))
+            ->setIsStatic($this->is_static, $this->is_static_resolved)
+            ->setProjections($projections);
+    }
+
+    /**
+     * The arguments that mention a template the receiver bound to a `*`, `covariant` or `contravariant` argument
+     * (`Box<T>`, `Box<Box<T>>` read from a `Box<*>`): what is read from the receiver is as unknown as the receiver, at
+     * the outermost such argument. A covariant argument reads the bound and needs no marker. An invariant argument
+     * of a named class is `covariant X` (`Box<covariant X>`), X being what is read from the receiver for the
+     * templates it mentions; a contravariant one, or one of `static<T>`, is a `*`, which holds the bound of the
+     * template of the class (see StarProjection::readStars()).
+     *
+     * @return array<int, TypeArgumentProjection>
+     * @psalm-mutation-free
+     */
+    public function getStarBoundProjections(TemplateResult $template_result, ?Codebase $codebase): array
+    {
+        if ($codebase === null || $template_result->star_bindings === []) {
+            return [];
+        }
+
+        // `static<T>` names no class here, so it is read as an invariant argument list
+        $class_storage = $codebase->classlike_storage_provider->has($this->value)
+            ? $codebase->classlike_storage_provider->get($this->value)
+            : null;
+        $projections = [];
+
+        foreach ($this->type_params as $offset => $type_param) {
+            $variance = $this->getProjection($offset) === TypeArgumentProjection::Contravariant
+                ? TemplateVariance::Contravariant
+                : $class_storage?->getTemplateVariance($offset);
+
+            // a covariant argument reads what the template is read as
+            if ($variance === TemplateVariance::Covariant
+                || $this->getProjection($offset) === TypeArgumentProjection::Covariant
+            ) {
+                continue;
+            }
+
+            $collector = new TemplateTypeCollector(true);
+            $collector->traverseArray($type_param->getAtomicTypes());
+
+            foreach ($collector->getTemplateTypes() as $template) {
+                $binding = $template_result->star_bindings[$template->param_name][$template->defining_class] ?? null;
+
+                if ($binding === null) {
+                    continue;
+                }
+
+                if ($variance === TemplateVariance::Contravariant
+                    || ($binding !== TypeArgumentProjection::Covariant && $class_storage === null)
+                ) {
+                    $projections[$offset] = TypeArgumentProjection::Star;
+
+                    break;
+                }
+
+                $projections[$offset] = TypeArgumentProjection::Covariant;
+            }
+        }
+
+        return $projections;
     }
 }

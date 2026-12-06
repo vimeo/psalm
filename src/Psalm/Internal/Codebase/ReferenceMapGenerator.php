@@ -8,11 +8,13 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 
 /**
  * @internal
+ * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 final class ReferenceMapGenerator
 {
     /**
      * @return array<string, string>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function getReferenceMap(
         ClassLikeStorageProvider $classlike_storage_provider,

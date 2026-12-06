@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -17,15 +18,22 @@ use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
+use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
 use function in_array;
 use function spl_object_id;
+use function str_contains;
+use function str_starts_with;
 
 /**
  * @internal
@@ -38,6 +46,8 @@ final class AndAnalyzer
         Context $context,
         bool $from_stmt = false,
     ): bool {
+        $statements_analyzer->node_data->forgetFormula($stmt);
+
         if ($from_stmt) {
             $fake_if_stmt = new VirtualIf(
                 $stmt->left,
@@ -59,6 +69,7 @@ final class AndAnalyzer
         $pre_assigned_var_ids = $context->assigned_var_ids;
 
         $left_context = clone $context;
+        $left_context->inside_logical_operand = true;
 
         $left_context->cond_referenced_var_ids = [];
         $left_context->assigned_var_ids = [];
@@ -69,6 +80,9 @@ final class AndAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
             return false;
         }
+
+        // a nested `&&` leaves what holds after it, without what it assigns where it is true
+        $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
 
@@ -86,18 +100,47 @@ final class AndAnalyzer
         );
 
         foreach ($left_context->vars_in_scope as $var_id => $type) {
-            if (isset($left_context->assigned_var_ids[$var_id])) {
+            if (isset($left_context->assigned_var_ids[$var_id])
+                // the property of an isset() that asks whether it was set (see InstancePropertyFetchAnalyzer)
+                || ($type->ignore_isset
+                    && !isset($context->vars_in_scope[$var_id])
+                    && str_contains($var_id, '->'))
+            ) {
                 $context->vars_in_scope[$var_id] = $type;
             }
         }
 
-        /** @var array<string, bool> */
+        // assigned one by one, which keeps the references between variables
+        foreach ($vars_assigned_in_left as $var_id => $type) {
+            $context->vars_in_scope[$var_id] = $type;
+        }
+
+        $context->vars_possibly_in_scope = [
+            ...$context->vars_possibly_in_scope,
+            ...$left_context->vars_possibly_in_scope,
+        ];
+
+        // the left side always runs, so the offsets it read are read after the expression too
+        $context->null_array_offsets_read = $left_context->null_array_offsets_read;
+
         $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
         $context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $left_referenced_var_ids);
 
-        $left_assigned_var_ids = array_diff_key($left_context->assigned_var_ids, $pre_assigned_var_ids);
+        $left_assigned_var_ids = [
+            ...array_diff_key($left_context->assigned_var_ids, $pre_assigned_var_ids),
+            ...array_fill_keys(array_keys($vars_assigned_in_left), 0),
+        ];
 
-        $left_referenced_var_ids = array_diff_key($left_referenced_var_ids, $left_assigned_var_ids);
+        $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
+
+        // the left side always runs, so what its assignments made stale is stale after it too
+        $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
+
+        self::forgetWhatAssignmentsMadeStale(
+            $context,
+            $left_context->vars_in_scope,
+            [...$left_assigned_var_ids, ...$left_removed_vars],
+        );
 
         $context_clauses = array_merge($left_context->clauses, $left_clauses);
 
@@ -134,50 +177,112 @@ final class AndAnalyzer
 
         if ($left_type_assertions) {
             $right_context = clone $context;
+            // what the left side guards (function_exists(), class_exists(), defined()...) holds for the right one
+            $right_context->updateChecks($left_context);
+            $right_context->phantom_classes += $left_context->phantom_classes;
+            $right_context->negated_phantom_classes += $left_context->negated_phantom_classes;
+            $right_context->phantom_functions += $left_context->phantom_functions;
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
-            [$right_context->vars_in_scope, $right_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $left_type_assertions,
-                $active_left_assertions,
-                $right_context->vars_in_scope,
-                $context->references_in_scope,
-                $changed_var_ids,
-                $left_referenced_var_ids,
-                $statements_analyzer,
-                $statements_analyzer->getTemplateTypeMap() ?: [],
-                $context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->left),
-                $context->inside_negation,
-            );
+            [$right_context->vars_in_scope, $right_context->references_in_scope] =
+                Reconciler::reconcileKeyedTypes(
+                    $left_type_assertions,
+                    // the types of the variables the condition assigns already assume the part before it
+                    self::removeAssignedVarIds($active_left_assertions, $left_assigned_var_ids),
+                    $right_context->vars_in_scope,
+                    $context->references_in_scope,
+                    $changed_var_ids,
+                    $left_referenced_var_ids,
+                    $statements_analyzer,
+                    $statements_analyzer->getTemplateTypeMap() ?: [],
+                    $context->inside_loop,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    $context->inside_negation,
+                );
         } else {
             $right_context = clone $left_context;
+
+            foreach ($vars_assigned_in_left as $var_id => $type) {
+                $right_context->vars_in_scope[$var_id] = $type;
+            }
         }
 
-        $partitioned_clauses = Context::removeReconciledClauses(
+        $right_context->inside_logical_operand = true;
+        // the classes the right side is only reached for when they exist, and those of checks on the left whose
+        // result GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
+        $right_context->phantom_classes = [
+            ...$context->phantom_classes,
+            ...array_diff_key(
+                array_diff_key($right_context->phantom_classes, $context->phantom_classes),
+                GuardedClasses::checkedIn($stmt->left),
+            ),
+            ...GuardedClasses::unknownWhenResult($stmt->left, true, $codebase),
+        ];
+
+        $partitioned_clauses = AlgebraAnalyzer::removeReconciledClauses(
             [...$left_context->clauses, ...$left_clauses],
             $changed_var_ids,
+            $right_context->vars_in_scope,
+            $statements_analyzer,
         );
 
         $right_context->clauses = $partitioned_clauses[0];
+
+        $pre_right_assigned_var_ids = $right_context->assigned_var_ids;
+        $pre_right_remove_vars = $right_context->parent_remove_vars;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
             return false;
         }
 
+        $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
+
+        // offset 0 records what no assignment of the condition writes (an argument a call coerces to its parameter
+        // type, a property the callee writes): the condition has no clause about its new value
+        $right_assigned_var_ids = array_filter(
+            array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+            static fn(int $offset): bool => $offset !== 0,
+        );
+
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+
+        $context->intersectNullArrayOffsets($right_context);
+        $context->removeClausesOfVarsChangedIn($left_context);
+
+        // what a right side that never returns changes is never seen after the expression
+        if (!$right_context->has_returned) {
+            $context->removeClausesOfVarsChangedIn($right_context);
+        }
 
         $context->cond_referenced_var_ids = array_merge(
             $right_context->cond_referenced_var_ids,
             $left_context->cond_referenced_var_ids,
         );
 
+        if ($context->inside_logical_operand) {
+            $context->phantom_classes = [
+                ...$context->phantom_classes,
+                ...$right_context->phantom_classes,
+            ];
+        }
+
+        $context->vars_possibly_in_scope = array_merge(
+            $right_context->vars_possibly_in_scope,
+            $left_context->vars_possibly_in_scope,
+        );
+
         if ($context->inside_conditional) {
             $context->updateChecks($right_context);
+            $context->phantom_classes += $right_context->phantom_classes;
+            $context->negated_phantom_classes += $right_context->negated_phantom_classes;
+            $context->phantom_functions += $right_context->phantom_functions;
 
-            $context->vars_possibly_in_scope = array_merge(
-                $right_context->vars_possibly_in_scope,
-                $left_context->vars_possibly_in_scope,
-            );
+            // where both sides hold, so does a file_exists() check of either, unless it was negated
+            $context->phantom_files = [
+                ...$context->phantom_files,
+                ...array_diff_key($left_context->phantom_files, $left_context->negated_phantom_files),
+                ...array_diff_key($right_context->phantom_files, $right_context->negated_phantom_files),
+            ];
 
             $context->assigned_var_ids = array_merge(
                 $left_context->assigned_var_ids,
@@ -186,12 +291,29 @@ final class AndAnalyzer
         }
 
         if ($context->if_body_context && !$context->inside_negation) {
+            // the body context gets them instead
+            $context->vars_assigned_in_and = [];
+            $context->vars_assigned_always_in_and = [];
+
             $if_body_context = $context->if_body_context;
             $context->vars_in_scope = $right_context->vars_in_scope;
+            self::forgetWhatAssignmentsMadeStale(
+                $if_body_context,
+                $context->vars_in_scope,
+                [
+                    ...$left_assigned_var_ids,
+                    ...$right_assigned_var_ids,
+                    ...$left_removed_vars,
+                    ...array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars),
+                ],
+            );
             $if_body_context->vars_in_scope = [
                 ...$if_body_context->vars_in_scope,
                 ...$context->vars_in_scope,
             ];
+
+            // the body runs where both sides ran
+            $if_body_context->null_array_offsets_read = $right_context->null_array_offsets_read;
 
             $if_body_context->cond_referenced_var_ids = [
                 ...$if_body_context->cond_referenced_var_ids,
@@ -203,13 +325,46 @@ final class AndAnalyzer
                 ...$context->assigned_var_ids,
             ];
 
-            $if_body_context->reconciled_expression_clauses = [
-                ...$if_body_context->reconciled_expression_clauses,
-                ...array_map(
+            // clauses simplification derived from the reconciled ones (a nullsafe call's receiver) are applied too
+            $reconciled_hashes = array_map(
+                /** @return string|int */
+                static fn(Clause $c) => $c->hash,
+                [
+                    ...$partitioned_clauses[1],
+                    ...AlgebraAnalyzer::removeReconciledClauses(
+                        $simplified_clauses,
+                        $changed_var_ids,
+                        $right_context->vars_in_scope,
+                        $statements_analyzer,
+                    )[1],
+                ],
+            );
+
+            if ($right_assigned_var_ids) {
+                // but not the left side's clauses on a variable the right side reassigns, here or in a nested `&&`:
+                // they are about its old value, and the clauses with the same hash are about the new one
+                $old_value_hashes = array_map(
                     /** @return string|int */
                     static fn(Clause $c) => $c->hash,
-                    $partitioned_clauses[1],
-                ),
+                    array_filter(
+                        [...$left_context->clauses, ...$left_clauses, ...$simplified_clauses],
+                        static fn(Clause $c): bool => count(self::removeAssignedVarIds(
+                            array_fill_keys(array_keys($c->possibilities), true),
+                            $right_assigned_var_ids,
+                        )) !== count($c->possibilities),
+                    ),
+                );
+
+                $if_body_context->reconciled_expression_clauses = array_values(array_diff(
+                    $if_body_context->reconciled_expression_clauses,
+                    $old_value_hashes,
+                ));
+                $reconciled_hashes = array_diff($reconciled_hashes, $old_value_hashes);
+            }
+
+            $if_body_context->reconciled_expression_clauses = [
+                ...$if_body_context->reconciled_expression_clauses,
+                ...$reconciled_hashes,
             ];
 
             $if_body_context->vars_possibly_in_scope = [
@@ -217,11 +372,145 @@ final class AndAnalyzer
                 ...$context->vars_possibly_in_scope,
             ];
 
+            $if_body_context->phantom_classes = [
+                ...$if_body_context->phantom_classes,
+                ...$right_context->phantom_classes,
+            ];
+
             $if_body_context->updateChecks($context);
+            $if_body_context->phantom_classes += $context->phantom_classes;
+            $if_body_context->negated_phantom_classes += $context->negated_phantom_classes;
+            $if_body_context->phantom_functions += $context->phantom_functions;
+            $if_body_context->phantom_files = [
+                ...$if_body_context->phantom_files,
+                ...array_diff_key($context->phantom_files, $context->negated_phantom_files),
+            ];
         } else {
             $context->vars_in_scope = $left_context->vars_in_scope;
+
+            // the right operand is skipped when the left one is false
+            $context->mergeChangesOfPossiblySkippedBranch($right_context, $pre_right_remove_vars, $codebase);
+
+            // an enclosing `&&` gives its right operand what both sides assign, as the right side leaves it (which
+            // may change it without assigning it, or forget it, like the keys of an array it reassigned)
+            $vars_assigned_in_and = [];
+
+            foreach ($right_context->vars_in_scope as $var_id => $type) {
+                if (isset($vars_assigned_in_left[$var_id])
+                    || isset($left_context->assigned_var_ids[$var_id])
+                    || (isset($right_context->assigned_var_ids[$var_id])
+                        && ($pre_right_assigned_var_ids[$var_id] ?? null)
+                            !== $right_context->assigned_var_ids[$var_id])
+                ) {
+                    $vars_assigned_in_and[$var_id] = $type;
+                }
+            }
+
+            $context->vars_assigned_in_and = [...$vars_assigned_in_and, ...$vars_assigned_in_right];
+
+            // the left operand always runs: what it assigns holds whenever this `&&` is evaluated, even in a negation
+            $left_core = $stmt->left;
+
+            while ($left_core instanceof PhpParser\Node\Expr\BooleanNot) {
+                $left_core = $left_core->expr;
+            }
+
+            $vars_assigned_always = [];
+
+            if (self::isAnd($left_core)) {
+                $vars_assigned_always = $left_context->vars_assigned_always_in_and;
+            } else {
+                foreach ($left_context->vars_in_scope as $var_id => $type) {
+                    if (isset($left_context->assigned_var_ids[$var_id])) {
+                        $vars_assigned_always[$var_id] = $type;
+                    }
+                }
+            }
+
+            $context->vars_assigned_always_in_and = $vars_assigned_always;
         }
 
         return true;
+    }
+
+    /**
+     * What the `&&` an operand is (or is the negation of) assigns that holds where the operand is true: all of it,
+     * but only what its left operand assigns for a negation, as the right operand may not have run
+     *
+     * @return array<string, Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarsAssignedInAnd(PhpParser\Node\Expr $operand, Context $operand_context): array
+    {
+        $negated = false;
+
+        while ($operand instanceof PhpParser\Node\Expr\BooleanNot) {
+            $operand = $operand->expr;
+            $negated = !$negated;
+        }
+
+        if (!self::isAnd($operand)) {
+            return [];
+        }
+
+        return $negated ? $operand_context->vars_assigned_always_in_and : $operand_context->vars_assigned_in_and;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isAnd(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
+    }
+
+    /**
+     * Removes what an operand forgot because an assignment made it stale, an offset or property named by an assigned
+     * variable (`$a[$k]` for `$k`, see Context::removeDescendents()), from a context the operand was not analysed in
+     *
+     * @param array<string, Union> $vars_in_scope_after the variables left after the operand
+     * @param array<string, int> $assigned_var_ids
+     */
+    private static function forgetWhatAssignmentsMadeStale(
+        Context $context,
+        array $vars_in_scope_after,
+        array $assigned_var_ids,
+    ): void {
+        foreach ($assigned_var_ids as $assigned_var_id => $_) {
+            foreach ($context->vars_in_scope as $var_id => $_) {
+                if (!isset($vars_in_scope_after[$var_id])
+                    && FormulaGenerator::namesVarInAnOffsetOrProperty($var_id, $assigned_var_id)
+                ) {
+                    $context->remove($var_id, false);
+                }
+            }
+        }
+    }
+
+    /**
+     * Drops the assigned variables and the keys nested in them, which the left side already narrowed.
+     *
+     * @template TValue
+     * @param array<string, TValue> $referenced_var_ids
+     * @param array<string, int> $assigned_var_ids
+     * @return array<string, TValue>
+     * @psalm-pure
+     */
+    public static function removeAssignedVarIds(array $referenced_var_ids, array $assigned_var_ids): array
+    {
+        foreach ($referenced_var_ids as $referenced_var_id => $_) {
+            foreach ($assigned_var_ids as $assigned_var_id => $__) {
+                if ($referenced_var_id === $assigned_var_id
+                    || str_starts_with($referenced_var_id, $assigned_var_id . '[')
+                    || str_starts_with($referenced_var_id, $assigned_var_id . '->')
+                ) {
+                    unset($referenced_var_ids[$referenced_var_id]);
+                    break;
+                }
+            }
+        }
+
+        return $referenced_var_ids;
     }
 }

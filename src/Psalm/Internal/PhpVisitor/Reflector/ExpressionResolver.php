@@ -9,10 +9,12 @@ use PhpParser\ConstExprEvaluationException;
 use PhpParser\ConstExprEvaluator;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Stmt;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArraySpread;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayValue;
@@ -29,9 +31,12 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftLeft;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftRight;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Type;
 use ReflectionClass;
 use ReflectionFunction;
 
@@ -39,17 +44,49 @@ use function array_merge;
 use function array_values;
 use function assert;
 use function class_exists;
+use function count;
+use function defined;
+use function enum_exists;
+use function explode;
+use function file_get_contents;
 use function function_exists;
 use function get_defined_constants;
 use function in_array;
 use function interface_exists;
+use function is_array;
+use function ltrim;
+use function realpath;
+use function str_starts_with;
+use function strlen;
+use function strrpos;
 use function strtolower;
+use function substr;
+use function token_get_all;
+
+use const T_CLASS;
+use const T_COMMENT;
+use const T_DOC_COMMENT;
+use const T_DOUBLE_COLON;
+use const T_ENUM;
+use const T_INTERFACE;
+use const T_NEW;
+use const T_STRING;
+use const T_TRAIT;
+use const T_WHITESPACE;
 
 /**
  * @internal
  */
 final class ExpressionResolver
 {
+    /**
+     * The kind of symbol each existence check guards
+     */
+    private const EXISTS_FUNCTION_KINDS = [
+        'class_exists' => 'class',
+        'interface_exists' => 'interface',
+        'enum_exists' => 'enum',
+    ];
     public static function getUnresolvedClassConstExpr(
         PhpParser\Node\Expr $stmt,
         Aliases $aliases,
@@ -106,6 +143,14 @@ final class ExpressionResolver
             if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd) {
                 return new UnresolvedBitwiseAnd($left, $right);
             }
+
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft) {
+                return new UnresolvedShiftLeft($left, $right);
+            }
+
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight) {
+                return new UnresolvedShiftRight($left, $right);
+            }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Ternary) {
@@ -161,9 +206,24 @@ final class ExpressionResolver
                 return new ScalarValue($aliases->namespace);
             }
 
+            // `use const A\SOME;` makes the unqualified `SOME` the constant of A, whatever PHP constant it shadows
+            if ($stmt->name->isUnqualified() && isset($aliases->constants[$stmt->name->getFirst()])) {
+                return new Constant($aliases->constants[$stmt->name->getFirst()], true, $aliases->namespace ?? '');
+            }
+
+            // `namespace\SOME` names a constant of the current namespace, and `use const` doesn't apply to it
+            if ($stmt->name instanceof PhpParser\Node\Name\Relative) {
+                return new Constant(
+                    Type::getFQCLNFromString($stmt->name->toCodeString(), $aliases),
+                    true,
+                    $aliases->namespace ?? '',
+                );
+            }
+
             return new Constant(
                 $stmt->name->toString(),
                 $stmt->name instanceof PhpParser\Node\Name\FullyQualified,
+                $aliases->namespace ?? '',
             );
         }
 
@@ -194,11 +254,12 @@ final class ExpressionResolver
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
             if ($stmt->class instanceof PhpParser\Node\Name
                 && $stmt->name instanceof PhpParser\Node\Identifier
-                && $fq_classlike_name
                 && $stmt->class->getParts() !== ['static']
+                && ($stmt->class->getParts() !== ['self'] || $fq_classlike_name !== null)
                 && ($stmt->class->getParts() !== ['parent'] || $parent_fq_class_name !== null)
             ) {
                 if ($stmt->class->getParts() === ['self']) {
+                    assert($fq_classlike_name !== null);
                     $const_fq_class_name = $fq_classlike_name;
                 } else {
                     if ($stmt->class->getParts() === ['parent']) {
@@ -265,10 +326,6 @@ final class ExpressionResolver
             $items = [];
 
             foreach ($stmt->items as $item) {
-                if ($item === null) {
-                    return null;
-                }
-
                 if ($item->key) {
                     $item_key_type = self::getUnresolvedClassConstExpr(
                         $item->key,
@@ -339,29 +396,66 @@ final class ExpressionResolver
         return null;
     }
 
+    /**
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes what the file being scanned
+     *      has declared before the condition, outside of any statement that may not run
+     */
     public static function enterConditional(
         Codebase $codebase,
         string $file_path,
         PhpParser\Node\Expr $expr,
+        array $declared_classlikes = [],
     ): ?bool {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            $enter_negated = self::enterConditional($codebase, $file_path, $expr->expr);
+            $enter_negated = self::enterConditional($codebase, $file_path, $expr->expr, $declared_classlikes);
 
             return $enter_negated === null ? null : !$enter_negated;
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
-            $enter_conditional_left = self::enterConditional($codebase, $file_path, $expr->left);
-            $enter_conditional_right = self::enterConditional($codebase, $file_path, $expr->right);
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            $enter_conditional_left = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->left,
+                $declared_classlikes,
+            );
+            $enter_conditional_right = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->right,
+                $declared_classlikes,
+            );
 
-            return $enter_conditional_left !== false && $enter_conditional_right !== false;
+            if ($enter_conditional_left === false || $enter_conditional_right === false) {
+                return false;
+            }
+
+            return $enter_conditional_left === true && $enter_conditional_right === true ? true : null;
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
-            $enter_conditional_left = self::enterConditional($codebase, $file_path, $expr->left);
-            $enter_conditional_right = self::enterConditional($codebase, $file_path, $expr->right);
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        ) {
+            $enter_conditional_left = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->left,
+                $declared_classlikes,
+            );
+            $enter_conditional_right = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->right,
+                $declared_classlikes,
+            );
 
-            return $enter_conditional_left !== false || $enter_conditional_right !== false;
+            if ($enter_conditional_left === true || $enter_conditional_right === true) {
+                return true;
+            }
+
+            return $enter_conditional_left === false && $enter_conditional_right === false ? false : null;
         }
 
         if ($codebase->register_autoload_files) {
@@ -401,13 +495,17 @@ final class ExpressionResolver
             return null;
         }
 
-        return self::functionEvaluatesToTrue($codebase, $file_path, $expr);
+        return self::functionEvaluatesToTrue($codebase, $file_path, $expr, $declared_classlikes);
     }
 
+    /**
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes
+     */
     private static function functionEvaluatesToTrue(
         Codebase $codebase,
         string $file_path,
         PhpParser\Node\Expr\FuncCall $function,
+        array $declared_classlikes,
     ): ?bool {
         if (!$function->name instanceof PhpParser\Node\Name) {
             return null;
@@ -429,9 +527,9 @@ final class ExpressionResolver
             return false;
         }
 
-        if ($function->name->getParts() === ['class_exists']
-            && isset($function->getArgs()[0])
-        ) {
+        $kind = self::EXISTS_FUNCTION_KINDS[$function->name->toString()] ?? null;
+
+        if ($kind !== null && isset($function->getArgs()[0])) {
             $string_value = null;
 
             if ($function->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_) {
@@ -444,81 +542,27 @@ final class ExpressionResolver
                 $string_value = (string) $function->getArgs()[0]->value->class->getAttribute('resolvedName');
             }
 
-            if ($string_value && class_exists($string_value)) {
-                $reflection_class = new ReflectionClass($string_value);
+            // declared by the file itself before the check, whatever the check guards
+            $declared_kind = $declared_classlikes[strtolower(ltrim((string) $string_value, '\\'))] ?? null;
 
-                if ($reflection_class->getFileName() !== $file_path) {
-                    $codebase->scanner->queueClassLikeForScanning(
-                        $string_value,
-                    );
-
-                    return true;
-                }
+            if ($declared_kind !== null) {
+                // class_exists() is also true for enums, but not for interfaces
+                return $declared_kind === $kind || ($kind === 'class' && $declared_kind === 'enum');
             }
 
-            return false;
+            return self::isDefinedElsewhere($codebase, $string_value, $file_path, $kind);
         }
 
-        if ($function->name->getParts() === ['interface_exists']
+        if ($function->name->getParts() === ['defined']
             && isset($function->getArgs()[0])
+            && ($class_constant = self::getClassConstantOfDefined($function->getArgs()[0]->value)) !== null
         ) {
-            $string_value = null;
-
-            if ($function->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_) {
-                $string_value = $function->getArgs()[0]->value->value;
-            } elseif ($function->getArgs()[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $function->getArgs()[0]->value->class instanceof PhpParser\Node\Name
-                && $function->getArgs()[0]->value->name instanceof PhpParser\Node\Identifier
-                && strtolower($function->getArgs()[0]->value->name->name) === 'class'
-            ) {
-                $string_value = (string) $function->getArgs()[0]->value->class->getAttribute('resolvedName');
-            }
-
-            if ($string_value && interface_exists($string_value)) {
-                $reflection_class = new ReflectionClass($string_value);
-
-                if ($reflection_class->getFileName() !== $file_path) {
-                    $codebase->scanner->queueClassLikeForScanning(
-                        $string_value,
-                    );
-
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        if ($function->name->getParts() === ['enum_exists']
-            && isset($function->getArgs()[0])
-        ) {
-            $string_value = null;
-
-            if ($function->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_) {
-                $string_value = $function->getArgs()[0]->value->value;
-            } elseif ($function->getArgs()[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $function->getArgs()[0]->value->class instanceof PhpParser\Node\Name
-                && $function->getArgs()[0]->value->name instanceof PhpParser\Node\Identifier
-                && strtolower($function->getArgs()[0]->value->name->name) === 'class'
-            ) {
-                $string_value = (string) $function->getArgs()[0]->value->class->getAttribute('resolvedName');
-            }
-
-            // We're using class_exists here because enum_exists doesn't exist on old versions of PHP
-            // Not sure what happens if we try to autoload or reflect on an enum on an old version of PHP though...
-            if ($string_value && class_exists($string_value)) {
-                $reflection_class = new ReflectionClass($string_value);
-
-                if ($reflection_class->getFileName() !== $file_path) {
-                    $codebase->scanner->queueClassLikeForScanning(
-                        $string_value,
-                    );
-
-                    return true;
-                }
-            }
-
-            return false;
+            return self::isClassConstantDefinedElsewhere(
+                $codebase,
+                $class_constant[0],
+                $class_constant[1],
+                $file_path,
+            );
         }
 
         if ($function->name->getParts() === ['defined']
@@ -535,5 +579,296 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /**
+     * The class-like and the name of the class constant a `defined()` argument names: `'Foo::BAR'`,
+     * `Foo::class . '::BAR'`
+     *
+     * @return array{string, string}|null
+     */
+    private static function getClassConstantOfDefined(PhpParser\Node\Expr $arg): ?array
+    {
+        if ($arg instanceof PhpParser\Node\Scalar\String_) {
+            $parts = explode('::', $arg->value);
+
+            return count($parts) === 2 && $parts[0] !== '' && $parts[1] !== '' ? [$parts[0], $parts[1]] : null;
+        }
+
+        if ($arg instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            && $arg->left instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $arg->left->class instanceof PhpParser\Node\Name
+            && $arg->left->name instanceof PhpParser\Node\Identifier
+            && strtolower($arg->left->name->name) === 'class'
+            && $arg->right instanceof PhpParser\Node\Scalar\String_
+            && str_starts_with($arg->right->value, '::')
+            && strlen($arg->right->value) > 2
+        ) {
+            return [(string) $arg->left->class->getAttribute('resolvedName'), substr($arg->right->value, 2)];
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a class-like declared outside the scanned file has the constant or enum case: what PHP says of a native
+     * one, and for one Composer finds a file for, whether the file declares it in the class-like; unknown where the
+     * class-like may inherit it. A class Psalm's own process loaded from a library may be another version of it than
+     * the project's, so it is not asked.
+     */
+    private static function isClassConstantDefinedElsewhere(
+        Codebase $codebase,
+        string $name,
+        string $constant_name,
+        string $file_path,
+    ): ?bool {
+        $name = ltrim($name, '\\');
+
+        if ($name === '') {
+            return null;
+        }
+
+        if ((class_exists($name, false) || interface_exists($name, false) || enum_exists($name, false))
+            && (new ReflectionClass($name))->isInternal()
+        ) {
+            return defined($name . '::' . $constant_name);
+        }
+
+        $defining_file = self::getComposerFilePath($codebase, $name);
+
+        if ($defining_file === null) {
+            return null;
+        }
+
+        if ($defining_file === $file_path) {
+            return self::isClassConstantDeclaredEarlierInTheFile($codebase, $name, $constant_name, $file_path);
+        }
+
+        return self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name);
+    }
+
+    /**
+     * For a class-like of the scanned file, whether its declaration already scanned (above the guard) has the constant
+     * or enum case: unknown when it comes later, as the guard may be the one around it, or when it may inherit it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isClassConstantDeclaredEarlierInTheFile(
+        Codebase $codebase,
+        string $name,
+        string $constant_name,
+        string $file_path,
+    ): ?bool {
+        if (!$codebase->classlike_storage_provider->has($name)) {
+            return null;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($name);
+
+        if ($storage->location === null || $storage->location->file_path !== $file_path) {
+            return null;
+        }
+
+        if (isset($storage->constants[$constant_name]) || isset($storage->enum_cases[$constant_name])) {
+            return true;
+        }
+
+        return $storage->parent_class !== null
+            || $storage->direct_class_interfaces
+            || $storage->direct_interface_parents
+            || $storage->used_traits
+            ? null
+            : false;
+    }
+
+    /**
+     * Whether the declarations of the class-like in the file declare the constant or enum case: null when the file has
+     * no such declaration, when its declarations disagree, or when one extends, implements or uses another that may
+     * declare it
+     */
+    private static function fileDeclaresClassConstant(
+        Codebase $codebase,
+        string $file_path,
+        string $name,
+        string $constant_name,
+    ): ?bool {
+        $contents = @file_get_contents($file_path);
+
+        if ($contents === false) {
+            return null;
+        }
+
+        $stmts = StatementsProvider::parseStatements($contents, $codebase->analysis_php_version_id);
+
+        $node_finder = new PhpParser\NodeFinder();
+        $declares = null;
+
+        foreach ($stmts as $stmt) {
+            $namespace = '';
+
+            if ($stmt instanceof Stmt\Namespace_) {
+                $namespace = $stmt->name !== null ? $stmt->name->toString() . '\\' : '';
+                $namespace_stmts = $stmt->stmts;
+            } else {
+                $namespace_stmts = [$stmt];
+            }
+
+            foreach ($node_finder->findInstanceOf($namespace_stmts, Stmt\ClassLike::class) as $class_like) {
+                if ($class_like->name === null
+                    || strtolower($namespace . $class_like->name->name) !== strtolower($name)
+                ) {
+                    continue;
+                }
+
+                $declaration_declares = self::classLikeDeclaresClassConstant($class_like, $constant_name);
+
+                if ($declaration_declares === null || ($declares !== null && $declares !== $declaration_declares)) {
+                    return null;
+                }
+
+                $declares = $declaration_declares;
+            }
+        }
+
+        return $declares;
+    }
+
+    private static function classLikeDeclaresClassConstant(
+        Stmt\ClassLike $class_like,
+        string $constant_name,
+    ): ?bool {
+        foreach ($class_like->stmts as $class_stmt) {
+            if ($class_stmt instanceof Stmt\ClassConst) {
+                foreach ($class_stmt->consts as $const) {
+                    if ($const->name->name === $constant_name) {
+                        return true;
+                    }
+                }
+            } elseif ($class_stmt instanceof Stmt\EnumCase && $class_stmt->name->name === $constant_name) {
+                return true;
+            }
+        }
+
+        $may_inherit = $class_like->getTraitUses() !== []
+            || ($class_like instanceof Stmt\Class_
+                && ($class_like->extends !== null || $class_like->implements !== []))
+            || ($class_like instanceof Stmt\Interface_ && $class_like->extends !== [])
+            || ($class_like instanceof Stmt\Enum_ && $class_like->implements !== []);
+
+        return $may_inherit ? null : false;
+    }
+
+    /**
+     * Whether the class, interface or enum is defined by something other than the file being scanned: a symbol
+     * Psalm's own process has loaded, or one Composer finds a file for that declares it with the guarded kind.
+     * The autoloader is never run, as it would execute the analyzed code (and any `exit` of it).
+     *
+     * @param 'class'|'interface'|'enum' $kind
+     */
+    private static function isDefinedElsewhere(
+        Codebase $codebase,
+        ?string $name,
+        string $file_path,
+        string $kind,
+    ): bool {
+        $name = $name === null ? '' : ltrim($name, '\\');
+
+        if ($name === '') {
+            return false;
+        }
+
+        // class_exists() is also true for enums, but not for interfaces and traits
+        if ($kind === 'interface'
+            ? interface_exists($name, false)
+            : ($kind === 'enum' ? enum_exists($name, false) : class_exists($name, false))
+        ) {
+            /** @var class-string $name */
+            $defining_file = (new ReflectionClass($name))->getFileName();
+        } else {
+            $defining_file = self::getComposerFilePath($codebase, $name);
+
+            if ($defining_file === null || !self::fileDeclaresKind($defining_file, $name, $kind)) {
+                return false;
+            }
+        }
+
+        if ($defining_file === $file_path) {
+            return false;
+        }
+
+        $codebase->scanner->queueClassLikeForScanning($name);
+
+        return true;
+    }
+
+    /**
+     * Composer's path of the file of a class-like, comparable with the path of the scanned file (a PSR-4 lookup gives
+     * `vendor/composer/../../src/Foo.php`)
+     */
+    private static function getComposerFilePath(Codebase $codebase, string $name): ?string
+    {
+        $file_path = $codebase->config->getComposerFilePathForClassLike($name);
+
+        if ($file_path === false) {
+            return null;
+        }
+
+        $real_path = realpath($file_path);
+
+        return $real_path !== false ? $real_path : $file_path;
+    }
+
+    /**
+     * Composer's class map only says which file defines a name, so the declaration keyword is read from the file.
+     * A file whose declaration can't be found is taken to match.
+     *
+     * @param 'class'|'interface'|'enum' $kind
+     */
+    private static function fileDeclaresKind(string $file_path, string $name, string $kind): bool
+    {
+        $contents = @file_get_contents($file_path);
+
+        if ($contents === false) {
+            return true;
+        }
+
+        $short_name = strtolower(($pos = strrpos($name, '\\')) === false ? $name : substr($name, $pos + 1));
+
+        $declaration_tokens = [T_CLASS => 'class', T_INTERFACE => 'interface', T_TRAIT => 'trait', T_ENUM => 'enum'];
+
+        $declared = null;
+        $previous = null;
+        $keyword = null;
+
+        foreach (token_get_all($contents) as $token) {
+            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                continue;
+            }
+
+            if ($keyword !== null) {
+                if (is_array($token) && $token[0] === T_STRING && strtolower($token[1]) === $short_name) {
+                    $declared = $keyword;
+                    break;
+                }
+
+                $keyword = null;
+            }
+
+            // `Foo::class` and `new class` are not declarations
+            if (is_array($token)
+                && isset($declaration_tokens[$token[0]])
+                && !($previous !== null && ($previous === T_DOUBLE_COLON || $previous === T_NEW))
+            ) {
+                $keyword = $declaration_tokens[$token[0]];
+            }
+
+            $previous = is_array($token) ? $token[0] : null;
+        }
+
+        if ($declared === null) {
+            return true;
+        }
+
+        return $kind === 'class' ? ($declared === 'class' || $declared === 'enum') : $declared === $kind;
     }
 }

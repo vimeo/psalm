@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scanner\UnresolvedConstant;
 
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 /**
- * @psalm-immutable
  * @internal
+ * @psalm-immutable
  */
 final class ArrayValue extends UnresolvedConstantComponent
 {
-    /** @param list<KeyValuePair|ArraySpread> $entries */
+    use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * @param list<KeyValuePair|ArraySpread> $entries
+     * @psalm-mutation-free
+     */
     public function __construct(public readonly array $entries)
     {
     }

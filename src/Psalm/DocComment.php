@@ -18,11 +18,14 @@ use function strspn;
 use function substr;
 use function trim;
 
+/**
+ * @api
+ */
 final class DocComment
 {
     public const PSALM_ANNOTATIONS = [
         'return', 'param', 'template', 'var', 'type',
-        'template-covariant', 'property', 'property-read', 'property-write', 'method',
+        'template-covariant', 'template-contravariant', 'property', 'property-read', 'property-write', 'method',
         'assert', 'assert-if-true', 'assert-if-false', 'suppress',
         'ignore-nullable-return', 'override-property-visibility',
         'override-method-visibility', 'seal-properties', 'seal-methods',
@@ -30,24 +33,46 @@ final class DocComment
         'ignore-falsable-return', 'variadic', 'pure',
         'ignore-variable-method', 'ignore-variable-property', 'internal',
         'taint-sink', 'taint-source', 'assert-untainted', 'scope-this',
-        'mutation-free', 'external-mutation-free', 'immutable', 'readonly',
+        'mutation-free', 'external-mutation-free', 'immutable', 'readonly', 'purity-from-template',
+        'purity-template', 'capabilities',
         'allow-private-mutation', 'readonly-allow-private-mutation',
-        'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape',
+        'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape', 'return-fresh',
+        'database-query', 'database-prepare', 'database-execute', 'database-bind', 'database-insert',
+        'database-update', 'database-select', 'database-fetch',
         'taint-unescape', 'self-out', 'consistent-constructor', 'stub-override',
         'require-extends', 'require-implements', 'param-out', 'param-closure-this', 'ignore-var',
         'consistent-templates', 'if-this-is', 'this-out', 'check-type', 'check-type-exact',
-        'api', 'inheritors',
+        'api', 'inheritors', 'mutable', 'impure', 'cli-only', 'cli-only-instances', 'taint-property-bag',
+        'overload',
     ];
+
+    /**
+     * The scanners parse the docblock of a node several times in a row; remembering only the last one keeps memory
+     * flat
+     */
+    private static ?Doc $last_docblock = null;
+
+    private static ?ParsedDocblock $last_parsed_docblock = null;
 
     /**
      * Parse a docblock comment into its parts.
      */
     public static function parsePreservingLength(Doc $docblock, bool $no_psalm_error = false): ParsedDocblock
     {
-        $parsed_docblock = DocblockParser::parse(
-            $docblock->getText(),
-            $docblock->getStartFilePos(),
-        );
+        $parsed = self::$last_docblock === $docblock ? self::$last_parsed_docblock : null;
+
+        if ($parsed === null) {
+            $parsed = DocblockParser::parse(
+                $docblock->getText(),
+                $docblock->getStartFilePos(),
+            );
+
+            self::$last_docblock = $docblock;
+            self::$last_parsed_docblock = $parsed;
+        }
+
+        // callers change the result (the docblock manipulators do), so each gets its own copy
+        $parsed_docblock = clone $parsed;
 
         if ($no_psalm_error) {
             return $parsed_docblock;

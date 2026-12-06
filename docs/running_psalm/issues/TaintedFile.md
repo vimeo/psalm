@@ -1,5 +1,7 @@
 # TaintedFile
 
+This is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.
+
 This rule is emitted when user-controlled input can be passed into a sensitive file operation.
 
 ## Risk
@@ -21,13 +23,14 @@ It could range from:
     - Example: `unlink`
     - Risk: Denial of Service or potentially RCE. (e.g. deleting application code, removing a .htaccess file)
 
+curl opens the files some of its options name too. `CURLOPT_COOKIEJAR` writes the cookies the server sends into the file it names, so a server can put PHP code in a file of the attacker's choosing. A `CURLFile` uploads the file it names to the server.
+
 ## Example
 
 ```php
 <?php
 
-$content = file_get_contents($_GET['header']);
-echo $content;
+unlink($_GET['path']);
 ```
 
 ## Mitigations
@@ -40,4 +43,5 @@ Sanitize user-controlled filenames by stripping `..`, `\` and `/`.
 
 - [File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 - [OWASP Wiki for Unrestricted FIle Upload](https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload)
+- [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
 - [CWE-73](https://cwe.mitre.org/data/definitions/73.html)

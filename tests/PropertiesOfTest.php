@@ -13,10 +13,131 @@ final class PropertiesOfTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertiesOfAClassWithoutProperties' => [
+                'code' => '<?php
+                    class Open {
+                        public function __construct() {}
+                    }
+
+                    final class Sealed {
+                        public function __construct() {}
+                    }
+
+                    final class Untyped {
+                        public $a = 1;
+                    }
+
+                    /**
+                     * @param properties-of<Open> $open
+                     * @param properties-of<Sealed> $sealed
+                     */
+                    function f(array $open, array $sealed): void {
+                        echo count($open) + count($sealed);
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<Open>
+                     */
+                    function open() {}
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<Sealed>
+                     */
+                    function sealed() {}
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<Untyped>
+                     */
+                    function untyped() {}
+
+                    $open = open();
+                    $sealed = sealed();
+                    $untyped = untyped();',
+                'assertions' => [
+                    '$open===' => 'array<string, mixed>',
+                    '$sealed===' => 'array<never, never>',
+                    '$untyped===' => 'array{a: mixed}',
+                ],
+                'ignored_issues' => ['MissingPropertyType'],
+            ],
+            'propertiesOfAClassWithTraitProperties' => [
+                'code' => '<?php
+                    trait Inner {
+                        public string $name = "";
+                    }
+
+                    trait Outer {
+                        use Inner;
+
+                        public bool $flag = false;
+                    }
+
+                    final class A {
+                        use Outer;
+
+                        public int $own = 1;
+                    }
+
+                    /**
+                     * @param properties-of<A> $properties
+                     * @return array{own: int, flag: bool, name: string}
+                     */
+                    function f(array $properties): array {
+                        return $properties;
+                    }',
+            ],
+            'keyOfPropertiesOfAClassWithTraitProperties' => [
+                'code' => '<?php
+                    trait T {
+                        public int $foo = 0;
+                    }
+
+                    final class A {
+                        use T;
+
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @param key-of<properties-of<A>> $key
+                     */
+                    function f(string $key): void {
+                        echo $key;
+                    }
+
+                    f("foo");
+                    f("bar");',
+            ],
+            'propertiesOfAClassWithTheSamePropertyInItsTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public int $foo = 0;
+                    }
+
+                    final class A {
+                        use T;
+
+                        public int $foo = 1;
+                    }
+
+                    /**
+                     * @param properties-of<A> $properties
+                     * @return array{foo: int}
+                     */
+                    function f(array $properties): array {
+                        return $properties;
+                    }',
+            ],
             'propertiesOfIntersection' => [
                 'code' => '<?php
 
@@ -250,13 +371,119 @@ final class PropertiesOfTest extends TestCase
                     }
                 ',
             ],
+            'propertiesOfAClassWithOnlyUntypedPropertiesIsAShape' => [
+                'code' => '<?php
+                    final class OnlyUntyped {
+                        public $b = 1;
+                    }
+
+                    final class Both {
+                        public int $a = 1;
+                        public $b = 1;
+                    }
+
+                    /**
+                     * @param properties-of<OnlyUntyped> $u
+                     * @param properties-of<Both> $m
+                     */
+                    function f(array $u, array $m): void {
+                        /** @psalm-check-type-exact $u = array{b: mixed} */
+                        /** @psalm-check-type-exact $m = array{a: int, b: mixed} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+                'php_version' => '8.1',
+            ],
+            'propertiesOfAnOpenClassWithOnlyStaticOrPrivatePropertiesIsAnArrayOfMixed' => [
+                'code' => '<?php
+                    class OnlyStatic {
+                        /** @var mixed */
+                        public static $foo;
+                    }
+
+                    class OnlyPrivate {
+                        private int $p = 1;
+                    }
+
+                    /**
+                     * @param properties-of<OnlyStatic> $s
+                     * @param public-properties-of<OnlyPrivate> $p
+                     */
+                    function f(array $s, array $p): void {
+                        /** @psalm-check-type-exact $s = array<string, mixed> */
+                        /** @psalm-check-type-exact $p = array<string, mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedProperty', 'PossiblyUnusedProperty'],
+                'php_version' => '8.1',
+            ],
+            'propertiesOfAPropertyThatIsItselfPropertiesOf' => [
+                'code' => '<?php
+                    final class LoginInfo {
+                        public function __construct(public string $host) {}
+                    }
+
+                    final class ConnectInfo {
+                        /** @param properties-of<LoginInfo> $read */
+                        public function __construct(public array $read) {}
+                    }
+
+                    /** @param properties-of<ConnectInfo> $info */
+                    function getHost(array $info): string {
+                        return $info["read"]["host"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesOfClassesNamingEachOtherStopAtTheCycle' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var properties-of<B>|null */
+                        public ?array $b = null;
+                    }
+
+                    final class B {
+                        /** @var properties-of<A>|null */
+                        public ?array $a = null;
+                        public string $s = "";
+                    }
+
+                    /** @param properties-of<A> $a */
+                    function getS(array $a): string {
+                        return $a["b"]["s"] ?? "";
+                    }',
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'keyOfPropertiesOfAClassWithTraitPropertiesRejectsUnknownKeys' => [
+                'code' => '<?php
+                    trait T {
+                        public int $foo = 0;
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    /**
+                     * @param key-of<properties-of<A>> $key
+                     */
+                    function f(string $key): void {
+                        echo $key;
+                    }
+
+                    f("x");',
+                'error_message' => 'InvalidArgument',
+            ],
             'onlyOneTemplateParam' => [
                 'code' => '<?php
                     class A {}
@@ -269,7 +496,7 @@ final class PropertiesOfTest extends TestCase
             ],
             'propertiesOfPicksNoStatic' => [
                 'code' => '<?php
-                    class A {
+                    final class A {
                         /** @var mixed */
                         public static $foo;
                     }

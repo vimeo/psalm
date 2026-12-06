@@ -18,6 +18,7 @@ use function count;
  * Denotes a simple array of the form `array<TKey, TValue>`. It expects an array with two elements, both union types.
  *
  * @psalm-immutable
+ * @api
  */
 class TArray extends Atomic
 {
@@ -45,6 +46,9 @@ class TArray extends Atomic
         parent::__construct($from_docblock);
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -53,6 +57,7 @@ class TArray extends Atomic
 
     /**
      * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -61,7 +66,7 @@ class TArray extends Atomic
         ?string $this_class,
         int $analysis_php_version_id,
     ): string {
-        return $this->getKey();
+        return 'array';
     }
 
     #[Override]
@@ -105,6 +110,16 @@ class TArray extends Atomic
         }
 
         return $this->getId();
+    }
+
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable
+            || ($this->type_params[1]->isNever() && $this->type_params[1]->isFromTypeVariable());
     }
 
     public function isEmptyArray(): bool
@@ -166,6 +181,9 @@ class TArray extends Atomic
         return $this;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {

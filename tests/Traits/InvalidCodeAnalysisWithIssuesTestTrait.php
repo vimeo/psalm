@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Traits;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Tests\FileManipulation\PureAnnotationAdditionTest;
+use Psalm\Tests\ImmutableAnnotationTest;
+use Psalm\Tests\PureAnnotationTest;
+use Psalm\Tests\PureCallableTest;
 
 use function str_replace;
 use function strpos;
@@ -39,34 +44,26 @@ use const PHP_VERSION;
  * This is trait allows testing for the second case, when the value of
  * "throw_exception" will be "false".
  *
- * @psalm-type DeprecatedDataProviderArrayNotation = array{
- *     code: string,
- *     error_message: string,
- *     ignored_issues?: list<string>,
- *     php_version?: string
- * }
  * @psalm-type NamedArgumentsDataProviderArrayNotation = array{
  *     code: string,
  *     error_message: string,
  *     error_levels?: list<string>,
  *     php_version?: string
  * }
+ * @psalm-mutable
  */
 trait InvalidCodeAnalysisWithIssuesTestTrait
 {
     /**
-     * @return iterable<
-     *     string,
-     *     DeprecatedDataProviderArrayNotation|NamedArgumentsDataProviderArrayNotation
-     * >
+     * @return iterable<string, NamedArgumentsDataProviderArrayNotation>
      */
-    abstract public function providerInvalidCodeParse(): iterable;
+    abstract public static function providerInvalidCodeParse(): iterable;
+
 
     /**
-     * @dataProvider providerInvalidCodeParse
-     * @small
      * @param list<string> $error_levels
      */
+    #[DataProvider('providerInvalidCodeParse')]
     public function testInvalidCodeWithIssues(
         string $code,
         string $error_message,
@@ -96,6 +93,14 @@ trait InvalidCodeAnalysisWithIssuesTestTrait
             $error_level = Config::REPORT_SUPPRESS;
 
             Config::getInstance()->setCustomErrorLevel($issue_name, $error_level);
+        }
+
+        if ($this instanceof PureAnnotationTest
+            || $this instanceof PureCallableTest
+            || $this instanceof PureAnnotationAdditionTest
+            || $this instanceof ImmutableAnnotationTest
+        ) {
+            Config::getInstance()->suggest_purity_annotations = true;
         }
 
         $this->project_analyzer->setPhpVersion($php_version, 'tests');

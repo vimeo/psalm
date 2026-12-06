@@ -25,6 +25,7 @@ use function strtolower;
  * The parent type from which the classes descend may or may not be specified in the constructor.
  *
  * @psalm-immutable
+ * @api
  */
 class TClassString extends TString
 {
@@ -37,12 +38,25 @@ class TClassString extends TString
         bool $from_docblock = false,
     ) {
         parent::__construct($from_docblock);
+        $this->as_type = self::withoutEnumCase($as_type);
     }
+
+    /**
+     * The class of an enum case is the enum, which is what a class-string of the case stands for
+     *
+     * @psalm-pure
+     */
+    private static function withoutEnumCase(?TNamedObject $as_type): ?TNamedObject
+    {
+        return $as_type instanceof TEnumCase ? new TNamedObject($as_type->value) : $as_type;
+    }
+
     /**
      * @return static
      */
     public function setAs(string $as, ?TNamedObject $as_type): self
     {
+        $as_type = self::withoutEnumCase($as_type);
         if ($this->as === $as && $this->as_type === $as_type) {
             return $this;
         }
@@ -66,7 +80,7 @@ class TClassString extends TString
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         if ($this->is_interface) {
             $key = 'interface-string';
@@ -79,6 +93,9 @@ class TClassString extends TString
         return ($this->is_loaded ? 'loaded-' : '') . $key . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getAssertionString(): string
     {
@@ -86,7 +103,8 @@ class TClassString extends TString
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -108,12 +126,29 @@ class TClassString extends TString
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
+        if ($this->is_interface) {
+            $key = 'interface-string';
+        } elseif ($this->is_enum) {
+            $key = 'enum-string';
+        } else {
+            $key = 'class-string';
+        }
+
         if ($this->as === 'object') {
-            return 'class-string';
+            return $key;
+        }
+
+        if ($this->as_type !== null) {
+            return $key . '<' . $this->as_type->toNamespacedString(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                $use_phpdoc_format,
+            ) . '>';
         }
 
         if ($namespace && stripos($this->as, $namespace . '\\') === 0) {
-            return 'class-string<' . preg_replace(
+            return $key . '<' . preg_replace(
                 '/^' . preg_quote($namespace . '\\') . '/i',
                 '',
                 $this->as,
@@ -121,16 +156,19 @@ class TClassString extends TString
         }
 
         if (!$namespace && !str_contains($this->as, '\\')) {
-            return 'class-string<' . $this->as . '>';
+            return $key . '<' . $this->as . '>';
         }
 
         if (isset($aliased_classes[strtolower($this->as)])) {
-            return 'class-string<' . $aliased_classes[strtolower($this->as)] . '>';
+            return $key . '<' . $aliased_classes[strtolower($this->as)] . '>';
         }
 
-        return 'class-string<\\' . $this->as . '>';
+        return $key . '<\\' . $this->as . '>';
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
@@ -141,6 +179,29 @@ class TClassString extends TString
     protected function getChildNodeKeys(): array
     {
         return $this->as_type ? ['as_type'] : [];
+    }
+
+    /**
+     * @return static
+     */
+    #[Override]
+    public function replaceTemplateTypesWithArgTypes(
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): self {
+        if (!$this->as_type) {
+            return $this;
+        }
+
+        $as_type = $this->as_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+        if ($as_type === $this->as_type) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->as_type = $as_type;
+        return $cloned;
     }
 
     /**

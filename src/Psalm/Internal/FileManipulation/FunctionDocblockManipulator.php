@@ -7,7 +7,6 @@ namespace Psalm\Internal\FileManipulation;
 use PhpParser;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Closure;
-use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use Psalm\DocComment;
@@ -15,16 +14,20 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Type\PurityWildcardPaths;
+use Psalm\Storage\Capabilities;
 
 use function array_key_exists;
 use function array_reduce;
 use function array_slice;
 use function count;
+use function ctype_space;
 use function implode;
 use function is_string;
 use function ltrim;
 use function preg_match;
 use function reset;
+use function rtrim;
 use function str_replace;
 use function str_split;
 use function strlen;
@@ -34,11 +37,12 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class FunctionDocblockManipulator
 {
     /**
-     * Manipulators ordered by line number
+     * Manipulators keyed by function-like start offset
      *
      * @var array<string, array<int, FunctionDocblockManipulator>>
      */
@@ -83,25 +87,36 @@ final class FunctionDocblockManipulator
     /** @var array<string, array{int, int}> */
     private array $param_typehint_offsets = [];
 
-    private bool $is_pure = false;
+    /**
+     * A bitmask of {@see Capabilities} constants
+     *
+     * @var CapabilitySet|null
+     */
+    private ?int $capabilities = null;
 
     /** @var list<string> */
     private array $throwsExceptions = [];
 
     /**
-     * @param  Closure|Function_|ClassMethod|ArrowFunction $stmt
+     * Where to give the parameters the `_` purity (param name => paths, {@see PurityWildcardPaths})
+     *
+     * @var array<string, list<string>>
      */
+    private array $purity_wildcards = [];
+
     public static function getForFunction(
         ProjectAnalyzer $project_analyzer,
         string $file_path,
-        FunctionLike $stmt,
+        Closure|Function_|ClassMethod|ArrowFunction $stmt,
     ): FunctionDocblockManipulator {
-        if (isset(self::$manipulators[$file_path][$stmt->getLine()])) {
-            return self::$manipulators[$file_path][$stmt->getLine()];
+        $function_start = (int) $stmt->getAttribute('startFilePos');
+
+        if (isset(self::$manipulators[$file_path][$function_start])) {
+            return self::$manipulators[$file_path][$function_start];
         }
 
         $manipulator
-            = self::$manipulators[$file_path][$stmt->getLine()]
+            = self::$manipulators[$file_path][$function_start]
             = new self($file_path, $stmt, $project_analyzer);
 
         return $manipulator;
@@ -113,8 +128,11 @@ final class FunctionDocblockManipulator
         ProjectAnalyzer $project_analyzer,
     ) {
         $docblock = $stmt->getDocComment();
-        $this->docblock_start = $docblock ? $docblock->getStartFilePos() : (int)$stmt->getAttribute('startFilePos');
-        $this->docblock_end = $function_start = (int)$stmt->getAttribute('startFilePos');
+        $this->docblock_start = $docblock
+            ? $docblock->getStartFilePos()
+            : (int)$stmt->getAttribute('startFilePos');
+        $this->docblock_end = (int)$stmt->getAttribute('startFilePos');
+        $function_start = (int)$stmt->getAttribute('startFilePos');
         $function_end = (int)$stmt->getAttribute('endFilePos');
 
         $attributes = $stmt->getAttrGroups();
@@ -244,7 +262,15 @@ final class FunctionDocblockManipulator
 
                 if (!isset($chars[$i + 1]) || ($chars[$i + 1] !== '\\' && !preg_match('/[\w]/', $chars[$i + 1]))) {
                     $this->return_typehint_end = $i + $end_bracket_position + 2;
-                    break;
+
+                    $next = $i + 1;
+                    while (isset($chars[$next]) && ctype_space($chars[$next])) {
+                        ++$next;
+                    }
+
+                    if (!isset($chars[$next]) || ($chars[$next] !== '|' && $chars[$next] !== '&')) {
+                        break;
+                    }
                 }
             }
         }
@@ -264,6 +290,8 @@ final class FunctionDocblockManipulator
 
     /**
      * Sets the new return type
+     *
+     * @psalm-external-mutation-free
      */
     public function setReturnType(
         ?string $php_type,
@@ -283,12 +311,15 @@ final class FunctionDocblockManipulator
 
     /**
      * Sets a new param type
+     *
+     * @psalm-external-mutation-free
      */
     public function setParamType(
         string $param_name,
         ?string $php_type,
         string $new_type,
         string $phpdoc_type,
+        bool $is_php_compatible,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>', '<never, never>'], '', $new_type);
 
@@ -299,7 +330,7 @@ final class FunctionDocblockManipulator
             $this->new_php_param_types[$param_name] = $php_type;
         }
 
-        if ($php_type !== $phpdoc_type) {
+        if ($php_type !== $phpdoc_type && !($php_type !== null && $php_type !== '' && $is_php_compatible)) {
             $this->new_phpdoc_param_types[$param_name] = $phpdoc_type;
         }
         if ($php_type !== $new_type && $phpdoc_type !== $new_type) {
@@ -399,14 +430,57 @@ final class FunctionDocblockManipulator
             }
         }
 
+        foreach ($this->purity_wildcards as $param_name => $paths) {
+            $found_in_params = false;
+
+            foreach (['psalm-param', 'phpstan-param', 'param'] as $tag) {
+                foreach ($parsed_docblock->tags[$tag] ?? [] as $offset => $param_block) {
+                    $doc_parts = CommentAnalyzer::splitDocLine($param_block);
+
+                    if (($doc_parts[1] ?? null) !== '$' . $param_name
+                        && ($doc_parts[1] ?? null) !== '...$' . $param_name
+                    ) {
+                        continue;
+                    }
+
+                    $found_in_params = true;
+                    $new_type = PurityWildcardPaths::addToTypeString($doc_parts[0], $paths);
+
+                    if ($new_type !== null) {
+                        $modified_docblock = true;
+                        $parsed_docblock->tags[$tag][$offset] = rtrim(
+                            str_replace($doc_parts[0], $new_type, $param_block),
+                        );
+                    }
+                }
+            }
+
+            if (!$found_in_params) {
+                $new_type = PurityWildcardPaths::addToTypeString($this->getNativeParamType($param_name) ?? '', $paths);
+
+                if ($new_type !== null) {
+                    $modified_docblock = true;
+                    $parsed_docblock->tags['param'][] = $new_type . ' $' . $param_name;
+                }
+            }
+        }
+
         $old_phpdoc_return_type = null;
         if (isset($parsed_docblock->tags['return'])) {
             $old_phpdoc_return_type = reset($parsed_docblock->tags['return']);
         }
 
-        if ($this->is_pure) {
+        if ($this->capabilities !== null) {
             $modified_docblock = true;
-            $parsed_docblock->tags['psalm-pure'] = [''];
+            unset($parsed_docblock->tags['psalm-pure']);
+            unset($parsed_docblock->tags['psalm-mutation-free']);
+            unset($parsed_docblock->tags['psalm-external-mutation-free']);
+            unset($parsed_docblock->tags['psalm-impure']);
+            unset($parsed_docblock->tags['psalm-capabilities']);
+            $annotation = Capabilities::toFunctionAnnotation($this->capabilities);
+            $space = strpos($annotation, ' ');
+            $tag = $space === false ? $annotation : substr($annotation, 0, $space);
+            $parsed_docblock->tags[$tag] = [$space === false ? '' : substr($annotation, $space + 1)];
         }
         if (count($this->throwsExceptions) > 0) {
             $modified_docblock = true;
@@ -426,14 +500,21 @@ final class FunctionDocblockManipulator
 
 
         if ($this->new_phpdoc_return_type && $this->new_phpdoc_return_type !== $old_phpdoc_return_type) {
-            $modified_docblock = true;
-            if ($this->new_phpdoc_return_type !== $this->new_php_return_type || $this->return_type_description) {
+            if (($this->new_phpdoc_return_type !== $this->new_php_return_type
+                    && ($this->new_php_return_type === null
+                        || $this->new_php_return_type === ''
+                        || !$this->return_type_is_php_compatible))
+                || $this->return_type_description
+            ) {
                 //only add the type if it's different than signature or if there's a description
+                $modified_docblock = true;
                 $parsed_docblock->tags['return'] = [
                     $this->new_phpdoc_return_type
                     . ($this->return_type_description ? (' ' . $this->return_type_description) : ''),
                 ];
-            } else {
+            } elseif (isset($parsed_docblock->tags['return'])) {
+                // a docblock without a @return to remove is left as written
+                $modified_docblock = true;
                 unset($parsed_docblock->tags['return']);
             }
         }
@@ -504,7 +585,8 @@ final class FunctionDocblockManipulator
             if (!$manipulator->new_php_return_type
                 || !$manipulator->return_type_is_php_compatible
                 || $manipulator->docblock_start !== $manipulator->docblock_end
-                || $manipulator->is_pure
+                || $manipulator->capabilities !== null
+                || $manipulator->purity_wildcards !== []
             ) {
                 $file_manipulations[$manipulator->docblock_start] = new FileManipulation(
                     $manipulator->docblock_start,
@@ -551,19 +633,56 @@ final class FunctionDocblockManipulator
         return $file_manipulations;
     }
 
-    public function makePure(): void
+    /**
+     * @param CapabilitySet $capabilities a bitmask of {@see Capabilities} constants
+     * @psalm-external-mutation-free
+     */
+    public function setCapabilities(int $capabilities): void
     {
-        $this->is_pure = true;
+        $this->capabilities = $capabilities;
+    }
+
+    /**
+     * Gives the parameters the `_` purity (`Closure[_]`, `list<Closure[_]>`, `Traversable[_]`) where
+     * the paths say ({@see PurityWildcardPaths}).
+     *
+     * @param array<string, list<string>> $paths_by_param
+     * @psalm-external-mutation-free
+     */
+    public function addPurityWildcards(array $paths_by_param): void
+    {
+        $this->purity_wildcards = $paths_by_param;
+    }
+
+    /**
+     * The native type of the parameter as written.
+     */
+    private function getNativeParamType(string $param_name): ?string
+    {
+        foreach ($this->stmt->getParams() as $param) {
+            if ($param->var instanceof PhpParser\Node\Expr\Variable
+                && $param->var->name === $param_name
+                && $param->type !== null
+            ) {
+                return PurityWildcardPaths::getNativeTypeString($param->type);
+            }
+        }
+
+        return null;
     }
 
     /**
      * @param list<string> $exceptions
+     * @psalm-external-mutation-free
      */
     public function addThrowsDocblock(array $exceptions): void
     {
         $this->throwsExceptions = $exceptions;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function clearCache(): void
     {
         self::$manipulators = [];
@@ -571,6 +690,7 @@ final class FunctionDocblockManipulator
 
     /**
      * @param array<string, array<int, FunctionDocblockManipulator>> $manipulators
+     * @psalm-external-mutation-free
      */
     public static function addManipulators(array $manipulators): void
     {
@@ -579,6 +699,7 @@ final class FunctionDocblockManipulator
 
     /**
      * @return array<string, array<int, FunctionDocblockManipulator>>
+     * @psalm-external-mutation-free
      */
     public static function getManipulators(): array
     {

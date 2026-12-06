@@ -7,9 +7,15 @@ namespace Psalm\CodeLocation;
 use Psalm\CodeLocation;
 use Psalm\FileSource;
 
-/** @psalm-immutable */
+/**
+ * @psalm-immutable
+ * @api
+ */
 final class DocblockTypeLocation extends CodeLocation
 {
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(
         FileSource $file_source,
         int $file_start,
@@ -29,7 +35,5 @@ final class DocblockTypeLocation extends CodeLocation
         $this->single_line = false;
 
         $this->preview_start = $this->file_start;
-
-        $this->docblock_line_number = $line_number;
     }
 }

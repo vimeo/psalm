@@ -3,20 +3,6 @@
 return array (
   'added' => 
   array (
-    'datetimeinterface::__serialize' => 
-    array (
-      0 => 'array<array-key, mixed>',
-    ),
-    'datetimeinterface::__unserialize' => 
-    array (
-      0 => 'void',
-      'data' => 'array<array-key, mixed>',
-    ),
-    'imap_is_open' => 
-    array (
-      0 => 'bool',
-      'imap' => 'IMAP\\Connection',
-    ),
     'ini_parse_quantity' => 
     array (
       0 => 'int',
@@ -24,7 +10,7 @@ return array (
     ),
     'libxml_get_external_entity_loader' => 
     array (
-      0 => 'callable(string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
+      0 => 'callable[impure](string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
     ),
     'mysqli::execute_query' => 
     array (
@@ -52,222 +38,6 @@ return array (
       'counter' => 'int',
       'key' => 'non-empty-string',
     ),
-    'ssh2_auth_agent' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-    ),
-    'ssh2_auth_hostbased_file' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-      'hostname' => 'string',
-      'pubkeyfile' => 'string',
-      'privkeyfile' => 'string',
-      'passphrase=' => 'null|string',
-      'local_username=' => 'null|string',
-    ),
-    'ssh2_auth_none' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-    ),
-    'ssh2_auth_password' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-      'password' => 'string',
-    ),
-    'ssh2_auth_pubkey_file' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-      'pubkeyfile' => 'string',
-      'privkeyfile' => 'string',
-      'passphrase=' => 'null|string',
-    ),
-    'ssh2_connect' => 
-    array (
-      0 => 'false|resource',
-      'host' => 'string',
-      'port=' => 'int',
-      'methods=' => 'array<array-key, mixed>|null',
-      'callbacks=' => 'array<array-key, mixed>|null',
-    ),
-    'ssh2_disconnect' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-    ),
-    'ssh2_exec' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'command' => 'string',
-      'pty=' => 'bool',
-      'env=' => 'array<array-key, mixed>|null',
-      'width=' => 'int',
-      'height=' => 'int',
-      'width_height_type=' => 'int',
-    ),
-    'ssh2_fetch_stream' => 
-    array (
-      0 => 'false|resource',
-      'channel' => 'resource',
-      'streamid' => 'int',
-    ),
-    'ssh2_fingerprint' => 
-    array (
-      0 => 'false|string',
-      'session' => 'resource',
-      'flags=' => 'int',
-    ),
-    'ssh2_forward_listen' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'port' => 'int',
-      'host=' => 'string',
-      'max_connections=' => 'int',
-    ),
-    'ssh2_methods_negotiated' => 
-    array (
-      0 => 'array<array-key, mixed>',
-      'session' => 'resource',
-    ),
-    'ssh2_publickey_add' => 
-    array (
-      0 => 'bool',
-      'pkey' => 'resource',
-      'algoname' => 'string',
-      'blob' => 'string',
-      'overwrite=' => 'bool',
-      'attributes=' => 'array<array-key, mixed>|null',
-    ),
-    'ssh2_publickey_init' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-    ),
-    'ssh2_publickey_list' => 
-    array (
-      0 => 'array<array-key, mixed>|false',
-      'pkey' => 'resource',
-    ),
-    'ssh2_publickey_remove' => 
-    array (
-      0 => 'bool',
-      'pkey' => 'resource',
-      'algoname' => 'string',
-      'blob' => 'string',
-    ),
-    'ssh2_scp_recv' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'remote_file' => 'string',
-      'local_file' => 'string',
-    ),
-    'ssh2_scp_send' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'local_file' => 'string',
-      'remote_file' => 'string',
-      'create_mode=' => 'int',
-    ),
-    'ssh2_sftp' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-    ),
-    'ssh2_sftp_chmod' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'filename' => 'string',
-      'mode' => 'int',
-    ),
-    'ssh2_sftp_lstat' => 
-    array (
-      0 => 'array{0: int, 10: int, 11: int, 12: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: int, 7: int, 8: int, 9: int, atime: int, blksize: int, blocks: int, ctime: int, dev: int, gid: int, ino: int, mode: int, mtime: int, nlink: int, rdev: int, size: int, uid: int}|false',
-      'sftp' => 'resource',
-      'path' => 'string',
-    ),
-    'ssh2_sftp_mkdir' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'dirname' => 'string',
-      'mode=' => 'int',
-      'recursive=' => 'bool',
-    ),
-    'ssh2_sftp_readlink' => 
-    array (
-      0 => 'false|non-falsy-string',
-      'sftp' => 'resource',
-      'link' => 'string',
-    ),
-    'ssh2_sftp_realpath' => 
-    array (
-      0 => 'false|non-falsy-string',
-      'sftp' => 'resource',
-      'filename' => 'string',
-    ),
-    'ssh2_sftp_rename' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'from' => 'string',
-      'to' => 'string',
-    ),
-    'ssh2_sftp_rmdir' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'dirname' => 'string',
-    ),
-    'ssh2_sftp_stat' => 
-    array (
-      0 => 'array{0: int, 10: int, 11: int, 12: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: int, 7: int, 8: int, 9: int, atime: int, blksize: int, blocks: int, ctime: int, dev: int, gid: int, ino: int, mode: int, mtime: int, nlink: int, rdev: int, size: int, uid: int}|false',
-      'sftp' => 'resource',
-      'path' => 'string',
-    ),
-    'ssh2_sftp_symlink' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'target' => 'string',
-      'link' => 'string',
-    ),
-    'ssh2_sftp_unlink' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'filename' => 'string',
-    ),
-    'ssh2_shell' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'termtype=' => 'string',
-      'env=' => 'array<array-key, mixed>|null',
-      'width=' => 'int',
-      'height=' => 'int',
-      'width_height_type=' => 'int',
-    ),
-    'ssh2_tunnel' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'host' => 'string',
-      'port' => 'int',
-    ),
     'ziparchive::getstreamindex' => 
     array (
       0 => 'false|resource',
@@ -289,14 +59,14 @@ return array (
       array (
         0 => 'bool',
         '&array' => 'array<array-key, mixed>',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'arg=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'true',
         '&array' => 'array<array-key, mixed>',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'arg=' => 'mixed',
       ),
     ),
@@ -306,15 +76,32 @@ return array (
       array (
         0 => 'bool',
         '&array' => 'array<array-key, mixed>',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'arg=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'true',
         '&array' => 'array<array-key, mixed>',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         'arg=' => 'mixed',
+      ),
+    ),
+    'dba_fetch' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'skip' => 'int',
+        'dba=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'dba' => 'resource',
+        'skip=' => 'int',
       ),
     ),
     'dba_open' => 
@@ -357,6 +144,32 @@ return array (
         'permission=' => 'int',
         'map_size=' => 'int',
         'flags=' => 'int|null',
+      ),
+    ),
+    'ds\\sequence::filter' => 
+    array (
+      'old' => 
+      array (
+        0 => 'Ds\\Sequence',
+        'callback=' => 'callable[impure]|null',
+      ),
+      'new' => 
+      array (
+        0 => 'Ds\\Sequence',
+        'callback=' => 'callable[impure]',
+      ),
+    ),
+    'ds\\sequence::sort' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'comparator=' => 'callable[impure]|null',
+      ),
+      'new' => 
+      array (
+        0 => 'void',
+        'comparator=' => 'callable[impure]',
       ),
     ),
     'iterator_count' => 
@@ -420,13 +233,13 @@ return array (
       'old' => 
       array (
         0 => 'bool|null',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         '...args=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'void',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
         '...args=' => 'mixed',
       ),
     ),
@@ -539,6 +352,71 @@ return array (
         'length' => 'int<0, max>',
       ),
     ),
+    'swoole\\coroutine\\http\\client::setdata' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'data' => 'array<array-key, mixed>|string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'data' => 'array<array-key, mixed>|string',
+        'length=' => 'int|null',
+      ),
+    ),
+    'swoole\\http\\response::sendfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+        'delete_file=' => 'bool',
+      ),
+    ),
+    'swoole\\server::sendfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'conn_fd' => 'int',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'conn_fd' => 'int',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+        'delete_file=' => 'bool',
+      ),
+    ),
+    'swoole\\server\\port::set' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'settings' => 'array<array-key, mixed>',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'settings' => 'array<array-key, mixed>',
+      ),
+    ),
     'swoole_get_local_ip' => 
     array (
       'old' => 
@@ -549,6 +427,38 @@ return array (
       array (
         0 => 'array<array-key, mixed>',
         'family=' => 'int',
+      ),
+    ),
+    'swoole_timer_after' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable[impure]',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable[impure]',
+        '...params=' => 'mixed',
+      ),
+    ),
+    'swoole_timer_tick' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable[impure]',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable[impure]',
+        '...params=' => 'mixed',
       ),
     ),
   ),
@@ -562,7 +472,7 @@ return array (
     'ds\\deque::apply' => 
     array (
       0 => 'void',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'ds\\deque::clear' => 
     array (
@@ -606,7 +516,7 @@ return array (
     'ds\\deque::sort' => 
     array (
       0 => 'void',
-      'comparator=' => 'callable|null',
+      'comparator=' => 'callable[impure]|null',
     ),
     'ds\\deque::sum' => 
     array (
@@ -680,7 +590,7 @@ return array (
     'ds\\vector::apply' => 
     array (
       0 => 'void',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'ds\\vector::clear' => 
     array (
@@ -719,7 +629,7 @@ return array (
     'ds\\vector::sort' => 
     array (
       0 => 'void',
-      'comparator=' => 'callable|null',
+      'comparator=' => 'callable[impure]|null',
     ),
     'ds\\vector::sum' => 
     array (

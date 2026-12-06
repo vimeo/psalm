@@ -174,7 +174,7 @@ return [
         'nodeName' => 'string',
         'nodeType' => 'int',
         'nodeValue' => 'string|null',
-        'ownerDocument' => 'DOMDocument',
+        'ownerDocument' => 'DOMDocument|null',
         'parentNode' => 'DOMNode|null',
         'prefix' => 'string',
         'previousSibling' => 'DOMNode|null',
@@ -503,7 +503,7 @@ return [
         'stream' => 'resource|null',
     ],
     'phpparser\\node\\expr\\array_' => [
-        'items' => 'array<int, PhpParser\\Node\\Expr\\ArrayItem|null>',
+        'items' => 'array<int, PhpParser\\Node\\ArrayItem>',
     ],
     'phpparser\\node\\expr\\arrowfunction' => [
         'params' => 'list<PhpParser\\Node\\Param>',
@@ -512,16 +512,13 @@ return [
         'params' => 'list<PhpParser\\Node\\Param>',
     ],
     'phpparser\\node\\expr\\list_' => [
-        'items' => 'array<int, PhpParser\\Node\\Expr\\ArrayItem|null>',
+        'items' => 'array<int, PhpParser\\Node\\ArrayItem|null>',
     ],
     'phpparser\\node\\expr\\shellexec' => [
-        'parts' => 'list<PhpParser\\Node\\Expr>',
+        'parts' => 'list<PhpParser\\Node\\Expr|PhpParser\\Node\\InterpolatedStringPart>',
     ],
     'phpparser\\node\\matcharm' => [
-        'conds' => 'null|non-empty-list<PhpParser\\Node\\Expr>',
-    ],
-    'phpparser\\node\\name' => [
-        'parts' => 'non-empty-list<non-empty-string>',
+        'conds' => 'null|list<PhpParser\\Node\\Expr>',
     ],
     'phpparser\\node\\stmt\\case_' => [
         'stmts' => 'list<PhpParser\\Node\\Stmt>',

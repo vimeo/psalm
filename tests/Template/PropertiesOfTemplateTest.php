@@ -14,8 +14,11 @@ final class PropertiesOfTemplateTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
             'propertiesOfTemplateParam' => [
@@ -84,6 +87,8 @@ final class PropertiesOfTemplateTest extends TestCase
                     // public $a property); the exact form reveals it in the `a` field.
                     '$objAsArray===' => 'array{a: `_0:42, b: bool, c: string, ...<string, mixed>}',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'privatePropertiesPicksPrivate' => [
                 'code' => '<?php
@@ -197,8 +202,11 @@ final class PropertiesOfTemplateTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'propertiesOfAllowsOnlyDefinedProperties' => [

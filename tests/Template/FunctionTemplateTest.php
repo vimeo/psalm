@@ -5,19 +5,1275 @@ declare(strict_types=1);
 namespace Psalm\Tests\Template;
 
 use Override;
+use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_column;
+
+use const DIRECTORY_SEPARATOR;
 
 final class FunctionTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testLiteralOutsideTheDocblockBoundOfATemplateIsADocblockContradiction(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template T of "x"|"y"
+                 * @param T $a
+                 */
+                function run(string $a): void {
+                    if ($a === "z") {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['DocblockTypeContradiction', 'DocblockTypeContradiction'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'concatenatingATemplateBoundByStringable' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     */
+                    function ofBound($n): string {
+                        return $n . "x";
+                    }
+
+                    /**
+                     * @template T as object
+                     * @param T&Stringable $n
+                     */
+                    function ofIntersection($n): string {
+                        return "x" . $n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'resourceIsAValidTemplateDefaultOfAFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T = resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        return $t;
+                    }',
+            ],
+            'resourceIsAValidTemplateBoundOfAFunctionAndAMethod' => [
+                'code' => '<?php
+                    /**
+                     * @template T of resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        return $t;
+                    }
+
+                    final class A {
+                        /**
+                         * @template T of resource|null
+                         * @param T $t
+                         * @return T
+                         */
+                        public function m($t) {
+                            return $t;
+                        }
+                    }
+
+                    /**
+                     * @template T of array<TK, resource>
+                     * @template TK of array-key
+                     * @param T $t
+                     * @return T
+                     */
+                    function g($t) {
+                        return $t;
+                    }',
+            ],
+            'isResourceKeepsTheTemplateOfAResourceBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function ofResource($t) {
+                        if (is_resource($t)) {
+                            /** @psalm-check-type $t = resource */;
+                            return $t;
+                        }
+
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of resource|string
+                     * @param T $t
+                     * @return T
+                     */
+                    function ofResourceOrString($t) {
+                        if (is_resource($t)) {
+                            /** @psalm-check-type $t = resource */;
+                            return $t;
+                        }
+
+                        /** @psalm-check-type $t = string */;
+                        return $t;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T|null
+                     */
+                    function ofMixed($t) {
+                        if (is_resource($t)) {
+                            /** @psalm-check-type $t = resource */;
+                            return $t;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'closureParamWithTemplatesNamingKeyOfAnotherTemplateNotInItsType' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of TInput
+                     * @template TInput of array
+                     * @template TDict of array<TKey, mixed>
+                     * @param callable(string): void $c
+                     * @param TArr $arr
+                     * @param TDict $dict
+                     */
+                    function unrelated(callable $c, array $arr, array $dict): void {}
+
+                    unrelated(function ($s): void {
+                        /** @psalm-check-type-exact $s = string */
+                    }, ["a" => 1], ["a" => 2]);',
+            ],
+            'keyOfTemplateBoundByAnotherTemplateWithoutLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of TInput
+                     * @template TInput of array<string, int>
+                     * @param callable(TKey, TArr): void $c
+                     */
+                    function codex2(callable $c): void {}
+
+                    codex2(function ($k, $a): void {
+                        /** @psalm-check-type-exact $k = string */
+                        /** @psalm-check-type-exact $a = array<string, int> */
+                        $_ = 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'offsetOfATemplateBoundByAUnionReadsEachTypeOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "ab"|"cd"
+                     * @param T $s
+                     */
+                    function firstChar(string $s): string {
+                        /** @psalm-check-type $c = non-empty-string */
+                        $c = $s[0];
+
+                        return $c;
+                    }
+
+                    /**
+                     * @template T of array<int>|string
+                     * @param T $a
+                     */
+                    function first($a): int|string {
+                        /** @psalm-check-type $f = int|non-empty-string */
+                        $f = $a[0];
+
+                        return $f;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfATemplateShapeByAUnionOfKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of key-of<T>
+                     * @param T $a
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function get(array $a, $k) {
+                        return $a[$k];
+                    }
+
+                    $a = get(["a" => 1, "b" => "str"], rand(0, 1) ? "a" : "b");
+                    $b = get(["a" => 1, "b" => "str"], "b");
+                ',
+                'assertions' => [
+                    '$a===' => "'str'|1",
+                    '$b===' => "'str'",
+                ],
+            ],
+            'classStringOrTemplateIsBoundToTheClassOfAClassString' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T>|T $m
+                     * @return list<T>
+                     */
+                    function g(mixed $m): array { return []; }
+
+                    /** @var Foo|class-string<Foo> $u */
+                    $u = new Foo();
+
+                    $literal = g(Foo::class);
+                    $union = g($u);
+                    $object = g(new Foo());',
+                'assertions' => [
+                    '$literal===' => 'list<Foo>',
+                    '$union===' => 'list<Foo>',
+                    '$object===' => 'list<Foo>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringAndTemplateParamsAreBoundByBothArguments' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T> $c
+                     * @param T $o
+                     * @return list<T>
+                     */
+                    function g(string $c, mixed $o): array { return []; }
+
+                    /**
+                     * @template T
+                     * @param class-string<T>|T $a
+                     * @param class-string<T>|T $b
+                     * @return list<T>
+                     */
+                    function h(mixed $a, mixed $b): array { return []; }
+
+                    $r = g(Foo::class, new Bar());
+                    $s = h(Foo::class, new Bar());',
+                'assertions' => [
+                    '$r===' => 'list<Bar|Foo>',
+                    '$s===' => 'list<Bar|Foo>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAnotherTemplateLeavesTheClassStringToTheTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /**
+                     * @template T
+                     * @template U of object
+                     * @param class-string<U>|T $x
+                     * @return T
+                     */
+                    function two(mixed $x): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T of string
+                     * @template U of object
+                     * @param class-string<U>|T $x
+                     * @return array{T, U}
+                     */
+                    function twos(string $x): array { throw new Exception(); }
+
+                    $t = two(Foo::class);
+                    $tu = twos(Foo::class);',
+                'assertions' => [
+                    '$t===' => 'Foo::class',
+                    '$tu===' => 'list{Foo::class, Foo}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrListOfTemplateIsBoundByEachArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T> $a
+                     * @param T|list<T> $b
+                     * @return list<T>
+                     */
+                    function h($a, $b): array { return []; }
+
+                    $listFirst = h([1], "x");
+                    $listSecond = h("x", [1]);
+                    $bothLists = h([1], ["x"]);
+                    $noList = h(1, "x");',
+                'assertions' => [
+                    '$listFirst===' => 'list<\'x\'|1>',
+                    '$listSecond===' => 'list<\'x\'|1>',
+                    '$bothLists===' => 'list<\'x\'|1>',
+                    '$noList===' => 'list<\'x\'|1>',
+                ],
+            ],
+            'classStringOrObjectTemplateKeepsTheObjectOfTheArgument' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T as object
+                     * @param class-string<T>|T $m
+                     * @return T
+                     */
+                    function o(mixed $m): object { throw new Exception(); }
+
+                    /** @var class-string<Foo>|Bar $classOrObject */
+                    $classOrObject = new Bar();
+
+                    $r = o($classOrObject);',
+                'assertions' => [
+                    '$r===' => 'Bar|Foo',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfATemplateIsTheTypeOfTheArgumentBindingIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param-out T $var
+                     */
+                    function set_value(mixed &$var, mixed $value): void {
+                        $var = $value;
+                    }
+
+                    function example(): int {
+                        set_value($a, 100);
+                        set_value($b, 123);
+
+                        return $a + $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundNamingATemplateDeclaredAfterIt' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get();
+                    }
+
+                    /** @implements Box<int> */
+                    final class IntBox implements Box {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class Store {
+                        /**
+                         * @template TBox of Box<TValue>
+                         * @template TValue
+                         * @param class-string<TBox> $type
+                         * @return list<TValue>
+                         */
+                        public function get(string $type): array {
+                            return [];
+                        }
+                    }
+
+                    /**
+                     * @template TBox of Box<TValue>
+                     * @template TValue of int
+                     * @param TBox $box
+                     * @return TValue
+                     */
+                    function valueOf(Box $box) {
+                        return $box->get();
+                    }
+
+                    $list = (new Store())->get(IntBox::class);
+                    $value = valueOf(new IntBox());',
+                'assertions' => [
+                    '$list===' => 'list<int>',
+                    '$value===' => 'int',
+                ],
+            ],
+            'templateBoundNamingATemplateDeclaredBeforeAndAfterIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @return T */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @template TB of Box<TC>
+                     * @template TC of int
+                     * @template TD of Box<TB>
+                     * @param TD $d
+                     */
+                    function dep(Box $d): void {
+                        takesInt($d->get()->get());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'templateBoundNamingALaterTemplateWithABoundOfItsOwn' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get();
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @template TBox of Box<TValue>
+                     * @template TValue of int
+                     * @param TBox $box
+                     */
+                    function forwardOrder(Box $box): void {
+                        takesInt($box->get());
+                    }
+
+                    /**
+                     * @template TValue of int
+                     * @template TBox of Box<TValue>
+                     * @param TBox $box
+                     */
+                    function declaredOrder(Box $box): void {
+                        takesInt($box->get());
+                    }
+
+                    /**
+                     * @template TA of Box<TB>
+                     * @template TB of Box<TC>
+                     * @template TC of int
+                     * @param TA $a
+                     */
+                    function chain(Box $a): void {
+                        takesInt($a->get()->get());
+                    }
+
+                    /**
+                     * @template TA of Box<TB>
+                     * @template TB of Box<TA>
+                     * @param TA $a
+                     */
+                    function cycle(Box $a): void {
+                        $a->get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateBoundNamingAnEarlierTemplateWithAForwardBound' => [
+                'code' => '<?php
+                    /** @template-covariant TValue */
+                    interface Box {
+                        /** @return TValue */
+                        public function get();
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @template TB of Box<TC>
+                     * @template TC of int
+                     * @template TD of Box<TB>
+                     * @param TD $d
+                     */
+                    function dep(Box $d): void {
+                        takesInt($d->get()->get());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unboundedTemplateIsBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is int ? string : int)
+                     */
+                    function format(int|string $value): int|string {
+                        return is_int($value) ? (string) $value : strlen($value);
+                    }
+
+                    $a = format(5);
+                    $b = format("x");',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplateIsBoundedByNullableNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value = null): ?int {
+                        return $value;
+                    }
+
+                    $a = id(null);
+                    $b = id(5);',
+                'assertions' => [
+                    '$a===' => 'null',
+                    '$b===' => '5',
+                ],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'unboundedTemplateOfParamsWithDifferentNativeTypesStaysUnbounded' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function either(int $a, string $b): mixed {
+                        return $a;
+                    }
+
+                    $a = either(1, "a");',
+                'assertions' => [
+                    '$a===' => '\'a\'|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplateInsideParamTypeStaysUnbounded' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param array<T> $b
+                     * @return T
+                     */
+                    function first(int $a, array $b): mixed {
+                        return $a;
+                    }
+
+                    $a = first(1, ["a"]);',
+                'assertions' => [
+                    '$a===' => '\'a\'|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplateWithDefaultIsNotBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T = string
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value = 5): int {
+                        return $value;
+                    }',
+            ],
+            'classTemplateIsNotBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set(int $value): void {}
+                    }
+
+                    /** @param Box<string> $box */
+                    function takesStringBox(Box $box): void {}',
+            ],
+            'unboundedTemplateIsBoundedByNativeReturnType' => [
+                'code' => '<?php
+                    interface Shape {}
+                    final class Circle implements Shape {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function create(string $class): Shape {
+                        return new $class();
+                    }
+
+                    $circle = create(Circle::class);',
+                'assertions' => [
+                    '$circle===' => 'Circle',
+                ],
+            ],
+            'voidReturnDoesNotBoundTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<T> $values
+                     * @return T
+                     */
+                    function first(array $values): void {}
+
+                    first(["x"]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnType'],
+            ],
+            'staticReturnDoesNotBoundTemplate' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @template T
+                         * @param list<T> $values
+                         * @return T
+                         */
+                        public function pick(array $values): static {
+                            return $values[0];
+                        }
+                    }
+                    final class Child extends Base {}
+
+                    $child = (new Base())->pick([new Child()]);',
+                'assertions' => [
+                    '$child===' => 'Child',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isStringOfATemplateBoundedByNumericNarrowsItToANumericString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of numeric
+                     * @param T $n
+                     * @return T
+                     */
+                    function keepString($n) {
+                        if (is_string($n)) {
+                            /** @var numeric-string */
+                            $s = $n;
+                            echo $s;
+                        }
+                        return $n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeCheckOfATemplateBoundedByScalarTypesCanHold' => [
+                'code' => '<?php
+                    /**
+                     * @template T of bool|int|float|string
+                     * @param T $i
+                     */
+                    function isBool(bool|int|float|string $i): bool {
+                        return is_bool($i);
+                    }
+
+                    /**
+                     * @template T of bool|int|float|string
+                     * @param T $i
+                     */
+                    function isInt(bool|int|float|string $i): bool {
+                        return is_int($i);
+                    }
+
+                    /**
+                     * @template T of numeric
+                     * @param T $i
+                     */
+                    function isIntOfNumeric(int|float|string $i): bool {
+                        return is_int($i);
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $i
+                     */
+                    function isNumericOfArrayKey(int|string $i): bool {
+                        return is_numeric($i);
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $i
+                     */
+                    function isScalarOfArrayKey(int|string $i): bool {
+                        return is_scalar($i);
+                    }
+
+                    /**
+                     * @template T of int<0, 10>
+                     * @param T $i
+                     */
+                    function isNumericOfIntRange(int $i): bool {
+                        return is_numeric($i);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isCallableLeavesOutATemplateOfAClassWithoutInvoke' => [
+                'code' => '<?php
+                    /**
+                     * @template E of Exception
+                     * @param E|(callable():E)|null $exception
+                     */
+                    function fail(callable|Exception|null $exception = null): never {
+                        if (is_callable($exception)) {
+                            $exception = $exception();
+                        }
+
+                        throw $exception ?? new RuntimeException("No value");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'isCallableKeepsATemplateOfANonFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    /**
+                     * @template E of Exception
+                     * @param E $exception
+                     */
+                    function check($exception): bool {
+                        if (is_callable($exception)) {
+                            return (bool) $exception();
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureOfATemplateWithANullDefaultOfTheSameTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @param Closure(T,mixed):bool|null $callback
+                         * @param T|null $default
+                         * @return T|null
+                         */
+                        public function last(?Closure $callback = null, $default = null) {
+                            return $default;
+                        }
+                    }
+
+                    /** @var Collection<array> $collection */
+                    $collection = new Collection();
+                    $collection->last(function (array $_item): bool {
+                        return true;
+                    });',
+            ],
+            'argumentThatIsAnAtomOfAUnionWithATemplateStillBindsIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|string $x
+                     * @return T
+                     */
+                    function withString($x) { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param T|array<int, string> $x
+                     * @return T
+                     */
+                    function withArray($x) { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param T|1 $x
+                     * @return T
+                     */
+                    function withLiteral($x) { throw new Exception(); }
+
+                    /** @param array<int, string> $arr */
+                    function check(string $s, array $arr): void {
+                        $a = withString($s);
+                        $b = withArray($arr);
+                        $c = withLiteral(1);
+
+                        /** @psalm-check-type-exact $a = string */
+                        /** @psalm-check-type-exact $b = array<int, string> */
+                        /** @psalm-check-type-exact $c = 1 */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalAtomsBesideATemplateBindTheOtherLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|1|2|"a" $x
+                     * @return T
+                     */
+                    function withLiterals($x) { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param callable(): (T|1|2) $c
+                     * @return T
+                     */
+                    function fromCallable(callable $c) { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function call(callable $c) { return $c(); }
+
+                    /**
+                     * @param 1|2|3|"a"|"b" $v
+                     * @param int-mask<1, 2, 4> $mask
+                     */
+                    function check($v, int $mask): void {
+                        $a = withLiterals($v);
+                        $b = fromCallable(fn() => $v);
+                        $c = call(fn() => $mask);
+                        $d = withLiterals(1.0);
+
+                        /** @psalm-check-type-exact $a = 3|"b" */
+                        /** @psalm-check-type-exact $b = 3|"a"|"b" */
+                        /** @psalm-check-type-exact $c = 0|1|2|3|4|5|6|7 */
+                        /** @psalm-check-type-exact $d = 1.0 */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'defaultNullOfATemplateOrNullParamDoesNotBoundTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure(T):void $callback
+                     * @param T|null $default
+                     */
+                    function withDefault(Closure $callback, $default = null): void {}
+
+                    /**
+                     * @template T
+                     * @param T|null $value
+                     * @return T
+                     */
+                    function identity($value) {
+                        return $value;
+                    }
+
+                    withDefault(function (array $_item): void {});
+                    $null = identity(null);
+                    $one = identity(1);',
+                'assertions' => [
+                    '$null===' => 'null',
+                    '$one===' => '1',
+                ],
+            ],
+            'classStringOfAFinalClassKeepsItsTypeWhereTheValueIsNotItsClassConstant' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var class-string<Foo> $class */
+                    $class = (string) getenv("CLASS");
+
+                    // class names are case-insensitive: `foo` is a class-string<Foo>
+                    $inner = $class !== Foo::class ? $class : null;',
+                'assertions' => [
+                    '$inner===' => 'class-string<Foo>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOfIntKeptWhenIdenticalToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $a
+                     * @return T
+                     */
+                    function run(int $a): int {
+                        if ($a === 5) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateOfFloatKeptWhenIdenticalToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T of float
+                     * @param T $a
+                     * @return T
+                     */
+                    function run(float $a): float {
+                        if ($a === 1.5) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateOfStringKeptWhenIdenticalToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $a
+                     * @return T
+                     */
+                    function run(string $a): string {
+                        if ($a === "a") {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateOfFloatOrStringKeptWhenIdenticalToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T of float|string
+                     * @param T $a
+                     * @return T
+                     */
+                    function run($a) {
+                        if ($a === "a") {
+                            return $a;
+                        }
+
+                        if ($a === 1.5) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateOfLiteralStringsKeptWhenIdenticalToOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "a"|"b"
+                     * @param T $a
+                     * @return T
+                     */
+                    function run(string $a): string {
+                        if ($a === "a") {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'unboundedTemplateKeptWhenIdenticalToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @return T
+                     */
+                    function run($a) {
+                        if ($a === 5) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateKeptWhenLooselyEqualToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T of float
+                     * @param T $a
+                     * @return T
+                     */
+                    function runFloat(float $a): float {
+                        if ($a == 1.5) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $a
+                     * @return T
+                     */
+                    function runString(string $a): string {
+                        if ($a == "a") {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateKeptWhenNotIdenticalToALiteralIsExcluded' => [
+                'code' => '<?php
+                    /**
+                     * @template T of float
+                     * @param T $a
+                     * @return T
+                     */
+                    function run(float $a): float {
+                        if ($a !== 1.5) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'nullKeptNextToAMixedTemplateLooselyEqualToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $a
+                     */
+                    function run($a): void {
+                        if ($a == 0) {
+                            if ($a === null) {}
+                        }
+                    }',
+            ],
+            'everyTemplateOfAUnionKeptWhenIdenticalToALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @template U of string
+                     * @param T|U $a
+                     * @return T|U
+                     */
+                    function run($a) {
+                        if ($a === "a") {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'templateOfEnumKeptWhenIdenticalToACase' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /**
+                     * @template T of Suit
+                     * @param T $a
+                     * @return T
+                     */
+                    function run(Suit $a): Suit {
+                        if ($a === Suit::Hearts) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'typePredicatesOnATemplateBoundedByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $v
+                     */
+                    function f($v): int {
+                        $count = 0;
+
+                        if (is_string($v)) {
+                            $count++;
+                        }
+
+                        if (is_int($v)) {
+                            $count++;
+                        }
+
+                        if (is_float($v)) {
+                            $count++;
+                        }
+
+                        if (is_numeric($v)) {
+                            $count++;
+                        }
+
+                        if (is_scalar($v)) {
+                            $count++;
+                        }
+
+                        if (is_bool($v)) {
+                            $count++;
+                        }
+
+                        if ($v === true) {
+                            $count++;
+                        }
+
+                        if ($v === false) {
+                            $count++;
+                        }
+
+                        if (is_object($v)) {
+                            $count++;
+                        }
+
+                        if (is_array($v)) {
+                            $count++;
+                        }
+
+                        if (is_callable($v)) {
+                            $count++;
+                        }
+
+                        return $count;
+                    }',
+            ],
+            'classStringTemplateOfAParamUsedInAConditionalReturnType' => [
+                'code' => '<?php
+                    class Container {
+                        /**
+                         * @template T of object
+                         * @param null|class-string<T> $type
+                         * @return ($type is class-string ? T : null)
+                         */
+                        public function get(string|null $type = null): object|null {
+                            if ($type === null) {
+                                return null;
+                            }
+
+                            return $this->make($type);
+                        }
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @return T
+                         */
+                        public function make(string $class): object {
+                            return new $class();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofNarrowsTheBoundOfATemplateParam' => [
+                'code' => '<?php
+                    class File {
+                        public ?string $filePath = null;
+                    }
+
+                    class SubFile extends File {}
+
+                    /**
+                     * @template T as string|File
+                     * @param T $file
+                     */
+                    function makeFileUrl(string|File $file): string {
+                        if ($file instanceof File) {
+                            return $file->filePath ?? "";
+                        }
+
+                        return "//file/" . $file;
+                    }
+
+                    /**
+                     * @template T as File|null
+                     * @param T $file
+                     * @return null
+                     */
+                    function nothingButNull(?File $file) {
+                        if ($file instanceof File) {
+                            throw new Exception();
+                        }
+
+                        return $file;
+                    }
+
+                    /**
+                     * @template T as File|null
+                     * @param T $file
+                     * @return T
+                     */
+                    function unchangedWhenNothingIsRemoved(?File $file) {
+                        if ($file instanceof SubFile) {
+                            throw new Exception();
+                        }
+
+                        return $file;
+                    }
+
+                    /**
+                     * @template T as File
+                     * @param T $file
+                     * @return T
+                     */
+                    function boundStaysWhenItWouldBecomeEmpty(File $file) {
+                        if ($file instanceof File) {
+                            return $file;
+                        }
+
+                        return $file;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType', 'NoValue', 'UnevaluatedCode'],
+                'php_version' => '8.0',
+            ],
             'extractTypeParameterValue' => [
                 'code' => '<?php
                     /**
@@ -555,7 +1811,7 @@ final class FunctionTemplateTest extends TestCase
 
                     $i = (new SomeIterator())->getIterator();',
                 'assertions' => [
-                    '$i' => 'Traversable<mixed, mixed>',
+                    '$i' => 'Traversable[impure]<mixed, mixed>',
                 ],
             ],
             'upcastArrayToIterable' => [
@@ -1574,6 +2830,191 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'inferTemplateFromCallableReturningNullableList' => [
+                'code' => '<?php
+                    /**
+                     * @template TNode
+                     * @param callable(): (list<TNode>|null) $fetch
+                     * @return list<TNode>
+                     */
+                    function nullable(callable $fetch): array {
+                        return $fetch() ?? [];
+                    }
+
+                    /** @var list<int>|null $ints */
+                    $ints = null;
+                    $a = nullable(fn () => $ints);',
+                'assertions' => [
+                    '$a' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferTemplateFromNullableListParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T>|null $items
+                     * @return list<T>
+                     */
+                    function fromNullable($items): array {
+                        return $items ?? [];
+                    }
+
+                    /** @var list<int>|null $ints */
+                    $ints = null;
+                    $a = fromNullable($ints);',
+                'assertions' => [
+                    '$a' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferTemplateFromListOrFalseParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T>|false $items
+                     * @return list<T>
+                     */
+                    function fromFalsable($items): array {
+                        return $items === false ? [] : $items;
+                    }
+
+                    /** @var list<string>|false $strings */
+                    $strings = false;
+                    $a = fromFalsable($strings);',
+                'assertions' => [
+                    '$a' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferTemplateFromArrayOrFalseParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<T>|false $items
+                     * @return list<T>
+                     */
+                    function fromFalsableArray($items): array {
+                        return $items === false ? [] : array_values($items);
+                    }
+
+                    /** @var array<string, int>|false $map */
+                    $map = false;
+                    $a = fromFalsableArray($map);',
+                'assertions' => [
+                    '$a' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferTemplateFromNullableListInConstructor' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Coll {
+                        /**
+                         * @param list<T>|null $items
+                         */
+                        public function __construct(public ?array $items = null) {}
+                    }
+
+                    /** @var list<int>|null $ints */
+                    $ints = null;
+                    $a = new Coll($ints);',
+                'assertions' => [
+                    '$a' => 'Coll<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'subtractArrayFromTemplateUnionWithArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|array $var
+                     * @return T
+                     */
+                    function notArray($var) {
+                        if (\is_array($var)) {
+                            throw new \InvalidArgumentException("");
+                        }
+
+                        return $var;
+                    }
+
+                    /** @var array<string>|int $in */
+                    $in = 1;
+                    $a = notArray($in);',
+                'assertions' => [
+                    '$a' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferTemplateFromTemplateOrListUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T> $var
+                     * @return list<T>
+                     */
+                    function toList($var): array {
+                        return [];
+                    }
+
+                    /** @var int|list<int> $in */
+                    $in = 1;
+                    $a = toList($in);',
+                'assertions' => [
+                    '$a' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keepScalarBoundsForTemplateOrListUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T> $var
+                     * @return list<T>
+                     */
+                    function toList($var): array {
+                        return [];
+                    }
+
+                    /** @var int|string|list<int> $in */
+                    $in = 1;
+                    $a = toList($in);',
+                'assertions' => [
+                    '$a' => 'list<int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keepScalarBoundsForTemplateOrKeyedArrayUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|array<string, T> $var
+                     * @return list<T>
+                     */
+                    function toList($var): array {
+                        return [];
+                    }
+
+                    /** @var int|string|array<string, int> $in */
+                    $in = 1;
+                    $a = toList($in);',
+                'assertions' => [
+                    '$a' => 'list<int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateChildClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -1850,7 +3291,7 @@ final class FunctionTemplateTest extends TestCase
                     );
 
                     $test = $list->sortByArr(
-                        /** 
+                        /**
                          * @return list{0: mixed, 1: mixed}
                          */
                         static fn ($item): array => [$item, $item],
@@ -1930,6 +3371,7 @@ final class FunctionTemplateTest extends TestCase
                         /**
                          * @template T as TypeNode
                          * @param T $type
+                         * @param-out TypeNode $type
                          */
                         abstract protected function enterNode(TypeNode &$type): ?int;
                     }
@@ -1954,13 +3396,2194 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'functionTemplateDefaultForTemplateTheCallDoesNotInfer' => [
+                'code' => '<?php
+                    /**
+                     * @template TD = never
+                     * @param (callable(): TD)|null $d
+                     * @return string|TD
+                     */
+                    function get(?callable $d = null) {
+                        return "";
+                    }
+
+                    /**
+                     * @template T of bool = true
+                     * @param T $v
+                     * @return T
+                     */
+                    function flag(bool $v = true): bool {
+                        return $v;
+                    }
+
+                    /**
+                     * @template T = int
+                     * @return list<T>
+                     */
+                    function emptyListWithDefault(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @return list<T>
+                     */
+                    function emptyList(): array {
+                        return [];
+                    }
+
+                    /** @var mixed $m */
+                    $m = null;
+
+                    $omitted = get();
+                    $null = get(null);
+                    $int = get(fn(): int => 1);
+                    $mixed = get(fn(): mixed => $m);
+                    $flag = flag();
+                    $with_default = emptyListWithDefault();
+                    $without_default = emptyList();',
+                'assertions' => [
+                    '$omitted===' => 'string',
+                    '$null===' => 'string',
+                    '$int===' => '1|string',
+                    '$mixed===' => 'mixed',
+                    '$flag===' => 'true',
+                    '$with_default===' => 'list<int>',
+                    '$without_default===' => 'array<never, never>',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'functionTemplateBoundUsingTemplateDeclaredWithAnotherTagPrefix' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /**
+                     * @psalm-template T of object
+                     * @template U of T
+                     * @param U $value
+                     * @return U
+                     */
+                    function same(object $value): object {
+                        return $value;
+                    }
+
+                    $foo = same(new Foo());',
+                'assertions' => [
+                    '$foo===' => 'Foo',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionTemplateDefaultNamingEarlierTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U = list<T>
+                     * @param T $t
+                     * @param (callable(T): U)|null $cb
+                     * @return U
+                     */
+                    function wrap(mixed $t, ?callable $cb = null): mixed {
+                        throw new Exception();
+                    }
+
+                    $default = wrap(1);
+                    $inferred = wrap("s", fn(string $s): bool => true);',
+                'assertions' => [
+                    '$default===' => 'list<1>',
+                    '$inferred===' => 'true',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionTemplateDefaultYieldsToArgumentEvidence' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template R = T
+                     * @param list<T> $list
+                     * @param (callable(T): R)|null $f
+                     * @return list<R>
+                     */
+                    function mapOr(array $list, ?callable $f = null): array {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T = string
+                     * @param callable(T): void $cb
+                     * @return T
+                     */
+                    function fromCallbackParam(callable $cb): mixed {
+                        throw new Exception();
+                    }
+
+                    $default = mapOr([1, 2]);
+                    $null = mapOr([1, 2], null);
+                    $closure = mapOr([1, 2], fn($x) => [$x]);
+                    $upper_bound = fromCallbackParam(function (int $i): void {});',
+                'assertions' => [
+                    '$default===' => 'list<1|2>',
+                    '$null===' => 'list<1|2>',
+                    '$closure===' => 'list<list{1|2}>',
+                    '$upper_bound===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'firstClassCallableOfFunctionWithTemplateDefault' => [
+                'code' => '<?php
+                    /**
+                     * @template T = int
+                     * @return list<T>
+                     */
+                    function emptyListWithDefault(): array {
+                        return [];
+                    }
+
+                    $callable = emptyListWithDefault(...);',
+                'assertions' => [
+                    '$callable===' => 'Closure[impure]():list<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateDefaultIsNotUsedForAnArgumentWithoutTemplateInformation' => [
+                'code' => '<?php
+                    /**
+                     * @template T = int
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function callIt(callable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @psalm-mutable
+                     * @template V
+                     */
+                    final class Coll {
+                        /** @var list<V> */
+                        public array $items = [];
+                    }
+
+                    /**
+                     * @template T = int
+                     * @param Coll<T> $c
+                     * @return T
+                     */
+                    function first(Coll $c): mixed {
+                        return $c->items[0];
+                    }
+
+                    /**
+                     * @psalm-mutable
+                     * @template T
+                     */
+                    interface Promise {
+                        /**
+                         * @psalm-impure
+                         * @template TResult = T
+                         * @param (callable(T): TResult)|null $f
+                         * @return Promise<TResult>
+                         */
+                        public function then(?callable $f = null): Promise;
+                    }
+
+                    /** @var callable $callable */
+                    $callable = null;
+                    /** @var Coll $bare */
+                    $bare = new Coll();
+                    /** @var Promise<int> $promise */
+                    $promise = null;
+
+                    $called = callIt($callable);
+                    $first = first($bare);
+                    $then = $promise->then($callable);',
+                'assertions' => [
+                    '$called===' => 'mixed',
+                    '$first===' => 'mixed',
+                    '$then===' => 'Promise<mixed>',
+                ],
+                'ignored_issues' => ['MixedArgumentTypeCoercion', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'templateDefaultsFollowTheDeclarationOrderAcrossTagForms' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-template T = int
+                     * @template U = list<T>
+                     * @return U
+                     */
+                    function f(): mixed {
+                        throw new Exception();
+                    }
+
+                    final class C {
+                        /**
+                         * @phpstan-template T = string
+                         * @template U = array{T}
+                         * @return U
+                         */
+                        public static function m(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    $function = f();
+                    $method = C::m();',
+                'assertions' => [
+                    '$function===' => 'list<int>',
+                    '$method===' => 'list{string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateDefaultNeedsEveryArgumentForTheTemplateToNameNone' => [
+                'code' => '<?php
+                    /**
+                     * @template T = int
+                     * @param (callable(): T)|null $a
+                     * @param (callable(): T)|null $b
+                     * @return T
+                     */
+                    function two(?callable $a, ?callable $b): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @var callable $callable */
+                    $callable = null;
+
+                    $nulls = two(null, null);
+                    $null_then_bare = two(null, $callable);
+                    $bare_then_null = two($callable, null);',
+                'assertions' => [
+                    '$nulls===' => 'int',
+                    '$null_then_bare===' => 'mixed',
+                    '$bare_then_null===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedArgumentTypeCoercion', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'templateDefaultIgnoresWhatAnArgumentSaysAboutOtherTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T = int
+                     * @template U
+                     * @param (callable(): T)|list<U> $value
+                     * @return array{T, U}
+                     */
+                    function select(callable|array $value): array {
+                        throw new Exception();
+                    }
+
+                    $selected = select([true]);',
+                'assertions' => [
+                    '$selected===' => 'list{int, true}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateDefaultNeedsAnArgumentThatCannotBeForTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T = int
+                     * @template U
+                     * @param (callable(): T)|U $value
+                     * @return T
+                     */
+                    function either(mixed $value): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @var callable $callable */
+                    $callable = null;
+                    /** @var mixed $mixed */
+                    $mixed = null;
+                    /** @var Closure|int $closure_or_int */
+                    $closure_or_int = null;
+
+                    $from_callable = either($callable);
+                    $from_mixed = either($mixed);
+                    $from_int = either(5);
+                    $from_closure_or_int = either($closure_or_int);',
+                'assertions' => [
+                    '$from_callable===' => 'mixed',
+                    '$from_mixed===' => 'mixed',
+                    '$from_int===' => 'int',
+                    '$from_closure_or_int===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'templateDefaultsFollowTheDeclarationOrderWhenAPrefixedTagComesLater' => [
+                'code' => '<?php
+                    /**
+                     * @template T = int
+                     * @psalm-template U = list<T>
+                     * @return U
+                     */
+                    function f(): mixed {
+                        throw new Exception();
+                    }
+
+                    $value = f();',
+                'assertions' => [
+                    '$value===' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateDefaultUsingKeyOfAnEarlierTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of array-key = key-of<T>
+                     * @param T $array
+                     * @param (callable(): K)|null $pick
+                     * @return K
+                     */
+                    function firstKey(array $array, ?callable $pick = null): int|string {
+                        throw new Exception();
+                    }
+
+                    $key = firstKey(["x" => 1]);',
+                'assertions' => [
+                    '$key===' => '\'x\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateDefaultNamingParent' => [
+                'code' => '<?php
+                    class Par {}
+
+                    final class Child extends Par {
+                        /**
+                         * @template R of Par = parent
+                         * @return R
+                         */
+                        public function make(): Par {
+                            throw new Exception();
+                        }
+                    }
+
+                    $made = (new Child())->make();',
+                'assertions' => [
+                    '$made===' => 'Par',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringTemplateAcceptsChildOfListenerBound' => [
+                'code' => '<?php
+                    class Event {}
+                    abstract class ARemoteWipeEvent extends Event {}
+                    class RemoteWipeStarted extends ARemoteWipeEvent {}
+
+                    /**
+                     * @template T of Event
+                     */
+                    interface IEventListener {
+                        /** @param T $event */
+                        public function handle(Event $event): void;
+                    }
+
+                    /**
+                     * @implements IEventListener<ARemoteWipeEvent>
+                     */
+                    class RemoteWipeListener implements IEventListener {
+                        public function handle(Event $event): void {}
+                    }
+
+                    /**
+                     * @template T of Event
+                     * @param class-string<T> $eventName
+                     * @param class-string<IEventListener<T>> $className
+                     */
+                    function addListener(string $eventName, string $className): void {}
+
+                    addListener(RemoteWipeStarted::class, RemoteWipeListener::class);',
+            ],
+            'iterableTemplateFromSingleArgIterableSubclass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $items
+                     * @return list<TValue>
+                     */
+                    function returnChunk(iterable $items): array { return []; }
+
+                    /**
+                     * @template TValue
+                     * @extends ArrayObject<int, TValue>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class A extends ArrayObject {}
+
+                    /** @var A<string> $input */
+                    $input = new A();
+                    $a = returnChunk($input);',
+                'assertions' => [
+                    '$a' => 'list<string>',
+                ],
+            ],
+            'templateOfLiteralUnionNotNeverAfterIsArrayReturnAndUnrelatedCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "a"|list<"a">
+                     * @param T $var
+                     */
+                    function foo($var): void
+                    {
+                        if (is_array($var)) {
+                            foreach ($var as $v) {
+                                foo($v);
+                            }
+                            return;
+                        }
+
+                        if (!rand()) {
+                            return;
+                        }
+
+                        echo "$var";
+                    }',
+                'assertions' => [],
+            ],
+            'templateOrStringIsNotBoundToALiteralString' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|string $arg
+                     * @return T
+                     */
+                    function notString($arg) {
+                        if (is_string($arg)) {
+                            throw new Exception();
+                        }
+
+                        return $arg;
+                    }
+
+                    $foo = random_int(0, 1) ? "foobar" : [];
+                    $bar = notString($foo);',
+                'assertions' => [
+                    '$bar===' => 'array<never, never>',
+                ],
+            ],
+            'templateOrIntIsNotBoundToALiteralInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|int $arg
+                     * @return T
+                     */
+                    function notInt($arg) { throw new Exception(); }
+
+                    $r = notInt(random_int(0, 1) ? 5 : "x");',
+                'assertions' => [
+                    '$r===' => "'x'",
+                ],
+            ],
+            'templateOrStringStillTakesTheOtherTypesOfTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|string $arg
+                     * @return T
+                     */
+                    function notString($arg) { throw new Exception(); }
+
+                    /** @var int|"lit"|null $v */
+                    $v = 1;
+                    $r = notString($v);',
+                'assertions' => [
+                    '$r===' => 'int|null',
+                ],
+            ],
+            'templateOrObjectIsNotBoundToAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|object $arg
+                     * @return T
+                     */
+                    function notObject($arg) { throw new Exception(); }
+
+                    /** @var stdClass|array<string, int> $a */
+                    $a = new stdClass();
+                    $r = notObject($a);',
+                'assertions' => [
+                    '$r===' => 'array<string, int>',
+                ],
+            ],
+            'templateOrIntIsNotBoundToAnIntLiteralOfAMixedInput' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|int $arg
+                     * @return T
+                     */
+                    function notInt($arg) { throw new Exception(); }
+
+                    /** @var "x"|5 $b */
+                    $b = 5;
+                    $r = notInt($b);
+                    $single = notInt("lit");',
+                'assertions' => [
+                    '$r===' => '\'x\'',
+                    '$single===' => '\'lit\'',
+                ],
+            ],
+            'templateOrStringIsBoundToTheLiteralStringsWhenNothingElseIsLeft' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|string $arg
+                     * @return ArrayObject<int, T>
+                     */
+                    function wrap($arg) { throw new Exception(); }
+
+                    $w = wrap(random_int(0, 1) ? "a" : "b");',
+                'assertions' => [
+                    '$w===' => "ArrayObject<int, 'a'|'b'>",
+                ],
+            ],
+            'stringOrClassStringOfTheTemplateIsBoundByTheClassStringOfTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param string|class-string<T> $abstract
+                     * @return ($abstract is class-string<T> ? T : mixed)
+                     */
+                    function make($abstract) { throw new Exception(); }
+
+                    /** @var ArrayObject|class-string<ArrayObject> $h */
+                    $h = ArrayObject::class;
+                    $r = make($h);',
+                'assertions' => [
+                    '$r===' => 'ArrayObject[write-props]<array-key, mixed>',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+            ],
+            'templateOrIterableOfTheTemplateIsBoundByTheIterablesOfTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements IteratorAggregate<TKey, TValue>
+                     */
+                    final class Coll implements IteratorAggregate {
+                        public function getIterator(): Iterator { throw new Exception(); }
+
+                        /**
+                         * @template TWrapValue
+                         * @param iterable<array-key, TWrapValue>|TWrapValue $value
+                         * @return Coll<array-key, TWrapValue>
+                         */
+                        public static function wrap($value): Coll { throw new Exception(); }
+                    }
+
+                    /** @var Coll<array-key, mixed>|array<array-key, mixed> $in */
+                    $in = [];
+                    $w = Coll::wrap($in);',
+                'assertions' => [
+                    '$w===' => 'Coll<array-key, mixed>',
+                ],
+            ],
+            'methodClassStringTemplateTakesAClassOfItsBound' => [
+                'code' => '<?php
+                    interface Vehicle {}
+                    class Car implements Vehicle {}
+
+                    class Garage {
+                        /**
+                         * @template U of Vehicle
+                         * @param class-string<U> $class
+                         * @return list<U>
+                         */
+                        public function find(string $class): array { return []; }
+                    }
+
+                    $cars = (new Garage)->find(Car::class);',
+                'assertions' => [
+                    '$cars===' => 'list<Car>',
+                ],
+            ],
+            'methodTemplateBoundTakesAConstructedGenericOfASubtype' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    final class Finder {
+                        /**
+                         * @template TB of B
+                         * @param Coll<TB> $coll
+                         * @return TB
+                         */
+                        public function first(Coll $coll): B { return $coll->items[0]; }
+                    }
+
+                    $c = (new Finder)->first(new Coll([new C()]));
+                    $b = (new Finder)->first(new Coll([new B()]));',
+                'assertions' => [
+                    '$c===' => 'C',
+                    '$b===' => 'B',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundTakesATypeVariableFilledWithinItLater' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                        /** @param T $x */
+                        public function add($x): void { $this->items[] = $x; }
+                    }
+
+                    final class Taker {
+                        /**
+                         * @template TX of int
+                         * @param Box<TX> $box
+                         */
+                        public function take(Box $box): void {}
+                    }
+
+                    $box = new Box();
+                    (new Taker)->take($box);
+                    $box->add(5);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnOnArgumentOnlyCoercedToTheBoundKeepsTheBoundPartsItContains' => [
+                'code' => '<?php
+                    /** @return array|scalar */
+                    function arrayOrScalar() {
+                        return "";
+                    }
+
+                    /** @return array|int */
+                    function arrayOrInt() {
+                        return [];
+                    }
+
+                    $from_scalar = substr_replace(arrayOrScalar(), "x", 0, 1);
+                    $from_int = substr_replace(arrayOrInt(), "x", 0, 1);',
+                'assertions' => [
+                    '$from_scalar===' => 'array<array-key, string>|string',
+                    '$from_int===' => 'array<array-key, string>',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'PossiblyInvalidArgument'],
+            ],
+            'templateBoundByArgumentOnlyCoercedToTheBoundKeepsTheStringItContains' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|array<string>
+                     * @param T $value
+                     * @return T
+                     */
+                    function identity($value) {
+                        return $value;
+                    }
+
+                    /** @return array|scalar */
+                    function arrayOrScalar() {
+                        return "";
+                    }
+
+                    $value = identity(arrayOrScalar());',
+                'assertions' => [
+                    '$value===' => 'array<array-key, mixed>|string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
+            'templateBoundByArgumentOnlyCoercedToTheBoundKeepsTheBoundPartsItContains' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+
+                    /**
+                     * @template T of I|string
+                     * @param T $value
+                     * @return T
+                     */
+                    function identity($value) {
+                        return $value;
+                    }
+
+                    /** @return A|string */
+                    function aOrString() {
+                        return "";
+                    }
+
+                    /** @return object|string */
+                    function objectOrString() {
+                        return "";
+                    }
+
+                    /**
+                     * @template T of int|array
+                     * @param T $value
+                     * @return T
+                     */
+                    function intOrArray($value) {
+                        return $value;
+                    }
+
+                    /** @return float|array */
+                    function floatOrArray() {
+                        return [];
+                    }
+
+                    $from_a = identity(aOrString());
+                    $from_object = identity(objectOrString());
+                    $from_float = intOrArray(floatOrArray());',
+                'assertions' => [
+                    '$from_a===' => 'string',
+                    '$from_object===' => 'I|string',
+                    '$from_float===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'PossiblyInvalidArgument', 'InvalidScalarArgument'],
+            ],
+            'callableOfATemplateOfTheCallerKeepsItsUpperBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $cb
+                     * @return T
+                     */
+                    function fromCallback(callable $cb) { throw new Exception(); }
+
+                    /**
+                     * @template U of string
+                     * @param U $u
+                     */
+                    function g($u): void {
+                        /** @param U $x */
+                        $f = function ($x): void {};
+                        $r = fromCallback($f);
+                        takesString($r);
+                    }
+
+                    function takesString(string $s): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedParam', 'UnusedClosureParam'],
+                'php_version' => '8.2',
+            ],
+            'templateArgumentWithNoPartOfTheBoundIsNotNarrowedToTheBoundPartsItContains' => [
+                'code' => '<?php
+                    /**
+                     * @template T of (callable(string): mixed)|null
+                     * @param T $f
+                     * @return T
+                     */
+                    function take($f) {
+                        return $f;
+                    }
+
+                    /**
+                     * @template S of (callable(int): mixed)|null
+                     * @param S $f
+                     * @return callable(string): mixed
+                     */
+                    function forward($f): callable {
+                        $taken = take($f);
+                        return $taken ?? static fn(string $s): int => 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.0',
+            ],
+            'templateBoundByArgumentWithNoPartOfTheBoundKeepsTheBoundPartsItContains' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-string|array
+                     * @param T $value
+                     * @return T
+                     */
+                    function nonEmptyStringOrArray($value) {
+                        return $value;
+                    }
+
+                    /** @return scalar */
+                    function scalarValue() {
+                        return "";
+                    }
+
+                    function stringValue(): string {
+                        return "";
+                    }
+
+                    function intValue(): int {
+                        return 0;
+                    }
+
+                    $from_scalar = substr_replace(scalarValue(), "x", 0, 1);
+                    $from_string = nonEmptyStringOrArray(stringValue());
+                    $from_int = nonEmptyStringOrArray(intValue());',
+                'assertions' => [
+                    '$from_scalar===' => 'string',
+                    '$from_string===' => 'non-empty-string',
+                    '$from_int===' => 'array<array-key, mixed>|non-empty-string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'InvalidScalarArgument'],
+            ],
+            'templateUpperBoundByCallableParamWithNoPartOfTheBoundKeepsTheBoundPartsItContains' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-string|array
+                     * @param callable(T): void $callback
+                     * @return T
+                     */
+                    function fromCallback(callable $callback) {
+                        throw new Exception();
+                    }
+
+                    $value = fromCallback(function (string $s): void {});',
+                'assertions' => [
+                    '$value===' => 'non-empty-string',
+                ],
+            ],
+            'callableParamWithoutTheTypeArgumentsOfAGenericBoundDoesNotBindIt' => [
+                'code' => '<?php
+                    function f(string $dir_path): void {
+                        $iterator = new RecursiveDirectoryIterator($dir_path);
+                        $iterator = new RecursiveCallbackFilterIterator(
+                            $iterator,
+                            static function (mixed $current, mixed $_, RecursiveIterator $iterator): bool {
+                                return true;
+                            },
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+                'php_version' => '8.0',
+            ],
+            'callableParamTypedWithATemplateOfTheCallerRecordsAnUpperBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $cb
+                     * @return T
+                     */
+                    function fromCallback(callable $cb) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template U of string
+                     * @param U $u
+                     * @return U
+                     */
+                    function g($u) {
+                        /** @param U $x */
+                        $f = function ($x): void {};
+                        return fromCallback($f);
+                    }
+
+                    /** @template V of string */
+                    final class C {
+                        /** @return V */
+                        public function get() {
+                            /** @param V $x */
+                            $f = function ($x): void {};
+                            return fromCallback($f);
+                        }
+                    }',
+            ],
+            'templateUpperBoundByCallableParamOnlyCoercedToTheBoundKeepsTheBoundPartsItContains' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|array<string>
+                     * @param callable(T): void $callback
+                     * @return T
+                     */
+                    function fromCallback(callable $callback) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of string|array<string>
+                     * @param T $value
+                     * @param callable(T): void $callback
+                     * @return T
+                     */
+                    function withCallback($value, callable $callback) {
+                        return $value;
+                    }
+
+                    /**
+                     * @param callable(array|scalar): void $callback
+                     * @param string|array<string> $string_or_array
+                     */
+                    function takesArrayOrScalar(callable $callback, string $string, $string_or_array): void {
+                        $from_callback = fromCallback($callback);
+                        /** @psalm-check-type-exact $from_callback = array<array-key, mixed>|string */
+
+                        withCallback($string, $callback);
+                        withCallback($string_or_array, $callback);
+                    }',
+            ],
+            'omittedNullDefaultOfATemplateNoArgumentBindsIsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $x
+                     * @return T
+                     */
+                    function f($x = null) {
+                        return $x;
+                    }
+
+                    $a = f();',
+                'assertions' => [
+                    '$a===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateBoundedByNumericCanBeIdenticalToAString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of numeric
+                     * @param T $t
+                     */
+                    function f($t, string $s): void {
+                        if ($t === $s) {
+                            takesNumericString($t);
+                        }
+                    }
+
+                    /** @param numeric-string $s */
+                    function takesNumericString(string $s): void {}',
+            ],
+            'templateBoundIsNarrowedByAnIdenticalValueOfTheOtherSide' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takesPositiveInt(int $i): void {}
+                    /** @param list<string> $l */
+                    function takesListOfStrings(array $l): void {}
+                    /** @param numeric-string $s */
+                    function takesNumericString(string $s): void {}
+
+                    /**
+                     * @template T of positive-int
+                     * @param T $t
+                     */
+                    function e1($t, int $i): void {
+                        if ($i === $t) {
+                            takesPositiveInt($i);
+                        }
+                    }
+
+                    /**
+                     * @template T of list<string>
+                     * @param T $t
+                     */
+                    function e2($t, array $a): void {
+                        if ($a === $t) {
+                            takesListOfStrings($a);
+                        }
+                    }
+
+                    /**
+                     * @template T of numeric
+                     * @param T $t
+                     */
+                    function e3($t, string $s): void {
+                        if ($t === $s) {
+                            takesNumericString($s);
+                        }
+                    }
+
+                    /**
+                     * @template T of numeric
+                     * @param T $t
+                     */
+                    function e4($t): void {
+                        if (is_string($t)) {
+                            takesNumericString($t);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureReturningNullStillBindsATemplateOfTheCalledFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template X
+                     * @param callable(): X $f
+                     * @return X
+                     */
+                    function produce(callable $f) {
+                        return $f();
+                    }
+
+                    function maybe(): ?int {
+                        return null;
+                    }
+
+                    $a = produce(fn() => null);
+                    $b = produce(maybe(...));
+                    $c = array_map(fn(int $i) => null, [1, 2]);',
+                'assertions' => [
+                    '$a===' => 'null',
+                    '$b===' => 'int|null',
+                    '$c===' => 'list{null, null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnedClosureReturningNullAcceptedWhereTheTemplateAllowsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template TNullable of ?int
+                     */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private $value) {}
+
+                        /** @return Closure(): (T|null) */
+                        public function orNull(): Closure {
+                            return fn() => null;
+                        }
+
+                        /** @return Closure(): TNullable */
+                        public function nullableBound(): Closure {
+                            return fn() => null;
+                        }
+
+                        /** @return Closure(): ?string */
+                        public function nullableString(): Closure {
+                            return fn() => null;
+                        }
+
+                        /** @return Closure(): T */
+                        public function value(): Closure {
+                            return fn() => $this->value;
+                        }
+
+                        /** @return Closure(): Closure(): T */
+                        public function nested(): Closure {
+                            return fn() => fn() => $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullAcceptedAsTheDefaultOfATemplateParameterAndComparedWithIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T|int
+                     */
+                    function orZero($x = null) {
+                        return $x === null ? 0 : $x;
+                    }',
+            ],
+            'closureReturningNullAcceptedWhereTheFunctionTemplateAllowsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template TNullable of ?int
+                     * @param T $x
+                     * @param TNullable $y
+                     */
+                    function f($x, $y): void {
+                        /** @param callable(): (T|null) $f */
+                        $orNull = function (callable $f): void {};
+                        $orNull(fn() => null);
+                        $orNull(fn() => rand(0, 1) ? $x : null);
+
+                        /** @param callable(): TNullable $f */
+                        $nullableBound = function (callable $f): void {};
+                        $nullableBound(fn() => null);
+
+                        /** @param callable(): mixed $f */
+                        $anything = function (callable $f): void {};
+                        $anything(fn() => null);
+
+                        /** @param callable(): void $f */
+                        $noResult = function (callable $f): void {};
+                        $noResult(fn() => null);
+
+                        /** @param Closure(): T $f */
+                        $same = function (Closure $f): void {};
+                        $same(fn() => $x);
+                    }',
+            ],
+            'templateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{user_id: int}
+                     */
+                    function appendUser(array $data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $data
+                     * @return T&array{user_id: int}
+                     */
+                    function appendUserToAnything($data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<string, int> */
+                    $generic = [];
+
+                    $a = appendUser(["name" => "x"]);
+                    $b = appendUser($generic);
+                    $c = appendUserToAnything(["name" => "x"]);',
+                'assertions' => [
+                    '$a===' => "array{name: 'x', user_id: int}",
+                    '$b===' => 'array{user_id: int, ...<string, int>}',
+                    '$c===' => "array{name: 'x', user_id: int}",
+                ],
+            ],
+            'templateOfEmptyOrGenericArrayIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{user_id: int}
+                     */
+                    function appendUser(array $data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{id?: int}
+                     */
+                    function maybeId(array $data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<string, string> */
+                    $strings = [];
+
+                    $a = appendUser([]);
+                    $b = maybeId($strings);',
+                'assertions' => [
+                    '$a===' => 'array{user_id: int}',
+                    '$b===' => 'array{id?: never, ...<string, string>}',
+                ],
+            ],
+            'templateIntersectedWithArrayShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $data
+                     * @return T&array{a: int}&array{b: string}
+                     */
+                    function addAB($data): array {
+                        throw new RuntimeException();
+                    }
+
+                    $a = addAB(["c" => 1.0]);',
+                'assertions' => [
+                    '$a===' => 'array{a: int, b: string, c: float(1)}',
+                ],
+            ],
+            'paramOfTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T&array{id: int} $data
+                     * @return T&array{id: int}
+                     */
+                    function withId(array $data): array {
+                        $id = $data["id"];
+                        echo $id + 1;
+
+                        return $data;
+                    }
+
+                    $a = withId(["id" => 2, "name" => "x"]);',
+                'assertions' => [
+                    '$a===' => "array{id: 2, name: 'x'}",
+                ],
+            ],
+            'propertyOfTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     */
+                    final class Holder {
+                        /** @var T&array{id: int} */
+                        public array $v;
+
+                        /** @param T&array{id: int} $v */
+                        public function __construct(array $v) {
+                            $this->v = $v;
+                        }
+
+                        public function id(): int {
+                            return $this->v["id"];
+                        }
+                    }
+
+                    $a = (new Holder(["id" => 1, "n" => "x"]))->v;
+
+                    /** @var Holder<array{z: bool}> $holder */
+                    $holder = new Holder(["id" => 1, "z" => true]);
+                    $b = $holder->v;',
+                'assertions' => [
+                    '$a===' => "array{id: 1, n: 'x'}",
+                    '$b===' => 'array{id: int, z: bool}',
+                ],
+            ],
+            'docblockVarOfTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @param list<T> $list
+                     * @return Generator<int, int>
+                     */
+                    function ids(array $data, array $list): Generator {
+                        /** @var T&array{id: int} $data */
+                        $a = $data;
+                        yield $a["id"];
+
+                        /** @var T&array{id: int} $item */
+                        foreach ($list as $item) {
+                            yield $item["id"];
+                        }
+
+                        /** @var T&array{id: int} $b */
+                        $b = $data;
+                        yield $b["id"];
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     */
+                    function id(array $data): int {
+                        /** @var T&array{id: int} $data */
+                        return $data["id"];
+                    }',
+            ],
+            'nestedTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param list<T&array{id: int}> $rows
+                     */
+                    function firstId(array $rows): int {
+                        return $rows[0]["id"] ?? 0;
+                    }
+
+                    /**
+                     * @template T of array
+                     */
+                    final class Rows {
+                        /** @var array<array-key, T&array{id: int}> */
+                        public array $rows = [];
+
+                        public function firstId(): int {
+                            foreach ($this->rows as $row) {
+                                return $row["id"];
+                            }
+
+                            return 0;
+                        }
+                    }',
+            ],
+            'classTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     */
+                    final class Row {
+                        /** @param T $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return T&array{id: int} */
+                        public function withId(): array {
+                            throw new RuntimeException();
+                        }
+
+                        public function id(): int {
+                            return $this->withId()["id"];
+                        }
+                    }
+
+                    $a = (new Row(["name" => "x"]))->withId();',
+                'assertions' => [
+                    '$a===' => "array{id: int, name: 'x'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nonFirstGenericMemberInIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /**
+                     * @template TV
+                     * @param Marker&Box<TV> $x
+                     * @return TV
+                     */
+                    function unwrap($x): mixed {
+                        return $x->get();
+                    }
+
+                    /** @return Marker&Box<int> */
+                    function bm(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $a = unwrap(bm());',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'reversedIntersectionOrdersBetweenParamAndArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /**
+                     * @template TV
+                     * @param Marker&Box<TV> $x
+                     * @return TV
+                     */
+                    function unwrapMarkerFirst($x): mixed {
+                        return $x->get();
+                    }
+
+                    /**
+                     * @template TV
+                     * @param Box<TV>&Marker $x
+                     * @return TV
+                     */
+                    function unwrapBoxFirst($x): mixed {
+                        return $x->get();
+                    }
+
+                    /** @return Box<int>&Marker */
+                    function boxFirst(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Marker&Box<string> */
+                    function markerFirst(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $a = unwrapMarkerFirst(boxFirst());
+                    $b = unwrapBoxFirst(markerFirst());',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'concreteAndInheritedClassesInIntersectedGenericParam' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /** @implements Box<int> */
+                    final class IntBox implements Marker, Box {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @implements Box<string> */
+                    final class StringBox implements Box {
+                        public function get(): string {
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template TV
+                     * @param Marker&Box<TV> $x
+                     * @return TV
+                     */
+                    function unwrap($x): mixed {
+                        return $x->get();
+                    }
+
+                    /** @return Marker&StringBox */
+                    function markerAndSub(): StringBox {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return StringBox&Marker */
+                    function subAndMarker(): StringBox {
+                        throw new RuntimeException();
+                    }
+
+                    $a = unwrap(new IntBox());
+                    $b = unwrap(markerAndSub());
+                    $c = unwrap(subAndMarker());',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'multipleGenericMembersInIntersectionInAnyOrder' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface BoxA {
+                        /** @return T */
+                        public function getA(): mixed;
+                    }
+                    /** @template T */
+                    interface BoxB {
+                        /** @return T */
+                        public function getB(): mixed;
+                    }
+                    interface Marker {}
+
+                    /**
+                     * @template TA
+                     * @template TB
+                     * @param BoxA<TA>&BoxB<TB> $x
+                     * @return array{TA, TB}
+                     */
+                    function pair($x): array {
+                        return [$x->getA(), $x->getB()];
+                    }
+
+                    /**
+                     * @template TA
+                     * @template TB
+                     * @param Marker&BoxA<TA>&BoxB<TB> $x
+                     * @return array{TA, TB}
+                     */
+                    function markedPair($x): array {
+                        return [$x->getA(), $x->getB()];
+                    }
+
+                    /** @return BoxB<string>&BoxA<int> */
+                    function ba(): BoxA {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return BoxB<bool>&Marker&BoxA<float> */
+                    function mba(): BoxA {
+                        throw new RuntimeException();
+                    }
+
+                    $a = pair(ba());
+                    $b = markedPair(mba());',
+                'assertions' => [
+                    '$a===' => 'list{int, string}',
+                    '$b===' => 'list{float, bool}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonFirstIterableObjectWithPropertiesAndTemplateInIntersection' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @template TK
+                     * @template TV
+                     * @param Marker&iterable<TK, TV> $x
+                     * @return array{TK, TV}
+                     */
+                    function firstEntry($x): array {
+                        foreach ($x as $k => $v) {
+                            return [$k, $v];
+                        }
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template TV
+                     * @param Marker&object{value: TV} $x
+                     * @return TV
+                     */
+                    function getProp(object $x): mixed {
+                        return $x->value;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template TV
+                     * @param T&Box<TV> $x
+                     * @return list{T, TV}
+                     */
+                    function withBox(object $x): array {
+                        return [$x, $x->get()];
+                    }
+
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /** @return Marker&ArrayObject<string, int> */
+                    function ma(): ArrayObject {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Marker&object{value: bool} */
+                    function mo(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Marker&Box<int> */
+                    function mb(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $a = firstEntry(ma());
+                    $b = getProp(mo());
+                    $c = withBox(mb())[1];',
+                'assertions' => [
+                    '$a===' => 'list{string, int}',
+                    '$b===' => 'bool',
+                    '$c===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nestedUnionAndBoundedIntersectionsInferTemplate' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /** @template T */
+                    final class Outer {}
+
+                    /**
+                     * @template TV
+                     * @param Outer<Marker&Box<TV>> $x
+                     * @return TV
+                     */
+                    function unwrapOuter(Outer $x): mixed {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template TV
+                     * @param Marker&Box<TV> $x
+                     * @return Marker&Box<TV>
+                     */
+                    function identity($x): Box {
+                        return $x;
+                    }
+
+                    /**
+                     * @template TV
+                     * @template TBox of Marker&Box<TV>
+                     * @param TBox $x
+                     * @return TV
+                     */
+                    function unwrapBounded($x): mixed {
+                        return $x->get();
+                    }
+
+                    /** @return Outer<Box<int>&Marker> */
+                    function outerBox(): Outer {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (Marker&Box<int>)|(Marker&Box<string>) */
+                    function unionBox(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Marker&Box<float> */
+                    function floatBox(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $a = unwrapOuter(outerBox());
+                    $b = identity(unionBox());
+                    $c = unwrapBounded(floatBox());',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'Marker&Box<int|string>',
+                    '$c===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'rawBaseInIntersectionDoesNotLeakUnboundClassTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     */
+                    interface Selectable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @extends Selectable<TKey, T>
+                     */
+                    interface Collection extends Selectable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @implements Collection<TKey, T>
+                     * @implements Selectable<TKey, T>
+                     */
+                    final class ArrayCollection implements Collection, Selectable {
+                        /** @param array<TKey, T> $elements */
+                        public function __construct(array $elements = []) {}
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @implements Collection<TKey, T>
+                     * @implements Selectable<TKey, T>
+                     */
+                    final class PersistentCollection implements Collection, Selectable {
+                        /** @param Collection<TKey, T>&Selectable<TKey, T> $coll */
+                        public function __construct(Collection $coll) {}
+                    }
+
+                    /**
+                     * @param array<mixed> $items
+                     * @param (Collection&Selectable)|null $existing
+                     */
+                    function wrapCollection(?Collection $existing, array $items): void {
+                        $value = $existing ?? new ArrayCollection($items);
+
+                        $p = new PersistentCollection($value);
+                        /** @psalm-check-type-exact $p = PersistentCollection<array-key, mixed> */
+                        $x = $p;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     * @psalm-pure
+                     */
+                    function f($n): string {
+                        return $n . "x";
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'concatenatingATemplateBoundByAnObjectIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T as object
+                     * @param T $n
+                     */
+                    function f($n): string {
+                        return $n . "x";
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'isResourceOfATemplateBoundByIntIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_resource($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'classStringAndInvariantParamsOfDifferentClassesAreIncompatible' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T> $class
+                     * @param Box<T> $box
+                     */
+                    function inv(string $class, Box $box): void {}
+
+                    /** @var Box<A> $box */
+                    $box = new Box();
+                    inv(B::class, $box);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableOfATemplateOfTheCallerStillChecksItsArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $xs
+                     * @param callable(T): void $cb
+                     */
+                    function each(array $xs, callable $cb): void {}
+
+                    /**
+                     * @template U of string
+                     * @param U $u
+                     */
+                    function g($u): void {
+                        /** @param U $x */
+                        $f = function ($x): void {};
+                        each([1, 2], $f);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['UnusedParam', 'UnusedClosureParam'],
+                'php_version' => '8.2',
+            ],
+            'callableOfAListOfATemplateOfTheCallerStillChecksItsArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $xs
+                     * @param callable(T): void $cb
+                     */
+                    function each(array $xs, callable $cb): void {}
+
+                    /**
+                     * @template U of string
+                     * @param U $u
+                     */
+                    function g($u): void {
+                        /** @param list<U> $x */
+                        $f2 = function (array $x): void {};
+                        each([[1]], $f2);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['UnusedParam', 'UnusedClosureParam'],
+                'php_version' => '8.2',
+            ],
+            'callableParamTypedWithATemplateOfTheCallerIsCheckedAgainstTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $xs
+                     * @param callable(T): void $cb
+                     */
+                    function eachOf(array $xs, callable $cb): void {}
+
+                    /**
+                     * @template U of string
+                     * @param U $u
+                     */
+                    function g($u): void {
+                        /** @param U $x */
+                        $f = function ($x): void {};
+                        eachOf([1, 2], $f);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'callableParamTypedWithAListOfATemplateOfTheCallerIsCheckedAgainstTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $xs
+                     * @param callable(T): void $cb
+                     */
+                    function eachOf(array $xs, callable $cb): void {}
+
+                    /**
+                     * @template U of string
+                     * @param U $u
+                     */
+                    function g($u): void {
+                        /** @param list<U> $x */
+                        $f = function (array $x): void {};
+                        eachOf([[1]], $f);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'typeCheckOfATemplateWhoseBoundCantHoldTheTypeIsStillAContradiction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $s
+                     */
+                    function f($s): void {
+                        if (is_int($s)) {
+                            echo $s;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'isCallableOfATemplateOfAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Failure {}
+
+                    /**
+                     * @template E of Failure
+                     * @param E $exception
+                     */
+                    function check($exception): void {
+                        if (is_callable($exception)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'returnedClosureReturningNullForClosureReturningAClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @return Closure(): T */
+                        public function empty(): Closure {
+                            return fn() => null;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+            ],
+            'returnedClosureReturningNullForCallableReturningAFunctionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param K $key
+                     * @return callable(): K
+                     */
+                    function lazy($key): callable {
+                        return function () {
+                            return null;
+                        };
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+            ],
+            'nullInAListOfAFunctionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return list<T>
+                     */
+                    function listOfNull($x): array {
+                        return [null];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+            ],
+            'returnedClosureYieldingNullForGeneratorOfAClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @return Closure(): Generator<int, T> */
+                        public function values(): Closure {
+                            return function () {
+                                yield null;
+                            };
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+            ],
+            'returnedClosureReturningNullInAnIterableOfAClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @return Closure(): iterable<T> */
+                        public function values(): Closure {
+                            return fn() => [null];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:44',
+            ],
+            'closureReturningNullForCallableReturningAFunctionTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Source {
+                        /** @param callable(): T $f */
+                        public function __construct(private $f) {}
+
+                        /** @param callable(): T $f */
+                        public function replace(callable $f): void {
+                            $this->f = $f;
+                        }
+
+                        /** @return T */
+                        public function get(): mixed {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @param Source<X> $s
+                     */
+                    function reset_(Source $s): void {
+                        $s->replace(fn() => null);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:37',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureReturningNullForCallableReturningAClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Source {
+                        /** @param callable(): T $f */
+                        public function replace(callable $f): void {}
+
+                        public function clear(): void {
+                            $this->replace(fn() => null);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:44',
+            ],
+            'closurePossiblyReturningNullForCallableReturningAFunctionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @param callable(callable(): T): void $use
+                     */
+                    function f($x, callable $use): void {
+                        $use(fn() => rand(0, 1) ? $x : null);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:30',
+            ],
+            'functionReturningNullForCallableReturningAFunctionTemplate' => [
+                'code' => '<?php
+                    /** @return null */
+                    function nothing() {
+                        return null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(callable(): T): void $use
+                     */
+                    function f(callable $use): void {
+                        $use(nothing(...));
+                        $use(\'nothing\');
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodTemplateBoundStillReportsTheClassStringOfANonFinalClassThatWasExcluded' => [
+                'code' => '<?php
+                    interface StampInterface {}
+
+                    class Envelope {}
+
+                    final class Box {
+                        /**
+                         * @template TStamp of StampInterface
+                         * @param class-string<TStamp> $stampFqcn
+                         * @return TStamp|null
+                         */
+                        public function last(string $stampFqcn): ?StampInterface {
+                            return null;
+                        }
+                    }
+
+                    /** @param class-string<Envelope|StampInterface> $class */
+                    function handle(Box $box, string $class): void {
+                        if (Envelope::class !== $class) {
+                            $box->last($class);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'literalOutsideTheBoundOfATemplateIdenticalToIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "a"|"b"
+                     * @param T $a
+                     */
+                    function run(string $a): void {
+                        if ($a === "c") {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'literalTemplateIdenticalToItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "a"
+                     * @param T $a
+                     */
+                    function run(string $a): void {
+                        if ($a === "a") {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'otherTemplateIdenticalToALiteralIsNotTheReturnedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @template U of string
+                     * @param T|U $a
+                     * @return T
+                     */
+                    function run($a) {
+                        if ($a === "a") {
+                            return $a;
+                        }
+
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'otherIntTemplateIdenticalToALiteralIsNotTheReturnedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @template U of int
+                     * @param T|U $a
+                     * @return T
+                     */
+                    function run($a) {
+                        if ($a === 5) {
+                            return $a;
+                        }
+
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'stringNextToATemplateIdenticalToALiteralIsNotTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T|string $a
+                     * @return T
+                     */
+                    function run($a) {
+                        if ($a === "a") {
+                            return $a;
+                        }
+
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+            ],
+            'intNextToAnUnboundedTemplateIdenticalToALiteralIsNotTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|int $a
+                     * @return T
+                     */
+                    function run($a) {
+                        if ($a === 5) {
+                            return $a;
+                        }
+
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+            ],
+            'typePredicateImpossibleForATemplateBoundedByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @template U of T
+                     * @param U $v
+                     */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'templateBoundedByMixedIsBoundedByMixedAgainAfterABranchNarrowingIt' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @template I
+                     * @param I $foo
+                     */
+                    function bar($foo): void {
+                        if (!is_string($foo)) {}
+                        if (is_int($foo)) {}
+                        takesInt($foo);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Argument 1 of takesInt expects int, but parent type I:fn-bar as mixed provided',
+            ],
+            'templateBoundedByAUnionIsBoundedByItAgainAfterABranchNarrowingIt' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @template T of int|string
+                     * @param T $value
+                     */
+                    function baz($value): void {
+                        if (is_string($value)) {}
+                        if (is_int($value)) {}
+                        takesInt($value);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Argument 1 of takesInt expects int, but T:fn-baz as int|string provided',
+            ],
             'invalidTemplatedType' => [
                 'code' => '<?php
                     namespace FooFoo;
@@ -2573,6 +6196,583 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function test2(BType $_value): void {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'functionTemplateDefaultOutsideBoundNamingEarlierTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @template U of T = stdClass
+                     * @param T $t
+                     * @return U
+                     */
+                    function pick(object $t): object {
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:24 - The default stdClass of template U is not within its bound T:fn-pick as object',
+            ],
+            'methodTemplateDefaultUsingLaterTemplate' => [
+                'code' => '<?php
+                    final class C {
+                        /**
+                         * @template T of int = U
+                         * @template U of int = int
+                         * @return T
+                         */
+                        public function m(): int {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:28 - The default of template T uses template U, which is not declared before it, in docblock for C::m',
+            ],
+            'templateDefaultUsingKeyOfALaterTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K = key-of<U>
+                     * @template U of array = array{x: int}
+                     * @return K
+                     */
+                    function f(): mixed {
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default of template K uses template U, which is not declared before it, in docblock for f',
+            ],
+            'templateDefaultNamingAnUndefinedClass' => [
+                'code' => '<?php
+                    /**
+                     * @template T = Missing
+                     * @return T
+                     */
+                    function f(): mixed {
+                        throw new Exception();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - Class, interface or enum named Missing does not exist',
+            ],
+            'argumentOutsideNativeTypeOfUnboundedTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int|string $value): int|string {
+                        return $value;
+                    }
+
+                    id(1.5);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentOutsideNullableNativeTypeOfUnboundedTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(?int $value = null): ?int {
+                        return $value;
+                    }
+
+                    id("x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'argumentOutsideNativeTypeOfUnboundedTemplatePsalmParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param int|string $value
+                     * @psalm-param T $value
+                     * @return T
+                     */
+                    function id(int|string $value): int|string {
+                        return $value;
+                    }
+
+                    id(1.5);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplateOfCallerPassedToTemplateParamWithNativeType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value): int {
+                        return $value;
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $value
+                     */
+                    function caller($value): void {
+                        id($value);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+                'error_levels' => [],
+            ],
+            'mixedArgumentForUnboundedTemplateParamWithNativeType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value): int {
+                        return $value;
+                    }
+
+                    function f(mixed $m): void {
+                        id($m);
+                    }',
+                'error_message' => 'MixedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentOutsideNativeTypeOfUnboundedVariadicTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return list<T>
+                     */
+                    function ids(int ...$values): array {
+                        return array_values($values);
+                    }
+
+                    ids(1, 1.5);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'templateBoundedByTemplateBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function second(int $a, $b) {
+                        return $b;
+                    }
+
+                    second(1, "x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'explicitTemplateBoundIsKeptOverNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int|string $value): int|string {
+                        return $value;
+                    }
+
+                    id("x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'explicitMixedTemplateBoundIsKeptOverNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value): int {
+                        return $value;
+                    }
+
+                    id(0);',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+            ],
+            'classStringOutsideNativeReturnTypeOfUnboundedTemplate' => [
+                'code' => '<?php
+                    interface Shape {}
+                    final class Car {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function create(string $class): Shape {
+                        return new $class();
+                    }
+
+                    create(Car::class);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+            ],
+            'argumentOutsideNativeReturnTypeOfUnboundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param non-empty-array<T> $values
+                     * @return T
+                     */
+                    function first(array $values): int {
+                        return reset($values);
+                    }
+
+                    first(["x"]);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'nativeParamTypeBoundsTemplateBeforeNativeReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value): int|string {
+                        return $value;
+                    }
+
+                    id("x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundAfterTheClassStringOfAFinalClassWasExcluded' => [
+                'code' => '<?php
+                    interface StampInterface {}
+
+                    final class Envelope {
+                        /**
+                         * @template TStamp of StampInterface
+                         * @param class-string<TStamp> $stampFqcn
+                         * @return TStamp|null
+                         */
+                        public function last(string $stampFqcn): ?StampInterface {
+                            return null;
+                        }
+                    }
+
+                    /** @param class-string<Envelope|StampInterface> $class */
+                    function handle(Envelope $envelope, string $class): void {
+                        if (Envelope::class !== $class) {
+                            $envelope->last($class);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodClassStringTemplateRejectsAClassOutsideItsBound' => [
+                'code' => '<?php
+                    interface Vehicle {}
+
+                    class Garage {
+                        /**
+                         * @template U of Vehicle
+                         * @param class-string<U> $class
+                         * @return list<U>
+                         */
+                        public function find(string $class): array { return []; }
+                    }
+
+                    (new Garage)->find(Countable::class);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'methodOfAGenericClassClassStringTemplateRejectsAClassOutsideItsBound' => [
+                'code' => '<?php
+                    interface Vehicle {}
+
+                    /** @template T */
+                    class Garage {
+                        /**
+                         * @template U of Vehicle
+                         * @param class-string<U> $class
+                         * @return list<U>
+                         */
+                        public function find(string $class): array { return []; }
+                    }
+
+                    (new Garage)->find(Countable::class);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'methodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    final class B extends A {}
+
+                    final class Taker {
+                        /**
+                         * @template TB of B
+                         * @param Coll<TB> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    (new Taker)->take(new Coll([new A()]));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundRejectsATypeVariableFilledOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                        /** @param T $x */
+                        public function add($x): void { $this->items[] = $x; }
+                    }
+
+                    final class Taker {
+                        /**
+                         * @template TX of int
+                         * @param Box<TX> $box
+                         */
+                        public function take(Box $box): void {}
+                    }
+
+                    $box = new Box();
+                    $box->add("x");
+                    (new Taker)->take($box);',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundRejectsATypeVariableFilledOutsideItLater' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                        /** @param T $x */
+                        public function add($x): void { $this->items[] = $x; }
+                    }
+
+                    final class Taker {
+                        /**
+                         * @template TX of int
+                         * @param Box<TX> $box
+                         */
+                        public function take(Box $box): void {}
+                    }
+
+                    $box = new Box();
+                    (new Taker)->take($box);
+                    $box->add("x");',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overridingMethodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    final class B extends A {}
+
+                    /** @template T of A */
+                    class Foo {
+                        /**
+                         * @template TSub of T
+                         * @param Coll<TSub> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    /** @extends Foo<B> */
+                    final class Bar extends Foo {
+                        /**
+                         * @template TSub of B
+                         * @param Coll<TSub> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    (new Bar)->take(new Coll([new A()]));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedMethodTemplateBoundByAClassTemplateRejectsAConstructedGenericOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    final class B extends A {}
+
+                    /** @template T of A */
+                    class Foo {
+                        /**
+                         * @template TSub of T
+                         * @param Coll<TSub> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    /** @extends Foo<B> */
+                    final class Bar extends Foo {
+                        public function take($coll): void {}
+                    }
+
+                    (new Bar)->take(new Coll([new A()]));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByIntCannotBeIdenticalToAString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $t
+                     */
+                    function f($t, string $s): void {
+                        if ($t === $s) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'returnTemplateWithoutIntersectedArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{id: int}
+                     */
+                    function withId(array $data): array {
+                        return $data;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'argumentWithoutKeyOfIntersectedArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T&array{id: int} $data
+                     * @return T
+                     */
+                    function withId(array $data): array {
+                        return $data;
+                    }
+
+                    withId(["name" => "x"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'objectTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     * @return T&array{id: int}
+                     */
+                    function withId(object $o): array {
+                        throw new RuntimeException();
+                    }',
+                'error_message' => 'No value has all the types of the intersection',
+            ],
+            'nonFirstGenericIntersectionMissingMarker' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /**
+                     * @template TV
+                     * @param Marker&Box<TV> $x
+                     * @return TV
+                     */
+                    function unwrap($x): mixed {
+                        return $x->get();
+                    }
+
+                    /** @return Box<int> */
+                    function boxOnly(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    unwrap(boxOnly());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonFirstGenericIntersectionMissingBox' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /**
+                     * @template TV
+                     * @param Marker&Box<TV> $x
+                     * @return TV
+                     */
+                    function unwrap($x): mixed {
+                        return $x->get();
+                    }
+
+                    /** @return Marker */
+                    function markerOnly(): Marker {
+                        throw new RuntimeException();
+                    }
+
+                    unwrap(markerOnly());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonFirstGenericIntersectionViolatesTemplateConstraint' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+                    interface Marker {}
+
+                    /**
+                     * @template TV of int
+                     * @param Marker&Box<TV> $x
+                     * @return TV
+                     */
+                    function unwrapInt($x): int {
+                        return $x->get();
+                    }
+
+                    /** @return Marker&Box<string> */
+                    function stringBox(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    unwrapInt(stringBox());',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
         ];
     }

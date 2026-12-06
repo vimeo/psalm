@@ -10,6 +10,7 @@ use Psalm\Plugin\EventHandler\DynamicFunctionStorageProviderInterface;
 use Psalm\Plugin\EventHandler\FunctionExistenceProviderInterface;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
+use Psalm\Plugin\EventHandler\MethodCapabilitiesProviderInterface;
 use Psalm\Plugin\EventHandler\MethodExistenceProviderInterface;
 use Psalm\Plugin\EventHandler\MethodParamsProviderInterface;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
@@ -22,10 +23,14 @@ use Psalm\Plugin\RegistrationInterface;
 use function class_exists;
 use function is_subclass_of;
 
+/**
+ * @api
+ */
 final class PluginRegistrationSocket implements RegistrationInterface
 {
     /**
      * @internal
+     * @psalm-mutation-free
      */
     public function __construct(
         public readonly Config $config,
@@ -33,6 +38,9 @@ final class PluginRegistrationSocket implements RegistrationInterface
     ) {
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     #[Override]
     public function addStubFile(string $file_name): void
     {
@@ -70,6 +78,10 @@ final class PluginRegistrationSocket implements RegistrationInterface
 
         if (is_subclass_of($handler, MethodReturnTypeProviderInterface::class)) {
             $this->codebase->methods->return_type_provider->registerClass($handler);
+        }
+
+        if (is_subclass_of($handler, MethodCapabilitiesProviderInterface::class)) {
+            $this->codebase->methods->capabilities_provider->registerClass($handler);
         }
 
         if (is_subclass_of($handler, MethodParamsProviderInterface::class)) {

@@ -13,7 +13,9 @@
     errorBaseline="psalm-baseline.xml"
     allFunctionsGlobal="true"
     ensureOverrideAttribute="true"
+    suggestPurityAnnotations="true"
     allConstantsGlobal="true"
+    runTaintAnalysis="true"
     findUnusedPsalmSuppress="true"
     findUnusedBaselineEntry="true"
     findUnusedIssueHandlerSuppression="true"
@@ -21,12 +23,16 @@
     <stubs>
         <file name="stubs/phpparser.phpstub"/>
     </stubs>
+    <enableExtensions>
+        <extension name="zstd"/>
+    </enableExtensions>
     <projectFiles>
         <directory name="src"/>
         <directory name="tests"/>
         <directory name="examples"/>
         <file name="psalm"/>
         <file name="psalm-language-server"/>
+        <file name="psalm-mcp"/>
         <file name="psalm-plugin"/>
         <file name="psalm-refactor"/>
         <file name="psalm-review"/>
@@ -61,6 +67,7 @@
     <issueHandlers>
         <Trace errorLevel="error"/>
         <PossiblyNullOperand errorLevel="suppress"/>
+        <MissingAbstractPureAnnotation errorLevel="suppress"/>
 
         <DeprecatedMethod>
             <errorLevel type="suppress">
@@ -92,31 +99,6 @@
 
         <MissingThrowsDocblock errorLevel="info"/>
 
-        <PossiblyUnusedProperty>
-            <errorLevel type="suppress">
-                <file name="src/Psalm/Report.php"/>
-            </errorLevel>
-        </PossiblyUnusedProperty>
-
-        <PossiblyUnusedMethod>
-            <errorLevel type="suppress">
-                <directory name="src/Psalm/Plugin"/>
-                <directory name="src/Psalm/SourceControl/Git/"/>
-                <file name="src/Psalm/Internal/LanguageServer/Client/TextDocument.php"/>
-                <file name="src/Psalm/Internal/LanguageServer/Server/TextDocument.php"/>
-                <referencedMethod name="Psalm\Codebase::getParentInterfaces"/>
-                <referencedMethod name="Psalm\Codebase::getMethodParams"/>
-                <referencedMethod name="Psalm\Codebase::getMethodReturnType"/>
-                <referencedMethod name="Psalm\Codebase::getMethodReturnTypeLocation"/>
-                <referencedMethod name="Psalm\Codebase::getDeclaringMethodId"/>
-                <referencedMethod name="Psalm\Codebase::getAppearingMethodId"/>
-                <referencedMethod name="Psalm\Codebase::getOverriddenMethodIds"/>
-                <referencedMethod name="Psalm\Codebase::getCasedMethodId"/>
-                <referencedMethod name="Psalm\Codebase::createClassLikeStorage"/>
-                <referencedMethod name="Psalm\Codebase::isVariadic"/>
-                <referencedMethod name="Psalm\Codebase::getMethodReturnsByRef"/>
-            </errorLevel>
-        </PossiblyUnusedMethod>
 
         <InternalMethod>
             <errorLevel type="suppress">

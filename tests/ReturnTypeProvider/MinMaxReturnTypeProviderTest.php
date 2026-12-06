@@ -12,8 +12,11 @@ final class MinMaxReturnTypeProviderTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'literalInt' => [
             'code' => '<?php
@@ -52,6 +55,7 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 '$min' => 'int<0, max>',
                 '$max' => 'int<0, max>',
             ],
+            'ignored_issues' => ['DeprecatedFunction'],
         ];
     }
 }

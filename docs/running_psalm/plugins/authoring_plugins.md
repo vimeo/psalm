@@ -1,20 +1,35 @@
 # Authoring Plugins
 
+Maintaining a library rather than a standalone plugin? [Helping Psalm understand your library](../../annotating_code/library_authors.md) covers annotations, stubs and shipping a plugin inside your package.
+
 ## Quick start
 
 ### Using a template repository
 
-Head over to [plugin template repository](https://github.com/weirdan/psalm-plugin-skeleton) on GitHub, login and click `Use this template` button.
+Head over to [plugin template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, login and click `Use this template` button.
 
 ### Using skeleton project
 
-Run `composer create-project weirdan/psalm-plugin-skeleton:dev-master your-plugin-name` to quickly bootstrap a new plugin project in `your-plugin-name` folder. Make sure you adjust namespaces in `composer.json`, `Plugin.php` and `tests` folder.
+Run `composer create-project psalm/psalm-plugin-skeleton:dev-master your-plugin-name` to quickly bootstrap a new plugin project in `your-plugin-name` folder. Make sure you adjust namespaces in `composer.json`, `Plugin.php` and `tests` folder.
 
+## Psalm plugin API
+
+Backwards compatibility for the plugin API is now covered by a separate metapackage, [psalm/psalm-plugin-api](https://packagist.org/packages/psalm/psalm-plugin-api).  
+
+This is a separate, empty metapackage: its major version will be bumped every time a breaking change occurs within Psalm's plugin API; minors will also be bumped when adding new features to Psalm's plugin API.  
+
+Plugins, starting from the first stable release of v7, need to explicitly require a caret range (i.e. ^1, NOT 1.0.0) that package in order to avoid breaking changes during Psalm upgrades.  
+
+Plugins that support v7 betas can already require `0.x` versions of the package.  
+
+All plugin API versions with a list of contained breaking changes will be listed in the readme of [psalm/psalm-plugin-api](https://packagist.org/packages/psalm/psalm-plugin-api).  
 
 ## Stub files
 
 Stub files provide a way to override third-party type information when you cannot add Psalm's extended docblocks to the upstream source files directly.
 By convention, stub files have `.phpstub` extension to avoid IDEs treating them as actual php code.
+
+A `@return` tag or `@psalm-overload` tags in a stub method's docblock replace the original method's `@return $this` and `@psalm-overload` tags.
 
 ## Generating stubs
 
@@ -50,11 +65,12 @@ Follow instructions on packagist.org under 'Publishing Packages' section.
 
 ### Starting from scratch
 
-Composer-based plugin is a composer package which conforms to these requirements:
+A Composer-based plugin is a composer package with:
 
-1. Its `type` field is set to `psalm-plugin`
-2. It has `extra.psalm.pluginClass` subkey in its `composer.json` that reference an entry-point class that will be invoked to register the plugin into Psalm runtime.
-3. Entry-point class implements `Psalm\Plugin\PluginEntryPointInterface`
+1. An `extra.psalm.pluginClass` subkey in its `composer.json` that references an entry-point class, which Psalm invokes to register the plugin into its runtime.
+2. An entry-point class that implements `Psalm\Plugin\PluginEntryPointInterface`.
+
+Standalone plugin packages also set `type` to `psalm-plugin`, so that they appear in the [list of plugins on Packagist](https://packagist.org/?type=psalm-plugin). Psalm does not check the `type`: a library can ship its own plugin with `type` left as `library`, see [Helping Psalm understand your library](../../annotating_code/library_authors.md#3-a-plugin-in-your-package).
 
 ### Psalm API
 
@@ -72,7 +88,7 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `AfterAnalysisInterface` - called after Psalm has completed its analysis. Use this hook if you want to do something with the analysis results.
 - `AfterClassLikeAnalysisInterface` - called after Psalm has completed its analysis of a given class.
 - `AfterClassLikeExistenceCheckInterface` - called after Psalm analyzes a reference to a class, interface or trait.
-- `AfterClassLikeVisitInterface` - called after Psalm crawls the parsed Abstract Syntax Tree for a class-like (class, interface, trait). Due to caching the AST is crawled the first time Psalm sees the file, and is only re-crawled if the file changes, the cache is cleared, or you're disabling cache with `--no-cache`/`--no-reflection-cache`. Use this if you want to collect or modify information about a class before Psalm begins its analysis.
+- `AfterClassLikeVisitInterface` - called after Psalm crawls the parsed Abstract Syntax Tree for a class-like (class, interface, trait). Due to caching the AST is crawled the first time Psalm sees the file, and is only re-crawled if the file changes, a plugin changes (a `<plugin filename>` file, a file under the directory of a `<pluginClass>` class, or a Composer install or update in the vendor directory of that class; only the file of the class itself when it is a project file or at the root of the project), the cache is cleared, or you're disabling cache with `--no-cache`/`--no-reflection-cache`. Use this if you want to collect or modify information about a class before Psalm begins its analysis.
 - `AfterCodebasePopulatedInterface` - called after Psalm has scanned necessary files and populated codebase data.
 - `AfterEveryFunctionCallAnalysisInterface` - called after Psalm evaluates any function call. Cannot influence the call further.
 - `AfterExpressionAnalysisInterface` - called after Psalm evaluates an expression.
@@ -88,6 +104,7 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `FunctionExistenceProviderInterface` - can be used to override Psalm's builtin function existence checks for one or more functions.
 - `FunctionParamsProviderInterface.php` - can be used to override Psalm's builtin function parameter lookup for one or more functions.
 - `FunctionReturnTypeProviderInterface` - can be used to override Psalm's builtin function return type lookup for one or more functions.
+- `MethodCapabilitiesProviderInterface` - can be used to give the capabilities (purity) a call of a method of one or more classes requires, e.g. from its arguments.
 - `MethodExistenceProviderInterface` - can be used to override Psalm's builtin method existence checks for one or more classes.
 - `MethodParamsProviderInterface` - can be used to override Psalm's builtin method parameter lookup for one or more classes.
 - `MethodReturnTypeProviderInterface` - can be used to override Psalm's builtin method return type lookup for one or more classes.
@@ -95,6 +112,7 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `PropertyExistenceProviderInterface` - can be used to override Psalm's builtin property existence checks for one or more classes.
 - `PropertyTypeProviderInterface` - can be used to override Psalm's builtin property type lookup for one or more classes.
 - `PropertyVisibilityProviderInterface` - can be used to override Psalm's builtin property visibility checks for one or more classes.
+- `AddCallTaintsInterface` and `RemoveCallTaintsInterface` - can be used to add or remove the taints of an argument going into a call, or of what a call returns, from the function-like called and the argument's offset and type (see [Wiring calls into the taint graph](#wiring-calls-into-the-taint-graph)).
 - `DynamicFunctionStorageProviderInterface` - can be used to override signature for one or more functions. It means you can define variadic param list. Infer return type by input args. Define function templates. Also check out `Psalm\Plugin\DynamicFunctionStorage` to find out what api it brings for you to change function's definition.
 
 Here are a couple of example plugins:
@@ -114,6 +132,77 @@ You can also specify an absolute path to your plugin:
     <plugins>
         <plugin filename="/path/to/SomePlugin.php" />
     </plugins>
+```
+
+### Wiring calls into the taint graph
+
+`Codebase::addTaintedCall()` makes taint analysis follow a call PHP code doesn't make (a template calling a function,
+a configuration naming a method), wired as Psalm wires a PHP call of it. It returns the node of what the call returns
+(null without taint analysis). A plugin providing the return type of `call_through('function_name', ...$args)`:
+
+```php
+$node = $codebase->addTaintedCall(
+    'show',                     // 'ns\function_name' or 'Class::method'
+    $argument_nodes,            // list<list<DataFlowNode>>: the nodes of each argument, by position
+    $argument_types,            // array<int, Union>: the types of the arguments, by position
+    $event->getCodeLocation(),
+    $source,                    // nothing is wired while its taints aren't tracked
+);
+
+return $node === null ? $type : $type->addParentNodes([$node->id => $node]);
+```
+
+```php
+function show(string $s): void {
+    echo $s; // TaintedHtml
+}
+
+/** @psalm-taint-sink ($kind is "sql" ? "sql" : null) $value */
+function query(string $kind, string $value): void {}
+
+/** @psalm-taint-escape ($escape is true ? "html" : null) */
+function maybe_escape(string $s, bool $escape): string {
+    return $s;
+}
+
+/** @psalm-taint-specialize */
+function specialized(string $s): string {
+    return $s;
+}
+
+call_through("show", (string) $_GET["a"]);
+call_through("query", "sql", (string) $_GET["b"]);                // TaintedSql
+call_through("query", "other", (string) $_GET["c"]);              // no issue
+echo call_through("maybe_escape", (string) $_GET["d"], false);    // TaintedHtml
+echo call_through("maybe_escape", (string) $_GET["e"], true);     // TaintedTextWithQuotes, no TaintedHtml
+call_through("specialized", (string) $_GET["f"]);
+echo call_through("specialized", "safe");                         // no issue
+```
+
+Not wired: the overrides of a method (wire a call of each), by-reference parameters, callables given to callable
+parameters, and keyed stores (`@psalm-flow ($value) -> Store::$data[$key]`).
+
+`AddCallTaintsInterface` and `RemoveCallTaintsInterface` handlers add or remove the taints of an argument going into a
+call, or of what a call returns. Unlike `AddRemoveTaintsEvent`, their `AddRemoveCallTaintsEvent` has no expression: it
+gives the function-like called, the argument offset (null for what the call returns), its type and a location. Psalm
+dispatches it for PHP calls and for `addTaintedCall()` alike:
+
+```php
+public static function removeCallTaints(AddRemoveCallTaintsEvent $event): int
+{
+    return strtolower($event->getFunctionId()) === 'clean' && $event->getArgumentOffset() === 0
+        ? TaintKind::INPUT_HTML
+        : 0;
+}
+```
+
+```php
+function clean(string $s): string {
+    return $s;
+}
+
+echo clean((string) $_GET["g"]);                     // TaintedTextWithQuotes, no TaintedHtml
+echo call_through("clean", (string) $_GET["h"]);     // TaintedTextWithQuotes, no TaintedHtml
 ```
 
 ### Using Xdebug
@@ -147,6 +236,54 @@ You can also use more complex rules in the `<issueHandler />` element, as you ca
     </errorLevel>
 </PluginIssue>
 ```
+
+## Fixing plugin issues with Psalter
+
+A plugin class can declare the issues it knows how to fix. Psalter then accepts them in `--issues`, includes them in `--issues=all` and lists them with `--list-supported-issues`:
+
+```php
+final class Plugin implements PluginEntryPointInterface, PluginFixableIssuesInterface
+{
+    #[Override]
+    public function getFixableIssues(?SimpleXMLElement $config = null): array
+    {
+        return [UnspecificEqualsAssertion::class];
+    }
+}
+```
+
+The plugin's hooks add their file replacements only when `Codebase::shouldFixIssue()` says Psalter was asked to fix the issue and nothing suppresses it there (`@psalm-suppress` or the config's issue handlers):
+
+```php
+$issue = new UnspecificEqualsAssertion($message, new CodeLocation($source, $call));
+
+if ($event->getCodebase()->shouldFixIssue($issue, $source->getSuppressedIssues())) {
+    $event->setFileReplacements([new FileManipulation($start, $end, 'assertSame')]);
+} else {
+    IssueBuffer::accepts($issue, $source->getSuppressedIssues(), true);
+}
+```
+
+Passing `true` as the third argument of `IssueBuffer::accepts()` makes Psalm suggest the fix at the end of its report.
+
+Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare fixable issues. They require `psalm/psalm-plugin-api` `^0.4.2`.
+
+## Reporting issues in files Psalm doesn't analyze
+
+A plugin that compiles templates to PHP analyzes the compiled file and reports its issues on the template. Psalm reports issues only in project files, so make the templates reportable from the plugin entry point. They are neither scanned nor analyzed:
+
+```php
+final class Plugin implements PluginEntryPointInterface
+{
+    #[Override]
+    public function __invoke(PluginRegistrationSocket $registration, ?SimpleXMLElement $config = null): void
+    {
+        $registration->codebase->addReportableFiles(['/app/resources/views/order.blade.php']);
+    }
+}
+```
+
+An issue is checked in the process that raises it. Templates added in `__invoke()` are reportable in every scanning and analysis process. Templates added later, e.g. in an `AfterCodebasePopulatedInterface` handler, are reportable only for issues raised while analyzing.
 
 ## Upgrading file-based plugin to composer-based version
 

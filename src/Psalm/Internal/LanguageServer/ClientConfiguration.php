@@ -36,6 +36,7 @@ final class ClientConfiguration
      * Undocumented function
      *
      * @param 'always'|'auto'|null $findUnusedCode
+     * @psalm-mutation-free
      */
     public function __construct(
         /**
@@ -59,6 +60,10 @@ final class ClientConfiguration
          */
         public ?bool $provideSignatureHelp = null,
         /**
+         * Provide Document Symbols or not
+         */
+        public ?bool $provideDocumentSymbols = null,
+        /**
          * Provide Code Actions or not
          */
         public ?bool $provideCodeActions = null,
@@ -67,9 +72,7 @@ final class ClientConfiguration
          */
         public ?bool $provideDiagnostics = null,
         /**
-         * Provide Completion or not
-         *
-         * @psalm-suppress PossiblyUnusedProperty
+         * Report unused variables or not
          */
         public ?bool $findUnusedVariables = null,
         /**

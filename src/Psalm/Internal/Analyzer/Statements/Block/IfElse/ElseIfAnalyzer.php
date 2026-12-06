@@ -11,12 +11,13 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
-use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
@@ -24,14 +25,12 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
 
 use function array_any;
-use function array_combine;
-use function array_diff;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
-use function array_reduce;
 use function array_unique;
 use function array_values;
 use function count;
@@ -58,6 +57,7 @@ final class ElseIfAnalyzer
         int $branch_point,
     ): ?bool {
         $pre_conditional_context = clone $else_context;
+        $phantom_classes_before_cond = $else_context->phantom_classes;
 
         try {
             $if_conditional_scope = IfConditionalAnalyzer::analyze(
@@ -76,48 +76,65 @@ final class ElseIfAnalyzer
             return false;
         }
 
-        $mixed_var_ids = [];
+        // the condition is evaluated whether or not the body runs: what its operands changed is changed after the if
+        // too, whatever the types the body leaves
+        $outer_context->removeClausesOfVarsChangedWith($elseif_context->parent_remove_vars);
 
-        foreach ($elseif_context->vars_in_scope as $var_id => $type) {
-            if ($type->hasMixed()) {
-                $mixed_var_ids[] = $var_id;
+        // the following elseifs and the else run where this condition is false
+        $else_context->phantom_classes = [
+            ...$phantom_classes_before_cond,
+            ...GuardedClasses::unknownWhenResult($elseif->cond, false, $codebase),
+        ];
+
+        // the condition is analysed on a copy of $else_context where the earlier conditions being false narrow
+        // it: what the condition assigns is assigned for the elseifs and the else after it too
+        $post_if_context = $if_conditional_scope->post_if_context;
+
+        foreach ($assigned_in_conditional_var_ids as $var_id => $offset) {
+            if (isset($post_if_context->vars_in_scope[$var_id])) {
+                $else_context->vars_in_scope[$var_id] = $post_if_context->vars_in_scope[$var_id];
+                $else_context->vars_possibly_in_scope[$var_id] = true;
+                $if_scope->elseif_cond_assigned_var_ids[$var_id] = $offset;
             }
+
+            // what the earlier conditions being false said of it is about its previous value
+            $else_context->clauses = Context::filterClauses($var_id, $else_context->clauses);
+            $if_scope->negated_clauses = Context::filterClauses($var_id, $if_scope->negated_clauses);
+
+            foreach ($if_scope->negated_types as $negated_var_id => $_) {
+                if ($negated_var_id === $var_id
+                    || preg_match('/^' . preg_quote($var_id, '/') . '[\[\-]/', $negated_var_id)
+                ) {
+                    unset($if_scope->negated_types[$negated_var_id]);
+                }
+            }
+        }
+
+        // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
+        if (array_filter($assigned_in_conditional_var_ids) !== []
+            && ($elseif->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $elseif->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+        ) {
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $elseif->cond,
+                clone $pre_conditional_context,
+                $else_context,
+                $assigned_in_conditional_var_ids,
+            );
         }
 
         $elseif_cond_id = spl_object_id($elseif->cond);
 
-        $elseif_clauses = FormulaGenerator::getFormula(
-            $elseif_cond_id,
-            $elseif_cond_id,
-            $elseif->cond,
-            $else_context->self,
+        [$elseif_clauses, $get_negated_clauses] = IfConditionalAnalyzer::getConditionClauses(
             $statements_analyzer,
+            $elseif->cond,
+            $elseif_cond_id,
+            $elseif_context,
+            $else_context,
             $codebase,
+            false,
         );
-
-        if (count($elseif_clauses) > 200) {
-            $elseif_clauses = [];
-        }
-
-        $elseif_clauses_handled = [];
-
-        foreach ($elseif_clauses as $clause) {
-            $keys = array_keys($clause->possibilities);
-            $mixed_var_ids = array_diff($mixed_var_ids, $keys);
-
-            foreach ($keys as $key) {
-                foreach ($mixed_var_ids as $mixed_var_id) {
-                    if (preg_match('/^' . preg_quote($mixed_var_id, '/') . '(\[|-)/', $key)) {
-                        $clause = new Clause([], $elseif_cond_id, $elseif_cond_id, true);
-                        break 2;
-                    }
-                }
-            }
-
-            $elseif_clauses_handled[] = $clause;
-        }
-
-        $elseif_clauses = $elseif_clauses_handled;
 
         $entry_clauses = [];
 
@@ -133,6 +150,16 @@ final class ElseIfAnalyzer
 
             $entry_clauses[] = $c;
         }
+
+        // the clauses the condition's own assignments added are about the new value
+        $entry_clauses = [
+            ...$entry_clauses,
+            ...IfConditionalAnalyzer::getClausesAddedByCondition(
+                $elseif->cond,
+                $pre_conditional_context->clauses,
+                $elseif_context->clauses,
+            ),
+        ];
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
@@ -163,38 +190,44 @@ final class ElseIfAnalyzer
         $active_elseif_types = [];
 
         try {
-            if (array_any(
-                $entry_clauses,
-                static fn(Clause $clause): bool => (bool) $clause->possibilities,
-            )) {
-                $omit_keys = array_reduce(
-                    $entry_clauses,
-                    /**
-                     * @param array<string> $carry
-                     * @return array<string>
-                     */
-                    static fn(array $carry, Clause $clause): array
-                        => array_merge($carry, array_keys($clause->possibilities)),
-                    [],
-                );
-
-                $omit_keys = array_combine($omit_keys, $omit_keys);
-                $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
-
-                $cond_referenced_var_ids = array_diff_key(
-                    $cond_referenced_var_ids,
-                    $omit_keys,
-                );
-            }
             $reconcilable_elseif_types = Algebra::getTruthsFromFormula(
                 $elseif_context->clauses,
                 spl_object_id($elseif->cond),
                 $cond_referenced_var_ids,
                 $active_elseif_types,
             );
-            $negated_elseif_types = Algebra::getTruthsFromFormula(
-                Algebra::negateFormula($elseif_clauses),
-            );
+
+            if (array_any(
+                $entry_clauses,
+                static fn(Clause $clause): bool => (bool) $clause->possibilities,
+            )) {
+                $omit_keys = [];
+
+                foreach ($entry_clauses as $clause) {
+                    foreach ($clause->possibilities as $key => $_) {
+                        $omit_keys[$key] = $key;
+                    }
+                }
+
+                $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
+
+                // the entry clauses only get in the way when they assert something of the variable the condition
+                // doesn't
+                foreach ($reconcilable_elseif_types as $var_id => $anded_types) {
+                    if (count(array_intersect_key($anded_types, $active_elseif_types[$var_id] ?? []))
+                        === count($anded_types)
+                    ) {
+                        unset($omit_keys[$var_id]);
+                    }
+                }
+
+                $cond_referenced_var_ids = array_diff_key(
+                    $cond_referenced_var_ids,
+                    $omit_keys,
+                );
+            }
+
+            $negated_elseif_types = Algebra::getTruthsFromFormula($get_negated_clauses());
         } catch (ComplicatedExpressionException) {
             $reconcilable_elseif_types = [];
             $negated_elseif_types = [];
@@ -221,6 +254,8 @@ final class ElseIfAnalyzer
 
         // if the elseif has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_elseif_types) {
+            $types_before = $elseif_context->vars_in_scope;
+
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
                 $active_elseif_types,
@@ -241,18 +276,37 @@ final class ElseIfAnalyzer
             );
 
             if ($newly_reconciled_var_ids) {
-                $elseif_context->clauses = Context::removeReconciledClauses(
+                $elseif_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                     $elseif_context->clauses,
                     $newly_reconciled_var_ids,
+                    $elseif_context->vars_in_scope,
+                    $statements_analyzer,
                 )[0];
 
                 foreach ($newly_reconciled_var_ids as $changed_var_id => $_) {
                     foreach ($elseif_context->vars_in_scope as $var_id => $_) {
-                        if (preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-]/', $var_id)
+                        if (Reconciler::dependsOnNarrowedVar(
+                            $statements_analyzer->getCodebase(),
+                            $var_id,
+                            $changed_var_id,
+                            $elseif_context->vars_in_scope,
+                        )
                             && !array_key_exists($var_id, $newly_reconciled_var_ids)
                             && !array_key_exists($var_id, $cond_referenced_var_ids)
+                            && !Reconciler::narrowingKeepsProperty(
+                                $statements_analyzer->getCodebase(),
+                                $types_before[$changed_var_id] ?? null,
+                                $elseif_context->vars_in_scope[$changed_var_id] ?? null,
+                                $changed_var_id,
+                                $var_id,
+                            )
                         ) {
-                            $elseif_context->removePossibleReference($var_id);
+                            Reconciler::updateDependentVarOfBranch(
+                                $statements_analyzer->getCodebase(),
+                                $elseif_context,
+                                $var_id,
+                                $changed_var_id,
+                            );
                         }
                     }
                 }
@@ -272,20 +326,23 @@ final class ElseIfAnalyzer
             return false;
         }
 
-        foreach ($elseif_context->parent_remove_vars as $var_id => $_) {
-            $outer_context->removeVarFromConflictingClauses($var_id);
-        }
+        $outer_context->removeClausesOfVarsChangedIn($elseif_context, $statements_analyzer);
 
-        /** @var array<string, int> */
         $new_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
-        $elseif_context->assigned_var_ids = $pre_stmts_assigned_var_ids + $new_stmts_assigned_var_ids;
+        $elseif_context->assigned_var_ids = $new_stmts_assigned_var_ids + $pre_stmts_assigned_var_ids;
 
-        /** @var array<string, bool> */
         $new_stmts_possibly_assigned_var_ids = $elseif_context->possibly_assigned_var_ids;
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
 
+        $if_scope->references_rebound_in_blocks
+            += $outer_context->mergeConstraintsOfReferencesReboundIn($elseif_context, $elseif->stmts, $codebase);
+
         foreach ($elseif_context->byref_constraints as $var_id => $byref_constraint) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
+                continue;
+            }
+
             if (isset($outer_context->byref_constraints[$var_id])
                 && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
                 && $byref_constraint->type
@@ -322,27 +379,48 @@ final class ElseIfAnalyzer
 
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
+        if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
+            $if_scope->phantom_classes_of_blocks[] = $elseif_context->phantom_classes;
+        }
+
         // update the parent context as necessary
         if (!$has_leaving_statements) {
             IfAnalyzer::updateIfScope(
-                $codebase,
+                $statements_analyzer,
                 $if_scope,
                 $elseif_context,
                 $outer_context,
                 array_merge($new_stmts_assigned_var_ids, $assigned_in_conditional_var_ids),
                 $new_stmts_possibly_assigned_var_ids,
                 $newly_reconciled_var_ids,
+                assigned_in_conditional_var_ids: $assigned_in_conditional_var_ids,
+                branch_nodes: [$elseif->cond, ...$elseif->stmts],
+            );
+
+            // the clauses of the condition about what the elseif body assigned don't hold after it
+            $elseif_exit_clauses = Context::filterClausesOfAssignedVars(
+                $elseif_clauses,
+                $new_stmts_assigned_var_ids,
+                $elseif_context,
+                $statements_analyzer,
             );
 
             $reasonable_clause_count = count($if_scope->reasonable_clauses);
 
-            if ($reasonable_clause_count && $reasonable_clause_count < 20_000 && $elseif_clauses) {
+            if ($reasonable_clause_count
+                && $reasonable_clause_count <= Algebra::MAX_COMBINATIONS
+                && $elseif_exit_clauses
+            ) {
                 $if_scope->reasonable_clauses = Algebra::combineOredClauses(
                     $if_scope->reasonable_clauses,
-                    $elseif_clauses,
+                    $elseif_exit_clauses,
                     $elseif_cond_id,
                 );
             } else {
+                if ($reasonable_clause_count > Algebra::MAX_COMBINATIONS && $elseif_exit_clauses) {
+                    Perf\Collector::cap('elseif.too_many_clauses');
+                }
+
                 $if_scope->reasonable_clauses = [];
             }
         } else {
@@ -412,7 +490,10 @@ final class ElseIfAnalyzer
 
         try {
             $if_scope->negated_clauses = Algebra::simplifyCNF(
-                [...$if_scope->negated_clauses, ...Algebra::negateFormula($elseif_clauses)],
+                [
+                    ...$if_scope->negated_clauses,
+                    ...$get_negated_clauses(),
+                ],
             );
         } catch (ComplicatedExpressionException) {
             $if_scope->negated_clauses = [];

@@ -10,6 +10,7 @@ use Override;
  * Represents a string whose value is that of a type found by get_debug_type($var)
  *
  * @psalm-immutable
+ * @api
  */
 final class TDependentGetDebugType extends TString implements DependentType
 {
@@ -28,17 +29,29 @@ final class TDependentGetDebugType extends TString implements DependentType
     }
 
     #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return 'get-debug-type-of<' . $this->typeof . '>';
+    }
+
+    #[Override]
     public function getVarId(): string
     {
         return $this->typeof;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function getReplacement(): TString
+    public function getReplacement(): TNonFalsyString
     {
-        return new TString();
+        return new TNonFalsyString();
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {

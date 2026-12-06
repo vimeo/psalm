@@ -16,15 +16,16 @@ class ParseTree
 
     public bool $possibly_undefined = false;
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(public ?ParseTree $parent = null)
     {
     }
 
-    public function __destruct()
-    {
-        $this->parent = null;
-    }
-
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public function cleanParents(): void
     {
         foreach ($this->children as $child) {

@@ -6,10 +6,16 @@ namespace Psalm\Tests\FileManipulation;
 
 use Override;
 
+/**
+ * @psalm-immutable
+ */
 final class UnusedVariableManipulationTest extends FileManipulationTestCase
 {
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): array
+    public static function providerValidCodeParse(): array
     {
         return [
             'removeUnusedVariableSimple' => [
@@ -30,6 +36,96 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'dontRemoveAnAssignmentWhoseValueIsStoredInAnUnusedArray' => [
+                'input' => '<?php
+                    $array = [
+                        "foo" => "hello",
+                    ];
+
+                    $bar = $array["foo"];
+                    unset($array["foo"]);
+                    $array["bar"] = $bar;',
+                'output' => '<?php
+                    $array = [
+                        "foo" => "hello",
+                    ];
+
+                    $bar = $array["foo"];
+                    unset($array["foo"]);
+                    $array["bar"] = $bar;',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeUnusedVariablesStoredIntoAnArrayLiteral' => [
+                'input' => '<?php
+                    class A {
+                        public function foo() : void {
+                            $x = 1;
+                            $y = [$x];
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function foo() : void {
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'dontRemoveAssignmentReadAfterPossiblyUndefinedFix' => [
+                'input' => '<?php
+                    function foo(int $i): void {
+                        if ($i === 1) {
+                            $b = 3;
+                        }
+                        echo "Hello world\n";
+
+                        if ($i > 0) {
+                            echo $b;
+                        }
+                    }',
+                'output' => '<?php
+                    function foo(int $i): void {
+                        $b = null;
+                        if ($i === 1) {
+                            $b = 3;
+                        }
+                        echo "Hello world\n";
+
+                        if ($i > 0) {
+                            echo $b;
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable', 'PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'dontRemoveGlobalAssignmentReadAfterPossiblyUndefinedFix' => [
+                'input' => '<?php
+                    if (rand(0, 1)) {
+                        $b = 3;
+                    }
+                    echo "Hello world\n";
+
+                    if (rand(0, 1)) {
+                        echo $b;
+                    }',
+                'output' => '<?php
+                    $b = null;
+                    if (rand(0, 1)) {
+                        $b = 3;
+                    }
+                    echo "Hello world\n";
+
+                    if (rand(0, 1)) {
+                        echo $b;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable', 'PossiblyUndefinedGlobalVariable'],
                 'safe_types' => true,
             ],
             'dontRemovePossiblyUndefined' => [
@@ -346,6 +442,208 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepIncrementOfUnusedAssignment' => [
+                'input' => '<?php
+                    function foo(int $i) : int {
+                        $a = $i++;
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int $i) : int {
+                        $i++;
+                        return $i;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepNestedAssignmentOfUnusedAssignment' => [
+                'input' => '<?php
+                    function foo() : int {
+                        $a = [$j = 5];
+                        return $j;
+                    }',
+                'output' => '<?php
+                    function foo() : int {
+                        [$j = 5];
+                        return $j;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepCompoundAssignmentOfUnusedAssignment' => [
+                'input' => '<?php
+                    function foo(string $s) : string {
+                        $a = "x" . ($s .= "y");
+                        return $s;
+                    }',
+                'output' => '<?php
+                    function foo(string $s) : string {
+                        "x" . ($s .= "y");
+                        return $s;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepIncrementOfUnusedChainAssignment' => [
+                'input' => '<?php
+                    function foo(int $i) : int {
+                        $a = $b = $i++;
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int $i) : int {
+                        $i++;
+                        return $i;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepPrintOfUnusedAssignment' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $a = print "x";
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        print "x";
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeCloneWithTheAssignmentOfItsSource' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $o = new stdClass();
+                        $a = clone $o;
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        new stdClass();
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeIncrementOfAVariableNotReadAfterwards' => [
+                'input' => '<?php
+                    function foo() : void {
+                        $i = 0;
+                        $a = $i++;
+                        $s = "a";
+                        $b = "x" . ($s .= "y");
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepIncrementOfAStaticVariable' => [
+                'input' => '<?php
+                    function foo() : void {
+                        static $n = 0;
+                        $a = $n++;
+                    }',
+                'output' => '<?php
+                    function foo() : void {
+                        static $n = 0;
+                        $n++;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepPropertyWriteOfUnusedAssignment' => [
+                'input' => '<?php
+                    function foo(stdClass $o) : void {
+                        $a = ($o->p = 1);
+                    }',
+                'output' => '<?php
+                    function foo(stdClass $o) : void {
+                        ($o->p = 1);
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheGuardOfAnUnusedCoalesceAssignment' => [
+                'input' => '<?php
+                    function foo(?int $x, int $i) : int {
+                        $x ??= $i++;
+                        $y = null;
+                        $y ??= rand(0, 1);
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(?int $x, int $i) : int {
+                        $x ?? $i++;
+                        $y = null;
+                        $y ?? rand(0, 1);
+                        return $i;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheGuardOfAnUnusedCoalesceAssignmentOfATernary' => [
+                'input' => '<?php
+                    function foo(?int $x) : void {
+                        $x ??= rand(0, 1) ? 1 : 2;
+                    }',
+                'output' => '<?php
+                    function foo(?int $x) : void {
+                        $x ?? (rand(0, 1) ? 1 : 2);
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepThrowOfUnusedAssignment' => [
+                'input' => '<?php
+                    function foo(?int $x, Exception $e) : void {
+                        $a = $x ?? throw $e;
+                    }',
+                'output' => '<?php
+                    function foo(?int $x, Exception $e) : void {
+                        $x ?? throw $e;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepNullsafeMethodCallOfUnusedAssignment' => [
+                'input' => '<?php
+                    final class O {
+                        public function run(): int {
+                            echo "run";
+                            return 1;
+                        }
+                    }
+
+                    function foo(?O $o) : void {
+                        $a = $o?->run();
+                    }',
+                'output' => '<?php
+                    final class O {
+                        public function run(): int {
+                            echo "run";
+                            return 1;
+                        }
+                    }
+
+                    function foo(?O $o) : void {
+                        $o?->run();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
 
             'removeUnusedVarTwoPass' => [
                 'input' => '<?php
@@ -361,7 +659,7 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'safe_types' => true,
             ],
 
-            'SKIPPED-removeUnusedVarAssignByRefToSubsequentlyUsedVariable' => [
+            'SKIPPED-removeUnusedVarAssignByRefToSubsequentlyUsedVariable' => [ // #13916
                 'input' => '<?php
                     function foo() : void {
                         $a = 5;
@@ -593,6 +891,7 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                             $this->foo = $foo;
                         }
 
+                        /** @psalm-mutation-free */
                         public function getFoo() : void {
                             return "abular" . $this->foo;
                         }
@@ -619,6 +918,7 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                             $this->foo = $foo;
                         }
 
+                        /** @psalm-mutation-free */
                         public function getFoo() : void {
                             return "abular" . $this->foo;
                         }
@@ -698,6 +998,139 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     };
                     $a();',
                 'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'dontRemovePipeCall' => [
+                'input' => '<?php
+                    function foo(string $x, Closure $f): void {
+                        $a = $x |> $f;
+                    }',
+                'output' => '<?php
+                    function foo(string $x, Closure $f): void {
+                        $x |> $f;
+                    }',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'dontRemovePipeWithImpureOperand' => [
+                'input' => '<?php
+                    function sideEffect(): string { echo "side effect"; return "b"; }
+
+                    final class K {
+                        public string $x = "a";
+
+                        public function run(): void {
+                            $unused = $this->x |> str_replace("a", sideEffect(), ?);
+                        }
+                    }',
+                'output' => '<?php
+                    function sideEffect(): string { echo "side effect"; return "b"; }
+
+                    final class K {
+                        public string $x = "a";
+
+                        public function run(): void {
+                            $this->x |> str_replace("a", sideEffect(), ?);
+                        }
+                    }',
+                'php_version' => '8.6',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepSideEffectAfterPropertyFetch' => [
+                'input' => '<?php
+                    function sideEffect(): string { echo "SIDE EFFECT"; return "b"; }
+
+                    final class K {
+                        public string $x = "a";
+
+                        public function run(): void {
+                            $a = str_replace($this->x, sideEffect(), "a");
+                        }
+                    }',
+                'output' => '<?php
+                    function sideEffect(): string { echo "SIDE EFFECT"; return "b"; }
+
+                    final class K {
+                        public string $x = "a";
+
+                        public function run(): void {
+                            str_replace($this->x, sideEffect(), "a");
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepSideEffectInsidePropertyFetchObject' => [
+                'input' => '<?php
+                    final class O {
+                        public string $x = "a";
+                    }
+
+                    function getObj(): O { echo "SIDE EFFECT"; return new O(); }
+
+                    function foo(): void {
+                        $a = getObj()->x;
+                    }',
+                'output' => '<?php
+                    final class O {
+                        public string $x = "a";
+                    }
+
+                    function getObj(): O { echo "SIDE EFFECT"; return new O(); }
+
+                    function foo(): void {
+                        getObj()->x;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepSideEffectAfterStaticPropertyFetch' => [
+                'input' => '<?php
+                    function sideEffect(): string { echo "SIDE EFFECT"; return "b"; }
+
+                    final class K {
+                        public static string $x = "a";
+
+                        public function run(): void {
+                            $a = str_replace(self::$x, sideEffect(), "a");
+                        }
+                    }',
+                'output' => '<?php
+                    function sideEffect(): string { echo "SIDE EFFECT"; return "b"; }
+
+                    final class K {
+                        public static string $x = "a";
+
+                        public function run(): void {
+                            str_replace(self::$x, sideEffect(), "a");
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeUnusedPropertyFetchOnly' => [
+                'input' => '<?php
+                    final class K {
+                        public string $x = "a";
+
+                        public function run(): void {
+                            $a = $this->x;
+                        }
+                    }',
+                'output' => '<?php
+                    final class K {
+                        public string $x = "a";
+
+                        public function run(): void {
+                        }
+                    }',
+                'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],

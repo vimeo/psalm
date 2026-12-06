@@ -14,15 +14,15 @@ use function getcwd;
 
 final class TestConfig extends Config
 {
+    public const INIT_PROJECT_FILES_NOW = true;
     private static ?ProjectFileFilter $cached_project_files = null;
+
+    /** @var array<string, string> */
+    public array $composer_files = [];
 
     public function __construct()
     {
         parent::__construct();
-
-        foreach ($this->php_extensions as $ext => $_enabled) {
-            $this->php_extensions[$ext] = true;
-        }
 
         $this->throw_exception = true;
         $this->use_docblock_types = true;
@@ -46,10 +46,26 @@ final class TestConfig extends Config
         $this->project_files = self::$cached_project_files;
         $this->setIncludeCollector(new IncludeCollector());
 
+        // the analysed snippets depend on no package, not even the ones Psalm requires
+        $this->setProjectPackages([]);
+
         $this->collectPredefinedConstants();
         $this->collectPredefinedFunctions();
     }
 
+    /**
+     * For a test of the default mode, where the callmap stands in for the stub of an extension
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function disableExtension(string $extension): void
+    {
+        $this->php_extensions[$extension] = false;
+    }
+
+    /**
+     * @psalm-pure
+     */
     protected function getContents(): string
     {
         return '<?xml version="1.0"?>
@@ -62,13 +78,18 @@ final class TestConfig extends Config
                 </projectFiles>';
     }
 
-    /** @return false */
+    /**
+     * @psalm-capabilities read-props
+     */
     #[Override]
-    public function getComposerFilePathForClassLike(string $fq_classlike_name): bool
+    public function getComposerFilePathForClassLike(string $fq_classlike_name): string|bool
     {
-        return false;
+        return $this->composer_files[$fq_classlike_name] ?? false;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getProjectDirectories(): array
     {

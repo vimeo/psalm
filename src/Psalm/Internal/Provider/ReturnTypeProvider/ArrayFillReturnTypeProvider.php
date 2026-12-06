@@ -14,6 +14,8 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use const PHP_INT_MAX;
+
 /**
  * @internal
  */
@@ -21,6 +23,7 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -28,6 +31,9 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
         return ['array_fill'];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
@@ -47,6 +53,9 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
         if ($first_arg_type && $second_arg_type && $third_arg_type
             && $first_arg_type->isSingleIntLiteral()
             && $second_arg_type->isSingleIntLiteral()
+            && $second_arg_type->getSingleIntLiteral()->value <= $codebase->config->max_shaped_array_size
+            && $first_arg_type->getSingleIntLiteral()->value
+                <= PHP_INT_MAX - $second_arg_type->getSingleIntLiteral()->value
         ) {
             $first_arg_type = $first_arg_type->getSingleIntLiteral()->value;
             $second_arg_type = $second_arg_type->getSingleIntLiteral()->value;
@@ -70,7 +79,7 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
             if (!$result) {
                 return Type::getEmptyArray();
             }
-            return new Union([new TKeyedArray(
+            return new Union([TKeyedArray::make(
                 $result,
                 null,
                 null,
@@ -100,12 +109,17 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
             if ($first_arg_type
                 && $first_arg_type->isSingleIntLiteral()
                 && $second_arg_type->isSingleIntLiteral()
+                && ($first_arg_type->getSingleIntLiteral()->value >= 0
+                    || $codebase->analysis_php_version_id >= 8_00_00)
+                && $first_arg_type->getSingleIntLiteral()->value
+                    <= PHP_INT_MAX - $second_arg_type->getSingleIntLiteral()->value + 1
             ) {
                 return new Union([
                     new TNonEmptyArray([
                         Type::getIntRange(
                             $first_arg_type->getSingleIntLiteral()->value,
-                            $second_arg_type->getSingleIntLiteral()->value,
+                            $first_arg_type->getSingleIntLiteral()->value
+                                + ($second_arg_type->getSingleIntLiteral()->value - 1),
                         ),
                         $value_type_from_third_arg,
                     ]),
@@ -128,9 +142,12 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
         ]);
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     private static function isPositiveNumericType(Union $arg): bool
     {
-        if ($arg->isSingle()) {
+        if ($arg->isSingleAtomic()) {
             foreach ($arg->getRangeInts() as $range_int) {
                 if ($range_int->isPositive()) {
                     return true;

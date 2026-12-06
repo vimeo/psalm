@@ -9,15 +9,24 @@ use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
+use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Node\Expr\BinaryOp\VirtualMinus;
 use Psalm\Node\Expr\BinaryOp\VirtualPlus;
 use Psalm\Node\Expr\VirtualAssign;
 use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Union;
+
+use function is_numeric;
 
 /**
  * @internal
@@ -51,7 +60,7 @@ final class IncDecExpressionAnalyzer
 
         if (($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $stmt_var_type->hasString()
-            && ($stmt instanceof PostInc || $stmt instanceof PreInc)
+            && ($stmt instanceof PostInc || $stmt instanceof PreInc || self::mayBeNonNumericString($stmt_var_type))
         ) {
             $return_type = null;
 
@@ -76,7 +85,7 @@ final class IncDecExpressionAnalyzer
                 $stmt,
                 $stmt->var,
                 $fake_right_expr,
-                'inc',
+                $stmt instanceof PostInc || $stmt instanceof PreInc ? 'inc' : 'dec',
             );
 
             $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
@@ -85,6 +94,14 @@ final class IncDecExpressionAnalyzer
 
             if ($var_id && isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = $result_type;
+                if ($context->references_in_scope) {
+                    ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
+                        $statements_analyzer,
+                        $context,
+                        $var_id,
+                        new CodeLocation($statements_analyzer, $stmt->var),
+                    );
+                }
 
                 if ($codebase->find_unused_variables && $stmt->var instanceof PhpParser\Node\Expr\Variable) {
                     $context->assigned_var_ids[$var_id] = (int) $stmt->var->getAttribute('startFilePos');
@@ -120,24 +137,65 @@ final class IncDecExpressionAnalyzer
                 $stmt->getAttributes(),
             );
 
-            $old_node_data = $statements_analyzer->node_data;
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
                 return false;
             }
 
             if ($stmt instanceof PreInc || $stmt instanceof PreDec) {
-                $old_node_data->setType(
+                $statements_analyzer->node_data->setType(
                     $stmt,
                     $statements_analyzer->node_data->getType($fake_assignment) ?? Type::getMixed(),
                 );
             }
-
-            $statements_analyzer->node_data = $old_node_data;
         }
 
+        self::markPreIncrementUsed($statements_analyzer, $stmt, $context);
+
         return true;
+    }
+
+    /**
+     * Decrementing a numeric string is plain arithmetic, while ArithmeticOpAnalyzer reports the other strings
+     *
+     * @psalm-pure
+     */
+    private static function mayBeNonNumericString(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TString
+                && !$atomic instanceof TNumericString
+                && !($atomic instanceof TLiteralString && is_numeric($atomic->value))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The value of `++$i` (the new value of $i) is used where it is evaluated for its value only, like an array key
+     */
+    private static function markPreIncrementUsed(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+    ): void {
+        if (!$context->inside_general_use
+            || !$statements_analyzer->data_flow_graph
+            || !($stmt instanceof PreInc || $stmt instanceof PreDec)
+        ) {
+            return;
+        }
+
+        $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+        foreach ($stmt_type->parent_nodes ?? [] as $parent_node) {
+            $statements_analyzer->data_flow_graph->addPath(
+                $parent_node,
+                DataFlowNode::getForVariableUse(),
+                'variable-use',
+            );
+        }
     }
 }

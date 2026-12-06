@@ -10,10 +10,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
-use Psalm\Internal\RuntimeCaches;
-use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 use Psalm\Report\JsonReport;
@@ -21,11 +18,14 @@ use Psalm\Report\ReportOptions;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
+use function assert;
 use function file_get_contents;
+use function ini_set;
 use function json_decode;
 use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
+use function str_repeat;
 use function unlink;
 
 use const JSON_THROW_ON_ERROR;
@@ -33,13 +33,8 @@ use const JSON_THROW_ON_ERROR;
 final class ReportOutputTest extends TestCase
 {
     #[Override]
-    public function setUp(): void
+    protected function setUpProjectAnalyzer(): void
     {
-        // `TestCase::setUp()` creates its own ProjectAnalyzer and Config instance, but we don't want to do that in this
-        // case, so don't run a `parent::setUp()` call here.
-        RuntimeCaches::clearAll();
-        $this->file_provider = new FakeFileProvider();
-
         $config = new TestConfig();
         $config->throw_exception = false;
         $config->setCustomErrorLevel('PossiblyUndefinedGlobalVariable', Config::REPORT_INFO);
@@ -64,7 +59,7 @@ final class ReportOutputTest extends TestCase
 
         // No exception
         foreach (['.xml', '.txt', '.json', '.emacs'] as $extension) {
-            ProjectAnalyzer::getFileReportOptions(['/tmp/report' . $extension]);
+            self::assertNotEmpty(ProjectAnalyzer::getFileReportOptions(['/tmp/report' . $extension]));
         }
     }
 
@@ -74,7 +69,7 @@ final class ReportOutputTest extends TestCase
         $config = new TestConfig();
         $config->throw_exception = false;
 
-        ProjectAnalyzer::getFileReportOptions(['/tmp/report.log']);
+        self::assertNotEmpty(ProjectAnalyzer::getFileReportOptions(['/tmp/report.log']));
     }
 
     public function analyzeTaintFlowFilesForReport(): void
@@ -82,11 +77,14 @@ final class ReportOutputTest extends TestCase
         $vulnerable_file_contents = <<<'EOF'
         <?php
 
-        function addPrefixToInput($prefix, $input): string {
+        /**
+         * @psalm-pure
+         */
+        function addPrefixToInput(string $prefix, string $input): string {
             return $prefix . $input;
         }
 
-        $prefixedData = addPrefixToInput('myprefix', $_POST['cmd']);
+        $prefixedData = addPrefixToInput('myprefix', (string) ($_POST['cmd'] ?? ''));
 
         shell_exec($prefixedData);
 
@@ -105,577 +103,11 @@ final class ReportOutputTest extends TestCase
     {
         $this->analyzeTaintFlowFilesForReport();
 
-        $issue_data = [
-            'version' => '2.1.0',
-            '$schema' => 'https://json.schemastore.org/sarif-2.1.0.json',
-            'runs' => [
-                [
-                    'tool' => [
-                        'driver' => [
-                            'name' => 'Psalm',
-                            'informationUri' => 'https://psalm.dev',
-                            'version' => VersionUtils::getPsalmVersion(),
-                            'rules' => [
-                                [
-                                    'id' => '246',
-                                    'name' => 'TaintedShell',
-                                    'shortDescription' => [
-                                        'text' => 'TaintedShell',
-                                    ],
-                                    'properties' => [
-                                        'tags' => [
-                                            'security',
-                                        ],
-                                    ],
-                                    'helpUri' => 'https://psalm.dev/246',
-                                    'help' => [
-                                        'markdown' => file_get_contents(__DIR__ . '/../docs/running_psalm/issues/TaintedShell.md'),
-                                        'text' => file_get_contents(__DIR__ . '/../docs/running_psalm/issues/TaintedShell.md'),
-                                    ],
-                                ],
-                                [
-                                    'id' => '245',
-                                    'name' => 'TaintedHtml',
-                                    'shortDescription' => [
-                                        'text' => 'TaintedHtml',
-                                    ],
-                                    'properties' => [
-                                        'tags' => [
-                                            'security',
-                                        ],
-                                    ],
-                                    'helpUri' => 'https://psalm.dev/245',
-                                    'help' => [
-                                        'markdown' => file_get_contents(__DIR__ . '/../docs/running_psalm/issues/TaintedHtml.md'),
-                                        'text' => file_get_contents(__DIR__ . '/../docs/running_psalm/issues/TaintedHtml.md'),
-                                    ],
-                                ],
-                                [
-                                    'id' => '274',
-                                    'name' => 'TaintedTextWithQuotes',
-                                    'shortDescription' => [
-                                        'text' => 'TaintedTextWithQuotes',
-                                    ],
-                                    'properties' => [
-                                        'tags' => [
-                                            'security',
-                                        ],
-                                    ],
-                                    'helpUri' => 'https://psalm.dev/274',
-                                    'help' => [
-                                        'markdown' => file_get_contents(__DIR__ . '/../docs/running_psalm/issues/TaintedTextWithQuotes.md'),
-                                        'text' => file_get_contents(__DIR__ . '/../docs/running_psalm/issues/TaintedTextWithQuotes.md'),
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                    'results' => [
-                        [
-                            'ruleId' => '246',
-                            'message' => [
-                                'text' => 'Detected tainted shell code',
-                            ],
-                            'level' => 'error',
-                            'rank' => 98,
-                            'locations' => [
-                                [
-                                    'physicalLocation' => [
-                                        'artifactLocation' => [
-                                            'uri' => 'taintflow-test/vulnerable.php',
-                                        ],
-                                        'region' => [
-                                            'startLine' => 9,
-                                            'endLine' => 9,
-                                            'startColumn' => 12,
-                                            'endColumn' => 25,
-                                        ],
-                                    ],
-                                ],
-                            ],
-                            'codeFlows' => [
-                                [
-                                    'message' => [
-                                        'text' => 'Tracing the path from user input to insecure usage',
-                                    ],
-                                    'threadFlows' => [
-                                        [
-                                            'locations' => [
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 46,
-                                                                'endColumn' => 52,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 46,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 36,
-                                                                'endColumn' => 42,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 36,
-                                                                'endColumn' => 42,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 4,
-                                                                'endLine' => 4,
-                                                                'startColumn' => 12,
-                                                                'endColumn' => 28,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 45,
-                                                                'endColumn' => 51,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 1,
-                                                                'endColumn' => 14,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 9,
-                                                                'endLine' => 9,
-                                                                'startColumn' => 12,
-                                                                'endColumn' => 25,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                        ],
-                                    ],
-                                ],
-                            ],
-                        ],
-                        [
-                            'ruleId' => '245',
-                            'message' => [
-                                'text' => 'Detected tainted HTML',
-                            ],
-                            'level' => 'error',
-                            'rank' => 98,
-                            'locations' => [
-                                [
-                                    'physicalLocation' => [
-                                        'artifactLocation' => [
-                                            'uri' => 'taintflow-test/vulnerable.php',
-                                        ],
-                                        'region' => [
-                                            'startLine' => 11,
-                                            'endLine' => 11,
-                                            'startColumn' => 6,
-                                            'endColumn' => 59,
-                                        ],
-                                    ],
-                                ],
-                            ],
-                            'codeFlows' => [
-                                [
-                                    'message' => [
-                                        'text' => 'Tracing the path from user input to insecure usage',
-                                    ],
-                                    'threadFlows' => [
-                                        [
-                                            'locations' => [
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 46,
-                                                                'endColumn' => 52,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 46,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 36,
-                                                                'endColumn' => 42,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 36,
-                                                                'endColumn' => 42,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 4,
-                                                                'endLine' => 4,
-                                                                'startColumn' => 12,
-                                                                'endColumn' => 28,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 45,
-                                                                'endColumn' => 51,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 1,
-                                                                'endColumn' => 14,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 11,
-                                                                'endLine' => 11,
-                                                                'startColumn' => 6,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 11,
-                                                                'endLine' => 11,
-                                                                'startColumn' => 6,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                        ],
-                                    ],
-                                ],
-                            ],
-                        ],
-                        [
-                            'ruleId' => '274',
-                            'message' => [
-                                'text' => 'Detected tainted text with possible quotes',
-                            ],
-                            'level' => 'error',
-                            'rank' => 98,
-                            'locations' => [
-                                [
-                                    'physicalLocation' => [
-                                        'artifactLocation' => [
-                                            'uri' => 'taintflow-test/vulnerable.php',
-                                        ],
-                                        'region' => [
-                                            'startLine' => 11,
-                                            'endLine' => 11,
-                                            'startColumn' => 6,
-                                            'endColumn' => 59,
-                                        ],
-                                    ],
-                                ],
-                            ],
-                            'codeFlows' => [
-                                [
-                                    'message' => [
-                                        'text' => 'Tracing the path from user input to insecure usage',
-                                    ],
-                                    'threadFlows' => [
-                                        [
-                                            'locations' => [
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 46,
-                                                                'endColumn' => 52,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 46,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 36,
-                                                                'endColumn' => 42,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 36,
-                                                                'endColumn' => 42,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 4,
-                                                                'endLine' => 4,
-                                                                'startColumn' => 12,
-                                                                'endColumn' => 28,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 3,
-                                                                'endLine' => 3,
-                                                                'startColumn' => 45,
-                                                                'endColumn' => 51,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 7,
-                                                                'endLine' => 7,
-                                                                'startColumn' => 1,
-                                                                'endColumn' => 14,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 11,
-                                                                'endLine' => 11,
-                                                                'startColumn' => 6,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'location' => [
-                                                        'physicalLocation' => [
-                                                            'artifactLocation' => [
-                                                                'uri' => 'taintflow-test/vulnerable.php',
-                                                            ],
-                                                            'region' => [
-                                                                'startLine' => 11,
-                                                                'endLine' => 11,
-                                                                'startColumn' => 6,
-                                                                'endColumn' => 59,
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                        ],
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ];
+        $issue_data = json_decode(file_get_contents(__DIR__.'/sarif.json'), true, flags: JSON_THROW_ON_ERROR);
 
         $sarif_report_options = ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.sarif'])[0];
 
+        //file_put_contents(__DIR__.'/sarif.json', json_encode(json_decode(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $sarif_report_options), true, 512, JSON_THROW_ON_ERROR), flags: JSON_PRETTY_PRINT));
         $this->assertSame(
             $issue_data,
             json_decode(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $sarif_report_options), true, 512, JSON_THROW_ON_ERROR),
@@ -686,6 +118,7 @@ final class ReportOutputTest extends TestCase
     {
         $file_contents = <<<'EOF'
         <?php
+        /** @psalm-pure */
         function psalmCanVerify(int $your_code): ?string {
           return $as_you_____type;
         }
@@ -720,90 +153,98 @@ final class ReportOutputTest extends TestCase
             [
                 'link' => 'https://psalm.dev/024',
                 'severity' => 'error',
-                'line_from' => 3,
-                'line_to' => 3,
+                'line_from' => 4,
+                'line_to' => 4,
                 'type' => 'UndefinedVariable',
                 'message' => 'Cannot find referenced variable $as_you_____type',
                 'file_name' => 'somefile.php',
                 'file_path' => 'somefile.php',
                 'snippet' => '  return $as_you_____type;',
                 'selected_text' => '$as_you_____type',
-                'from' => 66,
-                'to' => 82,
-                'snippet_from' => 57,
-                'snippet_to' => 83,
+                'from' => 85,
+                'to' => 101,
+                'snippet_from' => 76,
+                'snippet_to' => 102,
                 'column_from' => 10,
                 'column_to' => 26,
                 'shortcode' => 24,
                 'error_level' => -1,
                 'taint_trace' => null,
                 'other_references' => null,
+                'is_security' => false,
+                'cwe_ids' => [],
             ],
             [
                 'link' => 'https://psalm.dev/138',
                 'severity' => 'error',
-                'line_from' => 3,
-                'line_to' => 3,
+                'line_from' => 4,
+                'line_to' => 4,
                 'type' => 'MixedReturnStatement',
                 'message' => 'Could not infer a return type',
                 'file_name' => 'somefile.php',
                 'file_path' => 'somefile.php',
                 'snippet' => '  return $as_you_____type;',
                 'selected_text' => '$as_you_____type',
-                'from' => 66,
-                'to' => 82,
-                'snippet_from' => 57,
-                'snippet_to' => 83,
+                'from' => 85,
+                'to' => 101,
+                'snippet_from' => 76,
+                'snippet_to' => 102,
                 'column_from' => 10,
                 'column_to' => 26,
                 'shortcode' => 138,
                 'error_level' => 1,
                 'taint_trace' => null,
                 'other_references' => null,
+                'is_security' => false,
+                'cwe_ids' => [],
             ],
             [
                 'link' => 'https://psalm.dev/020',
                 'severity' => 'error',
-                'line_from' => 8,
-                'line_to' => 8,
+                'line_from' => 9,
+                'line_to' => 9,
                 'type' => 'UndefinedConstant',
                 'message' => 'Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases',
                 'file_name' => 'somefile.php',
                 'file_path' => 'somefile.php',
                 'snippet' => 'echo CHANGE_ME;',
                 'selected_text' => 'CHANGE_ME',
-                'from' => 162,
-                'to' => 171,
-                'snippet_from' => 157,
-                'snippet_to' => 172,
+                'from' => 181,
+                'to' => 190,
+                'snippet_from' => 176,
+                'snippet_to' => 191,
                 'column_from' => 6,
                 'column_to' => 15,
                 'shortcode' => 20,
                 'error_level' => -1,
                 'taint_trace' => null,
                 'other_references' => null,
+                'is_security' => false,
+                'cwe_ids' => [],
             ],
             [
                 'link' => 'https://psalm.dev/126',
                 'severity' => 'info',
-                'line_from' => 17,
-                'line_to' => 17,
+                'line_from' => 18,
+                'line_to' => 18,
                 'type' => 'PossiblyUndefinedGlobalVariable',
-                'message' => 'Possibly undefined global variable $a, first seen on line 11',
+                'message' => 'Possibly undefined global variable $a, first seen on line 12',
                 'file_name' => 'somefile.php',
                 'file_path' => 'somefile.php',
                 'snippet' => 'echo $a',
                 'selected_text' => '$a',
-                'from' => 275,
-                'to' => 277,
-                'snippet_from' => 270,
-                'snippet_to' => 277,
+                'from' => 294,
+                'to' => 296,
+                'snippet_from' => 289,
+                'snippet_to' => 296,
                 'column_from' => 6,
                 'column_to' => 8,
                 'shortcode' => 126,
                 'error_level' => 3,
                 'taint_trace' => null,
                 'other_references' => null,
+                'is_security' => false,
+                'cwe_ids' => [],
             ],
         ];
 
@@ -861,8 +302,8 @@ final class ReportOutputTest extends TestCase
                         'message' => 'Cannot find referenced variable $as_you_____type',
                         'filePath' => 'somefile.php',
                         'textRange' => [
-                            'startLine' => 3,
-                            'endLine' => 3,
+                            'startLine' => 4,
+                            'endLine' => 4,
                             'startColumn' => 9,
                             'endColumn' => 25,
                         ],
@@ -877,8 +318,8 @@ final class ReportOutputTest extends TestCase
                         'message' => 'Could not infer a return type',
                         'filePath' => 'somefile.php',
                         'textRange' => [
-                            'startLine' => 3,
-                            'endLine' => 3,
+                            'startLine' => 4,
+                            'endLine' => 4,
                             'startColumn' => 9,
                             'endColumn' => 25,
                         ],
@@ -893,8 +334,8 @@ final class ReportOutputTest extends TestCase
                         'message' => 'Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases',
                         'filePath' => 'somefile.php',
                         'textRange' => [
-                            'startLine' => 8,
-                            'endLine' => 8,
+                            'startLine' => 9,
+                            'endLine' => 9,
                             'startColumn' => 5,
                             'endColumn' => 14,
                         ],
@@ -906,11 +347,11 @@ final class ReportOutputTest extends TestCase
                     'engineId' => 'Psalm',
                     'ruleId' => 'PossiblyUndefinedGlobalVariable',
                     'primaryLocation' => [
-                        'message' => 'Possibly undefined global variable $a, first seen on line 11',
+                        'message' => 'Possibly undefined global variable $a, first seen on line 12',
                         'filePath' => 'somefile.php',
                         'textRange' => [
-                            'startLine' => 17,
-                            'endLine' => 17,
+                            'startLine' => 18,
+                            'endLine' => 18,
                             'startColumn' => 5,
                             'endColumn' => 7,
                         ],
@@ -938,10 +379,10 @@ final class ReportOutputTest extends TestCase
 
         $this->assertSame(
             <<<'EOF'
-            somefile.php:3:10:error - UndefinedVariable: Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
-            somefile.php:3:10:error - MixedReturnStatement: Could not infer a return type (see https://psalm.dev/138)
-            somefile.php:8:6:error - UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
-            somefile.php:17:6:warning - PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 11 (see https://psalm.dev/126)
+            somefile.php:4:10:error - UndefinedVariable: Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
+            somefile.php:4:10:error - MixedReturnStatement: Could not infer a return type (see https://psalm.dev/138)
+            somefile.php:9:6:error - UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
+            somefile.php:18:6:warning - PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 12 (see https://psalm.dev/126)
 
             EOF,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $emacs_report_options),
@@ -956,10 +397,10 @@ final class ReportOutputTest extends TestCase
 
         $this->assertSame(
             <<<'EOF'
-            somefile.php:3: [E0001] UndefinedVariable: Cannot find referenced variable $as_you_____type (column 10)
-            somefile.php:3: [E0001] MixedReturnStatement: Could not infer a return type (column 10)
-            somefile.php:8: [E0001] UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (column 6)
-            somefile.php:17: [W0001] PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 11 (column 6)
+            somefile.php:4: [E0001] UndefinedVariable: Cannot find referenced variable $as_you_____type (column 10)
+            somefile.php:4: [E0001] MixedReturnStatement: Could not infer a return type (column 10)
+            somefile.php:9: [E0001] UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (column 6)
+            somefile.php:18: [W0001] PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 12 (column 6)
 
             EOF,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $pylint_report_options),
@@ -975,16 +416,16 @@ final class ReportOutputTest extends TestCase
 
         $this->assertSame(
             <<<'EOF'
-            ERROR: UndefinedVariable - somefile.php:3:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
+            ERROR: UndefinedVariable - somefile.php:4:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
               return $as_you_____type;
 
-            ERROR: MixedReturnStatement - somefile.php:3:10 - Could not infer a return type (see https://psalm.dev/138)
+            ERROR: MixedReturnStatement - somefile.php:4:10 - Could not infer a return type (see https://psalm.dev/138)
               return $as_you_____type;
 
-            ERROR: UndefinedConstant - somefile.php:8:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
+            ERROR: UndefinedConstant - somefile.php:9:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
             echo CHANGE_ME;
 
-            INFO: PossiblyUndefinedGlobalVariable - somefile.php:17:6 - Possibly undefined global variable $a, first seen on line 11 (see https://psalm.dev/126)
+            INFO: PossiblyUndefinedGlobalVariable - somefile.php:18:6 - Possibly undefined global variable $a, first seen on line 12 (see https://psalm.dev/126)
             echo $a
 
 
@@ -1003,13 +444,13 @@ final class ReportOutputTest extends TestCase
 
         $this->assertSame(
             <<<'EOF'
-            ERROR: UndefinedVariable - somefile.php:3:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
+            ERROR: UndefinedVariable - somefile.php:4:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
               return $as_you_____type;
 
-            ERROR: MixedReturnStatement - somefile.php:3:10 - Could not infer a return type (see https://psalm.dev/138)
+            ERROR: MixedReturnStatement - somefile.php:4:10 - Could not infer a return type (see https://psalm.dev/138)
               return $as_you_____type;
 
-            ERROR: UndefinedConstant - somefile.php:8:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
+            ERROR: UndefinedConstant - somefile.php:9:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
             echo CHANGE_ME;
 
 
@@ -1028,16 +469,16 @@ final class ReportOutputTest extends TestCase
 
         $this->assertSame(
             <<<'EOF'
-            ERROR: UndefinedVariable - somefile.php:3:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
+            ERROR: UndefinedVariable - somefile.php:4:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
 
 
-            ERROR: MixedReturnStatement - somefile.php:3:10 - Could not infer a return type (see https://psalm.dev/138)
+            ERROR: MixedReturnStatement - somefile.php:4:10 - Could not infer a return type (see https://psalm.dev/138)
 
 
-            ERROR: UndefinedConstant - somefile.php:8:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
+            ERROR: UndefinedConstant - somefile.php:9:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
 
 
-            INFO: PossiblyUndefinedGlobalVariable - somefile.php:17:6 - Possibly undefined global variable $a, first seen on line 11 (see https://psalm.dev/126)
+            INFO: PossiblyUndefinedGlobalVariable - somefile.php:18:6 - Possibly undefined global variable $a, first seen on line 12 (see https://psalm.dev/126)
 
 
 
@@ -1058,7 +499,7 @@ final class ReportOutputTest extends TestCase
         $output  = IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $console_report_options);
 
         $this->assertStringContainsString(
-            "\033]8;;file://somefile.php#L3\033\\\033[1;31msomefile.php:3:10\033[0m\033]8;;\033\\",
+            "\033]8;;file://somefile.php#L4\033\\\033[1;31msomefile.php:4:10\033[0m\033]8;;\033\\",
             $output,
         );
     }
@@ -1080,6 +521,184 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testPhpStormReportShowsWhereTheMixedTypeComesFrom(): void
+    {
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+
+        $this->addFile(
+            'somefile.php',
+            '<?php function g($m): void { $a = $m; echo $a; }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $report_options = new ReportOptions();
+        $report_options->format = Report::TYPE_PHP_STORM;
+        $report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            ERROR: MixedAssignment
+            at somefile.php:1:30
+            Unable to determine the type that $a is being assigned to (see https://psalm.dev/032)
+            <?php function g($m): void { $a
+              The type of $a is sourced from here - somefile.php:1:18
+            <?php function g($m
+
+
+
+            ERROR: MixedArgument
+            at somefile.php:1:44
+            Argument 1 of echo cannot be mixed, expecting string (see https://psalm.dev/030)
+            <?php function g($m): void { $a = $m; echo $a
+              The type of $a is sourced from here - somefile.php:1:18
+            <?php function g($m
+
+
+
+            ERROR: MissingParamType
+            at somefile.php:1:18
+            Parameter $m has no provided type (see https://psalm.dev/154)
+            <?php function g($m
+
+
+            EOF,
+            IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $report_options),
+        );
+    }
+
+    public function testByIssueLevelAndTypeReport(): void
+    {
+        $this->analyzeFileForReport();
+
+        $report_options = new ReportOptions();
+        $report_options->format = Report::TYPE_BY_ISSUE_LEVEL;
+        $report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            |----------------------------------------------------------------------------------------|
+            |    Issues have been sorted by level and type. Feature-specific issues and the          |
+            |    most serious issues that will always be reported are listed first, with             |
+            |    remaining issues in level order. Issues near the top are usually the most serious.  |
+            |    Reducing the errorLevel in psalm.xml will suppress output of issues further down    |
+            |    this report.                                                                        |
+            |                                                                                        |
+            |    The level at which issue is reported as an error is given in brackets - e.g.        |
+            |    `ERROR (2): MissingReturnType` indicates that MissingReturnType is only reported    |
+            |    as an error when Psalm's level is set to 2 or below. `(always)` marks the issues    |
+            |    reported as errors at every level, `(feature)` those of an enabled feature.         |
+            |                                                                                        |
+            |    Issues are shown or hidden in this report according to current settings. For        |
+            |    the most complete report set Psalm's error level to 1 or use --show-info=true       |
+            |    See https://psalm.dev/docs/running_psalm/error_levels/                              |
+            |----------------------------------------------------------------------------------------|
+
+            ERROR (always): UndefinedConstant - somefile.php:9:6 - Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
+            echo CHANGE_ME;
+
+            ERROR (always): UndefinedVariable - somefile.php:4:10 - Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
+              return $as_you_____type;
+
+            INFO (3): PossiblyUndefinedGlobalVariable - somefile.php:18:6 - Possibly undefined global variable $a, first seen on line 12 (see https://psalm.dev/126)
+            echo $a
+
+            ERROR (1): MixedReturnStatement - somefile.php:4:10 - Could not infer a return type (see https://psalm.dev/138)
+              return $as_you_____type;
+
+
+            EOF,
+            IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $report_options),
+        );
+    }
+
+    public function testTableReport(): void
+    {
+        $this->analyzeFileForReport();
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            FILE: somefile.php
+
+            +----------+------+---------------------------------+------------------------------------------------------------------------+
+            | SEVERITY | LINE | ISSUE                           | DESCRIPTION                                                            |
+            +----------+------+---------------------------------+------------------------------------------------------------------------+
+            | ERROR    | 4    | UndefinedVariable               | Cannot find referenced variable $as_you_____type                       |
+            | ERROR    | 4    | MixedReturnStatement            | Could not infer a return type                                          |
+            | ERROR    | 9    | UndefinedConstant               | Const CHANGE_ME is not defined, consider enabling the allConstantsGlob |
+            |          |      |                                 | al config option if scanning legacy codebases                          |
+            | INFO     | 18   | PossiblyUndefinedGlobalVariable | Possibly undefined global variable $a, first seen on line 12           |
+            +----------+------+---------------------------------+------------------------------------------------------------------------+
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $table_report_options)),
+        );
+    }
+
+    public function testTableReportPrintsStyleTagsVerbatim(): void
+    {
+        $messages = [
+            // the 70 byte cut lands inside the tag, between "red" and ";options"
+            str_repeat('a', 63) . '<fg=red;options=bold>x</>',
+            '<comment> unused </comment> and <info> used </info>',
+            // a cut right after a backslash, followed by a tag
+            str_repeat('b', 66) . 'Foo\\<info>x</info>',
+            // adjacent brackets
+            'a<<fg=red>>',
+            // literal backslash before a bracket
+            '/\\<x\\>/',
+        ];
+
+        $issues_data = ['somefile.php' => []];
+        foreach ($messages as $line => $message) {
+            $issues_data['somefile.php'][] = new IssueData(
+                IssueData::SEVERITY_ERROR,
+                $line + 1,
+                1,
+                'InvalidDocblock',
+                $message,
+                'somefile.php',
+                'somefile.php',
+                '',
+                '',
+                0,
+                20,
+                0,
+                20,
+                1,
+                21,
+            );
+        }
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            FILE: somefile.php
+
+            +----------+------+-----------------+------------------------------------------------------------------------+
+            | SEVERITY | LINE | ISSUE           | DESCRIPTION                                                            |
+            +----------+------+-----------------+------------------------------------------------------------------------+
+            | ERROR    | 1    | InvalidDocblock | aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa<fg=red |
+            |          |      |                 | ;options=bold>x</>                                                     |
+            | ERROR    | 2    | InvalidDocblock | <comment> unused </comment> and <info> used </info>                    |
+            | ERROR    | 3    | InvalidDocblock | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbFoo\ |
+            |          |      |                 | <info>x</info>                                                         |
+            | ERROR    | 4    | InvalidDocblock | a<<fg=red>>                                                            |
+            | ERROR    | 5    | InvalidDocblock | /\<x\>/                                                                |
+            +----------+------+-----------------+------------------------------------------------------------------------+
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput($issues_data, $table_report_options)),
+        );
+    }
+
     public function testCompactReport(): void
     {
         $this->analyzeFileForReport();
@@ -1090,17 +709,10 @@ final class ReportOutputTest extends TestCase
 
         $this->assertSame(
             <<<'EOF'
-            FILE: somefile.php
-
-            +----------+------+---------------------------------+------------------------------------------------------------------------+
-            | SEVERITY | LINE | ISSUE                           | DESCRIPTION                                                            |
-            +----------+------+---------------------------------+------------------------------------------------------------------------+
-            | ERROR    | 3    | UndefinedVariable               | Cannot find referenced variable $as_you_____type                       |
-            | ERROR    | 3    | MixedReturnStatement            | Could not infer a return type                                          |
-            | ERROR    | 8    | UndefinedConstant               | Const CHANGE_ME is not defined, consider enabling the allConstantsGlob |
-            |          |      |                                 | al config option if scanning legacy codebases                          |
-            | INFO     | 17   | PossiblyUndefinedGlobalVariable | Possibly undefined global variable $a, first seen on line 11           |
-            +----------+------+---------------------------------+------------------------------------------------------------------------+
+            ERROR somefile.php:4:10 UndefinedVariable: Cannot find referenced variable $as_you_____type
+            ERROR somefile.php:4:10 MixedReturnStatement: Could not infer a return type
+            ERROR somefile.php:9:6 UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases
+            INFO somefile.php:18:6 PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 12
 
             EOF,
             $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $compact_report_options)),
@@ -1118,16 +730,16 @@ final class ReportOutputTest extends TestCase
             <?xml version="1.0" encoding="UTF-8"?>
             <checkstyle>
             <file name="somefile.php">
-             <error line="3" column="10" severity="error" message="UndefinedVariable: Cannot find referenced variable $as_you_____type"/>
+             <error line="4" column="10" severity="error" message="UndefinedVariable: Cannot find referenced variable $as_you_____type"/>
             </file>
             <file name="somefile.php">
-             <error line="3" column="10" severity="error" message="MixedReturnStatement: Could not infer a return type"/>
+             <error line="4" column="10" severity="error" message="MixedReturnStatement: Could not infer a return type"/>
             </file>
             <file name="somefile.php">
-             <error line="8" column="6" severity="error" message="UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases"/>
+             <error line="9" column="6" severity="error" message="UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases"/>
             </file>
             <file name="somefile.php">
-             <error line="17" column="6" severity="info" message="PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 11"/>
+             <error line="18" column="6" severity="info" message="PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 12"/>
             </file>
             </checkstyle>
 
@@ -1155,42 +767,42 @@ final class ReportOutputTest extends TestCase
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites failures="3" errors="0" name="psalm" tests="4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/junit-team/junit5/r5.5.1/platform-tests/src/test/resources/jenkins-junit.xsd">
               <testsuite name="somefile.php" failures="3" errors="0" tests="4">
-                <testcase name="somefile.php:3" classname="UndefinedVariable" assertions="1">
+                <testcase name="somefile.php:4" classname="UndefinedVariable" assertions="1">
                   <failure type="UndefinedVariable">message: Cannot find referenced variable $as_you_____type
             type: UndefinedVariable
             snippet: return $as_you_____type;
             selected_text: $as_you_____type
-            line: 3
+            line: 4
             column_from: 10
             column_to: 26
             </failure>
                 </testcase>
-                <testcase name="somefile.php:3" classname="MixedReturnStatement" assertions="1">
+                <testcase name="somefile.php:4" classname="MixedReturnStatement" assertions="1">
                   <failure type="MixedReturnStatement">message: Could not infer a return type
             type: MixedReturnStatement
             snippet: return $as_you_____type;
             selected_text: $as_you_____type
-            line: 3
+            line: 4
             column_from: 10
             column_to: 26
             </failure>
                 </testcase>
-                <testcase name="somefile.php:8" classname="UndefinedConstant" assertions="1">
+                <testcase name="somefile.php:9" classname="UndefinedConstant" assertions="1">
                   <failure type="UndefinedConstant">message: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases
             type: UndefinedConstant
             snippet: echo CHANGE_ME;
             selected_text: CHANGE_ME
-            line: 8
+            line: 9
             column_from: 6
             column_to: 15
             </failure>
                 </testcase>
-                <testcase name="somefile.php:17" classname="PossiblyUndefinedGlobalVariable" assertions="1">
-                  <skipped>message: Possibly undefined global variable $a, first seen on line 11
+                <testcase name="somefile.php:18" classname="PossiblyUndefinedGlobalVariable" assertions="1">
+                  <skipped>message: Possibly undefined global variable $a, first seen on line 12
             type: PossiblyUndefinedGlobalVariable
             snippet: echo $a
             selected_text: $a
-            line: 17
+            line: 18
             column_from: 6
             column_to: 8
             </skipped>
@@ -1218,6 +830,176 @@ final class ReportOutputTest extends TestCase
         //);
     }
 
+    public function testXmlReportsEscapeIssueText(): void
+    {
+        // Issue messages and snippets quote the analyzed code, docblocks included
+        $message = 'Docblock says <b class="x">a & b</b> ]]> \'c\'';
+        $snippet = '/** @var <b>&"]]> */';
+        $issues_data = [
+            'somefile.php' => [
+                new IssueData(
+                    IssueData::SEVERITY_ERROR,
+                    1,
+                    1,
+                    'InvalidDocblock',
+                    $message,
+                    'somefile.php',
+                    'somefile.php',
+                    $snippet,
+                    $snippet,
+                    0,
+                    20,
+                    0,
+                    20,
+                    1,
+                    21,
+                ),
+            ],
+        ];
+
+        $checkstyle_output = IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
+        );
+        $this->assertStringNotContainsString('<b', $checkstyle_output);
+        $checkstyle = self::loadXml($checkstyle_output);
+        $error = $checkstyle->getElementsByTagName('error')->item(0);
+        $this->assertNotNull($error);
+        $this->assertSame('InvalidDocblock: ' . $message, $error->getAttribute('message'));
+
+        $junit_output = IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.junit.xml'])[0],
+        );
+        $this->assertStringNotContainsString('<b', $junit_output);
+        $junit = self::loadXml($junit_output);
+        $failure = $junit->getElementsByTagName('failure')->item(0);
+        $this->assertNotNull($failure);
+        $this->assertStringContainsString('message: ' . $message . "\n", $failure->textContent);
+        $this->assertStringContainsString('snippet: ' . $snippet . "\n", $failure->textContent);
+
+        $xml_output = IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.xml'])[0],
+        );
+        $this->assertStringNotContainsString('<b', $xml_output);
+        $xml = self::loadXml($xml_output);
+        $this->assertSame($message, $xml->getElementsByTagName('message')->item(0)?->textContent);
+        $this->assertSame($snippet, $xml->getElementsByTagName('snippet')->item(0)?->textContent);
+    }
+
+    public function testXmlReportsReplaceCharactersXmlForbids(): void
+    {
+        // ESC, NUL, U+FFFE and an invalid UTF-8 byte can't appear in XML 1.0; DEL can
+        $file_name = "some\x1Bfile.php";
+        $issues_data = [
+            $file_name => [
+                new IssueData(
+                    IssueData::SEVERITY_ERROR,
+                    1,
+                    1,
+                    'InvalidDocblock',
+                    "Invalid type 'Foo\x1B' \xEF\xBF\xBE x\x7F",
+                    $file_name,
+                    $file_name,
+                    "echo \"a\x00b\xFFc\";",
+                    "a\x00b",
+                    0,
+                    20,
+                    0,
+                    20,
+                    1,
+                    21,
+                ),
+            ],
+        ];
+
+        $checkstyle = self::loadXml(IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
+        ));
+        $this->assertSame(
+            "some\u{FFFD}file.php",
+            $checkstyle->getElementsByTagName('file')->item(0)?->getAttribute('name'),
+        );
+        $this->assertSame(
+            "InvalidDocblock: Invalid type 'Foo\u{FFFD}' \u{FFFD} x\x7F",
+            $checkstyle->getElementsByTagName('error')->item(0)?->getAttribute('message'),
+        );
+
+        $junit = self::loadXml(IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.junit.xml'])[0],
+        ));
+        $this->assertSame(
+            "some\u{FFFD}file.php",
+            $junit->getElementsByTagName('testsuite')->item(0)?->getAttribute('name'),
+        );
+        $this->assertSame(
+            "some\u{FFFD}file.php:1",
+            $junit->getElementsByTagName('testcase')->item(0)?->getAttribute('name'),
+        );
+        $failure = $junit->getElementsByTagName('failure')->item(0)?->textContent;
+        $this->assertNotNull($failure);
+        $this->assertStringContainsString("message: Invalid type 'Foo\u{FFFD}' \u{FFFD} x\x7F\n", $failure);
+        $this->assertStringContainsString("snippet: echo \"a\u{FFFD}b\u{FFFD}c\";\n", $failure);
+        $this->assertStringContainsString("selected_text: a\u{FFFD}b\n", $failure);
+    }
+
+    public function testXmlReportsEncodeUtf8WhateverTheDefaultCharset(): void
+    {
+        $file_name = 'пример.php';
+        $issues_data = [
+            $file_name => [
+                new IssueData(
+                    IssueData::SEVERITY_ERROR,
+                    1,
+                    1,
+                    'InvalidDocblock',
+                    'Invalid type пример',
+                    $file_name,
+                    $file_name,
+                    'пример',
+                    'пример',
+                    0,
+                    20,
+                    0,
+                    20,
+                    1,
+                    21,
+                ),
+            ],
+        ];
+
+        $default_charset = ini_set('default_charset', 'SJIS');
+        try {
+            $checkstyle_output = IssueBuffer::getOutput(
+                $issues_data,
+                ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
+            );
+            $junit_output = IssueBuffer::getOutput(
+                $issues_data,
+                ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.junit.xml'])[0],
+            );
+        } finally {
+            ini_set('default_charset', (string) $default_charset);
+        }
+
+        $checkstyle = self::loadXml($checkstyle_output);
+        $this->assertSame($file_name, $checkstyle->getElementsByTagName('file')->item(0)?->getAttribute('name'));
+        $this->assertSame(
+            'InvalidDocblock: Invalid type пример',
+            $checkstyle->getElementsByTagName('error')->item(0)?->getAttribute('message'),
+        );
+
+        $junit = self::loadXml($junit_output);
+        $this->assertSame($file_name, $junit->getElementsByTagName('testsuite')->item(0)?->getAttribute('name'));
+        $this->assertStringContainsString(
+            "message: Invalid type пример\n",
+            (string) $junit->getElementsByTagName('failure')->item(0)?->textContent,
+        );
+    }
+
     public function testGithubActionsOutput(): void
     {
         $this->analyzeFileForReport();
@@ -1225,10 +1007,10 @@ final class ReportOutputTest extends TestCase
         $github_report_options = new ReportOptions();
         $github_report_options->format = Report::TYPE_GITHUB_ACTIONS;
         $expected_output = <<<'EOF'
-        ::error file=somefile.php,line=3,col=10,title=UndefinedVariable::somefile.php:3:10: UndefinedVariable: Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
-        ::error file=somefile.php,line=3,col=10,title=MixedReturnStatement::somefile.php:3:10: MixedReturnStatement: Could not infer a return type (see https://psalm.dev/138)
-        ::error file=somefile.php,line=8,col=6,title=UndefinedConstant::somefile.php:8:6: UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
-        ::warning file=somefile.php,line=17,col=6,title=PossiblyUndefinedGlobalVariable::somefile.php:17:6: PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 11 (see https://psalm.dev/126)
+        ::error file=somefile.php,line=4,col=10,title=UndefinedVariable::somefile.php:4:10: UndefinedVariable: Cannot find referenced variable $as_you_____type (see https://psalm.dev/024)
+        ::error file=somefile.php,line=4,col=10,title=MixedReturnStatement::somefile.php:4:10: MixedReturnStatement: Could not infer a return type (see https://psalm.dev/138)
+        ::error file=somefile.php,line=9,col=6,title=UndefinedConstant::somefile.php:9:6: UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
+        ::warning file=somefile.php,line=18,col=6,title=PossiblyUndefinedGlobalVariable::somefile.php:18:6: PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 12 (see https://psalm.dev/126)
 
         EOF;
         $this->assertSame(
@@ -1312,5 +1094,14 @@ final class ReportOutputTest extends TestCase
     private function toUnixLineEndings(string $output): string
     {
         return (string) preg_replace('~\r\n?~', "\n", $output);
+    }
+
+    private static function loadXml(string $xml): DOMDocument
+    {
+        assert($xml !== '');
+        $document = new DOMDocument();
+        self::assertTrue($document->loadXML($xml));
+
+        return $document;
     }
 }

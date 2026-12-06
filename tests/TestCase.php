@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use ErrorException;
 use Override;
 use PHPUnit\Framework\TestCase as BaseTestCase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Codebase\MutationLevelResolver;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
@@ -25,18 +27,29 @@ use function array_filter;
 use function count;
 use function define;
 use function defined;
+use function error_reporting;
 use function getcwd;
 use function implode;
 use function ini_set;
 use function is_string;
 use function preg_match;
 use function preg_quote;
+use function restore_error_handler;
+use function set_error_handler;
 
 use const ARRAY_FILTER_USE_KEY;
 use const DIRECTORY_SEPARATOR;
+use const E_ALL;
 
 class TestCase extends BaseTestCase
 {
+    /**
+     * Null keeps the analyzer's default PHP version.
+     *
+     * @var string|null
+     */
+    protected const ANALYSIS_PHP_VERSION = '7.4';
+
     protected static string $src_dir_path;
 
     /**
@@ -88,7 +101,11 @@ class TestCase extends BaseTestCase
         RuntimeCaches::clearAll();
 
         $this->file_provider = new FakeFileProvider();
+        $this->setUpProjectAnalyzer();
+    }
 
+    protected function setUpProjectAnalyzer(): void
+    {
         $this->testConfig = $this->makeConfig();
 
         $providers = new Providers(
@@ -101,9 +118,15 @@ class TestCase extends BaseTestCase
             $providers,
         );
 
-        $this->project_analyzer->setPhpVersion('7.4', 'tests');
+        $php_version = static::ANALYSIS_PHP_VERSION;
+        if ($php_version !== null) {
+            $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        }
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     #[Override]
     public function tearDown(): void
     {
@@ -111,12 +134,18 @@ class TestCase extends BaseTestCase
         RuntimeCaches::clearAll();
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public function addFile(string $file_path, string $contents): void
     {
         $this->file_provider->registerFile($file_path, $contents);
         $this->project_analyzer->getCodebase()->scanner->addFileToShallowScan($file_path);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
     public function addStubFile(string $file_path, string $contents): void
     {
         $this->file_provider->registerFile($file_path, $contents);
@@ -125,6 +154,8 @@ class TestCase extends BaseTestCase
 
     public function analyzeFile(string $file_path, Context $context, bool $track_unused_suppressions = true, bool $taint_flow_tracking = false): void
     {
+        $this->project_analyzer->initExtraFiles();
+        $this->project_analyzer->initProjectFiles();
         $codebase = $this->project_analyzer->getCodebase();
 
         if ($taint_flow_tracking) {
@@ -151,8 +182,10 @@ class TestCase extends BaseTestCase
         $file_analyzer->analyze($context);
 
         if ($codebase->taint_flow_graph) {
-            $codebase->taint_flow_graph->connectSinksAndSources();
+            $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
+
+        MutationLevelResolver::resolve($this->project_analyzer);
 
         if ($track_unused_suppressions) {
             IssueBuffer::processUnusedSuppressions($codebase->file_provider);
@@ -161,7 +194,7 @@ class TestCase extends BaseTestCase
 
     protected function getTestName(bool $withDataSet = true): string
     {
-        return $this->getName($withDataSet);
+        return $withDataSet ? $this->nameWithDataSet() : $this->name();
     }
 
     public static function assertHasIssue(string $expected, string $message = ''): void
@@ -227,6 +260,43 @@ class TestCase extends BaseTestCase
             } catch (Throwable $_e) {
             }
             self::assertInstanceOf(Union::class, $union, $message);
+        }
+    }
+
+    /** Runs the operation without PHP warnings, for code that warns on top of reporting a failure */
+    protected function withoutWarnings(callable $operation): void
+    {
+        set_error_handler(static fn(): bool => true);
+        try {
+            $operation();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Runs the operation with PHP errors not silenced with @ thrown, as Psalm's error handler does
+     * (PHPUnit lowers the reporting level while a test runs)
+     *
+     * @template T
+     * @param callable():T $operation
+     * @return T
+     */
+    protected function withErrorsThrown(callable $operation): mixed
+    {
+        $error_reporting = error_reporting(E_ALL);
+        set_error_handler(static function (int $error_code, string $error_message): bool {
+            if ($error_code & error_reporting()) {
+                throw new ErrorException($error_message, 0, $error_code);
+            }
+
+            return false;
+        });
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+            error_reporting($error_reporting);
         }
     }
 }

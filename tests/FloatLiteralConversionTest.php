@@ -42,8 +42,11 @@ final class FloatLiteralConversionTest extends TestCase
         }
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'notANumberCoercedToString' => [
             'code' => '<?php
@@ -62,7 +65,7 @@ final class FloatLiteralConversionTest extends TestCase
             'assertions' => [
                 '$a===' => "'NAN'",
                 '$b===' => "'NAN'",
-                '$c===' => 'string',
+                '$c===' => "'NAN'",
                 '$d===' => "'NAN'",
                 '$e===' => "'NAN'",
             ],

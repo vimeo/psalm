@@ -5,8 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_any;
+use function array_column;
+use function array_filter;
+use function array_values;
+use function getcwd;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -15,6 +25,75 @@ final class ClassTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testParamNamedAsInAProjectAncestorMismatchesAnAncestorOutsideTheProject(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->getConfig()->allow_named_arg_calls = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $outside_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'outside.php';
+
+        $this->addFile($outside_path, '<?php
+            interface B {
+                public function foo(string $b): void;
+            }');
+        $this->addFile($file_path, '<?php
+            abstract class A {
+                public function foo(string $a): void {}
+            }
+
+            final class KeepsA extends A implements B {
+                public function foo(string $a): void {}
+            }');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToShallowScan([$outside_path => $outside_path]);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['ParamNameMismatch'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testAnUndefinedClassOfTheSameNativeAndDocblockTypeIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param UndefinedClass $a
+                 */
+                function foo(UndefinedClass $a): void {
+                    echo 1;
+                }
+
+                final class A {
+                    /** @var UndefinedClass */
+                    public UndefinedClass $a;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'UndefinedClass',
+        ));
+
+        // once for the parameter, and once for the property: at its docblock or at its native type
+        self::assertCount(2, $issues);
+        self::assertSame(3, $issues[0]->line_from);
+        self::assertContains($issues[1]->line_from, [10, 11]);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
     public function testExtendsMysqli(): void
     {
         $this->addFile(
@@ -44,10 +123,611 @@ final class ClassTest extends TestCase
         );
     }
 
+    public function testArrayOfClassStringChecksItsLiteralsAsClassNames(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<class-string> $input */
+                function f(array $input): void {}
+
+                f(["string"]);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertContains('ReservedWord', array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
+    public function testArrayOfClassStringWithMembersThatDoNotTakeTheLiteralStillChecksItsLiterals(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<class-string|null> $input */
+                function a(array $input): void {}
+
+                /** @param array<int, class-string|int> $input */
+                function b(array $input): void {}
+
+                /** @param array<class-string<Countable>|Closure> $input */
+                function c(array $input): void {}
+
+                /** @param array<\'a\'|class-string> $input */
+                function d(array $input): void {}
+
+                /** @param array<numeric-string|class-string> $input */
+                function e(array $input): void {}
+
+                a(["NoSuchClassA"]);
+                b(["NoSuchClassB"]);
+                c(["NoSuchClassC"]);
+                d(["NoSuchClassD"]);
+                e(["NoSuchClassE"]);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+
+        foreach (['NoSuchClassA', 'NoSuchClassB', 'NoSuchClassC', 'NoSuchClassD', 'NoSuchClassE'] as $class) {
+            self::assertTrue(
+                array_any($messages, static fn(string $message): bool => str_contains($message, $class)
+                    && str_contains($message, 'does not exist')),
+                $class,
+            );
+        }
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'parentConstructorOfAClassDeclaredInAnIfInANamespaceSetsTheProperty' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    } else {
+                        abstract class Q {
+                            protected int $y;
+
+                            public function __construct() {
+                                $this->y = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+
+                    final class D extends Q {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInBothBranchesOfAnIfInANamespaceIsTheScannedOne' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(\ArrayObject::class)) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    } else {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(Missing::class)) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    } else {
+                        throw new \LogicException("no");
+                    }',
+            ],
+            'classDeclaredInAnIfAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInAnIfOfTheGlobalNamespaceSetsTheProperty' => [
+                'code' => '<?php
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classUnderAGuardThatIsFalseForWhatTheFileDeclaredIsNotAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+                    interface KnownInterface {}
+
+                    if (!class_exists(Known::class)) {
+                        final class NeverDeclared {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }
+
+                    if (class_exists(KnownInterface::class)) {
+                        final class NotAClass {
+                            public function f(): string {
+                                return 2;
+                            }
+                        }
+                    }
+
+                    if (enum_exists(Known::class)) {
+                        final class NotAnEnum {
+                            public function f(): string {
+                                return 3;
+                            }
+                        }
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class Declared {}
+                    } else {
+                        final class Fallback {
+                            public function f(): string {
+                                return 4;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classDeclaredUnderADefinedCheckOfAClassConstantIsTheOneItSelects' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use ReflectionClass;
+
+                    if (defined(ReflectionClass::class . "::IS_FINAL")) {
+                        final class A {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class A {
+                            public function v(): void {}
+                        }
+                    }
+
+                    if (defined("ReflectionClass::NO_SUCH_CONSTANT")) {
+                        final class B {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $a = (new A())->v();
+                    $b = (new B())->v();',
+                'assertions' => [
+                    '$a===' => 'bool',
+                    '$b===' => 'int',
+                ],
+            ],
+            'paramNamedAsInOneOfTwoConflictingAncestors' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(string $a): void {}
+                    }
+
+                    interface B {
+                        public function foo(string $b): void;
+                    }
+
+                    final class KeepsTheNameOfTheParent extends A implements B {
+                        public function foo(string $a): void {}
+                    }
+
+                    final class KeepsTheNameOfTheInterface extends A implements B {
+                        public function foo(string $b): void {}
+                    }',
+            ],
+            'aLazyGhostInitializerPassedByNameOrToReflectionObject' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+                    $reset = new Example(1);
+                    $reflector = new ReflectionClass(Example::class);
+                    $reflector->resetAsLazyGhost(initializer: static function (Example $object): void {
+                        $object->__construct(2);
+                    }, object: $reset);
+                    $ghost = (new ReflectionObject($reset))->newLazyGhost(static function (Example $object): void {
+                        $object->__construct(3);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.4',
+            ],
+            'aLazyGhostInitializerConstructsTheObject' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+                    $reflector = new ReflectionClass(Example::class);
+                    $ghost = $reflector->newLazyGhost(function (Example $object): void {
+                        $object->__construct(1);
+                    });
+                    $reset = new Example(2);
+                    $reflector->resetAsLazyGhost($reset, static function (Example $object): void {
+                        $object->__construct(3);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayOfLiteralStringOrClassStringIsNotCheckedAsClassName' => [
+                'code' => '<?php
+                    /** @param array<"string"|"int"|class-string> $input */
+                    function f(array $input): void {}
+
+                    f(["string", Countable::class]);',
+            ],
+            'classStringNewWithMatchingArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class A {
+                        final public function __construct(public int $val = 0, public string $name = "") {}
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        $a = new $class();
+                        $b = new $class(1);
+                        return new $class(val: 1, name: "a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringNewOfAnIntersectionKeepsTheIntersection' => [
+                'code' => '<?php
+                    interface I {
+                        public function i(): void;
+                    }
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class A {
+                        public function __construct(public int $v = 0) {}
+                    }
+
+                    /**
+                     * @return class-string<A&I>
+                     */
+                    function getClass(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $c = getClass();
+                    $x = new $c(1);
+                    $x->i();',
+                'assertions' => [
+                    '$x===' => 'A&I',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringNewOfAnAbstractClassIsNotAnAbstractInstantiation' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    abstract class A {
+                        public function __construct(public int $val = 0) {}
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringNewOfGenericClassKeepsTheTemplateArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-consistent-constructor
+                     * @template T
+                     */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+                    }
+
+                    /**
+                     * @param class-string<Box<int>> $class
+                     * @return Box<int>
+                     */
+                    function f(string $class): Box {
+                        return new $class(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofIterableDoesNotNarrowTheVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(ArrayObject $o, mixed $m): void {
+                        if ($o instanceof iterable) {
+                            /** @psalm-check-type-exact $o = ArrayObject<array-key, mixed> */
+                        } else {
+                            /** @psalm-check-type-exact $o = ArrayObject<array-key, mixed> */
+                        }
+
+                        if ($m instanceof iterable) {
+                            /** @psalm-check-type-exact $m = mixed */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
+                'php_version' => '8.1',
+            ],
+            'newStaticOfAClassImplementingAnInterfaceWithAConstructor' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct();
+                    }
+
+                    interface Product extends Buildable {}
+
+                    abstract class Base implements Buildable {
+                        public function __construct() {}
+
+                        public static function build(): static {
+                            return new static();
+                        }
+                    }
+
+                    class Item implements Product {
+                        public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    /** @param class-string<Item> $class */
+                    function instantiate(string $class): Item {
+                        return new $class();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newStaticWithArgumentsTheConstructorOfTheInterfaceAccepts' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct(int $x, string ...$names);
+                    }
+
+                    abstract class Base implements Buildable {
+                        public function __construct(int|string $x, string ...$names) {}
+
+                        public static function build(): static {
+                            return new static(5, "a", "b");
+                        }
+                    }
+
+                    abstract class WithoutItsOwnConstructor implements Buildable {
+                        public static function build(): static {
+                            return new static(5);
+                        }
+                    }
+
+                    /** @param class-string<Base> $class */
+                    function instantiate(string $class): Base {
+                        return new $class(5);
+                    }
+
+                    /** @param class-string<Base> $class */
+                    function instantiateWith(string $class, int $x): Base {
+                        return new $class($x, "a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'consistentConstructorClassUsingATraitConstructorKeepsTheOneOfTheTrait' => [
+                'code' => '<?php
+                    trait HasName {
+                        public function __construct(public string $name, public int $age) {}
+                    }
+
+                    class Base {
+                        public function __construct(bool $flag) {}
+                    }
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class Child extends Base {
+                        use HasName;
+                    }
+
+                    $child = new Child("name", 5);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'consistentConstructorClassKeepsTheConstructorOfItsParent' => [
+                'code' => '<?php
+                    class Base {
+                        public function __construct(string $name) {}
+                    }
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class Child extends Base {
+                        public static function create(): static {
+                            return new static("hello");
+                        }
+                    }
+
+                    $direct = new Child("direct");
+                    $created = Child::create();
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class Failure extends ErrorException {}
+
+                    $native = new ErrorException("message", 0, E_WARNING, "file.php", 1);
+                    $failure = new Failure("message", 0, E_WARNING, "file.php", 1);',
+            ],
+            'childOfAConsistentConstructorClassMatchesTheConstructorItInherits' => [
+                'code' => '<?php
+                    class Base {
+                        public function __construct(string $name) {}
+                    }
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class Child extends Base {}
+
+                    class GrandChild extends Child {
+                        public function __construct(string $name, int $optional = 0) {}
+                    }',
+            ],
+            'classesOfBothBranchesOfAnUnknownAnd' => [
+                'code' => '<?php
+                    if (rand(0, 1) && rand(0, 1)) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();
+                    new Second();',
+            ],
+            'classesOfBothBranchesOfAnUnknownLogicalAnd' => [
+                'code' => '<?php
+                    if (rand(0, 1) and rand(0, 1)) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();
+                    new Second();',
+            ],
+            'classesOfBothBranchesOfAnUnknownOr' => [
+                'code' => '<?php
+                    if (rand(0, 1) || rand(0, 1)) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();
+                    new Second();',
+            ],
+            'classesOfBothBranchesOfAnUnknownLogicalOr' => [
+                'code' => '<?php
+                    if (rand(0, 1) or rand(0, 1)) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();
+                    new Second();',
+            ],
             'overrideProtectedAccessLevelToPublic' => [
                 'code' => '<?php
                     class A {
@@ -244,6 +924,7 @@ final class ClassTest extends TestCase
                             return "baz";
                         }
 
+                        /** @psalm-mutation-free */
                         public static function bat(): string {
                             return "baz";
                         }
@@ -272,6 +953,7 @@ final class ClassTest extends TestCase
                             return "baz";
                         }
 
+                        /** @psalm-mutation-free */
                         public static function bat(): string {
                             return "baz";
                         }
@@ -455,12 +1137,12 @@ final class ClassTest extends TestCase
             ],
             'classAliasOnNonexistentClass' => [
                 'code' => '<?php
-                    if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
+                    if (!class_exists(\Exception::class)) {
                         /** @psalm-suppress UndefinedClass */
-                        class_alias(\PHPUnit_Framework_TestCase::class, \PHPUnit\Framework\TestCase::class);
+                        class_alias(\Legacy_Exception::class, \Exception::class);
                     }
 
-                    class T extends \PHPUnit\Framework\TestCase {
+                    class T extends \Exception {
 
                     }',
                 'assertions' => [],
@@ -701,6 +1383,274 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'classOfANegatedClassExistsIsDefinedInTheElseOfATernary' => [
+                'code' => '<?php
+                    function build(): ?object {
+                        return !class_exists("DynamicClass")
+                            ? null
+                            : new DynamicClass();
+                    }
+
+                    function buildMatch(): ?object {
+                        return match (true) {
+                            !class_exists("OtherDynamicClass") => null,
+                            default => new OtherDynamicClass(),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'classOfANegatedClassExistsIsDefinedOnTheRightOfAnOr' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return !class_exists("DynamicClass") || (new DynamicClass())->ok();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedReturnStatement'],
+            ],
+            'classDeclaredByTheFirstStatementOfANegatedClassExistsBlock' => [
+                'code' => '<?php
+                    class Real {
+                        public static function run(): void {}
+                    }
+
+                    if (!class_exists("Polyfill")) {
+                        class_alias(Real::class, "Polyfill");
+                        Polyfill::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'interfaceDeclaredByAClassAliasInANegatedInterfaceExistsBlock' => [
+                'code' => '<?php
+                    interface Real {
+                        public static function run(): void;
+                    }
+
+                    if (!interface_exists("Polyfill")) {
+                        class_alias("Real", "Polyfill");
+                        /** @param Polyfill $p */
+                        function f($p): void {
+                            $p::run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'classExistsProvedInAnElseThatFallsThroughIsKeptAfterTheIf' => [
+                'code' => '<?php
+                    function elseProvesFalls(bool $f): void {
+                        if ($f) {
+                            return;
+                        } else {
+                            if (!class_exists(Missing\\B::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\B::run();
+                    }
+
+                    function ifAndElseBothProve(bool $f): void {
+                        if ($f) {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        } else {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\C::run();
+                    }
+
+                    function negatedElseIfReturns(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+
+                        Missing\\A::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
+                'code' => '<?php
+                    function install(): void {
+                        if (!class_exists(Missing::class)) {
+                            throw new LogicException(sprintf("Run: composer require %s", Missing::class));
+                        }
+
+                        Missing::run();
+                    }
+
+                    function install2(): void {
+                        if (!class_exists("Missing2")) {
+                            return;
+                        }
+
+                        Missing2::run();
+                    }
+
+                    function install3(): void {
+                        if (!class_exists(Missing3::class)) {
+                            echo Missing3::class;
+                        } else {
+                            Missing3::run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'classImplementingAMissingInterfaceUnderInterfaceExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\RunnerInterface::class)) {
+                        final class Runner implements \Missing\RunnerInterface {
+                            public function run(): int {
+                                return 0;
+                            }
+                        }
+                    } else {
+                        final class Runner {
+                            public function run(): void {}
+                        }
+                    }',
+            ],
+            'classImplementingAMissingInterfaceUnderInterfaceExists' => [
+                'code' => '<?php
+                    if (interface_exists(\Missing\CacheException::class)) {
+                        final class CacheException extends \Exception implements \Missing\CacheException {}
+                    } else {
+                        final class CacheException extends \Exception {}
+                    }',
+            ],
+            'interfaceExtendingAMissingInterfaceUnderInterfaceExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\Base::class)) {
+                        interface I extends \Missing\Base {}
+                    } else {
+                        interface I {}
+                    }',
+            ],
+            'enumImplementingAMissingInterfaceUnderInterfaceExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\Base::class)) {
+                        enum E implements \Missing\Base {
+                            case A;
+                        }
+                    } else {
+                        enum E {
+                            case A;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitWithAMissingAttributeUnderClassExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(\Missing\Attr::class)) {
+                        #[\Missing\Attr]
+                        trait T {}
+                    } else {
+                        trait T {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorOfTheElseParentOfAFalseInterfaceExistsInitializesTheProperty' => [
+                'code' => '<?php
+                    if (interface_exists(\Missing\I::class)) {
+                        abstract class P implements \Missing\I {
+                            protected int $x;
+                            public function __construct() {}
+                        }
+                    } else {
+                        abstract class P {
+                            protected int $x;
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classOfANegatedClassExistsInAnElseifExistsInItsElse' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        if ($c) {
+                            echo 1;
+                        } elseif (!class_exists(Optional::class)) {
+                            echo 2;
+                        } else {
+                            new Optional();
+                        }
+                    }',
+            ],
+            'classesOfANegatedClassExistsOfAConjunctionStayPhantomAfterTheIf' => [
+                'code' => '<?php
+                    if (!(class_exists("A") && class_exists("B"))) {
+                        throw new LogicException();
+                    }
+
+                    A::f();
+                    B::f();',
+            ],
+            'classOfANegatedClassExistsInAVariableStaysPhantomAfterTheIf' => [
+                'code' => '<?php
+                    $missing = !class_exists("X");
+
+                    if ($missing) {
+                        throw new LogicException();
+                    }
+
+                    X::f();',
+            ],
+            'classExistsInAnArgumentOfANegatedCall' => [
+                'code' => '<?php
+                    final class Validator {
+                        /**
+                         * @param mixed $validation
+                         */
+                        public function isValid(string $email, $validation): bool {
+                            return $email !== "" && $validation !== null;
+                        }
+                    }
+
+                    function checkMethod(Validator $validator, string $email, object $fallback): void {
+                        if (!$validator->isValid($email, class_exists(MessageIDValidation::class) ? new MessageIDValidation() : $fallback)) {
+                            throw new LogicException();
+                        }
+                    }
+
+                    function checkFunction(): void {
+                        if (!is_object(class_exists(OtherValidation::class) ? new OtherValidation() : null)) {
+                            throw new LogicException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'noErrorsAfterClassExists' => [
                 'code' => '<?php
                     if (class_exists(A::class)) {
@@ -728,6 +1678,131 @@ final class ClassTest extends TestCase
                         null instanceof NS\UnknonwClass;
                     }
                 ',
+            ],
+            'negatedClassExistsWithReturnCoversTheCodeAfter' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (!class_exists(Missing\Thing::class)) {
+                            return;
+                        }
+
+                        echo Missing\Thing::class;
+                        Missing\Thing::run();
+                    }',
+            ],
+            'negatedClassExistsInAnOrWithReturnCoversTheCodeAfter' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (!class_exists(Missing\Thing::class) || $flag) {
+                            return;
+                        }
+
+                        Missing\Thing::run();
+                    }',
+            ],
+            'twoNegatedClassExistsInAnOrWithReturnCoverTheCodeAfter' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (!class_exists(Missing\Thing::class) || !class_exists(Missing\Other::class)) {
+                            return;
+                        }
+
+                        Missing\Thing::run();
+                        Missing\Other::run();
+                    }',
+            ],
+            'negatedInterfaceExistsWithThrowCoversTheCodeAfter' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (!interface_exists(Missing\Thing::class)) {
+                            throw new Exception();
+                        }
+
+                        Missing\Thing::run();
+                    }',
+            ],
+            'classExistsCoversTheCodeAfterAnIfWhoseElseLeaves' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists(Missing\A::class)) {
+                            echo 1;
+                        } else {
+                            return;
+                        }
+
+                        Missing\A::run();
+                    }
+
+                    function bar(): void {
+                        if (class_exists(Missing\B::class)) {
+                            echo 1;
+                        } else {
+                            throw new Exception();
+                        }
+
+                        Missing\B::run();
+                    }
+
+                    function baz(bool $flag): void {
+                        if (class_exists(Missing\C::class)) {
+                            echo 1;
+                        } elseif ($flag) {
+                            return;
+                        } else {
+                            throw new Exception();
+                        }
+
+                        Missing\C::run();
+                    }',
+            ],
+            'classExistsCoversTheCodeAfterAnIfChainOnlyReachedThroughTheBlocksWhereTheClassExists' => [
+                'code' => '<?php
+                    function elseIfFallsThrough(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (class_exists(Missing\A::class)) {
+                            echo 1;
+                        } else {
+                            return;
+                        }
+
+                        Missing\A::run();
+                    }
+
+                    function nestedEarlyReturn(): void {
+                        if (class_exists(Missing\A::class)) {
+                            if (!class_exists(Missing\B::class)) {
+                                return;
+                            }
+                        } else {
+                            return;
+                        }
+
+                        Missing\A::run();
+                        Missing\B::run();
+                    }
+
+                    function bothBlocksFallThrough(bool $f): void {
+                        if ($f && class_exists(Missing\A::class)) {
+                            echo 1;
+                        } elseif (class_exists(Missing\A::class)) {
+                            echo 2;
+                        } else {
+                            return;
+                        }
+
+                        Missing\A::run();
+                    }',
+            ],
+            'classExistsCoversTheIfAndElseIfBody' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists(Missing\Thing::class)) {
+                            Missing\Thing::run();
+                        } elseif (class_exists(Missing\Other::class)) {
+                            Missing\Other::run();
+                        }
+                    }',
             ],
             'extendException' => [
                 'code' => '<?php
@@ -785,6 +1860,7 @@ final class ClassTest extends TestCase
                      * @template TTValue
                      *
                      * @extends ArrayObject<TTKey, TTValue>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class iter extends ArrayObject {
                         /**
@@ -810,7 +1886,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, b&static>',
+                    '$a===' => 'iter<int, b>',
                 ],
             ],
             'preventDoubleStaticResolution2' => [
@@ -820,6 +1896,7 @@ final class ClassTest extends TestCase
                      * @template TTValue
                      *
                      * @extends ArrayObject<TTKey, TTValue>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class iter extends ArrayObject {
                         /**
@@ -847,7 +1924,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolution3' => [
@@ -857,6 +1934,7 @@ final class ClassTest extends TestCase
                      * @template TTValue
                      *
                      * @extends ArrayObject<TTKey, TTValue>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class iter extends ArrayObject {
                         /**
@@ -884,8 +1962,140 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
+            ],
+            'preventDoubleStaticResolutionAfterUnionWithNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @template T */
+                    interface Bag {
+                        /** @return static<int> */
+                        public function map(): static;
+                    }
+
+                    /** @return Bag<string> */
+                    function bag(): Bag {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T|null>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }
+
+                    $bag = bag();
+                    $a = box($bag->map());
+                    $b = $a->same();
+                    $c = $b->same();',
+                'assertions' => [
+                    '$a===' => 'Box<Bag<int>|null>',
+                    '$b===' => 'Box<Bag<int>|null>',
+                    '$c===' => 'Box<Bag<int>|null>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'preventDoubleStaticResolutionAfterUnionOfStatics' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @template T */
+                    interface Bag {
+                        /** @return static<int> */
+                        public function toInt(): static;
+
+                        /** @return static<float> */
+                        public function toFloat(): static;
+                    }
+
+                    /** @return Bag<string> */
+                    function bag(): Bag {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }
+
+                    $bag = bag();
+                    $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
+                    $b = $a->same();',
+                'assertions' => [
+                    '$b===' => 'Box<Bag<float>|Bag<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'preventDoubleStaticResolutionAfterClosureInference' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+
+                        /**
+                         * @template U
+                         * @param Closure(T): U $f
+                         * @return Box<U>
+                         */
+                        public function apply(Closure $f): self {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    interface Bag {
+                        /** @return static<int> */
+                        public function map(): static;
+                    }
+
+                    /** @return Bag<string> */
+                    function bag(): Bag {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }
+
+                    $a = box(bag()->map())->apply(fn($x) => $x);
+                    $b = $a->same();',
+                'assertions' => [
+                    '$a===' => 'Box<Bag<int>>',
+                    '$b===' => 'Box<Bag<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'allowTraversableImplementationAlongWithIteratorAggregate' => [
                 'code' => '<?php
@@ -1107,10 +2317,838 @@ final class ClassTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'parentConstructorOfAClassDeclaredInAnIfInANamespaceDoesNotSetThePropertyOfTheChild' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        protected int $other;
+
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+                'error_message' => 'Property Foo\\C::$other is not defined in constructor',
+            ],
+            'classUnderAGuardOfAClassDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+            ],
+            'functionUnderAGuardOfAnInterfaceDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (interface_exists(Known::class)) {
+                        function guarded(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for'
+                    . ' App\guarded',
+            ],
+            'classUnderAGuardOfAnEnumDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    enum Known {
+                        case A;
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classExistsProvedOnlyInAnElseThatFallsThroughIsNotKeptAfterTheIf' => [
+                'code' => '<?php
+                    function f(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } else {
+                            if (!class_exists(Missing\\D::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\D::run();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'paramNamedAsInNoneOfTwoConflictingAncestors' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(string $a): void {}
+                    }
+
+                    interface B {
+                        public function foo(string $b): void;
+                    }
+
+                    final class M extends A implements B {
+                        public function foo(string $c): void {}
+                    }',
+                'error_message' => 'ParamNameMismatch',
+            ],
+            'paramNamedAsInAnAncestorWithoutNamedArgumentsStillMismatchesTheOther' => [
+                'code' => '<?php
+                    class X {
+                        /** @no-named-arguments */
+                        public function foo(string $a): void {}
+                    }
+
+                    interface B {
+                        public function foo(string $b): void;
+                    }
+
+                    final class KeepsX extends X implements B {
+                        public function foo(string $a): void {}
+                    }',
+                'error_message' => 'expecting $b as defined by B::foo',
+            ],
+            'classExistsDoesNotCoverTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists(Missing\Thing::class)) {
+                            Missing\Thing::run();
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'classExistsAndAFlagDoesNotCoverTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (class_exists(Missing\Thing::class) && $flag) {
+                            Missing\Thing::run();
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'negatedClassExistsAndAFlagWithReturnDoesNotCoverTheCodeAfter' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (!class_exists(Missing\Thing::class) && $flag) {
+                            return;
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'classExistsComparedToTrueDoesNotCoverTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (class_exists(Missing\Thing::class) === true) {
+                            Missing\Thing::run();
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'interfaceExistsDoesNotCoverTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (interface_exists(Missing\Thing::class)) {
+                            Missing\Thing::run();
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'enumExistsDoesNotCoverTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (enum_exists(Missing\Thing::class)) {
+                            Missing\Thing::run();
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classExistsDoesNotCoverTheCodeAfterAnIfWhoseElseDoesNotLeave' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (class_exists(Missing\Thing::class)) {
+                            echo 1;
+                        } elseif ($flag) {
+                            return;
+                        } else {
+                            echo 2;
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
+            ],
+            'classExistsInOnlyOneOfTheBlocksThatFallThroughDoesNotCoverTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (class_exists(Missing\Thing::class)) {
+                            echo 1;
+                        } elseif ($flag) {
+                            echo 2;
+                        } else {
+                            return;
+                        }
+
+                        Missing\Thing::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
+            ],
+            'classExistsDoesNotCoverItsElse' => [
+                'code' => '<?php
+                    function foo(bool $flag): void {
+                        if (class_exists(Missing\Thing::class)) {
+                            echo 1;
+                        } elseif ($flag) {
+                            echo 2;
+                        } else {
+                            Missing\Thing::run();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'classExistsDoesNotCoverThePlainElse' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists(Missing\Thing::class)) {
+                            echo 1;
+                        } else {
+                            Missing\Thing::run();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'classExistsOfAnElseIfDoesNotCoverTheBlocksAfterIt' => [
+                'code' => '<?php
+                    function twoElseIfs(bool $f, bool $g): void {
+                        if ($f) {
+                            return;
+                        } elseif (class_exists(Missing\A::class)) {
+                            echo 1;
+                        } elseif ($g) {
+                            echo 2;
+                        } else {
+                            return;
+                        }
+
+                        Missing\A::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
+            'classExistsOfAnElseIfDoesNotCoverItsElse' => [
+                'code' => '<?php
+                    function elseIfThenElse(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (class_exists(Missing\G::class)) {
+                            echo 2;
+                        } else {
+                            Missing\G::run();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'classExistsDoesNotCoverTheCodeAfterTheIfInAMethod' => [
+                'code' => '<?php
+                    final class C {
+                        public function __construct() {
+                            if (class_exists(Missing\Thing::class)) {
+                                Missing\Thing::run();
+                            }
+
+                            echo Missing\Thing::class;
+                            Missing\Thing::run();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+            ],
+            'classStringNewChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class A {
+                        final public function __construct(public int $val) {}
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class();
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringNewOfAClassWithoutConsistentConstructorOnlyReportsTheUnsafeInstantiation' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $val) {}
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class("x");
+                    }',
+                'error_message' => 'UnsafeInstantiation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringNewWithTooManyArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class A {
+                        final public function __construct(public int $val) {}
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class(1, 2);
+                    }',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringNewWithWrongArgumentType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class A {
+                        final public function __construct(public int $val) {}
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class("x");
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofIterableIsReportedOnlyAsAReservedWord' => [
+                'code' => '<?php
+                    function f(ArrayObject $o): void {
+                        if ($o instanceof iterable) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'ReservedWord',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofIterableInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @param mixed $a */
+                    function f($a): bool {
+                        return $a instanceof Iterable;
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:46 - iterable is a reserved word',
+            ],
+            'instanceofIterable' => [
+                'code' => '<?php
+                    /** @param mixed $a */
+                    function f($a): bool {
+                        return $a instanceof iterable;
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:46 - iterable is a reserved word',
+            ],
+            'classOfANegatedClassExistsInAnElseifIsUndefinedInItsBody' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        if ($c) {
+                            echo 1;
+                        } elseif (!class_exists(Optional::class)) {
+                            new Optional();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Class, interface or enum named Optional does not exist',
+            ],
+            'classOfANegatedClassExistsIsUndefinedAfterAnUnrelatedNestedIf' => [
+                'code' => '<?php
+                    function f(bool $flag): void {
+                        if (!class_exists("DynamicClass")) {
+                            if ($flag) {
+                                echo "unrelated";
+                            }
+
+                            new DynamicClass();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classOfANegatedClassExistsIsUndefinedInTheIfOfATernary' => [
+                'code' => '<?php
+                    function f(): ?object {
+                        return !class_exists("DynamicClass") ? new DynamicClass() : null;
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'aliasOfAMissingClassIsUndefined' => [
+                'code' => '<?php
+                    class_alias("MissingSource", "Alias", false);
+                    Alias::run();',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Class, interface or enum named Alias does not exist',
+            ],
+            'aliasOfAMissingClassInANegatedClassExistsBlockIsUndefined' => [
+                'code' => '<?php
+                    if (!class_exists("Polyfill")) {
+                        class_alias("MissingSource", "Polyfill");
+                        Polyfill::run();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'staticCallOnTheClassOfANegatedClassExistsAfterOtherStatements' => [
+                'code' => '<?php
+                    if (!class_exists("Polyfill")) {
+                        $loaded = false;
+                        Polyfill::run();
+                    }',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => ['UnusedVariable'],
+            ],
+            'staticCallOnTheClassOfANegatedClassExists' => [
+                'code' => '<?php
+                    if (!class_exists(Really::class)) {
+                        Really::something();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'staticCallOnTheInterfaceOfANegatedInterfaceExists' => [
+                'code' => '<?php
+                    if (!interface_exists("Really")) {
+                        Really::something();
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'methodOfAClassDeclaredConditionallyInANamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (!class_exists(C::class)) {
+                        final class C {
+                            public function m(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40',
+            ],
+            'methodOfAnInterfaceDeclaredConditionallyInANamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (!interface_exists(I::class)) {
+                        interface I {
+                            /** @return Missing */
+                            public function m(): string;
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+            ],
+            'methodOfAnEnumDeclaredConditionallyInANamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (!enum_exists(E::class)) {
+                        enum E: string {
+                            case A = "a";
+
+                            public function m(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodOfAClassDeclaredInAFunctionOfANamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    function f(): void {
+                        final class C {
+                            public function m(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40',
+            ],
+            'methodOfAClassDeclaredConditionallyInABracedNamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo {
+                        if (!class_exists(C::class)) {
+                            final class C {
+                                public function m(): string {
+                                    return 1;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:44',
+            ],
+            'methodOfTheElseClassOfAFalseInterfaceExistsInANamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\RunnerInterface::class)) {
+                        final class Runner implements \Missing\RunnerInterface {}
+                    } else {
+                        final class Runner {
+                            public function run(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40',
+            ],
+            'traitOfTheElseOfAFalseInterfaceExistsIsTheOneAClassUses' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\I::class)) {
+                        trait T {
+                            public function f(): int {
+                                return \Missing\Util::x();
+                            }
+                        }
+                    } else {
+                        trait T {
+                            public function f(): int {
+                                return "s";
+                            }
+                        }
+                    }
+
+                    final class U {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:50',
+            ],
+            'newStaticOfAClassImplementingAnInterfaceWithoutAConstructor' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Item implements Marker {
+                        public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
+            'newStaticWithAnArgumentTheConstructorOfTheInterfaceDoesNotDeclare' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct();
+                    }
+
+                    abstract class Base implements Buildable {
+                        public function __construct(int $x = 0) {}
+
+                        public static function build(): static {
+                            return new static(5);
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newStaticWithAnArgumentOfATypeTheConstructorOfTheInterfaceDoesNotAccept' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct(int $x);
+                    }
+
+                    abstract class Base implements Buildable {
+                        public function __construct(int|string $x) {}
+
+                        public static function build(): static {
+                            return new static("a");
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newStaticWithFewerArgumentsThanTheConstructorOfTheInterfaceRequires' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct(int $x, int $y);
+                    }
+
+                    abstract class Base implements Buildable {
+                        public function __construct(int $x, int $y = 0) {}
+
+                        public static function build(): static {
+                            return new static(5);
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newStaticWithANamedArgumentOfTheConstructorOfTheInterface' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct(int $x);
+                    }
+
+                    abstract class Base implements Buildable {
+                        public function __construct(int $x) {}
+
+                        public static function build(): static {
+                            return new static(x: 5);
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAClassStringWithAnArgumentTheConstructorOfTheInterfaceDoesNotDeclare' => [
+                'code' => '<?php
+                    interface Buildable {
+                        public function __construct();
+                    }
+
+                    abstract class Base implements Buildable {
+                        public function __construct(int $x = 0) {}
+                    }
+
+                    /** @param class-string<Base> $class */
+                    function instantiate(string $class): Base {
+                        return new $class(5);
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'consistentConstructorClassUsingATraitConstructorDoesNotTakeTheOneOfTheParent' => [
+                'code' => '<?php
+                    trait HasName {
+                        public function __construct(public string $name, public int $age) {}
+                    }
+
+                    class Base {
+                        public function __construct(bool $flag) {}
+                    }
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class Child extends Base {
+                        use HasName;
+                    }
+
+                    $child = new Child(true);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'consistentConstructorClassWithoutAParentConstructorTakesNoArguments' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /**
+                     * @psalm-consistent-constructor
+                     */
+                    class Child extends Base {
+                        public static function create(): static {
+                            return new static("hello");
+                        }
+                    }',
+                'error_message' => 'TooManyArguments',
+            ],
+            'undefinedClassParamWithTemplateDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     */
+                    function foo(UndefinedClass $a): void {
+                        echo 1;
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'undefinedClassParamWithMixedDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a
+                     */
+                    function foo(UndefinedClass $a): void {
+                        echo 1;
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'undefinedClassPropertyWithMixedDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var mixed */
+                        public UndefinedClass $a;
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'undefinedClassPropertyWithTemplateDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class A {
+                        /** @var T */
+                        public UndefinedClass $a;
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'elseOfAKnownTrueAndIsNotDeclared' => [
+                'code' => '<?php
+                    if (function_exists("strlen") && function_exists("strpos")) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new Second();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'elseOfAKnownTrueLogicalAndIsNotDeclared' => [
+                'code' => '<?php
+                    if (function_exists("strlen") and function_exists("strpos")) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new Second();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'elseOfAKnownTrueOrIsNotDeclared' => [
+                'code' => '<?php
+                    if (function_exists("strlen") || rand(0, 1)) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new Second();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'elseOfAKnownTrueLogicalOrIsNotDeclared' => [
+                'code' => '<?php
+                    if (rand(0, 1) or function_exists("strlen")) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new Second();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'ifOfAKnownFalseAndIsNotDeclared' => [
+                'code' => '<?php
+                    if (!function_exists("strlen") && rand(0, 1)) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'ifOfAKnownFalseLogicalAndIsNotDeclared' => [
+                'code' => '<?php
+                    if (rand(0, 1) and !function_exists("strlen")) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'ifOfAKnownFalseOrIsNotDeclared' => [
+                'code' => '<?php
+                    if (!function_exists("strlen") || !function_exists("strpos")) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();',
+                'error_message' => 'UndefinedClass',
+            ],
+            'ifOfAKnownFalseLogicalOrIsNotDeclared' => [
+                'code' => '<?php
+                    if (!function_exists("strlen") or !function_exists("strpos")) {
+                        class First {}
+                    } else {
+                        class Second {}
+                    }
+
+                    new First();',
+                'error_message' => 'UndefinedClass',
+            ],
             'undefinedClass' => [
                 'code' => '<?php
                     (new Foo());',
@@ -1445,6 +3483,7 @@ final class ClassTest extends TestCase
 
             'detectMissingTemplateExtendsNative' => [
                 'code' => '<?php
+                    /** @psalm-capabilities read-props|write-this-props */
                     final class C extends ArrayObject {}
                 ',
                 'error_message' => 'MissingTemplateParam',
@@ -1496,7 +3535,7 @@ final class ClassTest extends TestCase
                     class C implements Throwable {}
                 ',
                 'error_message' => 'InvalidInterfaceImplementation',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '7.0',
             ],
             'directConstructorCall' => [
@@ -1508,6 +3547,20 @@ final class ClassTest extends TestCase
                     $a->__construct();
                 ',
                 'error_message' => 'DirectConstructorCall',
+            ],
+            'directConstructorCallOfAnotherObjectInALazyGhostInitializer' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+                    $other = new Example(1);
+                    $reflector = new ReflectionClass(Example::class);
+                    $ghost = $reflector->newLazyGhost(function (Example $object) use ($other): void {
+                        $other->__construct(2);
+                    });',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'directConstructorCallOnThis' => [
                 'code' => '<?php
@@ -1539,7 +3592,7 @@ final class ClassTest extends TestCase
                     $foo->a = 33;
                     PHP,
                 'error_message' => 'InaccessibleProperty',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'readonlyClassRequiresTypedProperties' => [
@@ -1551,7 +3604,7 @@ final class ClassTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'MissingPropertyType',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'readonlyClassCannotHaveDynamicProperties' => [
@@ -1561,7 +3614,7 @@ final class ClassTest extends TestCase
                     readonly class Foo {}
                     PHP,
                 'error_message' => 'InvalidAttribute',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'readonlyClassesCannotBeExtendedByNonReadonlyOnes' => [
@@ -1571,7 +3624,7 @@ final class ClassTest extends TestCase
                     class Bar extends Foo {}
                     PHP,
                 'error_message' => 'InvalidExtendClass',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'classCannotExtendIfNotInInheritors' => [
@@ -1584,7 +3637,7 @@ final class ClassTest extends TestCase
                     class BazClass extends BaseClass {} // this is an error
                     PHP,
                 'error_message' => 'InheritorViolation',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'classCannotExtendIfNotInInheritorsUsingPhpstanSealed' => [
                 'code' => <<<'PHP'
@@ -1596,7 +3649,7 @@ final class ClassTest extends TestCase
                     class BazClass extends BaseClass {} // this is an error
                     PHP,
                 'error_message' => 'InheritorViolation',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'classCannotImplementIfNotInInheritors' => [
                 'code' => <<<'PHP'
@@ -1608,7 +3661,7 @@ final class ClassTest extends TestCase
                     class BazClass implements BaseInterface {}
                     PHP,
                 'error_message' => 'InheritorViolation',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'interfaceCannotImplementIfNotInInheritors' => [
                 'code' => <<<'PHP'
@@ -1620,7 +3673,7 @@ final class ClassTest extends TestCase
                     interface BazInterface extends BaseInterface {}
                     PHP,
                 'error_message' => 'InheritorViolation',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'UnfulfilledInterfaceInheritors' => [
                 'code' => <<<'PHP'
@@ -1636,7 +3689,7 @@ final class ClassTest extends TestCase
                     class BazClass implements InterFaceA, InterFaceB {}
                     PHP,
                 'error_message' => 'InheritorViolation',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'duplicateInstanceProperties' => [
                 'code' => <<<'PHP'
@@ -1647,7 +3700,7 @@ final class ClassTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DuplicateProperty',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'duplicateStaticProperties' => [
                 'code' => <<<'PHP'
@@ -1658,7 +3711,7 @@ final class ClassTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DuplicateProperty',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'duplicateMixedProperties' => [
                 'code' => <<<'PHP'
@@ -1669,7 +3722,7 @@ final class ClassTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DuplicateProperty',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'duplicatePropertiesDifferentVisibility' => [
                 'code' => <<<'PHP'
@@ -1680,7 +3733,7 @@ final class ClassTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DuplicateProperty',
-                'ignored_issues' => [],
+                'error_levels' => [],
             ],
             'classAliasRepeatedNonRepeatableAttribute' => [
                 'code' => '<?php
@@ -1691,7 +3744,7 @@ final class ClassTest extends TestCase
                     #[TagAlias, TagAlias]
                     final class Tagged {}',
                 'error_message' => 'Attribute TagAlias is not repeatable',
-                'ignored_issues' => [],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'classAliasDocblockConstant' => [
@@ -1716,7 +3769,7 @@ final class ClassTest extends TestCase
                     final class Tagged {}
                     (new ReflectionClass(Tagged::class))->getAttributes("TagAlias");',
                 'error_message' => 'Attribute TagAlias cannot be used on a class',
-                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'classAliasCallableArray' => [

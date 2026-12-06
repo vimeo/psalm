@@ -22,6 +22,11 @@ final class VarDocblockComment
     public ?int $type_end = null;
 
     /**
+     * Whether the type comes from a `@phpstan-var` tag
+     */
+    public bool $from_phpstan = false;
+
+    /**
      * Whether or not the property is deprecated
      */
     public bool $deprecated = false;
@@ -48,10 +53,7 @@ final class VarDocblockComment
      */
     public bool $allow_private_mutation = false;
 
-    /**
-     * @var list<string>
-     */
-    public array $removed_taints = [];
+    public int $removed_taints = 0;
 
     /**
      * @var array<int, string>

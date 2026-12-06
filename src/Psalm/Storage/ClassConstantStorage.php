@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Storage;
 
+use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -13,10 +14,10 @@ use function array_values;
 use function property_exists;
 
 /**
- * @psalm-suppress PossiblyUnusedProperty
  * @psalm-immutable
+ * @api
  */
-final class ClassConstantStorage
+final class ClassConstantStorage implements HasAttributesInterface
 {
     /** @psalm-suppress MutableDependency Mutable by design */
     use CustomMetadataTrait;
@@ -27,6 +28,7 @@ final class ClassConstantStorage
      * @param ClassLikeAnalyzer::VISIBILITY_* $visibility
      * @param list<AttributeStorage> $attributes
      * @param array<int, string> $suppressed_issues
+     * @psalm-mutation-free
      */
     public function __construct(
         /**
@@ -53,11 +55,52 @@ final class ClassConstantStorage
          * {@see ClassLikeStorage::$since_php_version_id} applies otherwise.
          */
         public readonly ?int $since_php_version_id = null,
+        /**
+         * The type the constant declares natively (PHP 8.3)
+         */
+        public readonly ?Union $signature_type = null,
+        /**
+         * The taints of its value (`@psalm-taint-source`), such as a secret key hardcoded in the class
+         */
+        public readonly int $taint_source_types = 0,
+        /**
+         * The class constants its value is made of, as classes and names
+         *
+         * @var list<array{string, string}>
+         */
+        public readonly array $value_constants = [],
     ) {
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function withTaintSources(int $taints): self
+    {
+        return new self(
+            $this->type,
+            $this->inferred_type,
+            $this->visibility,
+            $this->location,
+            $this->type_location,
+            $this->stmt_location,
+            $this->deprecated,
+            $this->final,
+            $this->unresolved_node,
+            $this->attributes,
+            $this->suppressed_issues,
+            $this->description,
+            $this->since_php_version_id,
+            $this->signature_type,
+            $taints,
+            $this->value_constants,
+        );
+    }
+
+    /**
      * Used in the Language Server
+     *
+     * @psalm-mutation-free
      */
     public function getHoverMarkdown(string $const): string
     {
@@ -79,5 +122,15 @@ final class ClassConstantStorage
 
 
         return "$visibility_text const $const$value";
+    }
+
+    /**
+     * @return list<AttributeStorage>
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function getAttributeStorages(): array
+    {
+        return $this->attributes;
     }
 }

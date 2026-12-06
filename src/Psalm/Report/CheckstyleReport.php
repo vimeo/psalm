@@ -9,8 +9,15 @@ use Psalm\Report;
 
 use function sprintf;
 
+/**
+ * @psalm-external-mutation-free
+ * @api
+ */
 final class CheckstyleReport extends Report
 {
+    /**
+     * @psalm-mutation-free
+     */
     #[Override]
     public function create(): string
     {
@@ -22,7 +29,7 @@ final class CheckstyleReport extends Report
             $message = sprintf(
                 '%s: %s',
                 $issue_data->type,
-                $issue_data->message,
+                self::getMessageWithCwe($issue_data),
             );
 
             $output .= '<file name="' . $this->xmlEncode($issue_data->file_name) . '">' . "\n";

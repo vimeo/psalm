@@ -22,6 +22,7 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -29,6 +30,9 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
         return ['array_fill_keys'];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
@@ -41,8 +45,8 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
             return Type::getNever();
         }
 
-        $first_arg_type = isset($call_args[0]) ? $statements_source->node_data->getType($call_args[0]->value) : null;
-        $second_arg_type = isset($call_args[1]) ? $statements_source->node_data->getType($call_args[1]->value) : null;
+        $first_arg_type = $statements_source->node_data->getType($call_args[0]->value);
+        $second_arg_type = $statements_source->node_data->getType($call_args[1]->value);
 
         if ($first_arg_type
             && $first_arg_type->isArray()
@@ -82,7 +86,7 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
                     $key_k->possibly_undefined,
                 );
             }
-            return new Union([new TKeyedArray(
+            return new Union([TKeyedArray::make(
                 $result,
                 null,
                 null,

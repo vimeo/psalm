@@ -7,7 +7,10 @@ namespace Psalm\Issue;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 
-abstract class TaintedInput extends CodeIssue
+/**
+ * @api
+ */
+abstract class TaintedInput extends CodeIssue implements SecurityIssue
 {
     public const ERROR_LEVEL = -2;
     /** @var int<0, max> */
@@ -15,6 +18,7 @@ abstract class TaintedInput extends CodeIssue
 
     /**
      * @param list<array{location: ?CodeLocation, label: string, entry_path_type: string}> $journey
+     * @psalm-mutation-free
      */
     public function __construct(
         string $message,
@@ -27,6 +31,7 @@ abstract class TaintedInput extends CodeIssue
 
     /**
      * @return list<DataFlowNodeData|array{label: string, entry_path_type: string}>
+     * @psalm-mutation-free
      */
     public function getTaintTrace(): array
     {
@@ -43,6 +48,9 @@ abstract class TaintedInput extends CodeIssue
         return $nodes;
     }
 
+    /**
+     * @psalm-pure
+     */
     public static function nodeToDataFlowNodeData(
         CodeLocation $location,
         string $label,
@@ -65,6 +73,9 @@ abstract class TaintedInput extends CodeIssue
         );
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public function getJourneyMessage(): string
     {
         return $this->message . ' in path: ' . $this->journey_text;

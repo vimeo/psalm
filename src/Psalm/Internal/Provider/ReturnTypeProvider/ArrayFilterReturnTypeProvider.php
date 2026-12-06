@@ -14,8 +14,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidReturnType;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualVariable;
+use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Storage\Assertion\Truthy;
@@ -32,7 +35,6 @@ use function array_map;
 use function array_slice;
 use function count;
 use function is_string;
-use function mt_rand;
 use function reset;
 use function spl_object_id;
 
@@ -43,6 +45,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -69,7 +72,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $first_arg_array = $fallback;
         } else {
             $first_arg_type = $statements_source->node_data->getType($array_arg);
-            if (!$first_arg_type || $first_arg_type->isMixed()) {
+            if (!$first_arg_type || $first_arg_type->hasMixed()) {
                 $first_arg_array = $fallback;
             } else {
                 $first_arg_array = $first_arg_type->hasType('array')
@@ -88,41 +91,44 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $key_type = $first_arg_array->getGenericKeyType();
 
             if (!isset($call_args[1]) && $first_arg_array->fallback_params === null) {
-                $had_one = count($first_arg_array->properties) === 1;
+                $filtered_shapes = [];
 
-                $new_properties = array_filter(
-                    array_map(
-                        static function ($keyed_type) use ($statements_source, $context) {
-                            $prev_keyed_type = $keyed_type;
+                // each shape keeps its own keys
+                foreach ($first_arg_array->getDisjointShapes() as $shape) {
+                    $new_properties = array_filter(
+                        array_map(
+                            static function ($keyed_type) use ($statements_source, $context) {
+                                $prev_keyed_type = $keyed_type;
 
-                            $keyed_type = AssertionReconciler::reconcile(
-                                new Truthy(),
-                                $keyed_type,
-                                '',
-                                $statements_source,
-                                $context->inside_loop,
-                                [],
-                                null,
-                                $statements_source->getSuppressedIssues(),
-                            );
+                                $keyed_type = AssertionReconciler::reconcile(
+                                    new Truthy(),
+                                    $keyed_type,
+                                    '',
+                                    $statements_source,
+                                    $context->inside_loop,
+                                    [],
+                                    null,
+                                    $statements_source->getSuppressedIssues(),
+                                );
 
-                            return $keyed_type->setPossiblyUndefined(!$prev_keyed_type->isAlwaysTruthy());
-                        },
-                        $first_arg_array->properties,
-                    ),
-                    static fn($keyed_type) => !$keyed_type->isNever(),
-                );
+                                return $keyed_type->setPossiblyUndefined(!$prev_keyed_type->isAlwaysTruthy());
+                            },
+                            $shape->properties,
+                        ),
+                        static fn($keyed_type) => !$keyed_type->isNever(),
+                    );
 
-                if (!$new_properties) {
-                    return Type::getEmptyArray();
+                    $filtered_shapes[] = $new_properties
+                        ? TKeyedArray::make(
+                            $new_properties,
+                            null,
+                            $shape->fallback_params,
+                            $shape->is_list && count($shape->properties) === 1,
+                        )
+                        : Type::getEmptyArrayAtomic();
                 }
 
-                return new Union([new TKeyedArray(
-                    $new_properties,
-                    null,
-                    $first_arg_array->fallback_params,
-                    $first_arg_array->is_list && $had_one,
-                )]);
+                return TypeCombiner::combine($filtered_shapes, $statements_source->getCodebase());
             }
         }
 
@@ -188,6 +194,15 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 }
             }
 
+            if ($function_call_arg->value instanceof PhpParser\Node\Expr\CallLike
+                && $function_call_arg->value->isFirstClassCallable()
+            ) {
+                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromFirstClassCallable(
+                    $statements_source,
+                    $function_call_arg->value,
+                );
+            }
+
             if ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
                 || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
                 || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat
@@ -203,21 +218,40 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 if ($array_arg && $mapping_function_ids) {
                     $assertions = [];
 
-                    $fake_var_discriminator = mt_rand();
+                    // Deterministic discriminator (see ArrayMapReturnTypeProvider) so the synthetic offset
+                    // variable — and the taint-graph nodes derived from it — stay stable across runs/threads.
+                    $fake_var_discriminator = $function_call_arg->getStartFilePos();
+                    $extended_var_id = ExpressionIdentifier::getExtendedVarId(
+                        $array_arg,
+                        null,
+                        $statements_source,
+                    );
+
+                    $fake_array_args = array_slice($call_args, 0, 1);
+
+                    // an array that is not a variable (a call) is stood in for by one, so its offsets can be asserted
+                    $array_arg_type = $statements_source->node_data->getType($array_arg);
+
+                    if ($extended_var_id === null && $array_arg_type) {
+                        $fake_array_var_name = "__fake_{$fake_var_discriminator}_array_var__";
+                        $context->vars_in_scope['$' . $fake_array_var_name] = $array_arg_type;
+                        $fake_array_args = [new VirtualArg(
+                            new VirtualVariable($fake_array_var_name, $array_arg->getAttributes()),
+                            false,
+                            false,
+                            $call_args[0]->getAttributes(),
+                        )];
+                        $extended_var_id = '$' . $fake_array_var_name;
+                    }
+
                     ArrayMapReturnTypeProvider::getReturnTypeFromMappingIds(
                         $statements_source,
                         $mapping_function_ids,
                         $context,
                         $function_call_arg,
-                        array_slice($call_args, 0, 1),
+                        $fake_array_args,
                         $assertions,
                         $fake_var_discriminator,
-                    );
-
-                    $extended_var_id = ExpressionIdentifier::getExtendedVarId(
-                        $array_arg,
-                        null,
-                        $statements_source,
                     );
 
                     $assertion_id = $extended_var_id . "[\$__fake_{$fake_var_discriminator}_offset_var__]";

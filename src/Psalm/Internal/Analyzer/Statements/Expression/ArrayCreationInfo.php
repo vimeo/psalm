@@ -47,12 +47,84 @@ final class ArrayCreationInfo
      */
     public int $int_offset = -1;
 
+    /**
+     * Whether $int_offset is exact: once an array of unknown length with integer keys is unpacked,
+     * it is only a lower bound, and the items added after it get no known key
+     */
+    public bool $int_offset_known = true;
+
+    /**
+     * Whether an item with an integer key has been added: before that, $int_offset is no offset yet. From PHP 8.0,
+     * the first of them being negative gives the next implicit key after it, as `[-42 => 'a', 'b']` is `[-42, -41]`.
+     */
+    public bool $int_key_seen = false;
+
     public bool $all_list = true;
+
+    /**
+     * Records an item with an explicit integer key
+     *
+     * @param bool $negative_keys_count whether the implicit key after the first integer key, when it is negative,
+     *                                  follows it (PHP >= 8.0)
+     * @return bool whether the key is the one directly after the offset, a list item when it is not negative
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addExplicitIntKey(int $key, bool $negative_keys_count): bool
+    {
+        $follows = false;
+
+        if ($key > $this->int_offset) {
+            $follows = $key >= 0 && $key - 1 === $this->int_offset;
+            $this->int_offset = $key;
+        } elseif ($negative_keys_count && !$this->int_key_seen) {
+            $this->int_offset = $key;
+        }
+
+        $this->int_key_seen = true;
+
+        return $follows;
+    }
 
     /**
      * @var array<string, DataFlowNode>
      */
     public array $parent_taint_nodes = [];
 
+    /**
+     * The nodes of the unpacked items, whose paths are added once the keys they end up at are
+     * known, with the parent nodes of the arrays unpacked
+     *
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>}>
+     */
+    public array $unpacked_nodes = [];
+
     public bool $can_be_empty = true;
+
+    /**
+     * Whether a key may be another one than its type says (see Atomic::$from_type_variable)
+     */
+    public bool $has_key_from_type_variable = false;
+
+    /**
+     * Appends in place: re-creating the list for every item makes analysing an array literal quadratic in its size
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addItemKeyTypes(Union $key_type): void
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            $this->item_key_atomic_types[] = $atomic_type;
+        }
+    }
+
+    /**
+     * @see addItemKeyTypes()
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addItemValueTypes(Union $value_type): void
+    {
+        foreach ($value_type->getAtomicTypes() as $atomic_type) {
+            $this->item_value_atomic_types[] = $atomic_type;
+        }
+    }
 }

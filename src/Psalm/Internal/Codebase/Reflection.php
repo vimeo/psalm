@@ -6,13 +6,14 @@ namespace Psalm\Internal\Codebase;
 
 use Exception;
 use LibXMLError;
-use LogicException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
@@ -20,19 +21,19 @@ use Psalm\Type;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionFunction;
+use ReflectionFunctionAbstract;
 use ReflectionMethod;
-use ReflectionNamedType;
 use ReflectionParameter;
 use ReflectionType;
-use ReflectionUnionType;
+use SoapFault;
 use UnexpectedValueException;
 
-use function array_map;
 use function array_merge;
 use function function_exists;
-use function implode;
 use function strtolower;
 
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
 
 /**
@@ -43,10 +44,24 @@ use const PHP_VERSION_ID;
 final class Reflection
 {
     /**
+     * Builtin methods known to have no effect. Creating or rebinding a closure is not an effect:
+     * what the closure does is carried by its type, which ClosureReturnTypeProvider keeps.
+     */
+    private const PURE_METHODS = [
+        'datetimezone::__construct' => true,
+        'closure::bind' => true,
+        'closure::bindto' => true,
+        'closure::fromcallable' => true,
+    ];
+
+    /**
      * @var array<string, FunctionStorage>
      */
     private static array $builtin_functions = [];
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(
         private readonly ClassLikeStorageProvider $storage_provider,
         private readonly Codebase $codebase,
@@ -76,6 +91,7 @@ final class Reflection
 
         $storage = $this->storage_provider->create($class_name);
         $storage->abstract = $reflected_class->isAbstract();
+        $storage->final = $reflected_class->isFinal();
         $storage->is_interface = $reflected_class->isInterface();
 
         $storage->potential_declaring_method_ids['__construct'][$class_name_lower . '::__construct'] = true;
@@ -112,7 +128,21 @@ final class Reflection
             $property_name = $class_property->getName();
             $storage->properties[$property_name] = new PropertyStorage();
 
-            $storage->properties[$property_name]->type = Type::getMixed();
+            $property_type = self::getPsalmTypeFromReflectionType($class_property->getType());
+            /** @psalm-suppress UnusedMethodCall */
+            $property_type->queueClassLikesForScanning($this->codebase);
+            $storage->properties[$property_name]->type = $property_type;
+
+            // the native type the running PHP declares holds for the PHP version analysed when it is not older
+            if ($class_property->hasType()) {
+                if ($this->codebase->analysis_php_version_id >= PHP_MAJOR_VERSION * 10_000 + PHP_MINOR_VERSION * 100) {
+                    $storage->properties[$property_name]->signature_type = $property_type;
+                } else {
+                    $storage->properties[$property_name]->has_unrecorded_signature_type = true;
+                }
+            }
+
+            $storage->properties[$property_name]->has_default = $class_property->hasDefaultValue();
 
             if ($class_property->isStatic()) {
                 $storage->properties[$property_name]->is_static = true;
@@ -192,6 +222,13 @@ final class Reflection
             (ReflectionMethod::IS_PUBLIC | ReflectionMethod::IS_PROTECTED),
         );
 
+        // a private constructor (Closure, HashContext) makes `new` fail
+        $reflection_constructor = $reflected_class->getConstructor();
+
+        if ($reflection_constructor && $reflection_constructor->isPrivate()) {
+            $reflection_methods[] = $reflection_constructor;
+        }
+
         if ($class_name_lower === 'generator') {
             $storage->template_types = [
                 'TKey' => ['Generator' => Type::getMixed()],
@@ -220,7 +257,7 @@ final class Reflection
             $this->extractReflectionMethodInfo($reflection_method);
 
             if ($reflection_method->class !== $class_name
-                && ($class_name !== 'SoapFault' || $reflection_method->name !== '__construct')
+                && ($class_name !== SoapFault::class || $reflection_method->name !== '__construct')
             ) {
                 $reflection_method_name = strtolower($reflection_method->name);
                 $reflection_method_class = $reflection_method->class;
@@ -231,6 +268,10 @@ final class Reflection
                     $reflection_method_class,
                     $reflection_method_name,
                 );
+
+                // so that classlikes extending this one inherit it too
+                $storage->inheritable_method_ids[$reflection_method_name]
+                    = $storage->declaring_method_ids[$reflection_method_name];
 
                 $this->codebase->methods->setAppearingMethodId(
                     $class_name,
@@ -262,6 +303,7 @@ final class Reflection
 
         $storage->cased_name = $method->name;
         $storage->defining_fqcln = $method->class;
+        $storage->builtin = $method->isInternal();
 
         if ($method_name_lc === $fq_class_name_lc) {
             $this->codebase->methods->setDeclaringMethodId(
@@ -282,8 +324,13 @@ final class Reflection
 
         $storage->is_static = $method->isStatic();
         $storage->abstract = $method->isAbstract();
-        $storage->mutation_free = $storage->external_mutation_free
-            = ($method_name_lc === '__construct' && $fq_class_name_lc === 'datetimezone');
+        $storage->final = $method->isFinal() || $declaring_class->isFinal();
+
+        if (isset(self::PURE_METHODS[$fq_class_name_lc . '::' . $method_name_lc])) {
+            $storage->capabilities = Capabilities::NONE;
+        } else {
+            $storage->capabilities = Capabilities::ALL;
+        }
 
         $class_storage->declaring_method_ids[$method_name_lc] = new MethodIdentifier(
             $declaring_class->name,
@@ -301,6 +348,7 @@ final class Reflection
             : ($method->isProtected() ? ClassLikeAnalyzer::VISIBILITY_PROTECTED : ClassLikeAnalyzer::VISIBILITY_PUBLIC);
 
         $callables = InternalCallMapHandler::getCallablesFromCallMap($method_id);
+        $this->setSignatureReturnType($storage, $method, $method_id);
 
         if ($callables && $callables[0]->params !== null && $callables[0]->return_type !== null) {
             $storage->setParams([]);
@@ -313,6 +361,7 @@ final class Reflection
             }
 
             $storage->setParams($callables[0]->params);
+            InternalCallMapHandler::addReturnTaintFlows($storage, $method_id);
 
             $storage->return_type = $callables[0]->return_type;
             /** @psalm-suppress UnusedMethodCall */
@@ -326,6 +375,7 @@ final class Reflection
                 $param_array = $this->getReflectionParamData($param);
                 $storage->addParam($param_array);
             }
+            $storage->return_type = $storage->signature_return_type;
         }
 
         $storage->required_param_count = 0;
@@ -401,12 +451,15 @@ final class Reflection
         }
 
         $storage = new FunctionStorage();
+        $storage->builtin = $reflection_function?->isInternal() ?? true;
+        $this->setSignatureReturnType($storage, $reflection_function, $function_id);
 
         if ($callmap_callable !== null
             && $callmap_callable->params !== null
             && $callmap_callable->return_type !== null
         ) {
             $storage->setParams($callmap_callable->params);
+            InternalCallMapHandler::addReturnTaintFlows($storage, $function_id);
             $storage->return_type = $callmap_callable->return_type;
         } elseif ($reflection_function !== null) {
             $reflection_params = $reflection_function->getParameters();
@@ -416,18 +469,16 @@ final class Reflection
                 $storage->addParam($param_obj);
             }
 
-            if ($reflection_return_type = (PHP_VERSION_ID >= 8_01_00 ? (
-                ($reflection_function->getTentativeReturnType()
-                    ?? $reflection_function->getReturnType()
-                )
-            ) : $reflection_function->getReturnType())) {
+            if ($reflection_return_type = $reflection_function->getTentativeReturnType()
+                ?? $reflection_function->getReturnType()
+            ) {
                 $storage->return_type = self::getPsalmTypeFromReflectionType($reflection_return_type);
             }
         } else {
             return null;
         }
 
-        $storage->pure = true;
+        $storage->capabilities = Capabilities::NONE;
 
         $storage->required_param_count = 0;
 
@@ -442,32 +493,41 @@ final class Reflection
         return $storage;
     }
 
-    /** @psalm-suppress UnusedPsalmSuppress,UndefinedClass,TypeDoesNotContainType 7.4 has no ReflectionUnionType */
+    private function setSignatureReturnType(
+        FunctionLikeStorage $storage,
+        ?ReflectionFunctionAbstract $reflection,
+        string $id,
+    ): void {
+        $kind = InternalCallMapHandler::getReturnTypeKind($id);
+        $storage->signature_return_type = InternalCallMapHandler::getSignatureReturnType($id);
+        $storage->has_tentative_return_type = $kind === 'tentative';
+        // An installed extension can provide APIs absent from the generator images. Its reflection
+        // describes the running PHP version, so do not use it to infer contracts of another version.
+        if ($kind !== null
+            || $reflection === null
+            || $this->codebase->getMajorAnalysisPhpVersion() !== PHP_MAJOR_VERSION
+            || $this->codebase->getMinorAnalysisPhpVersion() !== PHP_MINOR_VERSION
+        ) {
+            return;
+        }
+
+        $return_type = $reflection->getReturnType();
+        $tentative = $return_type === null ? $reflection->getTentativeReturnType() : null;
+        $return_type ??= $tentative;
+        $storage->signature_return_type = $return_type === null
+            ? null
+            : self::getPsalmTypeFromReflectionType($return_type);
+        $storage->has_tentative_return_type = $tentative !== null;
+    }
+
     public static function getPsalmTypeFromReflectionType(?ReflectionType $reflection_type = null): Union
     {
         if (!$reflection_type) {
             return Type::getMixed();
         }
 
-        if ($reflection_type instanceof ReflectionNamedType) {
-            $type = $reflection_type->getName();
-        } elseif ($reflection_type instanceof ReflectionUnionType) {
-            $type = implode(
-                '|',
-                array_map(
-                    static fn(ReflectionNamedType $reflection): string => $reflection->getName(),
-                    $reflection_type->getTypes(),
-                ),
-            );
-        } else {
-            throw new LogicException('Unexpected reflection class ' . $reflection_type::class . ' found.');
-        }
-
-        if ($reflection_type->allowsNull()) {
-            $type .= '|null';
-        }
-
-        return Type::parseString($type);
+        // as PHP writes it (?int, A|B, (A&B)|null), which Psalm parses
+        return Type::parseString((string) $reflection_type);
     }
 
     private function registerInheritedMethods(
@@ -540,11 +600,17 @@ final class Reflection
         }
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function hasFunction(string $function_id): bool
     {
         return isset(self::$builtin_functions[$function_id]);
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function getFunctionStorage(string $function_id): FunctionStorage
     {
         if (isset(self::$builtin_functions[$function_id])) {
@@ -556,12 +622,16 @@ final class Reflection
 
     /**
      * @return array<string, FunctionStorage>
+     * @psalm-external-mutation-free
      */
     public function getFunctions(): array
     {
         return self::$builtin_functions;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function clearCache(): void
     {
         self::$builtin_functions = [];

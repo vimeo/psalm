@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -32,8 +33,11 @@ final class ForbiddenCodeTest extends TestCase
         $argv = [];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'varDump' => [
@@ -45,11 +49,13 @@ final class ForbiddenCodeTest extends TestCase
                 'code' => '<?php
                     vAr_dUMp("hello");',
                 'error_message' => 'ForbiddenCode',
+                'error_levels' => ['WrongCaseFunction'],
             ],
             'execTicks' => [
                 'code' => '<?php
                     `rm -rf`;',
                 'error_message' => 'ForbiddenCode',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'exec' => [
                 'code' => '<?php
@@ -64,8 +70,11 @@ final class ForbiddenCodeTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
             'execWithSuppression' => [
@@ -258,6 +267,44 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testSwitchCasesDoNotCallTheFunctionsTheirComparisonsAreAnalysedWith(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenFunctions>
+                        <function name="in_array" />
+                        <function name="rand" />
+                    </forbiddenFunctions>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $s): void {
+                    switch ($s) {
+                        case "a":
+                        case "b":
+                        case "c":
+                            echo 1;
+                            break;
+                        case "d":
+                        default:
+                        case "e":
+                            echo 2;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testNoExceptionWithMatchingNameButDifferentNamespace(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -279,6 +326,7 @@ final class ForbiddenCodeTest extends TestCase
             <<<'PHP'
                 <?php
                 namespace Foo {
+                    /** @psalm-mutation-free */
                     function strlen(): int {
                         return 0;
                     }
@@ -403,6 +451,201 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, ?string}>
+     */
+    public static function providerForbiddenMethods(): iterable
+    {
+        $class = '<?php
+            namespace Lib;
+            class Base {
+                public function evil(): void {}
+                public function good(): void {}
+                public static function staticEvil(): void {}
+            }
+            class Child extends Base {}
+            class GrandChild extends Child {}
+            trait T { public function traitEvil(): void {} }
+            class UsesT { use T; }
+            class UsesT2 extends UsesT {}
+            class Ctor { public function __construct() {} }
+        ';
+
+        return [
+            'instanceCallWithMessage' => [
+                '<function name="Lib\Base::evil" message="Use good() instead." />',
+                $class . '(new Base)->evil();',
+                'Use good() instead.',
+            ],
+            'instanceCallDefaultMessage' => [
+                '<function name="Lib\Base::evil" />',
+                $class . '(new Base)->evil();',
+                'You have forbidden the use of lib\base::evil',
+            ],
+            'staticCall' => [
+                '<function name="Lib\Base::staticEvil" message="No static." />',
+                $class . 'Base::staticEvil();',
+                'No static.',
+            ],
+            'leadingBackslashAndCase' => [
+                '<function name="\Lib\BASE::Evil" message="Banned." />',
+                $class . '(new Base)->evil();',
+                'Banned.',
+            ],
+            'inheritedMethodCalledOnSubclass' => [
+                '<function name="Lib\Base::evil" message="Banned." />',
+                $class . '(new Child)->evil();',
+                'Banned.',
+            ],
+            'staticCallOnSubclass' => [
+                '<function name="Lib\Base::staticEvil" message="Banned." />',
+                $class . 'Child::staticEvil();',
+                'Banned.',
+            ],
+            'constructor' => [
+                '<function name="Lib\Ctor::__construct" message="No new." />',
+                $class . 'new Ctor();',
+                'No new.',
+            ],
+            'builtinConstructor' => [
+                '<function name="DateTimeImmutable::__construct" message="No new." />',
+                '<?php new DateTimeImmutable();',
+                'No new.',
+            ],
+            'constructorOfClassWithoutOne' => [
+                '<function name="Lib\Base::__construct" />',
+                $class . 'new Base();',
+                null,
+            ],
+            'firstClassCallable' => [
+                '<function name="Lib\Base::evil" message="Banned." />',
+                $class . '(new Base)->evil(...);',
+                'Banned.',
+            ],
+            'builtinMethod' => [
+                '<function name="DateTimeImmutable::format" message="No format." />',
+                '<?php (new DateTimeImmutable())->format("Y");',
+                'No format.',
+            ],
+            'functionMessage' => [
+                '<function name="strrev" message="Use the logger." />',
+                '<?php strrev("a");',
+                'Use the logger.',
+            ],
+            'functionWithLeadingBackslash' => [
+                '<function name="\strrev" />',
+                '<?php strrev("a");',
+                'You have forbidden the use of strrev',
+            ],
+            'inheritedMethodForbiddenOnSubclass' => [
+                '<function name="Lib\Child::evil" message="Banned." />',
+                $class . '(new Child)->evil();',
+                'Banned.',
+            ],
+            'grandChildOfForbiddenIntermediateClass' => [
+                '<function name="Lib\Child::evil" message="Banned." />',
+                $class . '(new GrandChild)->evil();',
+                'Banned.',
+            ],
+            'traitMethodOnUsingClass' => [
+                '<function name="Lib\UsesT::traitEvil" message="Banned." />',
+                $class . '(new UsesT)->traitEvil();',
+                'Banned.',
+            ],
+            'traitMethodOnSubclassOfUsingClass' => [
+                '<function name="Lib\UsesT::traitEvil" message="Banned." />',
+                $class . '(new UsesT2)->traitEvil();',
+                'Banned.',
+            ],
+            'closureCall' => [
+                '<function name="Closure::call" message="Banned." />',
+                '<?php $f = function (): int { return 1; }; $f->call(new stdClass);',
+                'Banned.',
+            ],
+            'closureInvoke' => [
+                '<function name="Closure::__invoke" message="Banned." />',
+                '<?php $f = function (): int { return 1; }; $f->__invoke();',
+                'Banned.',
+            ],
+            'baseCallAllowedWhenSubclassForbidden' => [
+                '<function name="Lib\Child::evil" />',
+                $class . '(new Base)->evil();',
+                null,
+            ],
+            'echo' => [
+                '<function name="echo" message="No echo." />',
+                '<?php echo "a";',
+                'No echo.',
+            ],
+            'print' => [
+                '<function name="print" message="No print." />',
+                '<?php print "a";',
+                'No print.',
+            ],
+            'eval' => [
+                '<function name="eval" message="No eval." />',
+                '<?php eval("1;");',
+                'No eval.',
+            ],
+            'empty' => [
+                '<function name="empty" message="No empty." />',
+                '<?php $a = []; if (empty($a)) {}',
+                'No empty.',
+            ],
+            'exit' => [
+                '<function name="exit" message="No exit." />',
+                '<?php exit(1);',
+                'No exit.',
+            ],
+            'die' => [
+                '<function name="die" message="No die." />',
+                '<?php die(1);',
+                'No die.',
+            ],
+            'otherMethodOfSameClassAllowed' => [
+                '<function name="Lib\Base::evil" />',
+                $class . '(new Base)->good();',
+                null,
+            ],
+            'overridingMethodAllowed' => [
+                '<function name="Lib\Base::evil" />',
+                $class . 'class Other extends Base { public function evil(): void {} }
+                    (new Other)->evil();',
+                null,
+            ],
+        ];
+    }
+
+    #[DataProvider('providerForbiddenMethods')]
+    public function testForbiddenMethod(string $forbidden, string $code, ?string $expected_message): void
+    {
+        if ($expected_message !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($expected_message);
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenFunctions>' . $forbidden . '</forbiddenFunctions>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        if ($expected_message === null) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
     private function getProjectAnalyzerWithConfig(Config $config): ProjectAnalyzer
     {
         $p = new ProjectAnalyzer(
@@ -412,6 +655,8 @@ final class ForbiddenCodeTest extends TestCase
                 new FakeParserCacheProvider(),
             ),
         );
+        $p->initExtraFiles();
+        $p->initProjectFiles();
 
         $p->setPhpVersion('7.4', 'tests');
 

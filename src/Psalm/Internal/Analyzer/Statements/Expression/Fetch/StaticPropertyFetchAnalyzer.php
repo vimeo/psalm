@@ -11,8 +11,8 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -20,13 +20,12 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidStringClass;
 use Psalm\Issue\ParentNotFound;
-use Psalm\Issue\UndefinedPropertyAssignment;
-use Psalm\Issue\UndefinedPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualStaticPropertyFetch;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -41,7 +40,6 @@ use function count;
 use function explode;
 use function in_array;
 use function ltrim;
-use function md5;
 use function strtolower;
 
 /**
@@ -49,6 +47,12 @@ use function strtolower;
  */
 final class StaticPropertyFetchAnalyzer
 {
+    /**
+     * Marks the fetch while it is analysed as the target of an assignment, which reports a property that is not
+     * defined. `.=` and `++` read the same node, so the mark is removed afterwards
+     */
+    public const ASSIGNMENT_TARGET_ATTRIBUTE = 'psalmStaticPropertyAssignmentTarget';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -86,38 +90,55 @@ final class StaticPropertyFetchAnalyzer
         } else {
             $aliases = $statements_analyzer->getAliases();
 
-            if ($context->calling_method_id
-                && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-            ) {
-                $codebase->file_reference_provider->addMethodReferenceToClassMember(
-                    $context->calling_method_id,
-                    'use:' . $stmt->class->getFirst() . ':' . md5($statements_analyzer->getFilePath()),
-                    false,
-                );
-            }
-
             $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
                 $stmt->class,
                 $aliases,
             );
 
+            if ($context->calling_method_id
+                && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
+            ) {
+                $codebase->addReferenceToUseAlias(
+                    $stmt->class->getFirst(),
+                    $statements_analyzer->getFilePath(),
+                    $context,
+                );
+            }
+
             if ($context->isPhantomClass($fq_class_name)) {
                 return true;
             }
 
-            if ($context->check_classes) {
+            ConstFetchAnalyzer::checkClassDeclaredLater($statements_analyzer, $context, $stmt, $fq_class_name, null);
+
+            if ($context->check_classes
+                && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
+            ) {
                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                     $statements_analyzer,
                     $fq_class_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt->class),
-                    $context->self,
-                    $context->calling_method_id,
+                    $context,
                     $statements_analyzer->getSuppressedIssues(),
-                    new ClassLikeNameOptions(context: $context),
+                    new ClassLikeNameOptions(context: $context, required_at_runtime: true),
                 ) !== true) {
                     return false;
                 }
             }
+        }
+
+        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
+        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
+            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
+
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $referenced_class_storage,
+                $referenced_class_storage->name,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
         }
 
         if ($fq_class_name
@@ -150,13 +171,19 @@ final class StaticPropertyFetchAnalyzer
 
             $context->inside_general_use = true;
 
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
                 $context->inside_general_use = $was_inside_general_use;
+                $context->inside_isset = $was_inside_isset;
 
                 return false;
             }
 
             $context->inside_general_use = $was_inside_general_use;
+            $context->inside_isset = $was_inside_isset;
 
             if (($stmt_name_type = $statements_analyzer->node_data->getType($stmt->name))
                 && $stmt_name_type->isSingleStringLiteral()
@@ -195,7 +222,6 @@ final class StaticPropertyFetchAnalyzer
 
         if ($codebase->store_node_types
             && !$context->collect_initializations
-            && !$context->collect_mutations
         ) {
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
@@ -204,21 +230,13 @@ final class StaticPropertyFetchAnalyzer
             );
         }
 
-        if ($context->mutation_free) {
-            IssueBuffer::maybeAdd(
-                new ImpureStaticProperty(
-                    'Cannot use a static property in a mutation-free context',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif ($statements_analyzer->getSource()
-                instanceof FunctionLikeAnalyzer
-            && $statements_analyzer->getSource()->track_mutations
-        ) {
-            $statements_analyzer->getSource()->inferred_has_mutation = true;
-            $statements_analyzer->getSource()->inferred_impure = true;
-        }
+        $statements_analyzer->signalMutation(
+            Capabilities::READ_GLOBALS,
+            $context,
+            'reading a static property',
+            ImpureStaticProperty::class,
+            $stmt,
+        );
 
         if ($var_id && $context->hasVariable($var_id)) {
             $stmt_type = $context->vars_in_scope[$var_id];
@@ -229,16 +247,58 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                [],
-                [],
+                0,
+                0,
             );
 
             $context->vars_in_scope[$var_id] = $stmt_type;
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
+            // the cached type skips the full analysis below, but every fetch is still checked and migrated
+            $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
+                $property_id,
+                true,
+                $statements_analyzer,
+            );
+
+            if ($declaring_property_class !== null) {
+                $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
+
+                PropertyAccessAnalyzer::checkDeprecation(
+                    $statements_analyzer,
+                    $stmt,
+                    $prop_name,
+                    $declaring_class_storage,
+                );
+
+                if ($declaring_class_storage->properties[$prop_name]->is_static ?? false) {
+                    PropertyAccessAnalyzer::checkDeclaredProperty(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $prop_name,
+                        $property_id,
+                        $declaring_class_storage,
+                        false,
+                    );
+                }
+
+                if ($codebase->alter_code) {
+                    self::handleMigration(
+                        $statements_analyzer,
+                        $stmt,
+                        $stmt->class,
+                        $context,
+                        $fq_class_name,
+                        $declaring_property_class,
+                        $prop_name,
+                    );
+                }
+            }
+
             if ($codebase->collect_references) {
                 // log the appearance
-                $codebase->properties->propertyExists(
+                $codebase->propertyExists(
                     $property_id,
                     true,
                     $statements_analyzer,
@@ -251,7 +311,6 @@ final class StaticPropertyFetchAnalyzer
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 $codebase->analyzer->addNodeType(
                     $statements_analyzer->getFilePath(),
@@ -263,7 +322,7 @@ final class StaticPropertyFetchAnalyzer
             return true;
         }
 
-        if (!$codebase->properties->propertyExists(
+        if (!$codebase->propertyExists(
             $property_id,
             true,
             $statements_analyzer,
@@ -273,17 +332,20 @@ final class StaticPropertyFetchAnalyzer
                 : null,
         )
         ) {
-            if ($context->inside_isset || !$context->check_classes) {
+            // the assignment reports the property that is not defined
+            if ($context->inside_isset
+                || !$context->check_classes
+                || $stmt->getAttribute(self::ASSIGNMENT_TARGET_ATTRIBUTE) === true
+            ) {
                 return true;
             }
 
-            IssueBuffer::maybeAdd(
-                new UndefinedPropertyFetch(
-                    'Static property ' . $property_id . ' is not defined',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $property_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
+            PropertyAccessAnalyzer::reportUndefinedProperty(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                false,
+                is_static_property: true,
             );
 
             return true;
@@ -299,14 +361,15 @@ final class StaticPropertyFetchAnalyzer
             return false;
         }
 
-        AtomicPropertyFetchAnalyzer::checkPropertyDeprecation(
-            $prop_name,
-            $declaring_property_class,
-            $stmt,
+        $class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
+
+        PropertyAccessAnalyzer::checkDeprecation(
             $statements_analyzer,
+            $stmt,
+            $prop_name,
+            $class_storage,
         );
 
-        $class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
         $property = $class_storage->properties[$prop_name];
 
         if (!$property->is_static) {
@@ -314,28 +377,26 @@ final class StaticPropertyFetchAnalyzer
                 return true;
             }
 
-            if ($context->inside_assignment) {
-                IssueBuffer::maybeAdd(
-                    new UndefinedPropertyAssignment(
-                        'Static property ' . $property_id . ' is not defined',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        $property_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new UndefinedPropertyFetch(
-                        'Static property ' . $property_id . ' is not defined',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        $property_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            PropertyAccessAnalyzer::reportUndefinedProperty(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                $context->inside_assignment,
+                is_static_property: true,
+            );
 
             return true;
         }
+
+        PropertyAccessAnalyzer::checkDeclaredProperty(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $prop_name,
+            $property_id,
+            $class_storage,
+            false,
+        );
 
         if (ClassLikeAnalyzer::checkPropertyVisibility(
             $property_id,
@@ -362,60 +423,33 @@ final class StaticPropertyFetchAnalyzer
             return false;
         }
 
-        $declaring_property_id = strtolower($declaring_property_class) . '::$' . $prop_name;
-
         if ($codebase->alter_code) {
-            $moved_class = $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
+            self::handleMigration(
                 $statements_analyzer,
+                $stmt,
                 $stmt->class,
+                $context,
                 $fq_class_name,
-                $context->calling_method_id,
+                $declaring_property_class,
+                $prop_name,
             );
-
-            if (!$moved_class) {
-                foreach ($codebase->property_transforms as $original_pattern => $transformation) {
-                    if ($declaring_property_id === $original_pattern) {
-                        [$old_declaring_fq_class_name] = explode('::$', $declaring_property_id);
-                        [$new_fq_class_name, $new_property_name] = explode('::$', $transformation);
-
-                        $file_manipulations = [];
-
-                        if (strtolower($new_fq_class_name) !== $old_declaring_fq_class_name) {
-                            $file_manipulations[] = new FileManipulation(
-                                (int) $stmt->class->getAttribute('startFilePos'),
-                                (int) $stmt->class->getAttribute('endFilePos') + 1,
-                                Type::getStringFromFQCLN(
-                                    $new_fq_class_name,
-                                    $statements_analyzer->getNamespace(),
-                                    $statements_analyzer->getAliasedClassesFlipped(),
-                                    null,
-                                ),
-                            );
-                        }
-
-                        $file_manipulations[] = new FileManipulation(
-                            (int) $stmt->name->getAttribute('startFilePos'),
-                            (int) $stmt->name->getAttribute('endFilePos') + 1,
-                            '$' . $new_property_name,
-                        );
-
-                        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-                    }
-                }
-            }
-
-            return true;
         }
 
         if ($var_id) {
             if ($property->type) {
+                // `self` of a property declared in a trait is the class using it
+                $self_class_storage = $class_storage->is_trait
+                    ? $codebase->classlikes->getStorageFor(
+                        $codebase->properties->getAppearingClassForProperty($property_id, true) ?? $fq_class_name,
+                    ) ?? $class_storage
+                    : $class_storage;
+
                 $context->vars_in_scope[$var_id] = TypeExpander::expandUnion(
                     $codebase,
                     $property->type,
-                    $class_storage->name,
-                    $class_storage->name,
-                    $class_storage->parent_class,
+                    $self_class_storage->name,
+                    $self_class_storage->name,
+                    $self_class_storage->parent_class,
                 );
             } else {
                 $context->vars_in_scope[$var_id] = Type::getMixed();
@@ -429,8 +463,8 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                [],
-                [],
+                0,
+                0,
             );
 
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -438,7 +472,6 @@ final class StaticPropertyFetchAnalyzer
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 $codebase->analyzer->addNodeType(
                     $statements_analyzer->getFilePath(),
@@ -451,6 +484,69 @@ final class StaticPropertyFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Queues the class and property move rewrites for a static property reference (Psalter migrations).
+     */
+    public static function handleMigration(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        PhpParser\Node\Name $class_name,
+        Context $context,
+        string $fq_class_name,
+        string $declaring_property_class,
+        string $prop_name,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $first_part_lc = strtolower($class_name->getFirst());
+
+        if ($first_part_lc !== 'parent'
+            && $first_part_lc !== 'static'
+            && $codebase->classlikes->handleClassLikeReferenceInMigration(
+                $codebase,
+                $statements_analyzer,
+                $class_name,
+                $fq_class_name,
+                $context,
+                false,
+                $first_part_lc === 'self',
+            )
+        ) {
+            return;
+        }
+
+        $declaring_property_id = strtolower($declaring_property_class) . '::$' . $prop_name;
+        $transformation = $codebase->property_transforms[$declaring_property_id] ?? null;
+
+        if ($transformation === null) {
+            return;
+        }
+
+        [$new_fq_class_name, $new_property_name] = explode('::$', $transformation);
+
+        $file_manipulations = [];
+
+        if (strtolower($new_fq_class_name) !== strtolower($declaring_property_class)) {
+            $file_manipulations[] = new FileManipulation(
+                (int) $class_name->getAttribute('startFilePos'),
+                (int) $class_name->getAttribute('endFilePos') + 1,
+                Type::getStringFromFQCLN(
+                    $new_fq_class_name,
+                    $statements_analyzer->getNamespace(),
+                    $statements_analyzer->getAliasedClassesFlipped(),
+                    null,
+                ),
+            );
+        }
+
+        $file_manipulations[] = new FileManipulation(
+            (int) $stmt->name->getAttribute('startFilePos'),
+            (int) $stmt->name->getAttribute('endFilePos') + 1,
+            '$' . $new_property_name,
+        );
+
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
     }
 
     private static function analyzeVariableStaticPropertyFetch(
@@ -473,14 +569,23 @@ final class StaticPropertyFetchAnalyzer
 
         $stmt_class_type = $statements_analyzer->node_data->getType($stmt_class) ?? Type::getMixed();
 
-        $old_data_provider = $statements_analyzer->node_data;
-
         $stmt_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+            // The literal fast-path below otherwise bypasses the strict string-class policy.
+            if ($class_atomic_type::class === TLiteralString::class
+                && !$codebase->config->allow_string_standin_for_class
+            ) {
+                IssueBuffer::maybeAdd(
+                    new InvalidStringClass(
+                        'String cannot be used as a class',
+                        new CodeLocation($statements_analyzer->getSource(), $stmt_class),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
 
             // `$object::$prop` is a static fetch on the object's class, so instance-only rules
             // (dynamic properties, __get, @property) don't apply
@@ -557,8 +662,6 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = $stmt_type
                 ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
                 : $fake_stmt_type;
-
-            $statements_analyzer->node_data = $old_data_provider;
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -576,7 +679,11 @@ final class StaticPropertyFetchAnalyzer
         if ($prop_name instanceof PhpParser\Node\Identifier) {
             foreach ([$object_type, ...array_values($object_type->getIntersectionTypes())] as $type) {
                 if ($type instanceof TNamedObject
-                    && $codebase->properties->propertyExists($type->value . '::$' . $prop_name->name, false)
+                    && $codebase->properties->propertyExists(
+                        $codebase,
+                        $type->value . '::$' . $prop_name->name,
+                        false,
+                    )
                 ) {
                     return $type->value;
                 }
@@ -591,6 +698,7 @@ final class StaticPropertyFetchAnalyzer
      * or null when the type does not name specific classes.
      *
      * @return non-empty-list<string>|null
+     * @psalm-pure
      */
     public static function getClassNamesFromClassStringType(Atomic $class_type): ?array
     {

@@ -14,8 +14,11 @@ final class DeclareAnalyzerTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'declareStrictTypes1' => [
             'code' => <<<'PHP'
@@ -58,8 +61,11 @@ final class DeclareAnalyzerTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         yield 'declareUnknownDirective' => [
             'code' => <<<'PHP'

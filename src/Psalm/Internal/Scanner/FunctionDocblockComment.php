@@ -4,8 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use Psalm\Issue\CodeIssue;
+use Psalm\Issue\InvalidDocblock;
+use Psalm\Storage\Capabilities;
+use Psalm\Storage\NamedArguments;
+
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class FunctionDocblockComment
 {
@@ -55,7 +61,14 @@ final class FunctionDocblockComment
     public ?array $if_this_is = null;
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int}>
+     * The signatures of the `@psalm-overload` tags: the text after the tag, and its offset in the docblock
+     *
+     * @var list<array{entry: string, offset: int}>
+     */
+    public array $overloads = [];
+
+    /**
+     * @var array<int, array{name:string, type:string, line_number: int, start: int, end: int}>
      */
     public array $globals = [];
 
@@ -82,14 +95,15 @@ final class FunctionDocblockComment
     public bool $variadic = false;
 
     /**
-     * Whether or not the function is pure
-     */
-    public bool $pure = false;
-
-    /**
      * Whether or not to specialize a given call (useful for taint analysis)
      */
     public bool $specialize_call = false;
+
+    /** Whether the function-like has `@psalm-return-fresh` */
+    public bool $returns_fresh = false;
+
+    /** Whether the function-like has `@psalm-cli-only` */
+    public bool $cli_only = false;
 
     /**
      * Represents the flow from function params to return type
@@ -99,29 +113,79 @@ final class FunctionDocblockComment
     public array $flows = [];
 
     /**
+     * The `@psalm-database-*` annotations: the kind (`query`, ...) and what follows it
+     *
+     * @var list<array{string, string}>
+     */
+    public array $database_calls = [];
+
+    /**
      * @var array<string>
      */
     public array $added_taints = [];
 
     /**
-     * @var array<string>
+     * @var list<string>
+     */
+    public array $conditionally_removed_taints = [];
+
+    /**
+     * @var list<string>
      */
     public array $removed_taints = [];
 
     /**
-     * @var array<int, array{name:string, taint: string}>
+     * @var array<int, array{name:string, taint: int}>
      */
     public array $taint_sink_params = [];
 
     /**
-     * @var array<string>
+     * `@psalm-taint-sink (<conditional>) $param`: the parameter and the conditional type of the taints it is a sink of
+     *
+     * @var list<array{name: string, type: string}>
      */
-    public array $taint_source_types = [];
+    public array $conditional_taint_sink_params = [];
+
+    public int $taint_source_types = 0;
+
+    /**
+     * `@psalm-taint-source (<conditional>)`: the conditional types of the taints of what each call returns
+     *
+     * @var list<string>
+     */
+    public array $conditional_taint_sources = [];
+
+    /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it overrides are sources of
+     */
+    public bool $no_taint_source = false;
+
+    /**
+     * The taints of the sources under keys of what the function-like returns: `@psalm-taint-source input return['key']`
+     *
+     * @var list<array{non-empty-list<string>, int}>
+     */
+    public array $taint_source_keys = [];
 
     /**
      * @var array<int, array{name:string}>
      */
     public array $assert_untainted_params = [];
+
+    /**
+     * What is wrong with the docblock: FunctionLikeDocblockScanner keeps it in the storage of the function-like, whose
+     * analysis reports it (Config reports those of the stubs, which aren't analyzed)
+     *
+     * @var list<InvalidDocblock>
+     */
+    public array $docblock_issues = [];
+
+    /**
+     * Issues found while scanning the docblock, for FunctionLikeDocblockScanner to add to those of the file
+     *
+     * @var list<CodeIssue>
+     */
+    public array $scan_issues = [];
 
     /**
      * Whether or not to ignore the nullability of this function's return type
@@ -149,6 +213,13 @@ final class FunctionDocblockComment
     public array $templates = [];
 
     /**
+     * The default of each template that has one (`@template T of Bound = Default`), and its line.
+     *
+     * @var array<string, array{type: string, line_number: int}>
+     */
+    public array $template_defaults = [];
+
+    /**
      * @var array<int, array{type: string, param_name: string}>
      */
     public array $assertions = [];
@@ -165,11 +236,41 @@ final class FunctionDocblockComment
 
     public bool $inheritdoc = false;
 
-    public bool $mutation_free = false;
+    /**
+     * A bitmask of {@see Capabilities} constants
+     *
+     * @var CapabilitySet
+     */
+    public int $capabilities = Capabilities::ALL;
 
-    public bool $external_mutation_free = false;
+    public bool $has_mutations_annotation = false;
 
-    public bool $no_named_args = false;
+    /**
+     * Names of the templates this function-like inherits its purity from.
+     * Populated from `@psalm-purity-from-template T`.
+     *
+     * @var list<string>
+     */
+    public array $purity_from_templates = [];
+
+    /**
+     * The names of the templates declared with `@psalm-purity-template`, whose values are
+     * capability sets.
+     *
+     * @var list<string>
+     */
+    public array $purity_templates = [];
+
+    /**
+     * The values of `@psalm-capabilities` tags that are not plain capability lists: purity
+     * types, resolved once the type aliases in scope are known.
+     *
+     * @var list<string>
+     */
+    public array $capabilities_expressions = [];
+
+    /** How the arguments can be passed */
+    public ?NamedArguments $named_arguments = null;
 
     public bool $stub_override = false;
 

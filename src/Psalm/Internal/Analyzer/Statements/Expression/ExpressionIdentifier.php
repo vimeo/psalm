@@ -9,19 +9,78 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
+use Psalm\Internal\PrettyPrinter;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Union;
 
+use function addcslashes;
 use function count;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_match;
+use function preg_replace;
+use function stripslashes;
 use function strtolower;
+use function substr;
+use function var_export;
 
 /**
  * @internal
  */
 final class ExpressionIdentifier
 {
+    private const MAX_LITERAL_PROPERTY_NAMES = 8;
+
+    /**
+     * The string offset of an array variable id, escaped so that a key containing quotes can't be
+     * mistaken for the end of the offset
+     *
+     * @psalm-pure
+     */
+    public static function quoteOffset(string $value): string
+    {
+        return '\'' . addcslashes($value, '\'\\') . '\'';
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function unquoteOffset(string $offset): string
+    {
+        return stripslashes(substr($offset, 1, -1));
+    }
+
+    /**
+     * The names a property fetch reads when its name is one of a few string literals (`$o->{$p}`, `$p: 'x'|'y'`)
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    public static function getLiteralPropertyNames(Union $name_type): array
+    {
+        if (count($name_type->getAtomicTypes()) > self::MAX_LITERAL_PROPERTY_NAMES) {
+            Perf\Collector::cap('property_names.literals');
+
+            return [];
+        }
+
+        $names = [];
+
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TLiteralString) {
+                return [];
+            }
+
+            $names[] = $atomic_type->value;
+        }
+
+        return $names;
+    }
+
     public static function getVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -36,6 +95,20 @@ final class ExpressionIdentifier
             return Context::PHP_VERSION_ID_VAR_ID;
         }
 
+        if (($stmt instanceof PhpParser\Node\Expr\ConstFetch && $stmt->name->getParts() === ['PHP_SAPI'])
+            || ($stmt instanceof PhpParser\Node\Expr\FuncCall
+                && $stmt->name instanceof PhpParser\Node\Name
+                && strtolower($stmt->name->toString()) === 'php_sapi_name'
+                && !$stmt->isFirstClassCallable()
+                && !$stmt->getArgs())
+        ) {
+            return Context::PHP_SAPI_VAR_ID;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\ConstFetch && $source instanceof StatementsAnalyzer) {
+            return ConstFetchAnalyzer::getUndeclaredConstVarId($stmt, $source);
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
             && $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->class instanceof PhpParser\Node\Name
@@ -43,7 +116,8 @@ final class ExpressionIdentifier
             if (count($stmt->class->getParts()) === 1
                 && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
             ) {
-                if (!$this_class_name) {
+                // `static` may be a subclass redeclaring the property: it is not the property of `self`
+                if (!$this_class_name || strtolower($stmt->class->getFirst()) === 'static') {
                     $fq_class_name = $stmt->class->getFirst();
                 } else {
                     $fq_class_name = $this_class_name;
@@ -105,12 +179,41 @@ final class ExpressionIdentifier
         return null;
     }
 
+    /**
+     * What the messages call the object: its variable id, or else its code on one line
+     */
+    public static function getNameForMessage(?string $var_id, PhpParser\Node\Expr $expr): string
+    {
+        return $var_id ?? (string) preg_replace(
+            '/\s+/',
+            ' ',
+            PrettyPrinter::printExpr($expr),
+        );
+    }
+
+    /**
+     * Whether `$o->{'name'}` can have the id `$o->name`: a name like `a[0]` or `a->b` would make the id of
+     * another expression
+     *
+     * @psalm-pure
+     */
+    public static function isLiteralPropertyNameOfVarId(string $name): bool
+    {
+        return preg_match('/^[\w\x80-\xff.-]+$/D', $name) === 1;
+    }
+
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
         ?FileSource $source = null,
     ): ?string {
-        if ($stmt instanceof PhpParser\Node\Expr\Assign) {
+        // the value of `$a ??= $b`, `$a += $b`, `++$a` and `--$a` is the value `$a` has afterwards
+        if ($stmt instanceof PhpParser\Node\Expr\Assign
+            || $stmt instanceof PhpParser\Node\Expr\AssignRef
+            || $stmt instanceof PhpParser\Node\Expr\AssignOp
+            || $stmt instanceof PhpParser\Node\Expr\PreInc
+            || $stmt instanceof PhpParser\Node\Expr\PreDec
+        ) {
             return self::getExtendedVarId($stmt->var, $this_class_name, $source);
         }
 
@@ -125,7 +228,7 @@ final class ExpressionIdentifier
                 ) {
                     $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($stmt->dim->value);
                     $offset = $string_to_int === false
-                        ? '\'' . $stmt->dim->value . '\''
+                        ? self::quoteOffset((string) $stmt->dim->value)
                         : (int) $stmt->dim->value;
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\Variable
                     && is_string($stmt->dim->name)
@@ -139,6 +242,8 @@ final class ExpressionIdentifier
                     if ($object_id && $stmt->dim->name instanceof PhpParser\Node\Identifier) {
                         $offset = $object_id . '->' . $stmt->dim->name;
                     }
+                } elseif ($stmt->dim instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+                    $offset = self::getExtendedVarId($stmt->dim, $this_class_name, $source);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                     && $stmt->dim->class instanceof PhpParser\Node\Name
@@ -159,7 +264,7 @@ final class ExpressionIdentifier
                         );
 
                         $offset = $string_to_int === false
-                            ? '\'' . $stmt_dim_type->getSingleStringLiteral()->value . '\''
+                            ? self::quoteOffset($stmt_dim_type->getSingleStringLiteral()->value)
                             : (int) $stmt_dim_type->getSingleStringLiteral()->value;
                     } elseif ($stmt_dim_type->isSingleIntLiteral()) {
                         $offset = $stmt_dim_type->getSingleIntLiteral()->value;
@@ -190,10 +295,26 @@ final class ExpressionIdentifier
                 return $object_id . '->' . $stmt->name;
             }
 
-            if ($source instanceof StatementsAnalyzer
-                && ($stmt_name_type = $source->node_data->getType($stmt->name))
-                && $stmt_name_type->isSingleStringLiteral()) {
+            $stmt_name_type = $source instanceof StatementsAnalyzer
+                ? $source->node_data->getType($stmt->name)
+                : null;
+
+            if ($stmt_name_type === null) {
+                return null;
+            }
+
+            if ($stmt_name_type->isSingleStringLiteral()
+                && self::isLiteralPropertyNameOfVarId($stmt_name_type->getSingleStringLiteral()->value)
+            ) {
                 return $object_id . '->' . $stmt_name_type->getSingleStringLiteral()->value;
+            }
+
+            // like `$a[$k]`, a property named by a variable that holds one of a few literals is `$o->{$p}`
+            if ($stmt->name instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->name->name)
+                && self::getLiteralPropertyNames($stmt_name_type) !== []
+            ) {
+                return $object_id . '->{$' . $stmt->name->name . '}';
             }
 
             return null;
@@ -206,12 +327,21 @@ final class ExpressionIdentifier
             $resolved_name = $stmt->class->getAttribute('resolvedName');
 
             if ($resolved_name) {
-                if (($resolved_name === 'self' || $resolved_name === 'static') && $this_class_name) {
+                if ($resolved_name === 'static') {
+                    // the constant of the called class, which may differ from the one of `self`
+                    return 'static::' . $stmt->name->name;
+                }
+
+                if ($resolved_name === 'self' && $this_class_name) {
                     $resolved_name = $this_class_name;
                 }
 
                 return $resolved_name . '::' . $stmt->name;
             }
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->getAttribute('memoizable', false)) {
+            return self::getFunctionCallId($stmt);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\MethodCall
@@ -237,5 +367,56 @@ final class ExpressionIdentifier
         }
 
         return self::getVarId($stmt, $this_class_name, $source);
+    }
+
+    /**
+     * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
+     *
+     * @psalm-pure
+     */
+    public static function isFunctionCallId(string $key): bool
+    {
+        return preg_match('/^[\w\\\\]+\\(.*\\)$/s', $key) === 1;
+    }
+
+    /**
+     * The id of a call of a function with scalar literals as its only arguments, `lookup('test', 1)`, or null for
+     * any other call. The result of a pure function is the same for the same arguments, so it can be remembered
+     * under this id.
+     */
+    public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
+    {
+        if (!$stmt->name instanceof PhpParser\Node\Name || $stmt->isFirstClassCallable()) {
+            return null;
+        }
+
+        $arguments = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            if ($arg->unpack || $arg->name !== null) {
+                return null;
+            }
+
+            $value = $arg->value;
+
+            if ($value instanceof PhpParser\Node\Scalar\String_
+                || $value instanceof PhpParser\Node\Scalar\Int_
+                || $value instanceof PhpParser\Node\Scalar\Float_
+            ) {
+                // the exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string
+                $arguments[] = var_export($value->value, true);
+            } elseif ($value instanceof PhpParser\Node\Expr\ConstFetch
+                && in_array(strtolower($value->name->toString()), ['true', 'false', 'null'], true)
+            ) {
+                $arguments[] = strtolower($value->name->toString());
+            } else {
+                return null;
+            }
+        }
+
+        /** @var string|null $resolved_name */
+        $resolved_name = $stmt->name->getAttribute('resolvedName');
+
+        return strtolower($resolved_name ?? $stmt->name->toString()) . '(' . implode(', ', $arguments) . ')';
     }
 }

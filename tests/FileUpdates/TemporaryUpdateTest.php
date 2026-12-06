@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileUpdates;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -42,10 +44,10 @@ final class TemporaryUpdateTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', false),
+            new ParserCacheProvider($config, '', CacheMode::Memory),
             null,
             null,
-            new FileReferenceCacheProvider($config, '', false),
+            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
 
@@ -66,11 +68,11 @@ final class TemporaryUpdateTest extends TestCase
     }
 
     /**
-     * @dataProvider providerTestErrorFix
      * @param array<int, array<string, string>> $file_stages
      * @param array<int, array<int>> $error_positions
      * @param array<string, string> $ignored_issues
      */
+    #[DataProvider('providerTestErrorFix')]
     public function testErrorFix(
         array $file_stages,
         array $error_positions,
@@ -178,7 +180,7 @@ final class TemporaryUpdateTest extends TestCase
     /**
      * @return array<string,array{0: array<int, array<string, string>>,error_positions:array<int, array<int>>, ignored_issues?:array<string, string>, test_save?:bool, check_unused_code?: bool}>
      */
-    public function providerTestErrorFix(): array
+    public static function providerTestErrorFix(): array
     {
         return [
             'fixMissingColonSyntaxError' => [
@@ -886,6 +888,43 @@ final class TemporaryUpdateTest extends TestCase
                 ],
                 'error_positions' => [[196], []],
             ],
+            'changeQualifiedUseShouldInvalidateBadReturn' => [
+                [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo {
+                                use Baz as Imported;
+
+                                class A {
+                                    public function foo() : ?Imported\\B {
+                                        return null;
+                                    }
+                                }
+                            }
+
+                            namespace Bar {
+                                class B {}
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo {
+                                use Bar as Imported;
+
+                                class A {
+                                    public function foo() : ?Imported\\B {
+                                        return null;
+                                    }
+                                }
+                            }
+
+                            namespace Bar {
+                                class B {}
+                            }',
+                    ],
+                ],
+                'error_positions' => [[206], []],
+            ],
             'changeUseShouldInvalidateBadDocblockReturn' => [
                 [
                     [
@@ -1386,7 +1425,7 @@ final class TemporaryUpdateTest extends TestCase
                             }',
                     ],
                 ],
-                'error_positions' => [[306], [306, 452, 452]],
+                'error_positions' => [[306], [306, 452]],
             ],
             'addPropertyDocblock' => [
                 [

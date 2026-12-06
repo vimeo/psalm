@@ -14,8 +14,11 @@ final class SprintfTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'sprintfDNonEmpty' => [
             'code' => '<?php
@@ -280,7 +283,7 @@ final class SprintfTest extends TestCase
                 $val = sprintf("%s%s%s", ...$a);
             ',
             'assertions' => [
-                '$val===' => 'string',
+                '$val===' => 'non-empty-string',
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -302,7 +305,7 @@ final class SprintfTest extends TestCase
                 $val = sprintf(...$a);
             ',
             'assertions' => [
-                '$val===' => 'string',
+                '$val===' => 'non-empty-string',
             ],
             'ignored_issues' => [
                 'RedundantFunctionCall',
@@ -333,8 +336,11 @@ final class SprintfTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'sprintfOnlyFormatWithoutPlaceholders' => [
@@ -396,9 +402,6 @@ final class SprintfTest extends TestCase
                     $x = sprintf("hello", "abc");
                 ',
                 'error_message' => 'TooManyArguments',
-                'ignored_issues' => [
-                    'RedundantFunctionCall',
-                ],
             ],
             'sprintfPaddedComplexEmptyStringFormat' => [
                 'code' => '<?php

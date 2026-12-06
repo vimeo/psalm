@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidArgument;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -37,6 +38,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -151,8 +153,25 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                             )
                         )
                 ) {
+                    $possibly_valid = UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $initial_type,
+                        $carry_param->type,
+                    )
+                        && ($closure_return_type->hasMixed()
+                            || UnionTypeComparator::canBeContainedBy(
+                                $codebase,
+                                $closure_return_type,
+                                $carry_param->type,
+                                true,
+                                true,
+                                coerced_parts_match: true,
+                            ));
+
+                    $issue_class = $possibly_valid ? PossiblyInvalidArgument::class : InvalidArgument::class;
+
                     IssueBuffer::maybeAdd(
-                        new InvalidArgument(
+                        new $issue_class(
                             'The first param of the closure passed to array_reduce must take '
                                 . $reduce_return_type . ' but only accepts ' . $carry_param->type,
                             $carry_param->type_location
@@ -161,7 +180,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                         $statements_source->getSuppressedIssues(),
                     );
 
-                    return Type::getMixed();
+                    return $possibly_valid ? $reduce_return_type : Type::getMixed();
                 }
 
                 if ($item_param
@@ -174,6 +193,17 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                         $item_param->type,
                     )
                 ) {
+                    if (UnionTypeComparator::canBeContainedBy(
+                        $codebase,
+                        $array_arg_atomic_type->type_params[1],
+                        $item_param->type,
+                        true,
+                        true,
+                        coerced_parts_match: true,
+                    )) {
+                        return $reduce_return_type;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new InvalidArgument(
                             'The second param of the closure passed to array_reduce must take '
@@ -208,10 +238,13 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                 $part_match_found = false;
 
                 foreach ($mapping_function_id_parts as $mapping_function_id_part) {
-                    if (isset($call_map[$mapping_function_id_part][0])) {
-                        if ($call_map[$mapping_function_id_part][0]) {
+                    $call_map_return_type = $call_map[$mapping_function_id_part][0]
+                        ?? $call_map[$mapping_function_id_part][-1]
+                        ?? null;
+                    if ($call_map_return_type !== null) {
+                        if ($call_map_return_type) {
                             $mapped_function_return =
-                                Type::parseString($call_map[$mapping_function_id_part][0]);
+                                Type::parseString($call_map_return_type);
 
                             $reduce_return_type = Type::combineUnionTypes(
                                 $reduce_return_type,
@@ -244,10 +277,9 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                                 strtolower($method_name),
                             );
 
-                            if (!$codebase->methods->methodExists(
+                            if (!$codebase->methodExists(
                                 $method_id,
                                 !$context->collect_initializations
-                                    && !$context->collect_mutations
                                     ? $context->calling_method_id
                                     : null,
                                 $codebase->collect_locations
@@ -265,7 +297,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
 
                             $self_class = 'self';
 
-                            $return_type = $codebase->methods->getMethodReturnType(
+                            $return_type = $codebase->getMethodReturnType(
                                 $method_id,
                                 $self_class,
                             ) ?? Type::getMixed();

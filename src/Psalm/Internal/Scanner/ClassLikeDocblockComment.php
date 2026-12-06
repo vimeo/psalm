@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scanner;
 
 use PhpParser\Node\Stmt\ClassMethod;
+use Psalm\Storage\Capabilities;
+use Psalm\Storage\NamedArguments;
+use Psalm\Storage\TemplateVariance;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class ClassLikeDocblockComment
 {
@@ -48,9 +52,46 @@ final class ClassLikeDocblockComment
     public array $mixins = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, bool, int}>
+     * @var array<int, array{string, ?string, ?string, TemplateVariance, int}>
      */
     public array $templates = [];
+
+    /**
+     * The default of each type template that has one (`@template T of Bound = Default`), and its line.
+     *
+     * @var array<string, array{type: string, line_number: int}>
+     */
+    public array $template_defaults = [];
+
+    /**
+     * The names of the templates declared with `@psalm-purity-template`, whose values are
+     * capability sets.
+     *
+     * @var list<string>
+     */
+    public array $purity_templates = [];
+
+    /**
+     * The default of each purity template that has one, for subclasses that do not bind it.
+     *
+     * @var array<string, string>
+     */
+    public array $purity_template_defaults = [];
+
+    /**
+     * The lower bound of each purity template that has one: what every value of it requires.
+     *
+     * @var array<string, string>
+     */
+    public array $purity_template_lower_bounds = [];
+
+    /**
+     * The values of `@psalm-capabilities` tags that are not plain capability lists: purity
+     * types, resolved once the type aliases in scope are known.
+     *
+     * @var list<string>
+     */
+    public array $capabilities_expressions = [];
 
     /**
      * @var array<int, string>
@@ -82,11 +123,26 @@ final class ClassLikeDocblockComment
 
     public bool $override_method_visibility = false;
 
-    public bool $mutation_free = false;
+    /**
+     * A bitmask of {@see Capabilities} constants
+     *
+     * @var CapabilitySet
+     */
+    public int $capabilities = Capabilities::ALL;
 
-    public bool $external_mutation_free = false;
+    public bool $has_mutations_annotation = false;
 
+    /** Whether the class has `@psalm-taint-specialize` */
     public bool $taint_specialize = false;
+
+    /** Whether the class has `@psalm-cli-only` */
+    public bool $cli_only = false;
+
+    /** Whether the class has `@psalm-cli-only-instances` */
+    public bool $cli_only_instances = false;
+
+    /** The array property `@psalm-taint-property-bag` says holds the properties of the objects under their names */
+    public ?string $taint_property_bag = null;
 
     /**
      * @var array<int, string>
@@ -103,6 +159,9 @@ final class ClassLikeDocblockComment
     public bool $consistent_constructor = false;
 
     public bool $consistent_templates = false;
+
+    /** How the arguments of the methods can be passed */
+    public ?NamedArguments $named_arguments = null;
 
     public bool $stub_override = false;
 

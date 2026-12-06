@@ -16,9 +16,15 @@ use function max;
  * generic (external) issue data via `sonar.externalIssuesReportPaths`.
  *
  * https://docs.sonarqube.org/latest/analysis/generic-issue/
+ *
+ * @psalm-external-mutation-free
+ * @api
  */
 final class SonarqubeReport extends Report
 {
+    /**
+     * @psalm-mutation-free
+     */
     #[Override]
     public function create(): string
     {
@@ -29,7 +35,7 @@ final class SonarqubeReport extends Report
                 'engineId' => 'Psalm',
                 'ruleId' => $issue_data->type,
                 'primaryLocation' => [
-                    'message' => $issue_data->message,
+                    'message' => self::getMessageWithCwe($issue_data),
                     'filePath' => $issue_data->file_name,
                     'textRange' => [
                         'startLine' => $issue_data->line_from,

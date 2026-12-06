@@ -8,10 +8,19 @@ use Psalm\Type\Union;
 
 /**
  * @internal
+ * @psalm-immutable
  */
 final class AssignedProperty
 {
-    public function __construct(public Union $property_type, public string $id, public Union $assignment_type)
-    {
+    /**
+     * @psalm-mutation-free
+     */
+    public function __construct(
+        public Union $property_type,
+        public string $id,
+        public Union $assignment_type,
+        public bool $through_set_hook = false,
+        public ?Union $read_type = null,
+    ) {
     }
 }

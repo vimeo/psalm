@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Fork;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -27,8 +28,11 @@ final class PsalmRestarterTest extends TestCase
         }
     }
 
-    /** @return iterable<string,array{string,bool}> */
-    public function provideJitValues(): iterable
+    /**
+     * @psalm-pure
+     * @return iterable<string,array{string,bool}>
+     */
+    public static function provideJitValues(): iterable
     {
         yield 'bare off' => ['off', false];
         yield 'quoted off' => ['"off"', false];
@@ -41,9 +45,7 @@ final class PsalmRestarterTest extends TestCase
         yield 'function' => ['function', true];
     }
 
-    /**
-     * @dataProvider provideJitValues
-     */
+    #[DataProvider('provideJitValues')]
     public function testRequiresRestartOnlyWhenJitIsOn(string $jit, bool $expectedRestart): void
     {
         $autoload = var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true);

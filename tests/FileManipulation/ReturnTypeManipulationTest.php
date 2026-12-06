@@ -6,10 +6,16 @@ namespace Psalm\Tests\FileManipulation;
 
 use Override;
 
+/**
+ * @psalm-immutable
+ */
 final class ReturnTypeManipulationTest extends FileManipulationTestCase
 {
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): array
+    public static function providerValidCodeParse(): array
     {
         return [
             'addMissingClosureStringReturnType56' => [
@@ -62,6 +68,44 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'fixInvalidNativeReturnTypeToNever81' => [
+                'input' => '<?php
+                    function foo(): string {
+                        exit;
+                    }',
+                'output' => '<?php
+                    function foo(): never {
+                        exit;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'dontFixInvalidNativeReturnTypeToNeverInTrait81' => [
+                'input' => '<?php
+                    trait T {
+                        public function foo(): string {
+                            exit;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function foo(): string {
+                            exit;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidIntReturnType70' => [
                 'input' => '<?php
                     /**
@@ -109,6 +153,43 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         return rand(0, 1) ? "hello" : false;
                     }',
                 'php_version' => '7.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidFalsableReturnTypeOfAUnionReturnType80' => [
+                'input' => '<?php
+                    class Foo {}
+                    class Bar {}
+                    function foo(): Foo|Bar {
+                        return rand(0, 1) ? new Foo() : false;
+                    }',
+                'output' => '<?php
+                    class Foo {}
+                    class Bar {}
+                    function foo(): Foo|false {
+                        return rand(0, 1) ? new Foo() : false;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidFalsableReturnTypeOfAUnionReturnTypeThatIsNotPhpCompatible74' => [
+                'input' => '<?php
+                    class Foo {}
+                    class Bar {}
+                    function foo(): Foo|Bar {
+                        return rand(0, 1) ? new Foo() : false;
+                    }',
+                'output' => '<?php
+                    class Foo {}
+                    class Bar {}
+                    /**
+                     * @return Foo|false
+                     */
+                    function foo() {
+                        return rand(0, 1) ? new Foo() : false;
+                    }',
+                'php_version' => '7.4',
                 'issues_to_fix' => ['InvalidFalsableReturnType'],
                 'safe_types' => true,
             ],
@@ -260,12 +341,15 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         };
                     }',
                 'output' => '<?php
+                    /**
+                     * @psalm-return non-falsy-string
+                     */
                     function foo(string $name) : string {
                         return $name . " hello";
                     }
 
                     /**
-                     * @psalm-return Closure(string):string
+                     * @psalm-return Closure[impure](string):string
                      */
                     function bar() : Closure {
                         return function(string $name) {
@@ -275,6 +359,85 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
+            ],
+            'fixLessSpecificReturnTypeKeepsOneLineDocblock' => [
+                'input' => '<?php
+                    /** @param list<int> $items */
+                    function first(array $items): ?int {
+                        return $items[0];
+                    }',
+                'output' => '<?php
+                    /** @param list<int> $items */
+                    function first(array $items): int {
+                        return $items[0];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingReturnTypeKeepsOneLineDocblock' => [
+                'input' => '<?php
+                    /** @param list<int> $items */
+                    function first(array $items) {
+                        return $items[0];
+                    }',
+                'output' => '<?php
+                    /** @param list<int> $items */
+                    function first(array $items): int {
+                        return $items[0];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificUnionReturnType' => [
+                'input' => '<?php
+                    function foo(bool $c): int|string|float {
+                        return $c ? 1 : "a";
+                    }',
+                'output' => '<?php
+                    function foo(bool $c): string|int {
+                        return $c ? 1 : "a";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'fixLessSpecificSpacedUnionReturnType' => [
+                'input' => '<?php
+                    function foo(bool $c): int | string | float {
+                        return $c ? 1 : "a";
+                    }',
+                'output' => '<?php
+                    function foo(bool $c): string|int {
+                        return $c ? 1 : "a";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'fixLessSpecificIntersectionReturnType' => [
+                'input' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    class D implements A, B, C {}
+
+                    function foo(): A&B&C {
+                        return new D();
+                    }',
+                'output' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    class D implements A, B, C {}
+
+                    function foo(): D {
+                        return new D();
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
             ],
             'fixLessSpecificReturnTypePreserveNotes' => [
                 'input' => '<?php

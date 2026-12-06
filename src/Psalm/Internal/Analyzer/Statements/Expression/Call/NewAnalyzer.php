@@ -13,24 +13,37 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\DataFlow\TaintSink;
-use Psalm\Internal\DataFlow\TaintSource;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
+use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Issue\AbstractInstantiation;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InterfaceInstantiation;
 use Psalm\Issue\InternalClass;
@@ -42,17 +55,23 @@ use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UnsafeGenericInstantiation;
 use Psalm\Issue\UnsafeInstantiation;
+use Psalm\Issue\UnusedMethodCall;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Storage\Possibilities;
+use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TAnonymousClassInstance;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -66,23 +85,233 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
-use function array_diff;
+use function array_key_first;
+use function array_keys;
 use function array_map;
+use function array_pop;
+use function array_push;
+use function array_search;
 use function array_values;
 use function count;
 use function in_array;
+use function is_int;
+use function is_string;
 use function ltrim;
-use function md5;
-use function preg_match;
 use function reset;
 use function strtolower;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class NewAnalyzer extends CallAnalyzer
 {
+    /**
+     * Whether the class gives the template to a class it extends (`@extends Parent<T>`) whose template the
+     * constructor arguments bound: that is then the template's. A template it doesn't give, like one beside
+     * the purity template of a parent, or one given to a parent template the arguments didn't bind, like a purity
+     * template given to that of a parent (`@extends Parent[P]`), is resolved like that of a class extending nothing.
+     *
+     * @param array<string, array<string, Union>>|null $template_extended_params
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds
+     * @psalm-assert-if-true !null $template_extended_params
+     * @psalm-pure
+     */
+    private static function isGivenToBoundParentTemplate(
+        string $fq_class_name,
+        string $template_name,
+        ?array $template_extended_params,
+        array $lower_bounds,
+    ): bool {
+        foreach ($template_extended_params ?? [] as $extended_class_name => $type_map) {
+            foreach ($type_map as $extended_template_name => $extended_type) {
+                foreach ($extended_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TTemplateParam
+                        && $atomic_type->param_name === $template_name
+                        && $atomic_type->defining_class === $fq_class_name
+                        && (isset($lower_bounds[$extended_template_name][$extended_class_name])
+                            || self::isGivenToBoundParentTemplate(
+                                $extended_class_name,
+                                $extended_template_name,
+                                $template_extended_params,
+                                $lower_bounds,
+                            )
+                        )
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The bounds the constructor arguments put on the template and on each parent template the class gives it to
+     * (`@extends Parent<T, T>`), which an inherited constructor binds.
+     *
+     * @template TBound
+     * @param array<string, array<string, Union>>|null $template_extended_params
+     * @param array<string, array<string, TBound>> $bounds
+     * @return list<TBound>
+     * @psalm-pure
+     */
+    private static function getTemplateBounds(
+        string $fq_class_name,
+        string $template_name,
+        ?array $template_extended_params,
+        array $bounds,
+    ): array {
+        $found_bounds = isset($bounds[$template_name][$fq_class_name])
+            ? [$bounds[$template_name][$fq_class_name]]
+            : [];
+
+        foreach ($template_extended_params ?? [] as $extended_class_name => $type_map) {
+            foreach ($type_map as $extended_template_name => $extended_type) {
+                foreach ($extended_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TTemplateParam
+                        && $atomic_type->param_name === $template_name
+                        && $atomic_type->defining_class === $fq_class_name
+                    ) {
+                        $found_bounds = [...$found_bounds, ...self::getTemplateBounds(
+                            $extended_class_name,
+                            $extended_template_name,
+                            $template_extended_params,
+                            $bounds,
+                        )];
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $found_bounds;
+    }
+
+    /**
+     * A template the class gives to a parent inside another type (`@extends Parent<list<T>>`) is bound by the
+     * arguments of a constructor the class doesn't declare as it is by those of one it declares: through the
+     * parameter types with the parent templates replaced by what the class gives them.
+     */
+    private static function addBoundsOfTemplatesGivenInsideExtendedTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        MethodStorage $method_storage,
+        TemplateResult $template_result,
+        string $fq_class_name,
+    ): void {
+        if ($storage->template_types === null || $stmt->isFirstClassCallable()) {
+            return;
+        }
+
+        $extended_result = new TemplateResult([], []);
+
+        foreach ($storage->template_extended_params ?? [] as $extended_class_name => $type_map) {
+            foreach ($type_map as $extended_template_name => $extended_type) {
+                if ($extended_type->getTemplateTypes() !== []
+                    && !($extended_type->isSingleAtomic()
+                        && $extended_type->getSingleAtomic() instanceof TTemplateParam)
+                ) {
+                    $extended_result->lower_bounds[$extended_template_name][$extended_class_name]
+                        = [new TemplateBound($extended_type)];
+                }
+            }
+        }
+
+        if ($extended_result->lower_bounds === []) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $read_result = new TemplateResult($storage->template_types, []);
+
+        foreach ($stmt->getArgs() as $argument_offset => $arg) {
+            $param = null;
+
+            if ($arg->name) {
+                foreach ($method_storage->params as $candidate_param) {
+                    if ($candidate_param->name === $arg->name->name) {
+                        $param = $candidate_param;
+                        break;
+                    }
+                }
+            } else {
+                $param = $method_storage->params[$argument_offset] ?? null;
+            }
+
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if (!$param || !$param->type || !$arg_type || $arg->unpack) {
+                continue;
+            }
+
+            $param_type = TemplateInferredTypeReplacer::replace($param->type, $extended_result, $codebase);
+
+            if ($param_type->getId() === $param->type->getId()) {
+                continue;
+            }
+
+            // a template in a param of a callable is only read without replacing it
+            foreach ([true, false] as $replace) {
+                TemplateStandinTypeReplacer::fillTemplateResult(
+                    $param_type,
+                    $read_result,
+                    $codebase,
+                    $statements_analyzer,
+                    $arg_type,
+                    $argument_offset,
+                    replace: $replace,
+                );
+            }
+        }
+
+        foreach (array_keys($storage->template_types) as $template_name) {
+            if (isset($template_result->lower_bounds[$template_name][$fq_class_name])
+                || isset($template_result->upper_bounds[$template_name][$fq_class_name])
+            ) {
+                continue;
+            }
+
+            $lower_bounds = $read_result->lower_bounds[$template_name][$fq_class_name] ?? null;
+            $upper_bound = $read_result->upper_bounds[$template_name][$fq_class_name] ?? null;
+
+            if ($upper_bound !== null) {
+                $template_result->upper_bounds[$template_name][$fq_class_name] = $upper_bound;
+            }
+
+            // the parameter of a callable that takes the template gives the type the template is, as an argument does
+            $lower_bounds ??= $upper_bound !== null ? [new TemplateBound($upper_bound->type)] : null;
+
+            if ($lower_bounds === null) {
+                continue;
+            }
+
+            // the template is also given to a parent template bare (`@extends Parent<list<T>, T>`): what the
+            // arguments bound that to is a bound of it too
+            foreach (self::getTemplateBounds(
+                $fq_class_name,
+                $template_name,
+                $storage->template_extended_params,
+                $template_result->lower_bounds,
+            ) as $parent_bounds) {
+                $lower_bounds = [...$lower_bounds, ...$parent_bounds];
+            }
+
+            $template_result->lower_bounds[$template_name][$fq_class_name] = $lower_bounds;
+        }
+    }
+
+    /**
+     * The node attribute holding the capabilities a `new` or static call required from its caller,
+     * used to decide whether the callee may have changed refined properties or statics.
+     */
+    public const CALLEE_CAPABILITIES_ATTRIBUTE = 'callee_capabilities';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
@@ -110,22 +339,22 @@ final class NewAnalyzer extends CallAnalyzer
             if (!in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)) {
                 $aliases = $statements_analyzer->getAliases();
 
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->file_reference_provider->addMethodReferenceToClassMember(
-                        $context->calling_method_id,
-                        'use:' . $stmt->class->getFirst() . ':' . md5($statements_analyzer->getFilePath()),
-                        false,
-                    );
-                }
-
                 $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
                     $stmt->class,
                     $aliases,
                 );
 
                 $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
+                if ($context->calling_method_id
+                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
+                ) {
+                    $codebase->addReferenceToUseAlias(
+                        $stmt->class->getFirst(),
+                        $statements_analyzer->getFilePath(),
+                        $context,
+                    );
+                }
             } elseif ($context->self !== null) {
                 switch ($stmt->class->getFirst()) {
                     case 'self':
@@ -154,12 +383,11 @@ final class NewAnalyzer extends CallAnalyzer
             if ($codebase->store_node_types
                 && $fq_class_name
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 $codebase->analyzer->addNodeReference(
                     $statements_analyzer->getFilePath(),
                     $stmt->class,
-                    $codebase->classlikes->classExists($fq_class_name)
+                    $codebase->classlikes->classExists($fq_class_name, null, $context)
                         ? $fq_class_name
                         : '*'
                             . ($stmt->class instanceof PhpParser\Node\Name\FullyQualified
@@ -198,7 +426,17 @@ final class NewAnalyzer extends CallAnalyzer
                     $statements_analyzer,
                     $stmt->class,
                     $fq_class_name,
-                    $context->calling_method_id,
+                    $context,
+                );
+            }
+
+            if ($stmt->class instanceof PhpParser\Node\Name) {
+                ConstFetchAnalyzer::checkClassDeclaredLater(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $fq_class_name,
+                    null,
                 );
             }
 
@@ -209,7 +447,6 @@ final class NewAnalyzer extends CallAnalyzer
                         $stmt->getArgs(),
                         null,
                         null,
-                        true,
                         $context,
                     );
 
@@ -220,24 +457,22 @@ final class NewAnalyzer extends CallAnalyzer
                     $statements_analyzer,
                     $fq_class_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt->class),
-                    $context->self,
-                    $context->calling_method_id,
+                    $context,
                     $statements_analyzer->getSuppressedIssues(),
-                    new ClassLikeNameOptions(context: $context),
+                    new ClassLikeNameOptions(context: $context, required_at_runtime: true),
                 ) === false) {
                     ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
                         $stmt->getArgs(),
                         null,
                         null,
-                        true,
                         $context,
                     );
 
                     return true;
                 }
 
-                if ($codebase->interfaceExists($fq_class_name)) {
+                if ($codebase->interfaceExists($fq_class_name, null, $context)) {
                     IssueBuffer::maybeAdd(
                         new InterfaceInstantiation(
                             'Interface ' . $fq_class_name . ' cannot be instantiated',
@@ -250,7 +485,12 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             if ($stmt->class instanceof PhpParser\Node\Stmt\Class_) {
-                $extends = $stmt->class->extends ? (string) $stmt->class->extends : null;
+                $extends = $stmt->class->extends
+                    ? ClassLikeAnalyzer::getFQCLNFromNameObject(
+                        $stmt->class->extends,
+                        $statements_analyzer->getAliases(),
+                    )
+                    : null;
                 $result_atomic_type = new TAnonymousClassInstance($fq_class_name, false, $extends);
             } else {
                 //if the class is a Name, it can't represent a child
@@ -275,7 +515,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             if (strtolower($fq_class_name) !== 'stdclass' &&
-                $codebase->classlikes->classExists($fq_class_name)
+                $codebase->classlikes->classExists($fq_class_name, null, $context)
             ) {
                 self::analyzeNamedConstructor(
                     $statements_analyzer,
@@ -287,17 +527,18 @@ final class NewAnalyzer extends CallAnalyzer
                     $can_extend,
                     $template_result,
                 );
+
+                self::checkUnusedThrowable($statements_analyzer, $codebase, $stmt, $context, $fq_class_name);
             } else {
                 ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $stmt->getArgs(),
                     null,
                     null,
-                    true,
                     $context,
                 );
 
-                if ($codebase->classlikes->enumExists($fq_class_name)) {
+                if ($codebase->classlikes->enumExists($fq_class_name, null, $context)) {
                     IssueBuffer::maybeAdd(new UndefinedClass(
                         'Enums cannot be instantiated',
                         new CodeLocation($statements_analyzer, $stmt),
@@ -308,10 +549,310 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
-            $context->removeMutableObjectVars();
+            // a constructor that cannot write properties or globals leaves every refinement in place
+            $context->removeMutableObjectVars(
+                false,
+                self::getCalleeCapabilities($stmt) ?? Capabilities::ALL,
+            );
         }
 
         return true;
+    }
+
+    /**
+     * An exception that is created but never thrown, returned or otherwise used is a mistake
+     * (a missing `throw`), whatever its constructor does: it is reported like the unused return
+     * value of a pure call.
+     */
+    private static function checkUnusedThrowable(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+        string $fq_class_name,
+    ): void {
+        if (!$codebase->find_unused_variables
+            || $context->collect_initializations
+            || $context->insideUse()
+            || $context->inside_unset
+            || !$codebase->classImplements($fq_class_name, 'Throwable')
+        ) {
+            return;
+        }
+
+        $method_id = new MethodIdentifier($fq_class_name, '__construct');
+
+        $class_description = $stmt->class instanceof PhpParser\Node\Stmt\Class_
+            ? 'anonymous ' . ($stmt->class->extends ? $stmt->class->extends->toString() : 'class')
+            : $fq_class_name;
+
+        IssueBuffer::maybeAdd(
+            new UnusedMethodCall(
+                'The ' . $class_description . ' instance created here is never thrown or used',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                (string) $method_id,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * The constructors the implemented interfaces declare: PHP checks the one of every child class against them
+     *
+     * @return list<MethodStorage>
+     * @psalm-capabilities read-props
+     */
+    private static function getInterfaceConstructors(Codebase $codebase, ClassLikeStorage $storage): array
+    {
+        $constructors = [];
+
+        foreach ($storage->class_implements as $interface_lc => $_) {
+            if ($codebase->classlike_storage_provider->has($interface_lc)) {
+                $interface_storage = $codebase->classlike_storage_provider->get($interface_lc);
+
+                if (isset($interface_storage->methods['__construct'])) {
+                    $constructors[] = $interface_storage->methods['__construct'];
+                }
+            }
+        }
+
+        return $constructors;
+    }
+
+    /**
+     * Whether the child classes accept the arguments: the constructor is a marked one, or the arguments fit the
+     * constructor of an implemented interface. A child may rename the parameters, so named arguments don't fit.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function childConstructorsAcceptArgs(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        ClassLikeStorage $storage,
+        array $args,
+    ): bool {
+        if ($storage->preserve_constructor_signature) {
+            return true;
+        }
+
+        foreach (self::getInterfaceConstructors($codebase, $storage) as $constructor) {
+            $params = $constructor->params;
+            $last_param = $params === [] ? null : $params[count($params) - 1];
+
+            // a child constructor may require every parameter of the interface one
+            if (count($args) < ($constructor->required_param_count ?? count($params))) {
+                continue;
+            }
+
+            foreach ($args as $offset => $arg) {
+                $param = $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+                // the arguments of `new $class_name()` are not all analysed yet: read their type without analysing
+                $arg_type = $statements_analyzer->node_data->getType($arg->value)
+                    ?? ($arg->value instanceof PhpParser\Node\Expr\Variable && is_string($arg->value->name)
+                        ? $context->vars_in_scope['$' . $arg->value->name] ?? null
+                        : SimpleTypeInferer::infer(
+                            $codebase,
+                            $statements_analyzer->node_data,
+                            $arg->value,
+                            $statements_analyzer->getAliases(),
+                        ));
+
+                if ($arg->name
+                    || $arg->unpack
+                    || !$param
+                    || !$arg_type
+                    || ($param->type && !UnionTypeComparator::isContainedBy($codebase, $arg_type, $param->type))
+                ) {
+                    continue 2;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static function checkNewStatic(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        bool $args_analyzed,
+    ): void {
+        // whether the arguments fit an interface's constructor is only known once they are analysed
+        if ($args_analyzed !== (!$storage->preserve_constructor_signature
+            && self::getInterfaceConstructors($codebase, $storage) !== [])
+        ) {
+            return;
+        }
+
+        if (!self::childConstructorsAcceptArgs(
+            $statements_analyzer,
+            $codebase,
+            $context,
+            $storage,
+            $stmt->getArgs(),
+        )) {
+            IssueBuffer::maybeAdd(
+                new UnsafeInstantiation(
+                    'Cannot safely instantiate class ' . $fq_class_name . ' with "new static" as'
+                    . ' its constructor might change in child classes',
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        } elseif (self::hasTemplatesInferredByConstructor($codebase, $storage)
+            && !$storage->enforce_template_inheritance
+        ) {
+            $source = $statements_analyzer->getSource();
+
+            if ($source instanceof FunctionLikeAnalyzer) {
+                $function_storage = $source->getFunctionLikeStorage($statements_analyzer);
+
+                $static_visitor = new ContainsStaticVisitor();
+
+                if ($function_storage->return_type) {
+                    $static_visitor->traverse($function_storage->return_type);
+                }
+
+                if ($static_visitor->matches()) {
+                    IssueBuffer::maybeAdd(
+                        new UnsafeGenericInstantiation(
+                            'Cannot safely instantiate generic class ' . $fq_class_name
+                                . ' with "new static" as'
+                                . ' its generic parameters may be constrained in child classes.',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * The `@psalm-overload` of the constructor that the arguments select, null when it has none or the arguments
+     * are only accepted by the constructor's own signature
+     */
+    private static function getConstructorOverload(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+    ): ?FunctionLikeStorage {
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $declaring_storage = $declaring_method_id ? $codebase->methods->getStorage($declaring_method_id) : null;
+        $overloads = $declaring_storage ? $declaring_storage->overloads : [];
+
+        return $overloads !== []
+            ? OverloadSelector::selectOrReal(
+                $statements_analyzer,
+                $codebase,
+                $stmt->getArgs(),
+                $context,
+                $overloads,
+                $declaring_storage,
+            )
+            : null;
+    }
+
+    /**
+     * Reports the instantiation of a class deprecated, internal to other code, or only running from the command line
+     */
+    private static function checkInstantiationProhibitions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+    ): void {
+        ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
+
+        CliOutput::checkInstantiation($statements_analyzer, $context, $storage, $stmt);
+
+        $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
+
+        if ($statements_analyzer->getCodebase()->methodExists($constructor_id)) {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
+     * what it asserts
+     */
+    private static function applyConstructorEffects(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        TemplateResult $template_result,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+
+        if (!$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
+        }
+
+        if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+
+        // `new static` keeps the caller's, any other `new` instantiates the class it names
+        $is_new_static = strtolower($stmt->class->getFirst()) === 'static';
+
+        self::applyAssertionsToContext(
+            $stmt->class,
+            null,
+            self::resolveStaticPropertyAssertionClasses(
+                self::getAssertionsOnArgs(
+                    $method_storage->assertions,
+                    $method_storage,
+                    $args,
+                    $statements_analyzer->node_data,
+                    $context->strict_types,
+                ),
+                $codebase,
+                $context,
+                ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name,
+                $is_new_static ? 'static' : $method_id->fq_class_name,
+            ),
+            $args,
+            $template_result,
+            $context,
+            $statements_analyzer,
+            new TNamedObject(
+                $method_id->fq_class_name,
+                $is_new_static && !$codebase->classlike_storage_provider->get($method_id->fq_class_name)->final,
+            ),
+        );
     }
 
     private static function analyzeNamedConstructor(
@@ -327,38 +868,7 @@ final class NewAnalyzer extends CallAnalyzer
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
         if ($from_static) {
-            if (!$storage->preserve_constructor_signature) {
-                IssueBuffer::maybeAdd(
-                    new UnsafeInstantiation(
-                        'Cannot safely instantiate class ' . $fq_class_name . ' with "new static" as'
-                        . ' its constructor might change in child classes',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($storage->template_types
-                && !$storage->enforce_template_inheritance
-            ) {
-                $source = $statements_analyzer->getSource();
-
-                if ($source instanceof FunctionLikeAnalyzer) {
-                    $function_storage = $source->getFunctionLikeStorage($statements_analyzer);
-
-                    if ($function_storage->return_type
-                        && preg_match('/\bstatic\b/', $function_storage->return_type->getId())
-                    ) {
-                        IssueBuffer::maybeAdd(
-                            new UnsafeGenericInstantiation(
-                                'Cannot safely instantiate generic class ' . $fq_class_name
-                                    . ' with "new static" as'
-                                    . ' its generic parameters may be constrained in child classes.',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
-            }
+            self::checkNewStatic($statements_analyzer, $codebase, $context, $stmt, $storage, $fq_class_name, false);
         }
 
         // if we're not calling this constructor via new static()
@@ -374,46 +884,38 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($storage->deprecated && strtolower($fq_class_name) !== strtolower((string)$context->self)) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    $fq_class_name . ' is marked deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-
-        if ($context->self
-            && !$context->collect_initializations
-            && !$context->collect_mutations
-            && !NamespaceAnalyzer::isWithinAny($context->self, $storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
-                        . ' but called from ' . $context->self,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
+        self::checkInstantiationProhibitions($statements_analyzer, $context, $stmt, $storage, $fq_class_name);
 
         $method_id = new MethodIdentifier($fq_class_name, '__construct');
 
-        if ($codebase->methods->methodExists(
+        // whether the constructor, if any, can't keep a reference to the new object (see analyzeConstructorPurity())
+        $keeps_no_reference = true;
+
+        if ($codebase->methodExists(
             $method_id,
             $context->calling_method_id,
             $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
             $statements_analyzer,
             $statements_analyzer->getFilePath(),
         )) {
+            // a constructor added to a pre-existing class (GMP::__construct() in PHP 8.2) carries its own `@since`;
+            // one inheriting the `@since` of its class is already reported with the class
+            $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($method_id);
+            if ($declaring_constructor_id
+                && $codebase->methods->getStorage($declaring_constructor_id)->since_php_version_id !== null
+            ) {
+                MethodAnalyzer::checkMethodAvailability(
+                    $codebase,
+                    $declaring_constructor_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer->getSuppressedIssues(),
+                    false,
+                    $context,
+                );
+            }
+
             if ($codebase->store_node_types
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 ArgumentMapPopulator::recordArgumentPositions(
                     $statements_analyzer,
@@ -424,15 +926,29 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             $template_result ??= new TemplateResult([], []);
+            $template_result->constructed_class = $storage->name;
 
-            if (self::checkMethodArgs(
+            if (!self::isStaticOfTraitUser($statements_analyzer, $context, $fq_class_name)) {
+                $template_result->static_class_type = $fq_class_name;
+                $template_result->static_class_is_final = $storage->final;
+            }
+
+            $args_analyzed = self::checkMethodArgs(
                 $method_id,
                 $stmt->getArgs(),
                 $template_result,
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
                 $statements_analyzer,
-            ) === false) {
+                false,
+                self::getConstructorOverload($statements_analyzer, $method_id, $stmt, $context),
+            ) !== false;
+
+            if ($from_static) {
+                self::checkNewStatic($statements_analyzer, $codebase, $context, $stmt, $storage, $fq_class_name, true);
+            }
+
+            if (!$args_analyzed) {
                 return;
             }
 
@@ -449,12 +965,15 @@ final class NewAnalyzer extends CallAnalyzer
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
             $method_storage = null;
+            $keeps_no_reference = false;
 
             if ($declaring_method_id) {
                 $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-                $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?: '';
-                if (!NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)) {
+                $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+                if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
+                    && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
+                ) {
                     IssueBuffer::maybeAdd(
                         new InternalMethod(
                             'Constructor ' . $codebase->methods->getCasedMethodId($declaring_method_id)
@@ -467,242 +986,56 @@ final class NewAnalyzer extends CallAnalyzer
                     );
                 }
 
-                if (!$method_storage->external_mutation_free && !$context->inside_throw) {
-                    if ($context->pure) {
-                        IssueBuffer::maybeAdd(
-                            new ImpureMethodCall(
-                                'Cannot call an impure constructor from a pure context',
-                                new CodeLocation($statements_analyzer, $stmt),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    } elseif ($statements_analyzer->getSource()
-                        instanceof FunctionLikeAnalyzer
-                        && $statements_analyzer->getSource()->track_mutations
-                    ) {
-                        $statements_analyzer->getSource()->inferred_has_mutation = true;
-                        $statements_analyzer->getSource()->inferred_impure = true;
-                    }
-                }
+                $keeps_no_reference = self::analyzeConstructorPurity(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $stmt,
+                    $declaring_method_id,
+                    $method_storage,
+                    $template_result,
+                    $fq_class_name,
+                    $can_extend,
+                );
 
-                if ($method_storage->assertions && $stmt->class instanceof PhpParser\Node\Name) {
-                    self::applyAssertionsToContext(
-                        $stmt->class,
-                        null,
-                        $method_storage->assertions,
-                        $stmt->getArgs(),
-                        $template_result,
-                        $context,
-                        $statements_analyzer,
-                    );
-                }
-
-                if ($method_storage->if_true_assertions) {
-                    $statements_analyzer->node_data->setIfTrueAssertions(
-                        $stmt,
-                        array_map(
-                            static fn(Possibilities $assertion): Possibilities
-                                => $assertion->getUntemplatedCopy($template_result, null, $codebase),
-                            $method_storage->if_true_assertions,
-                        ),
-                    );
-                }
-
-                if ($method_storage->if_false_assertions) {
-                    $statements_analyzer->node_data->setIfFalseAssertions(
-                        $stmt,
-                        array_map(
-                            static fn(Possibilities $assertion): Possibilities
-                                => $assertion->getUntemplatedCopy($template_result, null, $codebase),
-                            $method_storage->if_false_assertions,
-                        ),
-                    );
-                }
+                self::applyConstructorEffects(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $method_id,
+                    $template_result,
+                );
             }
 
             $generic_param_types = null;
             $self_out_candidate = null;
 
             if ($storage->template_types) {
-                $unconstrainable_templates = null;
+                $generic_param_types = self::getGenericParamTypes(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $template_result,
+                    $fq_class_name,
+                    $method_storage,
+                );
 
-                foreach ($storage->template_types as $template_name => $base_type) {
-                    if (isset($template_result->lower_bounds[$template_name][$fq_class_name])) {
-                        $generic_param_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
-                            $template_result->lower_bounds[$template_name][$fq_class_name],
-                            $codebase,
-                        );
-
-                        // The constructor arguments bound this template, but PHP has no
-                        // constructor type arguments to pin it: later code may still widen
-                        // it within its declared constraint (Hack's `new Foo<_>(...)` local
-                        // inference). Mint a type variable seeded with the arg-inferred
-                        // bounds as lower bounds and the declared constraint as an upper
-                        // bound; the bounds reconcile when the surrounding function-like
-                        // has been analyzed.
-                        $constraint = array_values($base_type)[0];
-                        $unconstrainable_templates ??= self::getUnconstrainableTemplates($storage);
-
-                        if ($fq_class_name !== 'SplObjectStorage'
-                            && !isset($unconstrainable_templates[$template_name])
-                        ) {
-                            $new_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-                            $lower_bounds = [];
-
-                            foreach ($template_result->lower_bounds[$template_name][$fq_class_name] as $arg_bound) {
-                                // the appearance depth is normalized: the inference is
-                                // lifted onto the variable itself, where it competes with
-                                // the (depth-0) bounds later code records
-                                $lower_bounds[] = new TemplateBound(
-                                    $arg_bound->type,
-                                    0,
-                                    $arg_bound->arg_offset,
-                                    $arg_bound->equality_bound_classlike,
-                                    $new_location,
-                                );
-                            }
-
-                            $upper_bounds = [new TemplateBound($constraint, 0, null, null, $new_location)];
-
-                            // A constructor argument that binds this template through a
-                            // `class-string<T>` position names the type exactly
-                            // (`new ReflectionClass(Foo::class)` reflects Foo, nothing
-                            // wider): the inferred bounds pin the variable's upper bounds
-                            // too, so a later conflicting use fails reconciliation.
-                            if ($method_storage
-                                && self::templateBoundThroughClassString($method_storage, $template_name)
-                            ) {
-                                foreach ($lower_bounds as $lower_bound) {
-                                    $upper_bounds[] = new TemplateBound(
-                                        $lower_bound->type,
-                                        0,
-                                        $lower_bound->arg_offset,
-                                        null,
-                                        $new_location,
-                                    );
-                                }
-                            }
-
-                            $type_variable_bounds = new TypeVariableBounds($lower_bounds, $upper_bounds);
-
-                            $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable(
-                                $type_variable_bounds,
-                            );
-
-                            $generic_param_type = new Union([
-                                new TTypeVariable($type_variable_name, $type_variable_bounds),
-                            ]);
-                        }
-                    } elseif ($storage->template_extended_params && $template_result->lower_bounds) {
-                        $generic_param_type = self::getGenericParamForOffset(
-                            $fq_class_name,
-                            $template_name,
-                            $storage->template_extended_params,
-                            array_map(
-                                static fn(array $type_map): array => array_map(
-                                    static fn(array $bounds): Union
-                                        => TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
-                                            $bounds,
-                                            $codebase,
-                                        ),
-                                    $type_map,
-                                ),
-                                $template_result->lower_bounds,
-                            ),
-                        );
-                    } else {
-                        if ($fq_class_name === 'SplObjectStorage') {
-                            // SplObjectStorage's unbound templates resolve to `never` rather
-                            // than their bounds, so a later write on a bare `new SplObjectStorage()`
-                            // reports InvalidArgument. No type variable is minted for it.
-                            $generic_param_type = Type::getNever();
-                        } else {
-                            $generic_param_type = array_values($base_type)[0];
-
-                            // The constructor arguments did not bind this template, but later
-                            // code may still constrain it (Hack's `new Foo<_>(...)` model):
-                            // mint a fresh type variable whose upper bound is the template's
-                            // declared constraint. Constraints recorded while the variable
-                            // flows through the rest of the body are reconciled when the
-                            // surrounding function-like has been analyzed.
-                            //
-                            // A template with no public mutation channel (named only in the
-                            // constructor) can never be constrained later, so no variable is
-                            // minted and the template resolves eagerly to its constraint.
-                            $unconstrainable_templates ??= self::getUnconstrainableTemplates($storage);
-
-                            if (!isset($unconstrainable_templates[$template_name])) {
-                                $type_variable_bounds = new TypeVariableBounds(
-                                    [],
-                                    [new TemplateBound(
-                                        $generic_param_type,
-                                        0,
-                                        null,
-                                        null,
-                                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                                    ),
-                                    ],
-                                );
-
-                                $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable(
-                                    $type_variable_bounds,
-                                );
-
-                                $generic_param_type = new Union([
-                                    new TTypeVariable($type_variable_name, $type_variable_bounds),
-                                ]);
-                            }
-                        }
-                    }
-
-                    $generic_param_types[] = $generic_param_type->setProperties([
-                        'had_template' => true,
-                    ]);
-                }
-
-                if ($method_storage && $method_storage->self_out_type) {
-                    $self_out_candidate = $method_storage->self_out_type;
-
-                    if ($template_result->lower_bounds) {
-                        $self_out_candidate = TypeExpander::expandUnion(
-                            $codebase,
-                            $self_out_candidate,
-                            $fq_class_name,
-                            null,
-                            $storage->parent_class,
-                            true,
-                            false,
-                            false,
-                            true,
-                        );
-                    }
-
-                    $self_out_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
-                        $self_out_candidate,
-                        $template_result,
-                        $method_id,
-                        count($stmt->getArgs()),
-                        $codebase,
-                    );
-
-                    $self_out_candidate = TypeExpander::expandUnion(
-                        $codebase,
-                        $self_out_candidate,
-                        $fq_class_name,
-                        $fq_class_name,
-                        $storage->parent_class,
-                        true,
-                        false,
-                        false,
-                        true,
-                    );
-                    $statements_analyzer->node_data->setType($stmt, $self_out_candidate);
-                }
+                $self_out_candidate = self::getSelfOutType(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $fq_class_name,
+                    $from_static,
+                    $method_storage,
+                    $declaring_method_id,
+                    $method_id,
+                    $template_result,
+                    $generic_param_types,
+                );
             }
 
             // XXX: what if we need both?
-            if ($generic_param_types && !$self_out_candidate) {
+            if ($generic_param_types !== null && $generic_param_types !== [] && !$self_out_candidate) {
                 $result_atomic_type = new TGenericObject(
                     $fq_class_name,
                     $generic_param_types,
@@ -715,36 +1048,20 @@ final class NewAnalyzer extends CallAnalyzer
                     new Union([$result_atomic_type]),
                 );
             }
-        } elseif ($stmt->getArgs()) {
-            IssueBuffer::maybeAdd(
-                new TooManyArguments(
-                    'Class ' . $fq_class_name . ' has no __construct, but arguments were passed',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name . '::__construct',
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif ($storage->template_types) {
-            $result_atomic_type = new TGenericObject(
-                $fq_class_name,
-                array_values(
-                    array_map(
-                        static fn($map) => reset($map),
-                        $storage->template_types,
-                    ),
-                ),
-                false,
-                $from_static,
-            );
-
-            $statements_analyzer->node_data->setType(
-                $stmt,
-                new Union([$result_atomic_type]),
-            );
+        } else {
+            self::analyzeConstructorlessNew($statements_analyzer, $stmt, $storage, $fq_class_name, $from_static);
         }
 
-        if ($storage->external_mutation_free) {
+        $is_external_mutation_free = $storage->isExternalMutationFree();
+
+        if ($is_external_mutation_free) {
             $stmt->setAttribute('external_mutation_free', true);
+        }
+
+        // Nothing else holds the new object when its class contract says so, or when the constructor run can't
+        // keep a reference to it. That of a child class may run instead when the class may be extended
+        // (`new static`, `new $class_string`).
+        if ($is_external_mutation_free || ($keeps_no_reference && !$can_extend)) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
             if ($stmt_type) {
@@ -755,42 +1072,576 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph
-            && !in_array('TaintedInput', $statements_analyzer->getSuppressedIssues())
-            && ($stmt_type = $statements_analyzer->node_data->getType($stmt))
+        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage, $context);
+    }
+
+    /**
+     * The type variable a template of a constructed class is carried as: the
+     * bounds the constructor arguments inferred are its lower bounds, and the
+     * template's declared constraint and what the arguments bound it by from
+     * above (a callback's parameter, a contravariant argument's type) its upper
+     * bounds.
+     *
+     * @param non-empty-list<TemplateBound> $arg_bounds
+     * @param bool $bound_through_class_string whether an argument binds the template through a
+     *     `class-string<T>` position
+     */
+    private static function mintTypeVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        array $arg_bounds,
+        ?TemplateBound $arg_upper_bound,
+        Union $constraint,
+        bool $bound_through_class_string,
+    ): Union {
+        $new_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        $lower_bounds = [];
+
+        foreach ($arg_bounds as $arg_bound) {
+            // the appearance depth is normalized: the inference is
+            // lifted onto the variable itself, where it competes with
+            // the (depth-0) bounds later code records
+            $lower_bound = new TemplateBound(
+                $arg_bound->type,
+                0,
+                $arg_bound->arg_offset,
+                $arg_bound->equality_bound_classlike,
+                $new_location,
+            );
+            $lower_bound->from_constraint_fallback = $arg_bound->from_constraint_fallback;
+
+            $lower_bounds[] = $lower_bound;
+        }
+
+        $upper_bounds = [new TemplateBound($constraint, 0, null, null, $new_location)];
+
+        // `Holder<T>` built from a `Sink<int>` (`@param Sink<T>`) may only ever take ints
+        if ($arg_upper_bound !== null) {
+            $upper_bounds[] = new TemplateBound(
+                $arg_upper_bound->type,
+                0,
+                $arg_upper_bound->arg_offset,
+                null,
+                $new_location,
+            );
+        }
+
+        // A constructor argument that binds this template through a
+        // `class-string<T>` position names the type exactly
+        // (`new ReflectionClass(Foo::class)` reflects Foo, nothing
+        // wider): the inferred bounds pin the variable's upper bounds
+        // too, so a later conflicting use fails reconciliation.
+        if ($bound_through_class_string) {
+            foreach ($lower_bounds as $lower_bound) {
+                $upper_bounds[] = new TemplateBound(
+                    $lower_bound->type,
+                    0,
+                    $lower_bound->arg_offset,
+                    null,
+                    $new_location,
+                );
+            }
+        }
+
+        $type_variable_bounds = new TypeVariableBounds($lower_bounds, $upper_bounds);
+
+        $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable($type_variable_bounds);
+
+        return new Union([new TTypeVariable($type_variable_name, $type_variable_bounds)]);
+    }
+
+    /**
+     * The new object takes its taints from what its constructor returns and leaves in it, and from what its
+     * `@psalm-flow` annotations say its arguments flow into.
+     */
+    private static function taintNewObject(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        MethodIdentifier $method_id,
+        string $fq_class_name,
+        ClassLikeStorage $storage,
+        Context $context,
+    ): void {
+        $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+        if (!$statements_analyzer->taint_flow_graph
+            || $statements_analyzer->getCodebase()->config->suppressesIssueType(
+                $statements_analyzer->getSuppressedIssues(),
+                'TaintedInput',
+            )
+            || !$stmt_type
         ) {
-            $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+            return;
+        }
 
-            $method_storage = null;
+        $codebase = $statements_analyzer->getCodebase();
 
+        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        $method_storage = null;
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id) {
+            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        }
+
+        // an inherited constructor analyzed for the class of the object (see InheritedMethodTaints) returns into a node
+        // of its own
+        $body_suffix = $method_storage && $declaring_method_id && (string) $declaring_method_id !== (string) $method_id
+            ? InheritedMethodTaints::getBodySuffix($statements_analyzer, $fq_class_name, $declaring_method_id)
+            : null;
+
+        // the node the body of the constructor returns into, wherever it is declared (see
+        // FunctionLikeAnalyzer::getBodyMethodId())
+        $cased_constructor_id = $declaring_method_id
+            ? FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id)
+            : $fq_class_name . '::__construct';
+
+        if (!$method_storage) {
+            $method_source = DataFlowNode::getForCallableReturn(
+                'builtin',
+                $fq_class_name . '::__construct',
+                $storage->isExternalMutationFree() ? $code_location : null,
+            );
+        } else {
+            $method_source = InheritedMethodTaints::withMethodSuffix(
+                $declaring_method_id ?? $method_id,
+                $body_suffix,
+                static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
+                    $cased_constructor_id,
+                    $method_storage,
+                    $storage->isExternalMutationFree() || $method_storage->specialize_call ? $code_location : null,
+                ),
+            );
+        }
+
+        $statements_analyzer->taint_flow_graph->addNode($method_source);
+
+        if ($method_storage && $method_storage->return_source_params !== []) {
+            self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source);
+        }
+
+        if ($method_storage && !$stmt->isFirstClassCallable()) {
+            ConditionalTaintSinks::taintCall(
+                $statements_analyzer,
+                $statements_analyzer->taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $cased_constructor_id,
+                $code_location,
+            );
+        }
+
+        $parent_nodes = [$method_source->id => $method_source];
+
+        // the object is what the constructor leaves in it (see FunctionLikeAnalyzer)
+        $constructor_location = $method_storage !== null && $method_storage->specialize_call
+            ? $method_storage->location
+            : null;
+        if ($constructor_location) {
+            $this_out_node = InheritedMethodTaints::withMethodSuffix(
+                $declaring_method_id ?? $method_id,
+                $body_suffix,
+                static fn(): DataFlowNode => DataFlowNode::getForAssignment(
+                    '$this out of ' . $cased_constructor_id,
+                    $constructor_location,
+                    $method_source->specialization_key,
+                ),
+            );
+
+            $statements_analyzer->taint_flow_graph->addNode($this_out_node);
+            $parent_nodes[$this_out_node->id] = $this_out_node;
+        }
+
+        $stmt_type = OutputStreamTaintAnalyzer::taintOpenedStream(
+            $statements_analyzer,
+            $fq_class_name . '::__construct',
+            $stmt->getArgs(),
+            $stmt_type->setParentNodes($parent_nodes),
+            $code_location,
+        );
+        FunctionCallReturnTypeFetcher::taintPhpInputSource(
+            $statements_analyzer,
+            $stmt,
+            (string) ($declaring_method_id ?? $method_id),
+            $stmt_type,
+            $context,
+        );
+
+        // what the constructor's `@psalm-flow` annotations say the callables given to it return into the new object,
+        // and what it stores and reads in keyed stores, as for the calls of other methods
+        if ($method_storage && !$stmt->isFirstClassCallable()) {
+            $specialization_location = TaintFlowGraph::isCallSpecialized(
+                $statements_analyzer->taint_flow_graph,
+                $codebase,
+                $method_storage,
+                $code_location,
+            ) ? $code_location : null;
+
+            FunctionCallReturnTypeFetcher::taintUsingCallableFlows(
+                $codebase,
+                $method_storage,
+                $statements_analyzer->taint_flow_graph,
+                $cased_constructor_id,
+                $method_id,
+                $specialization_location,
+                $method_source,
+                $method_storage->removed_taints,
+            );
+
+            $stmt_type = TaintStore::taintCall(
+                $statements_analyzer,
+                $statements_analyzer->taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $code_location,
+                $stmt_type,
+                $cased_constructor_id,
+                $method_id,
+                $specialization_location,
+            );
+        }
+
+        // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
+        if ($method_storage && !$stmt->isFirstClassCallable()) {
+            $stmt_type = ReceiverPropertyTaints::taintConstruction(
+                $statements_analyzer,
+                $statements_analyzer->taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $fq_class_name,
+                $code_location,
+                $stmt_type,
+            );
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+    }
+
+    /**
+     * What the constructor's `@psalm-flow` annotations say the arguments of this call flow into the new object. The
+     * arguments' own nodes are used: the constructor's argument nodes are only this call's when the call is
+     * specialized, and the new object's node may be this call's (an external-mutation-free class) even when it isn't.
+     */
+    private static function taintUsingConstructorFlows(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        MethodStorage $method_storage,
+        DataFlowNode $method_source,
+    ): void {
+        $graph = $statements_analyzer->taint_flow_graph;
+
+        if (!$graph) {
+            return;
+        }
+
+        foreach ($stmt->getArgs() as $argument_offset => $arg) {
+            $param_offset = $argument_offset;
+
+            if ($arg->name !== null) {
+                $param_offset = null;
+
+                foreach ($method_storage->params as $offset => $param) {
+                    if ($param->name === $arg->name->name) {
+                        $param_offset = $offset;
+                    }
+                }
+            }
+
+            // the arguments a variadic parameter takes flow as it does
+            $last_offset = count($method_storage->params) - 1;
+            if ($param_offset !== null
+                && $param_offset > $last_offset
+                && $last_offset >= 0
+                && $method_storage->params[$last_offset]->is_variadic
+            ) {
+                $param_offset = $last_offset;
+            }
+
+            $path_type = $param_offset !== null ? $method_storage->return_source_params[$param_offset] ?? null : null;
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if ($path_type === null || !$arg_type) {
+                continue;
+            }
+
+            foreach ($arg_type->parent_nodes as $parent_node) {
+                $graph->addPath(
+                    $parent_node,
+                    $method_source,
+                    $path_type,
+                    $method_storage->added_taints,
+                    $method_storage->removed_taints,
+                    0,
+                    FunctionCallReturnTypeFetcher::getRestoredTaints(
+                        ($method_storage->defining_fqcln ?? '') . '::__construct',
+                        $stmt->getArgs(),
+                    ),
+                );
+            }
+        }
+    }
+
+    /**
+     * `new $class_name()` calls the constructor of the class the class-string stands for, which
+     * may be anything when the class is not known.
+     */
+    /**
+     * The capabilities recorded in the CALLEE_CAPABILITIES_ATTRIBUTE of a `new` or static call,
+     * null when none were.
+     *
+     * @return CapabilitySet|null
+     */
+    public static function getCalleeCapabilities(PhpParser\Node $stmt): ?int
+    {
+        $capabilities = $stmt->getAttribute(self::CALLEE_CAPABILITIES_ATTRIBUTE);
+
+        if (!is_int($capabilities) || $capabilities < Capabilities::NONE || $capabilities > Capabilities::ALL) {
+            return null;
+        }
+
+        return $capabilities;
+    }
+
+    /**
+     * What calling a constructor costs: its capabilities (with those of the closures its purity
+     * templates are bound to), less what it does to the new object, with its by-reference
+     * parameters costing what the arguments passed to them are.
+     *
+     * Returns whether the constructor can't keep a reference to the new object: it can only store `$this`
+     * by writing another object, global state or a by-reference parameter.
+     */
+    private static function analyzeConstructorPurity(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
+        ?TemplateResult $template_result,
+        string $fq_class_name,
+        bool $can_extend,
+    ): bool {
+        $cased_method_id = 'constructor ' . $codebase->methods->getCasedMethodId($declaring_method_id);
+
+        // the constructor only mutates the new object: what it does to it is fine
+        $template_capabilities = CallPurityResolver::getCallCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $method_storage,
+            Capabilities::NONE,
+            $template_result,
+            self::getConstructorClassTemplateParams($codebase, $context, $method_storage, $fq_class_name),
+            args: $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+        );
+        // a trivial constructor (see FunctionLikeNodeScanner::applyTrivialConstructorCapabilities()) runs the hooks a
+        // class extending its own redeclares its properties with, which may do anything
+        $own_capabilities = self::runsPropertyHooks(
+            $codebase,
+            $method_storage,
+            $declaring_method_id,
+            $fq_class_name,
+            $can_extend,
+        )
+            ? Capabilities::ALL
+            : CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+        $resolved_capabilities = $template_capabilities
+            | ($own_capabilities & ~(Capabilities::READ_PROPS | Capabilities::WRITE_THIS_PROPS));
+
+        // what it writes to the new object after handing it over
+        $hands_over_this = ObjectHandOffAnalyzer::handsOverThis($statements_analyzer, $method_storage);
+
+        if ($hands_over_this && ($own_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0) {
+            $resolved_capabilities |= Capabilities::WRITE_PROPS;
+        }
+
+        $args = $stmt->getArgs();
+
+        $constructor_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
+            $statements_analyzer,
+            $context,
+            $resolved_capabilities,
+            $method_storage->params,
+            $args,
+            $own_capabilities === Capabilities::ALL,
+        );
+
+        $stmt->setAttribute(self::CALLEE_CAPABILITIES_ATTRIBUTE, $constructor_capabilities);
+
+        $statements_analyzer->signalMutation(
+            $constructor_capabilities,
+            $context,
+            $cased_method_id,
+            ImpureMethodCall::class,
+            $stmt,
+            null,
+            false,
+            $method_storage,
+            true,
+        );
+
+        // the constructor's level does not include what its purity templates are bound to here
+        if ($template_capabilities !== Capabilities::NONE) {
+            $statements_analyzer->signalMutationOnlyInferred($template_capabilities);
+        }
+
+        // the constructor may have stored global state in the new object: what it reads, not
+        // what it writes through its by-reference arguments
+        if (($resolved_capabilities & Capabilities::READ_GLOBALS) !== 0) {
+            $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+        }
+
+        GlobalStateAnalyzer::checkArguments(
+            $statements_analyzer,
+            $context,
+            $args,
+            $constructor_capabilities,
+            ImpureMethodCall::class,
+            $cased_method_id,
+        );
+
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args);
+
+        return !$hands_over_this && ($resolved_capabilities
+            & (Capabilities::WRITE_PROPS | Capabilities::WRITE_GLOBALS | Capabilities::WRITE_REFS)) === 0;
+    }
+
+    /**
+     * Whether the constructor of $method_storage, made write-this-props for only assigning properties (see
+     * FunctionLikeNodeScanner::applyTrivialConstructorCapabilities()), may run property hooks when it constructs an
+     * object of $fq_class_name: that class, or one between it and the class declaring the constructor, redeclares
+     * one of those properties with a hook. When the class may be extended (`new static`, `new $class`), a class
+     * extending it may do that too.
+     *
+     * @psalm-mutation-free
+     */
+    private static function runsPropertyHooks(
+        Codebase $codebase,
+        MethodStorage $method_storage,
+        MethodIdentifier $declaring_method_id,
+        string $fq_class_name,
+        bool $can_extend,
+    ): bool {
+        if ($method_storage->trivial_constructor_properties === null
+            || $method_storage->trivial_constructor_properties === []
+        ) {
+            return false;
+        }
+
+        if ($can_extend) {
+            return true;
+        }
+
+        if (strtolower($fq_class_name) === $declaring_method_id->fq_class_name
+            || !$codebase->classlike_storage_provider->has($fq_class_name)
+        ) {
+            return false;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        foreach ($method_storage->trivial_constructor_properties as $property_name) {
+            $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
+
+            if ($declaring_class === null
+                || strtolower($declaring_class) === $declaring_method_id->fq_class_name
+                || !$codebase->classlike_storage_provider->has($declaring_class)
+            ) {
+                continue;
+            }
+
+            $property_storage = $codebase->classlike_storage_provider->get($declaring_class)
+                ->properties[$property_name] ?? null;
+
+            if ($property_storage === null
+                || $property_storage->hook_get !== null
+                || $property_storage->hook_set !== null
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * `new $class` runs the constructor of the class named by a class-string
+     */
+    private static function markConstructorsUsed(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        Union $stmt_class_type,
+    ): void {
+        foreach (TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type)->getAtomicTypes() as $part) {
+            if ($part instanceof TTemplateParam) {
+                self::markConstructorsUsed($statements_analyzer, $codebase, $context, $stmt, $part->as);
+                continue;
+            }
+
+            $fq_class_name = $part instanceof TLiteralClassString
+                ? $part->value
+                : ($part instanceof TClassString ? $part->as_type?->value : null);
+
+            if ($fq_class_name === null) {
+                continue;
+            }
+
+            $codebase->methodExists(
+                new MethodIdentifier($fq_class_name, '__construct'),
+                $context->calling_method_id,
+                $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+            );
+        }
+    }
+
+    private static function checkDynamicConstructorPurity(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        ?string $fq_class_name,
+    ): void {
+        if ($fq_class_name !== null
+            && $codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name)
+        ) {
+            $method_id = new MethodIdentifier($fq_class_name, '__construct');
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-            if ($declaring_method_id) {
-                $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            if ($declaring_method_id === null) {
+                // no constructor: nothing is run
+                return;
             }
 
-            if ($storage->external_mutation_free
-                || ($method_storage && $method_storage->specialize_call)
-            ) {
-                $method_source = DataFlowNode::getForMethodReturn(
-                    (string)$method_id,
-                    $fq_class_name . '::__construct',
-                    $storage->location,
-                    $code_location,
-                );
-            } else {
-                $method_source = DataFlowNode::getForMethodReturn(
-                    (string)$method_id,
-                    $fq_class_name . '::__construct',
-                    $storage->location,
-                );
-            }
+            self::analyzeConstructorPurity(
+                $statements_analyzer,
+                $codebase,
+                $context,
+                $stmt,
+                $declaring_method_id,
+                $codebase->methods->getStorage($declaring_method_id),
+                null,
+                $fq_class_name,
+                // the class string may name a class extending it
+                !$codebase->classlike_storage_provider->get($fq_class_name)->final,
+            );
 
-            $statements_analyzer->data_flow_graph->addNode($method_source);
-
-            $stmt_type = $stmt_type->setParentNodes([$method_source->id => $method_source]);
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+            return;
         }
+
+        $statements_analyzer->signalMutation(
+            Capabilities::ALL,
+            $context,
+            'the constructor of an unknown class',
+            ImpureMethodCall::class,
+            $stmt,
+        );
     }
 
     private static function analyzeConstructorExpression(
@@ -816,7 +1667,6 @@ final class NewAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 null,
                 null,
-                true,
                 $context,
             );
 
@@ -824,43 +1674,44 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         $has_single_class = $stmt_class_type->isSingleStringLiteral();
+        $class_string_class = null;
 
         if ($has_single_class) {
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
             $fq_class_name = ltrim($stmt_class_type->getSingleStringLiteral()->value, '\\');
         } else {
-            if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph
+            if ($statements_analyzer->taint_flow_graph
                 && $stmt_class_type->parent_nodes
-                && !in_array('TaintedInput', $statements_analyzer->getSuppressedIssues())
+                && !$statements_analyzer->getCodebase()->config->suppressesIssueType(
+                    $statements_analyzer->getSuppressedIssues(),
+                    'TaintedInput',
+                )
             ) {
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt_class);
 
-                $custom_call_sink = TaintSink::getForMethodArgument(
-                    'variable-call',
+                $custom_call_sink = DataFlowNode::getForCallableArg(
+                    'dynamic-instantiation',
                     'variable-call',
                     0,
                     $arg_location,
-                    $arg_location,
+                    TaintKind::INPUT_CALLABLE,
                 );
 
-                $custom_call_sink->taints = [TaintKind::INPUT_CALLABLE];
-
-                $statements_analyzer->data_flow_graph->addSink($custom_call_sink);
+                $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
 
                 $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
                 $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
                 $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
-                $taints = array_diff($added_taints, $removed_taints);
-                if ($added_taints !== []) {
-                    $taint_source = TaintSource::fromNode($custom_call_sink);
-                    $taint_source->taints = $taints;
-                    $statements_analyzer->data_flow_graph->addSource($taint_source);
+                $taints = $added_taints & ~$removed_taints;
+                if ($added_taints !== 0) {
+                    $taint_source = $custom_call_sink->setTaints($taints);
+                    $statements_analyzer->taint_flow_graph->addSource($taint_source);
                 }
 
                 foreach ($stmt_class_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
+                    $statements_analyzer->taint_flow_graph->addPath(
                         $parent_node,
                         $custom_call_sink,
                         'call',
@@ -870,7 +1721,10 @@ final class NewAnalyzer extends CallAnalyzer
                 }
             }
 
-            if (self::checkMethodArgs(
+            // the arguments of a resolved class are analysed against its constructor below
+            $class_string_class = self::getClassOfClassString($codebase, $context, $stmt_class_type);
+
+            if ($class_string_class === null && self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
                 new TemplateResult([], []),
@@ -882,6 +1736,8 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
+        self::markConstructorsUsed($statements_analyzer, $codebase, $context, $stmt, $stmt_class_type);
+
         $new_type = self::getNewType(
             $statements_analyzer,
             $codebase,
@@ -891,6 +1747,12 @@ final class NewAnalyzer extends CallAnalyzer
             $config,
             $can_extend,
         );
+
+        if ($class_string_class !== null) {
+            $fq_class_name = $class_string_class;
+
+            return;
+        }
 
         if (!$has_single_class) {
             if ($new_type) {
@@ -902,13 +1764,94 @@ final class NewAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 null,
                 null,
-                true,
                 $context,
             );
 
             return;
         }
     }
+
+    /**
+     * The class of a class-string<A> whose constructor is the one of A, because child classes can't change it.
+     * A class-string<T> keeps the previous handling.
+     */
+    private static function getClassOfClassString(
+        Codebase $codebase,
+        Context $context,
+        Union $stmt_class_type,
+    ): ?string {
+        if (!$stmt_class_type->isSingleAtomic()) {
+            return null;
+        }
+
+        $class_string = $stmt_class_type->getSingleAtomic();
+
+        if (!$class_string instanceof TClassString
+            || $class_string instanceof TTemplateParamClass
+            || !$class_string->as_type
+            || $class_string->as_type->is_static
+            || $class_string->as_type->extra_types
+            || !$codebase->classlikes->classExists($class_string->as_type->value, null, $context)
+        ) {
+            return null;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($class_string->as_type->value);
+
+        // the template arguments of the constructor call would replace the ones of the class-string
+        return $storage->preserve_constructor_signature && $storage->template_types === null
+            ? $class_string->as_type->value
+            : null;
+    }
+
+    /**
+     * `new $object` is as unsafe as `new static` when a child class may change the constructor
+     */
+    private static function checkNewOfAnObject(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        TNamedObject $lhs_type_part,
+        bool &$unsafe_instantiation_reported,
+    ): void {
+        if ($lhs_type_part instanceof TAnonymousClassInstance
+            || $statements_analyzer->node_data->getType($stmt)
+            || !$codebase->classlikes->classExists($lhs_type_part->value, null, $context)
+        ) {
+            return;
+        }
+
+        $object_storage = $codebase->classlike_storage_provider->get($lhs_type_part->value);
+
+        // a final class has no child that could change the constructor, and the object of an internal
+        // class is mostly one just created (`$o = new stdClass; new $o`)
+        if ($unsafe_instantiation_reported
+            || !$object_storage->user_defined
+            || $object_storage->final
+            || self::childConstructorsAcceptArgs(
+                $statements_analyzer,
+                $codebase,
+                $context,
+                $object_storage,
+                $stmt->getArgs(),
+            )
+        ) {
+            return;
+        }
+
+        $unsafe_instantiation_reported = true;
+
+        IssueBuffer::maybeAdd(
+            new UnsafeInstantiation(
+                'Cannot safely instantiate class ' . $lhs_type_part->value
+                . ' with "new $object" as its constructor might change in child classes',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
     private static function getNewType(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -917,8 +1860,11 @@ final class NewAnalyzer extends CallAnalyzer
         Union $stmt_class_type,
         Config $config,
         bool &$can_extend,
+        bool &$unsafe_instantiation_reported = false,
     ): ?Union {
         $new_types = [];
+
+        $stmt_class_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type);
 
         foreach ($stmt_class_type->getAtomicTypes() as $lhs_type_part) {
             if ($lhs_type_part instanceof TTemplateParam) {
@@ -930,6 +1876,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $lhs_type_part->as,
                     $config,
                     $can_extend,
+                    $unsafe_instantiation_reported,
                 );
                 if ($as) {
                     $new_types []= new Union([$lhs_type_part->replaceAs($as)]);
@@ -960,13 +1907,21 @@ final class NewAnalyzer extends CallAnalyzer
                     $new_types []= new Union([$new_type_part]);
 
                     if ($lhs_type_part->as_type
-                        && $codebase->classlikes->classExists($lhs_type_part->as_type->value)
+                        && $codebase->classlikes->classExists($lhs_type_part->as_type->value, null, $context)
                     ) {
                         $as_storage = $codebase->classlike_storage_provider->get(
                             $lhs_type_part->as_type->value,
                         );
 
-                        if (!$as_storage->preserve_constructor_signature) {
+                        if (!$unsafe_instantiation_reported && !self::childConstructorsAcceptArgs(
+                            $statements_analyzer,
+                            $codebase,
+                            $context,
+                            $as_storage,
+                            $stmt->getArgs(),
+                        )) {
+                            $unsafe_instantiation_reported = true;
+
                             IssueBuffer::maybeAdd(
                                 new UnsafeInstantiation(
                                     'Cannot safely instantiate class ' . $lhs_type_part->as_type->value
@@ -980,19 +1935,13 @@ final class NewAnalyzer extends CallAnalyzer
                     }
                 }
 
-                if ($lhs_type_part->as_type) {
-                    $codebase->methods->methodExists(
-                        new MethodIdentifier(
-                            $lhs_type_part->as_type->value,
-                            '__construct',
-                        ),
-                        $context->calling_method_id,
-                        $codebase->collect_locations
-                            ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
-                        $statements_analyzer,
-                        $statements_analyzer->getFilePath(),
-                    );
-                }
+                self::checkDynamicConstructorPurity(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $stmt,
+                    $lhs_type_part->as_type?->value,
+                );
 
                 continue;
             }
@@ -1009,13 +1958,21 @@ final class NewAnalyzer extends CallAnalyzer
                         }
 
                         if ($lhs_type_part->as_type
-                            && $codebase->classlikes->classExists($lhs_type_part->as_type->value)
+                            && $codebase->classlikes->classExists($lhs_type_part->as_type->value, null, $context)
                         ) {
                             $as_storage = $codebase->classlike_storage_provider->get(
                                 $lhs_type_part->as_type->value,
                             );
 
-                            if (!$as_storage->preserve_constructor_signature) {
+                            if (!$unsafe_instantiation_reported && !self::childConstructorsAcceptArgs(
+                                $statements_analyzer,
+                                $codebase,
+                                $context,
+                                $as_storage,
+                                $stmt->getArgs(),
+                            )) {
+                                $unsafe_instantiation_reported = true;
+
                                 IssueBuffer::maybeAdd(
                                     new UnsafeInstantiation(
                                         'Cannot safely instantiate class ' . $lhs_type_part->as_type->value
@@ -1031,7 +1988,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $generated_type = new TObject();
 
                         if ($lhs_type_part->as_type->hasObjectType()
-                            && $lhs_type_part->as_type->isSingle()
+                            && $lhs_type_part->as_type->isSingleAtomic()
                         ) {
                             foreach ($lhs_type_part->as_type->getAtomicTypes() as $typeof_type_atomic) {
                                 if ($typeof_type_atomic instanceof TNamedObject) {
@@ -1049,6 +2006,14 @@ final class NewAnalyzer extends CallAnalyzer
 
                     if ($lhs_type_part instanceof TClassString) {
                         $can_extend = true;
+
+                        self::checkDynamicConstructorPurity(
+                            $statements_analyzer,
+                            $codebase,
+                            $context,
+                            $stmt,
+                            $lhs_type_part->as_type?->value,
+                        );
                     }
 
                     if ($generated_type instanceof TObject) {
@@ -1098,6 +2063,15 @@ final class NewAnalyzer extends CallAnalyzer
             ) {
                 // do nothing
             } elseif ($lhs_type_part instanceof TNamedObject) {
+                self::checkNewOfAnObject(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $stmt,
+                    $lhs_type_part,
+                    $unsafe_instantiation_reported,
+                );
+
                 $new_types []= new Union([$lhs_type_part]);
                 continue;
             } else {
@@ -1124,6 +2098,8 @@ final class NewAnalyzer extends CallAnalyzer
      * Whether the constructor binds the given template through a `class-string<T>`
      * (`T::class`) parameter position, which names the template's type exactly
      * rather than providing a value of it.
+     *
+     * @psalm-mutation-free
      */
     private static function templateBoundThroughClassString(
         MethodStorage $method_storage,
@@ -1147,11 +2123,156 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The type of `new` when the constructor says what it constructs: through `@psalm-this-out`, or
+     * through a `@return` naming the class (`Store[pure]<TValue>`), whose class templates are bound
+     * to what the plain type of `new` has. A subclass inheriting a constructor with a `@return`, or
+     * `new static` from a class that may have some, gets the plain type instead.
+     *
+     * @param list<Union> $generic_param_types
+     */
+    private static function getSelfOutType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        bool $from_static,
+        ?MethodStorage $method_storage,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $method_id,
+        TemplateResult $template_result,
+        array $generic_param_types,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($method_storage && $method_storage->self_out_type) {
+            $self_out_candidate = $method_storage->self_out_type;
+
+            if ($template_result->lower_bounds) {
+                $self_out_candidate = TypeExpander::expandUnion(
+                    $codebase,
+                    $self_out_candidate,
+                    $fq_class_name,
+                    null,
+                    $storage->parent_class,
+                    true,
+                    false,
+                    false,
+                    true,
+                );
+            }
+        } elseif ($method_storage
+            && $declaring_method_id
+            && (!$from_static || $storage->final)
+            && strtolower($declaring_method_id->fq_class_name) === strtolower($fq_class_name)
+            && $method_storage->return_type
+            && self::isConstructedType($method_storage->return_type)
+        ) {
+            $self_out_candidate = $method_storage->return_type;
+            $bound_template_result = new TemplateResult($template_result->template_types, []);
+            $bound_template_result->lower_bounds = $template_result->lower_bounds;
+            $offset = 0;
+
+            foreach ($storage->template_types ?? [] as $template_name => $_) {
+                $bound_template_result->lower_bounds[$template_name][$fq_class_name] = [
+                    new TemplateBound($generic_param_types[$offset]),
+                ];
+                $offset++;
+            }
+
+            $bound_template_result->static_class_type = $template_result->static_class_type;
+            $bound_template_result->self_class = $template_result->self_class;
+            $template_result = $bound_template_result;
+        } else {
+            return null;
+        }
+
+        $self_out_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
+            $self_out_candidate,
+            $template_result,
+            $method_id,
+            count($stmt->getArgs()),
+            $codebase,
+        );
+
+        $self_out_candidate = TypeExpander::expandUnion(
+            $codebase,
+            $self_out_candidate,
+            $fq_class_name,
+            $fq_class_name,
+            $storage->parent_class,
+            true,
+            false,
+            false,
+            true,
+        );
+
+        $statements_analyzer->node_data->setType($stmt, $self_out_candidate);
+
+        return $self_out_candidate;
+    }
+
+    /**
+     * The types a constructor's @return may give the object it constructs, through its conditional
+     * branches: an object type, which the docblock scanner checks names the class itself.
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    public static function getConstructedAtomics(Union $type): array
+    {
+        $atomics = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $atomics = $atomic instanceof TConditional
+                ? [
+                    ...$atomics,
+                    ...self::getConstructedAtomics($atomic->if_type),
+                    ...self::getConstructedAtomics($atomic->else_type),
+                ]
+                : [...$atomics, $atomic];
+        }
+
+        return $atomics;
+    }
+
+    /**
+     * Whether a constructor's @return gives the type of the object it constructs, and is not a
+     * `@return void` or similar.
+     *
+     * @psalm-pure
+     */
+    private static function isConstructedType(Union $type): bool
+    {
+        foreach (self::getConstructedAtomics($type) as $atomic) {
+            if (!$atomic instanceof TNamedObject) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isIntRange(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TIntRange) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Returns the set of class templates with no public channel that can constrain
      * them: a template named anywhere in a public non-constructor method parameter
-     * or a public non-readonly property type is one that later code can still
+     * or a public writable property type is one that later code can still
      * constrain, anything else can only have been fixed at the construction site and
-     * so is pinned eagerly rather than minted as a type variable.
+     * so is pinned eagerly rather than minted as a type variable. A contravariant
+     * template is always in the set: what later code gives the object never narrows it.
      *
      * Any appearance in such a parameter constrains the variable, whichever way the
      * position points, so `getTemplateTypes()` finding it in *any* nested position is
@@ -1173,8 +2294,9 @@ final class NewAnalyzer extends CallAnalyzer
      * (array access, property reads, method returns) rather than assumed pinned.
      *
      * @return array<string, true>
+     * @psalm-mutation-free
      */
-    private static function getUnconstrainableTemplates(ClassLikeStorage $storage): array
+    private static function getUnconstrainableTemplates(Codebase $codebase, ClassLikeStorage $storage): array
     {
         $unconstrainable = [];
 
@@ -1182,46 +2304,563 @@ final class NewAnalyzer extends CallAnalyzer
             $unconstrainable[$template_name] = true;
         }
 
-        foreach ($storage->methods as $method_name => $method_storage) {
+        // the members the class inherits constrain its templates through what it passes to the parent's
+        foreach ($storage->declaring_method_ids as $method_name => $declaring_method_id) {
             if (!$unconstrainable) {
                 break;
             }
 
-            if ($method_name === '__construct'
-                || $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            if ($method_name === '__construct') {
+                continue;
+            }
+
+            try {
+                $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            } catch (UnexpectedValueException) {
+                continue;
+            }
+
+            if (($storage->trait_visibility_map[$method_name] ?? $method_storage->visibility)
+                !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
             ) {
                 continue;
             }
 
-            foreach ($method_storage->params as $param) {
-                if ($param->type) {
-                    foreach ($param->type->getTemplateTypes() as $template_type) {
-                        unset($unconstrainable[$template_type->param_name]);
+            // an implementation that doesn't document its parameters has those of the methods it overrides
+            $method_params = [$method_storage->params];
+
+            foreach ($storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                try {
+                    $method_params[] = $codebase->methods->getStorage($overridden_method_id)->params;
+                } catch (UnexpectedValueException) {
+                    continue;
+                }
+            }
+
+            foreach ($method_params as $params) {
+                foreach ($params as $param) {
+                    if ($param->type) {
+                        self::removeConstrainableTemplates($unconstrainable, $param->type, $storage);
                     }
                 }
             }
         }
 
-        foreach ($storage->properties as $property_storage) {
+        foreach ($storage->declaring_property_ids as $property_name => $declaring_class) {
             if (!$unconstrainable) {
                 break;
             }
 
-            // A `readonly` property cannot be assigned after construction, so it
-            // is not a channel through which the template can be constrained.
-            if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                || $property_storage->readonly
+            $property_storage = $codebase->classlike_storage_provider->get($declaring_class)
+                ->properties[$property_name] ?? null;
+
+            // A `readonly` property cannot be assigned after construction unless it is
+            // `public(set)` and not promoted, so it is not a channel through which the template can be constrained.
+            if ($property_storage === null
+                || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                || ($property_storage->readonly
+                    && (!$property_storage->readonly_public_set || $property_storage->is_promoted))
             ) {
                 continue;
             }
 
             if ($property_storage->type) {
-                foreach ($property_storage->type->getTemplateTypes() as $template_type) {
-                    unset($unconstrainable[$template_type->param_name]);
+                self::removeConstrainableTemplates($unconstrainable, $property_storage->type, $storage);
+            }
+        }
+
+        // a purity template is what the object was constructed with: what its methods cost is
+        // charged when they are called, so it cannot be widened by what happens afterwards
+        foreach ($storage->template_types ?? [] as $template_name => $bounds) {
+            foreach ($bounds as $bound) {
+                if (Capabilities::isPurityType($bound)) {
+                    $unconstrainable[$template_name] = true;
                 }
             }
         }
 
+        // a contravariant template only takes values: nothing later code gives the object narrows it, so it is
+        // what the constructor makes it, or else its default or constraint
+        $template_offset = 0;
+
+        foreach ($storage->template_types ?? [] as $template_name => $_) {
+            if (isset($storage->template_contravariants[$template_offset++])) {
+                $unconstrainable[$template_name] = true;
+            }
+        }
+
         return $unconstrainable;
+    }
+
+    /**
+     * Removes from $unconstrainable the templates of the class $type mentions, directly or through a template of a
+     * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
+     *
+     * @param array<string, true> $unconstrainable
+     * @psalm-mutation-free
+     */
+    private static function removeConstrainableTemplates(
+        array &$unconstrainable,
+        Union $type,
+        ClassLikeStorage $storage,
+    ): void {
+        $class_lc = strtolower($storage->name);
+        $seen = [];
+        $pending = $type->getTemplateTypes();
+
+        // a template of an ancestor may be passed on through the templates of the classes in between
+        while ($pending) {
+            $template_type = array_pop($pending);
+
+            if (strtolower($template_type->defining_class) === $class_lc) {
+                unset($unconstrainable[$template_type->param_name]);
+
+                continue;
+            }
+
+            $seen_key = strtolower($template_type->defining_class) . '::' . $template_type->param_name;
+
+            if (isset($seen[$seen_key])) {
+                continue;
+            }
+
+            $seen[$seen_key] = true;
+
+            $extended_type = $storage->template_extended_params[$template_type->defining_class]
+                [$template_type->param_name] ?? null;
+
+            if ($extended_type) {
+                array_push($pending, ...$extended_type->getTemplateTypes());
+            }
+        }
+    }
+
+    /**
+     * The templates of the class the parameters of its constructor mention, which the arguments
+     * of a `new` bind.
+     *
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private static function getConstructorParamTemplates(Codebase $codebase, ClassLikeStorage $storage): array
+    {
+        $constructor_id = $storage->declaring_method_ids['__construct'] ?? null;
+
+        if ($constructor_id === null) {
+            return [];
+        }
+
+        $templates = [];
+
+        foreach ($codebase->methods->getStorage($constructor_id)->params as $param) {
+            foreach ($param->type?->getTemplateTypes() ?? [] as $template_type) {
+                if (isset($storage->template_types[$template_type->param_name])) {
+                    $templates[$template_type->param_name] = true;
+                }
+            }
+        }
+
+        return $templates;
+    }
+
+    /**
+     * Whether `new static()` may infer a template of the class differently from what a child class
+     * binds it to: a type template, or a purity template the constructor's parameters take (a
+     * `Closure[C]` argument), as the others are only bound by the classes extending it.
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasTemplatesInferredByConstructor(Codebase $codebase, ClassLikeStorage $storage): bool
+    {
+        foreach ($storage->template_types ?? [] as $template_name => $_) {
+            if (!isset($storage->purity_templates[$template_name])) {
+                return true;
+            }
+        }
+
+        return self::getConstructorParamTemplates($codebase, $storage) !== [];
+    }
+
+    /**
+     * The type arguments of the new object: what the constructor arguments bound each template to, directly or
+     * through a parent template, or else what the unbound template stands for.
+     *
+     * @return list<Union>
+     */
+    private static function getGenericParamTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        TemplateResult $template_result,
+        string $fq_class_name,
+        ?MethodStorage $method_storage,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
+
+        if ($method_storage) {
+            self::addBoundsOfTemplatesGivenInsideExtendedTypes(
+                $statements_analyzer,
+                $stmt,
+                $storage,
+                $method_storage,
+                $template_result,
+                $fq_class_name,
+            );
+        }
+
+        $inferred_lower_bounds = self::getInferredLowerBounds($template_result);
+        $generic_param_types = [];
+
+        foreach ($storage->template_types ?? [] as $template_name => $base_type) {
+            // a type template with a default only takes bounds from arguments that said something about it, as an
+            // argument that says nothing (`null` for `(callable(): T)|null`) leaves the template out
+            $lower_bounds = isset($storage->template_defaults[$template_name])
+                && !isset($storage->purity_templates[$template_name])
+                    ? $inferred_lower_bounds
+                    : $template_result->lower_bounds;
+
+            if (isset($storage->template_contravariants[count($generic_param_types)])) {
+                // a contravariant template is the most general type the arguments allow: what all of them let it
+                // take, the type an invariant argument pins it to (`Box<T>`) and the parameter of each callback, or
+                // else what it stands for unbound. A value it takes doesn't narrow it
+                $equality_bounds = [];
+
+                foreach (self::getTemplateBounds(
+                    $fq_class_name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    $template_result->lower_bounds,
+                ) as $template_lower_bounds) {
+                    foreach ($template_lower_bounds as $lower_bound) {
+                        if ($lower_bound->equality_bound_classlike !== null) {
+                            $equality_bounds[] = $lower_bound;
+                        }
+                    }
+                }
+
+                $generic_param_type = $equality_bounds
+                    ? TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($equality_bounds, $codebase)
+                    : null;
+
+                foreach (self::getTemplateBounds(
+                    $fq_class_name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    $template_result->upper_bounds,
+                ) as $upper_bound) {
+                    $generic_param_type = $generic_param_type === null
+                        ? $upper_bound->type
+                        : Type::intersectUnionTypes($generic_param_type, $upper_bound->type, $codebase)
+                            ?? Type::getNever();
+                }
+
+                $generic_param_type ??= self::getUninferredTemplateParam(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $template_name,
+                    $base_type,
+                    $generic_param_types,
+                    $unconstrainable_templates,
+                );
+            } elseif (isset($lower_bounds[$template_name][$fq_class_name])) {
+                $generic_param_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                    $lower_bounds[$template_name][$fq_class_name],
+                    $codebase,
+                );
+
+                // PHP has no constructor type arguments, so later code may still widen this template within its
+                // constraint (as Hack's `new Foo<_>()`): mint a type variable with the argument bounds below and the
+                // constraint above, the other templates it names (`TIterator as Traversable<TKey, TValue>`) resolved
+                $constraint = TemplateInferredTypeReplacer::replace(
+                    array_values($base_type)[0],
+                    $template_result,
+                    $codebase,
+                );
+
+                // a `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type
+                // variable would hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the
+                // constraint clamp on later calls): keep the plain parameter, as for an explicit `Foo<mixed>`
+                // a template only the constructor names is pinned eagerly, unless the argument bound it to an int
+                // range, which is what the keys of an array are inferred as: it stays open, as `int` is accepted
+                // where the keys of `['a', 'b']` are asked for
+                if (!$generic_param_type->hasMixed()
+                    && (!isset($unconstrainable_templates[$template_name])
+                        || self::isIntRange($generic_param_type))
+                ) {
+                    $generic_param_type = self::mintTypeVariable(
+                        $statements_analyzer,
+                        $stmt,
+                        $lower_bounds[$template_name][$fq_class_name],
+                        $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
+                        $constraint,
+                        $method_storage
+                            && self::templateBoundThroughClassString($method_storage, $template_name),
+                    );
+                }
+            } elseif (self::isGivenToBoundParentTemplate(
+                $fq_class_name,
+                $template_name,
+                $storage->template_extended_params,
+                $lower_bounds,
+            )) {
+                $generic_param_type = self::getGenericParamForOffset(
+                    $fq_class_name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    array_map(
+                        static fn(array $type_map): array => array_map(
+                            static fn(array $bounds): Union
+                                => TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                                    $bounds,
+                                    $codebase,
+                                ),
+                            $type_map,
+                        ),
+                        $lower_bounds,
+                    ),
+                );
+            } else {
+                $generic_param_type = self::getUninferredTemplateParam(
+                    $statements_analyzer,
+                    $stmt,
+                    $storage,
+                    $template_name,
+                    $base_type,
+                    $generic_param_types,
+                    $unconstrainable_templates,
+                );
+            }
+
+            $generic_param_types[] = $generic_param_type->setProperties([
+                'had_template' => true,
+            ]);
+        }
+
+        return $generic_param_types;
+    }
+
+    /**
+     * A `new` on a class without a constructor: nothing binds the templates of a generic one, as with a
+     * constructor without parameters.
+     */
+    private static function analyzeConstructorlessNew(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        bool $from_static,
+    ): void {
+        if ($stmt->getArgs()) {
+            IssueBuffer::maybeAdd(
+                new TooManyArguments(
+                    'Class ' . $fq_class_name . ' has no __construct, but arguments were passed',
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $fq_class_name . '::__construct',
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            return;
+        }
+
+        $type_params = self::getGenericParamTypes(
+            $statements_analyzer,
+            $stmt,
+            $storage,
+            new TemplateResult([], []),
+            $fq_class_name,
+            null,
+        );
+
+        if ($type_params !== []) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                new Union([new TGenericObject($fq_class_name, $type_params, false, $from_static)]),
+            );
+        }
+    }
+
+    /**
+     * The lower bounds of the template result, without those of the templates the arguments said nothing about
+     * ({@see TemplateDefaults::isUninferred()}).
+     *
+     * @return array<string, array<string, non-empty-list<TemplateBound>>>
+     * @psalm-mutation-free
+     */
+    private static function getInferredLowerBounds(TemplateResult $template_result): array
+    {
+        $inferred_lower_bounds = [];
+
+        foreach ($template_result->lower_bounds as $template_name => $type_map) {
+            foreach ($type_map as $defining_class => $lower_bounds) {
+                if (!TemplateDefaults::isUninferred($template_result, $template_name, $defining_class)) {
+                    $inferred_lower_bounds[$template_name][$defining_class] = $lower_bounds;
+                }
+            }
+        }
+
+        return $inferred_lower_bounds;
+    }
+
+    /**
+     * What a template the constructor arguments did not bind stands for. Later code may still constrain it (Hack's
+     * `new Foo<_>()`), so it gets a type variable bounded above by its constraint and reconciled once the enclosing
+     * function-like is analyzed, unless nothing later can constrain it (only the constructor names it, or it is
+     * contravariant): then it is a type template's default, with the earlier templates bound as in the new object,
+     * or else `never` for a covariant template (a subtype of every instantiation), or else its constraint.
+     *
+     * @param non-empty-array<string, Union> $type_map the constraint of the template, by its class
+     * @param list<Union> $generic_param_types those of the templates before it
+     * @param array<string, true> $unconstrainable_templates computed once for the `new` expression
+     */
+    private static function getUninferredTemplateParam(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        string $template_name,
+        array $type_map,
+        array $generic_param_types,
+        array $unconstrainable_templates,
+    ): Union {
+        $constraint = reset($type_map);
+        $default = $storage->template_defaults[$template_name] ?? null;
+
+        if ($default !== null
+            && !isset($storage->purity_templates[$template_name])
+            && isset($unconstrainable_templates[$template_name])
+        ) {
+            $bound = [];
+
+            foreach ($storage->template_types ?? [] as $name => $earlier_type_map) {
+                if (!isset($generic_param_types[count($bound)])) {
+                    break;
+                }
+
+                $bound[$name][array_key_first($earlier_type_map)] = $generic_param_types[count($bound)];
+            }
+
+            $codebase = $statements_analyzer->getCodebase();
+
+            return TemplateDefaults::expandDefault(
+                $codebase,
+                TemplateDefaults::resolve($default, new TemplateResult([], $bound), $codebase),
+                $storage,
+                $template_name,
+            );
+        }
+
+        // the constraint may name the other templates of the class (`TIterator as Iterator<TKey, TValue>`): the
+        // earlier ones stand for what they are bound to in the new object, the others for their constraints
+        $named_templates = [];
+        $template_offset = 0;
+
+        foreach ($storage->template_types ?? [] as $name => $other_type_map) {
+            $named_templates[$name][array_key_first($other_type_map)]
+                = $generic_param_types[$template_offset++] ?? reset($other_type_map);
+        }
+
+        foreach ($constraint->getTemplateTypes() as $named_template) {
+            if ($named_template->param_name === $template_name
+                && $named_template->defining_class === array_key_first($type_map)
+            ) {
+                $own_constraint = $constraint;
+                break;
+            }
+        }
+
+        $constraint = TemplateInferredTypeReplacer::replace(
+            $constraint,
+            new TemplateResult([], $named_templates),
+            $statements_analyzer->getCodebase(),
+        );
+
+        if (isset($unconstrainable_templates[$template_name])) {
+            $template_offset = array_search($template_name, array_keys($storage->template_types ?? []), true);
+
+            // what nothing can constrain later is, for a covariant template, a subtype of every instantiation
+            if (!isset($storage->purity_templates[$template_name])
+                && $template_offset !== false
+                && $storage->getTemplateVariance($template_offset) === TemplateVariance::Covariant
+            ) {
+                return Type::getNever();
+            }
+
+            return $constraint;
+        }
+
+        $type_variable_bounds = new TypeVariableBounds();
+        $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable($type_variable_bounds);
+        $type_variable = new Union([new TTypeVariable($type_variable_name, $type_variable_bounds)]);
+
+        // a constraint naming its own template (`T of Comparable<T>`) bounds the variable by itself
+        if (isset($own_constraint)) {
+            $named_templates[$template_name] = [array_key_first($type_map) => $type_variable];
+
+            $constraint = TemplateInferredTypeReplacer::replace(
+                $own_constraint,
+                new TemplateResult([], $named_templates),
+                $statements_analyzer->getCodebase(),
+            );
+        }
+
+        $type_variable_bounds->upper_bounds = [
+            new TemplateBound($constraint, 0, null, null, new CodeLocation($statements_analyzer->getSource(), $stmt)),
+        ];
+
+        return $type_variable;
+    }
+
+    /**
+     * What the class purity templates a constructor's purity comes from are bound to for the class
+     * instantiated, when its arguments do not bind them: what the class binds them to, their default
+     * or upper bound for a class that does not, and, for `new self()` and `new static()` in a class
+     * that does not, the templates themselves, which the class may be instantiated with any value
+     * of (and which the methods inheriting their purity from them may use).
+     *
+     * @return array<string, array<string, Union>>
+     */
+    private static function getConstructorClassTemplateParams(
+        Codebase $codebase,
+        Context $context,
+        MethodStorage $method_storage,
+        string $fq_class_name,
+    ): array {
+        $defining_class = $method_storage->defining_fqcln;
+
+        if ($method_storage->purity_from_templates === []
+            || $defining_class === null
+            || !$codebase->classlike_storage_provider->has($fq_class_name)
+        ) {
+            return [];
+        }
+
+        $defining_storage = $codebase->classlike_storage_provider->get($defining_class);
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $bound_by_arguments = self::getConstructorParamTemplates($codebase, $defining_storage);
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $defining_storage,
+            $class_storage,
+            '__construct',
+            new TNamedObject($fq_class_name),
+        ) ?? [];
+
+        foreach ($method_storage->purity_from_templates as $template_name) {
+            $bound = $defining_storage->template_types[$template_name][$defining_class] ?? null;
+
+            if ($bound === null || isset($bound_by_arguments[$template_name])) {
+                unset($class_template_params[$template_name]);
+            } elseif (!isset($class_storage->template_extended_params[$defining_class][$template_name])) {
+                $class_template_params[$template_name] = [
+                    $defining_class => $fq_class_name === $context->self
+                        ? new Union([new TTemplateParam($template_name, $bound, $defining_class)])
+                        : $defining_storage->template_defaults[$template_name] ?? $bound,
+                ];
+            }
+        }
+
+        return $class_template_params;
     }
 }

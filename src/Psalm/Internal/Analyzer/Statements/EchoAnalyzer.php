@@ -7,18 +7,20 @@ namespace Psalm\Internal\Analyzer\Statements;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\TaintFlowGraph;
-use Psalm\Internal\DataFlow\TaintSink;
+use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\TaintKind;
+
+use function assert;
+use function is_int;
 
 /**
  * @internal
@@ -38,41 +40,30 @@ final class EchoAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($stmt->exprs as $i => $expr) {
+            assert(is_int($i));
             $context->inside_call = true;
             ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
             $context->inside_call = false;
 
             $expr_type = $statements_analyzer->node_data->getType($expr);
 
-            if ($statements_analyzer->data_flow_graph instanceof TaintFlowGraph) {
-                if ($expr_type && $expr_type->hasObjectType()) {
-                    $expr_type = CastAnalyzer::castStringAttempt(
-                        $statements_analyzer,
-                        $context,
-                        $expr_type,
-                        $expr,
-                        false,
-                    );
-                }
-
+            if ($statements_analyzer->taint_flow_graph) {
                 $call_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-                $echo_param_sink = TaintSink::getForMethodArgument(
+                $echo_param_sink = DataFlowNode::getForCallableArg(
+                    'builtin',
                     'echo',
-                    'echo',
-                    (int) $i,
-                    null,
+                    $i,
                     $call_location,
+                    (TaintKind::INPUT_HTML
+                        | TaintKind::INPUT_HAS_QUOTES
+                        | TaintKind::USER_SECRET
+                        | TaintKind::SYSTEM_SECRET)
+                    & ~(CliOutput::isInCliOnlyCode($statements_analyzer, $context) ? CliOutput::HTML_TAINTS : 0),
                 );
 
-                $echo_param_sink->taints = [
-                    TaintKind::INPUT_HTML,
-                    TaintKind::INPUT_HAS_QUOTES,
-                    TaintKind::USER_SECRET,
-                    TaintKind::SYSTEM_SECRET,
-                ];
 
-                $statements_analyzer->data_flow_graph->addSink($echo_param_sink);
+                $statements_analyzer->taint_flow_graph->addSink($echo_param_sink);
             }
 
             if (ArgumentAnalyzer::verifyType(
@@ -82,10 +73,11 @@ final class EchoAnalyzer
                 null,
                 'echo',
                 null,
-                (int)$i,
+                $i,
                 new CodeLocation($statements_analyzer->getSource(), $expr),
                 $expr,
                 $context,
+                null,
                 $echo_param,
                 false,
                 null,
@@ -100,29 +92,20 @@ final class EchoAnalyzer
         if (isset($codebase->config->forbidden_functions['echo'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'Use of echo',
+                    $codebase->config->forbidden_function_messages['echo'] ?? 'Use of echo',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSource()->getSuppressedIssues(),
             );
         }
 
-        if (!$context->collect_initializations && !$context->collect_mutations) {
-            if ($context->mutation_free || $context->external_mutation_free) {
-                IssueBuffer::maybeAdd(
-                    new ImpureFunctionCall(
-                        'Cannot call echo from a mutation-free context',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
-                && $statements_analyzer->getSource()->track_mutations
-            ) {
-                $statements_analyzer->getSource()->inferred_has_mutation = true;
-                $statements_analyzer->getSource()->inferred_impure = true;
-            }
-        }
+        $statements_analyzer->signalMutation(
+            Capabilities::IO,
+            $context,
+            'echo',
+            ImpureFunctionCall::class,
+            $stmt,
+        );
 
         return true;
     }

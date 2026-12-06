@@ -11,6 +11,21 @@ use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_keys;
+use function assert;
+use function file_put_contents;
+use function implode;
+use function mkdir;
+use function realpath;
+use function rmdir;
+use function spl_autoload_register;
+use function spl_autoload_unregister;
+use function str_ends_with;
+use function str_starts_with;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
+
 use const DIRECTORY_SEPARATOR;
 
 final class ClassLikeStringTest extends TestCase
@@ -35,6 +50,322 @@ final class ClassLikeStringTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * The autoloader would run the analyzed code (and any `exit` of it) inside the process of Psalm.
+     */
+    public function testClassExistsGuardDoesNotRunTheAutoloader(): void
+    {
+        $this->expectNotToPerformAssertions();
+
+        $autoloaded = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $autoloader = static function (string $class) use (&$autoloaded): void {
+            if (str_starts_with($class, 'Guarded\\')) {
+                $autoloaded[] = $class;
+            }
+        };
+
+        spl_autoload_register($autoloader);
+
+        try {
+            $this->addFile(
+                'somefile.php',
+                '<?php
+                    if (!class_exists("Guarded\\Klass")) {
+                        class Klass {}
+                    }
+
+                    if (!interface_exists("Guarded\\Face")) {
+                        class Face {}
+                    }
+
+                    if (!enum_exists("Guarded\\Suit")) {
+                        class Suit {}
+                    }',
+            );
+
+            $this->project_analyzer->setPhpVersion('8.1', 'tests');
+            $this->analyzeFile('somefile.php', new Context());
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        if ($autoloaded) {
+            self::fail('The autoloader was run for ' . implode(', ', $autoloaded));
+        }
+    }
+
+    /**
+     * Composer's class map only names the file, so the guard must check that the file declares the guarded kind.
+     */
+    public function testExistsGuardsCheckTheKindOfTheComposerMappedSymbol(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir);
+
+        $declarations = [
+            'InterfaceBehindClassGuard' => ['interface', 'class_exists'],
+            'ClassBehindInterfaceGuard' => ['class', 'interface_exists'],
+            'ClassBehindEnumGuard' => ['final class', 'enum_exists'],
+            'EnumBehindClassGuard' => ['enum', 'class_exists'],
+            'ClassBehindClassGuard' => ['abstract class', 'class_exists'],
+            'AttributedInterfaceBehindClassGuard' => ['#[Attribute] interface', 'class_exists'],
+            'ClassBehindLeadingBackslashGuard' => ['class', 'class_exists', '\\'],
+        ];
+        $class_map = [];
+        $code = '<?php namespace Mapped;';
+
+        foreach ($declarations as $name => $declaration) {
+            [$keyword, $guard] = $declaration;
+            $file = $dir . DIRECTORY_SEPARATOR . $name . '.php';
+            $class_map['Mapped\\' . $name] = $file;
+            file_put_contents($file, "<?php\nnamespace Mapped;\n" . $keyword . ' ' . $name . ' {}');
+            $code .= "\n" . 'if (!' . $guard . '("' . ($declaration[2] ?? '') . 'Mapped\\' . $name . '")) { class '
+                . $name . ' {} }';
+        }
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = $class_map;
+
+        try {
+            $this->addFile('somefile.php', $code);
+            $this->project_analyzer->setPhpVersion('8.1', 'tests');
+            $this->analyzeFile('somefile.php', new Context());
+
+            $declared_in_file = [];
+            $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+            foreach (array_keys($declarations) as $name) {
+                $location = $storage_provider->get('Mapped\\' . $name)->location;
+                $declared_in_file[$name] = $location !== null && str_ends_with($location->file_path, 'somefile.php');
+            }
+
+            self::assertSame(
+                [
+                    'InterfaceBehindClassGuard' => true,
+                    'ClassBehindInterfaceGuard' => true,
+                    'ClassBehindEnumGuard' => true,
+                    'EnumBehindClassGuard' => false,
+                    'ClassBehindClassGuard' => false,
+                    'AttributedInterfaceBehindClassGuard' => true,
+                    'ClassBehindLeadingBackslashGuard' => false,
+                ],
+                $declared_in_file,
+            );
+        } finally {
+            foreach ($class_map as $file) {
+                unlink($file);
+            }
+
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * `defined(X::class . '::C')` of a class Composer maps to a file reads the declaration of the class in the file
+     */
+    public function testDefinedGuardOfAClassConstantReadsTheComposerMappedDeclaration(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir);
+
+        $declarations = [
+            'Declared' => 'final class Declared { public const ASC = "ASC"; }',
+            'NotDeclared' => 'final class NotDeclared { public const DESC = "DESC"; public function asc(): void {} }',
+            'SecondOfAStatement' => 'final class SecondOfAStatement { const A = 1, ASC = 2; }',
+            'OnlyInAValue' => 'final class OnlyInAValue { const A = [self::B, ASC]; const B = 1; }',
+            'Typed' => 'final class Typed { const string ASC = "ASC"; }',
+            'OnlyAsAType' => 'final class OnlyAsAType { const ?ASC DESC = null; }',
+            'EnumCase' => 'enum EnumCase { case ASC; }',
+            'OnlyInAValueAfterAnAttribute' => 'final class OnlyInAValueAfterAnAttribute { #[\Deprecated]'
+                . ' public const OLD = 1; public const MAP = [self::OLD, self::ASC]; }',
+            'SecondAfterAnAttribute' => 'final class SecondAfterAnAttribute { #[\Deprecated]'
+                . ' public const OLD = 1, ASC = 2; }',
+            'DeclaredInBothBranches' => 'if (PHP_VERSION_ID > 0) { final class DeclaredInBothBranches { const ASC = 1; } }'
+                . ' else { final class DeclaredInBothBranches { const ASC = 2; } }',
+        ];
+        $class_map = [];
+        $code = '<?php namespace App;';
+
+        foreach ($declarations as $name => $declaration) {
+            $file = $dir . DIRECTORY_SEPARATOR . $name . '.php';
+            $class_map['Mapped\\' . $name] = $file;
+            file_put_contents($file, "<?php\nnamespace Mapped;\n" . $declaration);
+            $code .= "\n" . 'if (defined(\\Mapped\\' . $name . '::class . "::ASC")) {'
+                . ' final class ' . $name . ' { public function v(): bool { return true; } }'
+                . ' } else { final class ' . $name . ' { public function v(): int { return 1; } } }';
+        }
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = $class_map;
+
+        try {
+            $this->addFile('somefile.php', $code);
+            $this->project_analyzer->setPhpVersion('8.3', 'tests');
+            $this->analyzeFile('somefile.php', new Context());
+
+            $kept = [];
+            $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+            foreach (array_keys($declarations) as $name) {
+                $kept[$name] = $storage_provider->get('App\\' . $name)->methods['v']->return_type?->getId();
+            }
+
+            self::assertSame(
+                [
+                    'Declared' => 'bool',
+                    'NotDeclared' => 'int',
+                    'SecondOfAStatement' => 'bool',
+                    'OnlyInAValue' => 'int',
+                    'Typed' => 'bool',
+                    'OnlyAsAType' => 'int',
+                    'EnumCase' => 'bool',
+                    'OnlyInAValueAfterAnAttribute' => 'int',
+                    'SecondAfterAnAttribute' => 'bool',
+                    'DeclaredInBothBranches' => 'bool',
+                ],
+                $kept,
+            );
+        } finally {
+            foreach ($class_map as $file) {
+                unlink($file);
+            }
+
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * Declarations of the class in the mapped file that disagree on the constant leave the guard unknown
+     */
+    public function testDefinedGuardOfAClassConstantDeclaredInOneOfTheMappedDeclarationsIsUnknown(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir);
+        $file = $dir . DIRECTORY_SEPARATOR . 'DeclaredInOneBranch.php';
+        file_put_contents(
+            $file,
+            "<?php\nnamespace Mapped;\nif (PHP_VERSION_ID > 0) { final class DeclaredInOneBranch { const ASC = 1; } }"
+                . ' else { final class DeclaredInOneBranch {} }',
+        );
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = ['Mapped\\DeclaredInOneBranch' => $file];
+
+        $this->expectExceptionMessage('DuplicateClass');
+        $this->expectException(CodeException::class);
+
+        try {
+            $this->addFile(
+                'somefile.php',
+                '<?php
+                    namespace App;
+
+                    if (defined(\Mapped\DeclaredInOneBranch::class . "::ASC")) {
+                        final class A {}
+                    } else {
+                        final class A {}
+                    }',
+            );
+            $this->analyzeFile('somefile.php', new Context());
+        } finally {
+            unlink($file);
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * A class-like of the scanned file answers a `defined()` guard of its constant only by a declaration above the
+     * guard: one inside the guard is not known yet
+     */
+    public function testDefinedGuardOfAClassConstantOfTheScannedFileReadsTheDeclarationAboveIt(): void
+    {
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = ['App\\Foo' => 'somefile.php', 'App\\Guarded' => 'somefile.php'];
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                final class Foo {
+                    public const ASC = 1;
+                }
+
+                if (defined(Foo::class . "::ASC")) {
+                    final class A { public function v(): bool { return true; } }
+                } else {
+                    final class A { public function v(): int { return 1; } }
+                }
+
+                if (defined(Foo::class . "::DESC")) {
+                    final class B { public function v(): bool { return true; } }
+                } else {
+                    final class B { public function v(): int { return 1; } }
+                }
+
+                if (!defined(Guarded::class . "::X")) {
+                    final class Guarded {
+                        public const X = 1;
+                        public function v(): bool { return true; }
+                    }
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $kept = [];
+        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+        foreach (['A', 'B', 'Guarded'] as $name) {
+            $kept[$name] = $storage_provider->get('App\\' . $name)->methods['v']->return_type?->getId();
+        }
+
+        self::assertSame(['A' => 'bool', 'B' => 'int', 'Guarded' => 'bool'], $kept);
+    }
+
+    /**
+     * A PSR-4 lookup gives a path like `vendor/composer/../../src/Foo.php`: the class-like guarded in its own file is
+     * still the scanned file's
+     */
+    public function testExistsGuardOfTheScannedFileItselfKeepsItsDeclarationWithAnUnnormalizedComposerPath(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir . DIRECTORY_SEPARATOR . 'sub', 0777, true);
+        $dir = (string) realpath($dir);
+        $file = $dir . DIRECTORY_SEPARATOR . 'SelfGuarded.php';
+        $code = '<?php
+            namespace Mapped;
+
+            if (!class_exists(SelfGuarded::class)) {
+                final class SelfGuarded {}
+            }';
+        file_put_contents($file, $code);
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = [
+            'Mapped\\SelfGuarded' => $dir . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . '..'
+                . DIRECTORY_SEPARATOR . 'SelfGuarded.php',
+        ];
+
+        try {
+            $this->addFile($file, $code);
+            $this->analyzeFile($file, new Context());
+
+            self::assertTrue(
+                $this->project_analyzer->getCodebase()->classlike_storage_provider->has('Mapped\\SelfGuarded'),
+            );
+        } finally {
+            unlink($file);
+            rmdir($dir . DIRECTORY_SEPARATOR . 'sub');
+            rmdir($dir);
+        }
     }
 
     public function testAllowBuiltinClassStringStandInForNewClass(): void
@@ -191,10 +522,363 @@ final class ClassLikeStringTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'getClassCombinedWithOtherStringsIsNonFalsy' => [
+                'code' => '<?php
+                    interface Shape {}
+
+                    function shape(): Shape {
+                        return new class implements Shape {};
+                    }
+
+                    $shape = shape();
+
+                    $key = get_class($shape);
+                    if (rand(0, 1)) {
+                        $key = $key . "|";
+                    }
+
+                    $literal = get_class($shape);
+                    if (rand(0, 1)) {
+                        $literal = "x";
+                    }
+
+                    $ternary = rand(0, 1) ? get_class($shape) : "|" . get_class($shape);
+
+                    $empty = get_class($shape);
+                    if (rand(0, 1)) {
+                        $empty = "";
+                    }
+
+                    $same = rand(0, 1) ? get_class($shape) : get_class($shape);',
+                'assertions' => [
+                    '$key===' => 'non-falsy-string',
+                    '$literal===' => 'non-falsy-string',
+                    '$ternary===' => 'non-falsy-string',
+                    '$empty===' => 'string',
+                    '$same===' => 'class-string<Shape>',
+                ],
+                'ignored_issues' => [],
+            ],
+            'getClassCombinedWithANumericStringIsNonEmpty' => [
+                'code' => '<?php
+                    interface Shape {}
+
+                    function shape(): Shape {
+                        return new class implements Shape {};
+                    }
+
+                    $shape = shape();
+
+                    /** @var numeric-string $n */
+                    $n = "1";
+
+                    $first = rand(0, 1) ? get_class($shape) : $n;
+                    $second = rand(0, 1) ? $n : get_class($shape);
+
+                    $reverse = "1";
+                    if (rand(0, 1)) {
+                        $reverse = get_class($shape);
+                    }
+
+                    $assigned = $n;
+                    if (rand(0, 1)) {
+                        $assigned = get_class($shape);
+                    }',
+                'assertions' => [
+                    '$first===' => 'non-empty-string',
+                    '$second===' => 'non-empty-string',
+                    '$assigned===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+            ],
+            'getClassOfAUnionWithAnIntersectionIsComparedWithAClassOfTheUnion' => [
+                'code' => '<?php
+                    interface Shape {}
+                    interface Marked {}
+                    final class Circle implements Shape {}
+                    abstract class Group implements Shape {}
+
+                    /** @param (Group&Marked)|Shape $shape */
+                    function flagged(object $shape): bool {
+                        $class = get_class($shape);
+                        $flags = [Circle::class => true];
+
+                        return isset($flags[$class]) && $class === Circle::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateClassStringIsComparedWithAClassName' => [
+                'code' => '<?php
+                    final class Special {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $name
+                     */
+                    function isSpecial(string $name): bool {
+                        return $name === "Special";
+                    }
+
+                    echo isSpecial(Special::class) ? "yes" : "no";',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'boundedTemplateClassStringIsComparedWithASubclassName' => [
+                'code' => '<?php
+                    abstract class Base {}
+                    final class Child extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $name
+                     */
+                    function isChild(string $name): bool {
+                        return $name === "Child";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'negatedClassExistsOnTheLeftOfAnOrAllowsTheClassOnTheRight' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return !class_exists(Missing::class) || Missing::foo();
+                    }
+
+                    function checkTwo(): bool {
+                        return (!class_exists(First::class) || !class_exists(Second::class)) || First::foo();
+                    }',
+            ],
+            'allowClassExistsChecksCombinedWithAnd' => [
+                'code' => '<?php
+                    function test(): void {
+                        if (class_exists(\\Doesnt\\Really::class) && class_exists(\\Doesnt\\Either::class)) {
+                            \\Doesnt\\Really::something();
+                            \\Doesnt\\Either::something();
+                            new \\Doesnt\\Either();
+                        }
+                    }',
+            ],
+            'allowClassExistsChecksCombinedWithOrAndAnEarlyReturn' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function test(string $class): void {
+                        if (!class_exists(\\Doesnt\\Really::class) || !class_exists(\\Doesnt\\Either::class)) {
+                            return;
+                        }
+
+                        if (is_subclass_of($class, \\Doesnt\\Really::class)
+                            || is_subclass_of($class, \\Doesnt\\Either::class)
+                        ) {
+                            new \\Doesnt\\Either();
+                        }
+                    }',
+            ],
+            'allowClassExistsChecksCombinedWithSeveralOperands' => [
+                'code' => '<?php
+                    function test(): void {
+                        if (class_exists("Doesnt\\One") && class_exists("Doesnt\\Two") && class_exists("Doesnt\\Three")) {
+                            \\Doesnt\\Three::something();
+                        }
+                    }',
+            ],
+            'allowInterfaceAndEnumExistsChecksCombinedWithAnd' => [
+                'code' => '<?php
+                    function test(): void {
+                        if (interface_exists(\\Doesnt\\Really::class) && enum_exists(\\Doesnt\\Either::class)) {
+                            \\Doesnt\\Really::something();
+                            \\Doesnt\\Either::something();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'isSubclassOfKeepsTheTemplateOfAClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Message {}
+                    class MessageImpl extends Message {}
+
+                    interface Builder
+                    {
+                        /**
+                         * @template T as object
+                         * @psalm-param class-string<T> $className
+                         * @return T
+                         */
+                        public function build(string $className);
+                    }
+
+                    class MessageBuilder implements Builder
+                    {
+                        public function build(string $className)
+                        {
+                            if (!is_subclass_of($className, Message::class)) {
+                                throw new \LogicException();
+                            }
+
+                            return new $className();
+                        }
+                    }
+
+                    function run(MessageBuilder $builder): MessageImpl
+                    {
+                        return $builder->build(MessageImpl::class);
+                    }',
+                'assertions' => [],
+            ],
+            'isAKeepsTheTemplateOfAClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Message {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $className
+                     * @return T
+                     */
+                    function make(string $className): object
+                    {
+                        if (!is_a($className, Message::class, true)) {
+                            throw new \LogicException();
+                        }
+
+                        return new $className();
+                    }',
+            ],
+            'isSubclassOfOfAClassStringWithAnUnrelatedBound' => [
+                'code' => '<?php
+                    interface HasName {}
+                    interface HasId {}
+
+                    /**
+                     * @template T of HasName
+                     * @param class-string<T> $className
+                     * @return T
+                     */
+                    function make(string $className): object
+                    {
+                        if (!is_subclass_of($className, HasId::class)) {
+                            throw new \LogicException();
+                        }
+
+                        return new $className();
+                    }',
+            ],
+            'staticInAListParameterOfAStaticCallNamingAClass' => [
+                'code' => '<?php
+                    class Example {
+                        private int $v = 1;
+
+                        /** @param list<static> $xs */
+                        public static function contains(array $xs, int $v): bool {
+                            foreach ($xs as $x) {
+                                if ($x->v === $v) {
+                                    return true;
+                                }
+                            }
+
+                            return false;
+                        }
+                    }
+
+                    Example::contains([new Example(), new Example()], 1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'classStringOfStaticOnATemplateReceiverIsOfTheTemplate' => [
+                'code' => '<?php
+                    class P {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    final class F {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    /**
+                     * @template T of P
+                     * @template U of F
+                     */
+                    final class Box {
+                        /**
+                         * @param T $t
+                         * @param U $u
+                         */
+                        public function __construct(private P $t, private F $u) {}
+
+                        /** @return class-string<T> */
+                        public function cls(): string {
+                            return $this->t->cls();
+                        }
+
+                        /** @return class-string<U> */
+                        public function finalCls(): string {
+                            return $this->u->cls();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'staticInAStaticCallNamingAClassIsThatClass' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param class-string<static> $class */
+                        public static function classString(string $class): void {}
+
+                        /** @param static $object */
+                        public static function object($object): void {}
+                    }
+
+                    class Bar extends Foo {}
+
+                    Foo::classString(Foo::class);
+                    Foo::classString(Bar::class);
+                    Bar::classString(Bar::class);
+                    Foo::object(new Foo);
+                    Foo::object(new Bar);
+                    Bar::object(new Bar);',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'interfaceAndEnumLiteralsForInterfaceAndEnumStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Invoice {}
+                    interface Payable {}
+                    enum Status {}
+
+                    /** @param interface-string $interface */
+                    function takesInterface(string $interface): void {}
+
+                    /** @param enum-string $enum */
+                    function takesEnum(string $enum): void {}
+
+                    /** @param class-string $class */
+                    function takesClass(string $class): void {}
+
+                    takesInterface(Payable::class);
+                    takesEnum(Status::class);
+                    takesClass(Invoice::class);
+                    takesClass(Payable::class);
+                    takesClass(Status::class);
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayOfClassConstants' => [
                 'code' => '<?php
                     /**
@@ -497,6 +1181,41 @@ final class ClassLikeStringTest extends TestCase
                             return get_parent_class();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'getParentClassWithoutArgumentIsTheParentClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    class B extends A {
+                        public function f(): void {
+                            $parent = get_parent_class();
+                            /** @psalm-check-type-exact $parent = A::class */;
+                            $object = new $parent();
+                            /** @psalm-check-type-exact $object = A */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'getParentClassWithoutArgumentInATraitIsTheParentOfTheUsingClass' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    trait T {
+                        public function f(): void {
+                            $parent = get_parent_class();
+                            /** @psalm-check-type-exact $parent = B::class */;
+                        }
+                    }
+
+                    class C extends B {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
             ],
             'createClassOfTypeFromString' => [
                 'code' => '<?php
@@ -759,17 +1478,154 @@ final class ClassLikeStringTest extends TestCase
                         new \RuntimeException();
                     }',
             ],
-            'convertToStringClassExistsNegated' => [
+            'classStringStaysClassStringWhenClassExistsNegated' => [
                 'code' => '<?php
-                    /** @param class-string $className */
-                    $className = stdClass::class;
+                    /** @return class-string */
+                    function getClassName(): string {
+                        return stdClass::class;
+                    }
+                    $className = getClassName();
                     if (class_exists($className)) {
                         throw new \RuntimeException($className);
                     }',
                 'assertions' => [
-                    '$className===' => 'string',
+                    '$className===' => 'class-string',
                 ],
+            ],
+            'typedClassStringStaysWhenClassExistsNegated' => [
+                'code' => '<?php
+                    interface Collection {}
 
+                    /** @return class-string<Collection> */
+                    function getClassName(): string {
+                        throw new RuntimeException();
+                    }
+                    $className = getClassName();
+                    if (class_exists($className)) {
+                        throw new \RuntimeException($className);
+                    }',
+                'assertions' => [
+                    '$className===' => 'class-string<Collection>',
+                ],
+            ],
+            'typedClassStringStaysClassStringForIsAWhenClassExistsNegated' => [
+                'code' => '<?php
+                    interface Collection {}
+
+                    /** @param class-string $collectionClass */
+                    function supports(string $collectionClass, string $type): bool {
+                        if (!is_a($type, Collection::class, true)) {
+                            return false;
+                        }
+                        if (class_exists($type)) {
+                            return true;
+                        }
+                        return is_a($collectionClass, $type, true);
+                    }',
+            ],
+            'interfaceStringStaysWhenInterfaceExistsNegated' => [
+                'code' => '<?php
+                    /** @return interface-string */
+                    function getName(): string {
+                        return Countable::class;
+                    }
+                    $name = getName();
+                    if (interface_exists($name)) {
+                        throw new \RuntimeException($name);
+                    }',
+                'assertions' => [
+                    '$name===' => 'interface-string',
+                ],
+            ],
+            'enumStringStaysWhenEnumExistsNegated' => [
+                'code' => '<?php
+                    /** @return enum-string */
+                    function getName(): string {
+                        throw new RuntimeException();
+                    }
+                    $name = getName();
+                    if (enum_exists($name)) {
+                        throw new \RuntimeException($name);
+                    }',
+                'assertions' => [
+                    '$name===' => 'enum-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumStringOfAnInterfaceKeepsItsKindAndAcceptsEnums' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface HasLabel {}
+                    enum Suit implements HasLabel { case Hearts; }
+
+                    /** @return enum-string<HasLabel> */
+                    function getName(): string {
+                        throw new RuntimeException();
+                    }
+                    $name = getName();
+
+                    /** @param enum-string<HasLabel> $c */
+                    function takes(string $c): void {}
+
+                    takes(Suit::class);
+                    PHP,
+                'assertions' => [
+                    '$name===' => 'enum-string<HasLabel>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitStringStaysWhenTraitExistsNegated' => [
+                'code' => '<?php
+                    /** @return trait-string */
+                    function getName(): string {
+                        throw new RuntimeException();
+                    }
+                    $name = getName();
+                    if (trait_exists($name)) {
+                        throw new \RuntimeException($name);
+                    }',
+                'assertions' => [
+                    '$name===' => 'trait-string',
+                ],
+            ],
+            'typedClassStringAssertionStillNarrowsWhenNegated' => [
+                'code' => '<?php
+                    interface Collection {}
+
+                    /** @psalm-assert-if-true class-string<Collection> $x */
+                    function isCollectionClass(mixed $x): bool {
+                        return true;
+                    }
+
+                    /** @return class-string<Collection>|int */
+                    function getValue(): string|int {
+                        return 0;
+                    }
+                    $value = getValue();
+                    if (isCollectionClass($value)) {
+                        throw new \RuntimeException();
+                    }',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringStaysClassStringWhenInterfaceExistsNegated' => [
+                'code' => '<?php
+                    /** @return class-string */
+                    function getClassName(): string {
+                        return stdClass::class;
+                    }
+                    $className = getClassName();
+                    if (interface_exists($className)) {
+                        throw new \RuntimeException($className);
+                    }',
+                'assertions' => [
+                    '$className===' => 'class-string',
+                ],
             ],
             'createNewObjectFromGetClass' => [
                 'code' => '<?php
@@ -815,6 +1671,8 @@ final class ClassLikeStringTest extends TestCase
 
                     /** @param class-string<Example> $className */
                     function takesExampleClassString(string $className): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
             ],
             'noCrashOnPolyfill' => [
                 'code' => '<?php
@@ -1060,6 +1918,63 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
+            'classStringOfUnionTypeParameterAcceptsEveryClassOfTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T as A|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    /** @template T as A|B */
+                    final class Box {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                    }
+
+                    $r = test(B::class);
+                    $box = new Box(B::class);',
+                'assertions' => [
+                    '$r===' => 'class-string<B>',
+                    '$box' => 'Box<B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAClassTemplateWithAUnionBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @var class-string<T> */
+                        private string $c;
+
+                        /** @param class-string<T> $c */
+                        public function __construct(string $c) {
+                            $this->c = $c;
+                        }
+
+                        /** @return class-string<T> */
+                        public function get(): string {
+                            return $this->c;
+                        }
+                    }
+
+                    /** @var Box<A|B> $box */
+                    $box = new Box(A::class);
+                    $c = $box->get();',
+                'assertions' => [
+                    '$c===' => 'class-string<A>|class-string<B>',
+                ],
+            ],
             'classStringOfUnionTypeArrayOrObject' => [
                 'code' => '<?php
 
@@ -1103,10 +2018,302 @@ final class ClassLikeStringTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfUnionTypeParameterRejectsAClassOutsideTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T as A|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    test(C::class);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
+            ],
+            'numericStringIsNeverAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $x */
+                    function takesClassString($x): void {}
+
+                    /** @param numeric-string $v */
+                    function f($v): void {
+                        takesClassString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Argument 1 of takesClassString expects class-string, but numeric-string provided',
+            ],
+            'traitStringIsNeverANumericString' => [
+                'code' => '<?php
+                    /** @param numeric-string $x */
+                    function takesNumericString($x): void {}
+
+                    /** @param trait-string $v */
+                    function f($v): void {
+                        takesNumericString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44 - Argument 1 of takesNumericString expects numeric-string, but trait-string provided',
+            ],
+            'templateClassStringIsNeverAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $name
+                     */
+                    function isNope(string $name): bool {
+                        return $name === "Nope";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'boundedTemplateClassStringIsNeverAnUnrelatedClass' => [
+                'code' => '<?php
+                    abstract class Base {}
+                    final class Other {}
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $name
+                     */
+                    function isOther(string $name): bool {
+                        return $name === "Other";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'getParentClassWithoutArgumentInATraitIsExactlyTheParentOfTheUsingClass' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    trait T {
+                        public function f(): void {
+                            $parent = get_parent_class();
+                            if ($parent !== B::class) {
+                                echo "never";
+                            }
+                        }
+                    }
+
+                    class C extends B {
+                        use T;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['DeprecatedFunction'],
+            ],
+            'classExistsOnTheLeftOfAnOrDoesNotAllowTheClassOnTheRight' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return class_exists(Missing::class) || Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'negatedClassExistsOnTheLeftOfAnAndDoesNotAllowTheClassOnTheRight' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return !class_exists(Missing::class) && Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classExistsInAnOrOnTheLeftOfAnAndDoesNotAllowTheClassOnTheRight' => [
+                'code' => '<?php
+                    function check(): bool {
+                        return (class_exists(Missing::class) || class_exists(Other::class)) && Missing::foo();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classExistsChecksOfOtherClassesDoNotAllowAnUncheckedOne' => [
+                'code' => '<?php
+                    function test(): void {
+                        if (class_exists(\\Doesnt\\Really::class) && class_exists(\\Doesnt\\Either::class)) {
+                            new \\Doesnt\\Unchecked();
+                        }
+                    }',
+                'error_message' => 'Class, interface or enum named Doesnt\\Unchecked does not exist',
+            ],
+            'classExistsInStandaloneAndDoesNotLeakAfterTheExpression' => [
+                'code' => '<?php
+                    function test(): void {
+                        $result = class_exists(\\Doesnt\\Really::class) && \\Doesnt\\Really::bar();
+                        new \\Doesnt\\Really();
+                    }',
+                'error_message' => 'Class, interface or enum named Doesnt\\Really does not exist',
+            ],
+            'staticInAStaticCallNamingASubclassRejectsTheParentClassString' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param class-string<static> $class */
+                        public static function classString(string $class): void {}
+                    }
+
+                    class Bar extends Foo {}
+
+                    Bar::classString(Foo::class);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Argument 1 of Bar::classString expects class-string<Bar>, but parent type Foo::class provided',
+            ],
+            'staticInAForwardingStaticCallStaysLateBound' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param class-string<static> $class */
+                        public static function classString(string $class): void {}
+
+                        public static function forward(): void {
+                            static::classString(Foo::class);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:49 - Argument 1 of Foo::classString expects class-string<Foo&static>, but parent type Foo::class provided',
+            ],
+            'staticInASelfStaticCallStaysLateBound' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param class-string<static> $class */
+                        public static function classString(string $class): void {}
+
+                        public static function forward(): void {
+                            self::classString(Foo::class);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:47 - Argument 1 of Foo::classString expects class-string<Foo&static>, but parent type Foo::class provided',
+            ],
+            'staticInAParentStaticCallStaysLateBound' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param class-string<static> $class */
+                        public static function classString(string $class): void {}
+                    }
+
+                    class Bar extends Foo {
+                        public static function forward(): void {
+                            parent::classString(Foo::class);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:49 - Argument 1 of Foo::classString expects class-string<Foo&static>, but parent type Foo::class provided',
+            ],
+            'staticInANonStaticMethodCalledByClassNameStaysLateBound' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param static $object */
+                        public function object($object): void {}
+
+                        public function forward(): void {
+                            Foo::object(new Foo);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41 - Argument 1 of Foo::object expects Foo&static, but parent type Foo provided',
+            ],
+            'staticInAnInstanceCallStaysLateBound' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @param static $object */
+                        public function object($object): void {}
+                    }
+
+                    (new Foo)->object(new Foo);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of Foo::object expects Foo&static, but parent type Foo provided',
+            ],
+            'classLiteralForInterfaceString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Invoice {}
+                    interface Payable {}
+                    enum Status {}
+
+                    /** @param interface-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumLiteralForInterfaceString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Invoice {}
+                    interface Payable {}
+                    enum Status {}
+
+                    /** @param interface-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Status::class);
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classLiteralForEnumString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Invoice {}
+                    interface Payable {}
+                    enum Status {}
+
+                    /** @param enum-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'interfaceLiteralForEnumString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Invoice {}
+                    interface Payable {}
+                    enum Status {}
+
+                    /** @param enum-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Payable::class);
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classLiteralForEnumStringOfAnInterface' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface HasLabel {}
+                    final class Plain implements HasLabel {}
+
+                    /** @param enum-string<HasLabel> $c */
+                    function takes(string $c): void {}
+
+                    takes(Plain::class);
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumStringOfAnInterfaceKeepsItsKindInANullableUnion' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {}
+                    final class Plain implements I {}
+
+                    /** @param enum-string<I>|null $c */
+                    function takes(?string $c): void {}
+
+                    takes(Plain::class);
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'arrayOfStringClasses' => [
                 'code' => '<?php
                     /**
@@ -1173,7 +2380,7 @@ final class ClassLikeStringTest extends TestCase
                         return ["A", "B"];
                     }',
                 'error_message' => 'UndefinedClass',
-                'ignored_issues' => ['LessSpecificReturnStatement', 'MoreSpecificReturnType'],
+                'error_levels' => ['LessSpecificReturnStatement', 'MoreSpecificReturnType'],
             ],
             'badClassStringConstructor' => [
                 'code' => '<?php

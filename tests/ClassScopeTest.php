@@ -5,16 +5,64 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use const DIRECTORY_SEPARATOR;
 
 final class ClassScopeTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testInaccessiblePrivateMethodFromTheGlobalScopeHasNoContext(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/InaccessibleMethod - .*Cannot access private method A::__construct$/');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A {
+                    private function __construct() {}
+                }
+
+                new A();',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testMethodDeniedByAProviderFromTheGlobalScopeHasNoContext(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/InaccessibleMethod - .*Cannot access method VisibilityDenied::foo$/');
+
+        $this->project_analyzer->getCodebase()->methods->visibility_provider->registerClosure(
+            'VisibilityDenied',
+            static fn(): bool => false,
+        );
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class VisibilityDenied {
+                    public function foo(): void {}
+                }
+
+                (new VisibilityDenied())->foo();',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
             'accessiblePrivateMethodFromSubclass' => [
@@ -151,11 +199,28 @@ final class ClassScopeTest extends TestCase
                         }
                     }',
             ],
+            'internalObjectsWithAPrivateConstructorComeFromTheirFactories' => [
+                'code' => '<?php
+                    function gen(): Generator {
+                        yield 1;
+                    }
+
+                    $g = gen();
+                    $c = Closure::fromCallable("strlen");
+                    $h = hash_init("sha256");
+                    $w = WeakReference::create(new stdClass());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'inaccessiblePrivateMethod' => [
@@ -317,6 +382,30 @@ final class ClassScopeTest extends TestCase
                         echo self::bar();
                     }',
                 'error_message' => 'NonStaticSelfCall',
+            ],
+            'generatorCannotBeInstantiated' => [
+                'code' => '<?php
+                    function gen(): Generator {
+                        return new Generator();
+                    }',
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Cannot access private method Generator::__construct',
+            ],
+            'weakReferenceCannotBeInstantiated' => [
+                'code' => '<?php
+                    $w = new WeakReference();',
+                'error_message' => 'Cannot access private method WeakReference::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCannotBeInstantiated' => [
+                'code' => '<?php
+                    $c = new Closure();',
+                'error_message' => 'Cannot access private method Closure::__construct',
+            ],
+            'hashContextCannotBeInstantiated' => [
+                'code' => '<?php
+                    $h = new HashContext();',
+                'error_message' => 'Cannot access private method HashContext::__construct',
             ],
         ];
     }

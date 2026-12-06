@@ -10,16 +10,25 @@ use PhpParser\Node\Name;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
@@ -27,74 +36,92 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
-use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidScalarArgument;
 use Psalm\Issue\MixedArgumentTypeCoercion;
+use Psalm\Issue\PossiblyInvalidArgument;
+use Psalm\Issue\RedundantCondition;
+use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\Issue\UndefinedFunction;
+use Psalm\Issue\WrongCaseFunction;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
+use Psalm\StatementsSource;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsLooselyEqual;
+use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
-use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\Scalar;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
+use function array_count_values;
 use function array_filter;
+use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_shift;
 use function array_unique;
+use function array_values;
 use function assert;
 use function count;
-use function explode;
 use function implode;
 use function in_array;
 use function is_int;
-use function is_numeric;
-use function method_exists;
+use function is_string;
 use function mt_rand;
-use function pathinfo;
 use function preg_match;
 use function preg_replace;
 use function spl_object_id;
 use function str_contains;
-use function str_replace;
 use function str_starts_with;
+use function strrpos;
 use function strtolower;
-
-use const PATHINFO_EXTENSION;
+use function strval;
+use function substr;
 
 /**
  * @internal
  */
 abstract class CallAnalyzer
 {
-    /**
-     * Whether the call has `?` or `...` placeholders, which make getArgs() throw. php-parser before 5.9
-     * has no partial function application, so there only a first-class callable `f(...)` has them.
-     */
-    public static function isPartialFunctionApplication(PhpParser\Node\Expr\CallLike $call): bool
-    {
-        if (method_exists($call, 'isPartialFunctionApplication')) {
-            return $call->isPartialFunctionApplication();
-        }
-
-        return $call->isFirstClassCallable();
-    }
+    /** Set on the instance call a static call is analysed as, to the static call */
+    public const FORWARDED_STATIC_CALL_ATTRIBUTE = 'psalmForwardedStaticCall';
 
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
@@ -107,38 +134,15 @@ abstract class CallAnalyzer
         $project_analyzer = $source->getFileAnalyzer()->project_analyzer;
         $codebase = $source->getCodebase();
 
-        if ($context->collect_mutations &&
-            $context->self &&
-            (
-                $context->self === $fq_class_name ||
-                $codebase->classExtends(
-                    $context->self,
-                    $fq_class_name,
-                )
-            )
-        ) {
-            $method_id = new MethodIdentifier(
-                $fq_class_name,
-                $method_name_lc,
-            );
+        // code of a trait is analysed as part of each class using it
+        $in_trait_of_self = $context->collect_initializations
+            && $context->self !== null
+            && $source->getSource() instanceof TraitAnalyzer
+            && isset($codebase->classlike_storage_provider->get($context->self)->used_traits[
+                strtolower($fq_class_name)
+            ]);
 
-            if ((string) $method_id !== $source->getId()) {
-                if ($context->collect_initializations) {
-                    if (isset($context->initialized_methods[(string) $method_id])) {
-                        return;
-                    }
-
-                    $context->initialized_methods[(string) $method_id] = true;
-                }
-
-                $project_analyzer->getMethodMutations(
-                    $method_id,
-                    $context,
-                    $source->getRootFilePath(),
-                    $source->getRootFileName(),
-                );
-            }
-        } elseif ($context->collect_initializations &&
+        if ($context->collect_initializations &&
             $context->self &&
             (
                 $context->self === $fq_class_name
@@ -146,12 +150,14 @@ abstract class CallAnalyzer
                     $context->self,
                     $fq_class_name,
                 )
+                || $in_trait_of_self
             ) &&
             $source->getMethodName() !== $method_name
         ) {
             $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+            $source_appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
 
             if (isset($context->vars_in_scope['$this'])) {
                 foreach ($context->vars_in_scope['$this']->getAtomicTypes() as $atomic_type) {
@@ -213,7 +219,17 @@ abstract class CallAnalyzer
 
             $class_analyzer = $source->getSource();
 
-            $is_final = $method_storage->final;
+            // nothing can override a method of a final class, also one it takes from a trait (a parent's method is
+            // followed with the parent's own rules)
+            $appearing_in_self = $codebase->methods->getAppearingMethodId(
+                new MethodIdentifier($context->self, $method_name_lc),
+            );
+            $is_final = $method_storage->final
+                || ($appearing_in_self !== null
+                    && strtolower($appearing_in_self->fq_class_name) === strtolower($context->self)
+                    && $codebase->classlike_storage_provider->get($context->self)->final);
+
+            $visibility = $method_storage->visibility;
 
             if ($method_name !== $declaring_method_id->method_name) {
                 $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
@@ -226,13 +242,18 @@ abstract class CallAnalyzer
                     if (isset($appearing_class_storage->trait_final_map[$method_name_lc])) {
                         $is_final = true;
                     }
+
+                    // a trait method can be made private by the alias that is called
+                    $visibility = $appearing_class_storage->trait_visibility_map[$method_name_lc] ?? $visibility;
                 }
             }
 
+            // a call from trait code is followed into private and final methods only: following every public chain
+            // of a trait (Eloquent's attribute methods) multiplies the analysis time
             if ($class_analyzer instanceof ClassLikeAnalyzer
                 && !$method_storage->is_static
-                && ($context->collect_nonprivate_initializations
-                    || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                && (($context->collect_nonprivate_initializations && !$in_trait_of_self)
+                    || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                     || $is_final)
             ) {
                 $local_vars_in_scope = [];
@@ -249,22 +270,35 @@ abstract class CallAnalyzer
                     }
                 }
 
+                // what the followed method learns about `$this` holds only inside it
+                $local_this_type = $context->vars_in_scope['$this'] ?? null;
+
                 $local_vars_possibly_in_scope = $context->vars_possibly_in_scope;
+
+                // the followed method starts without the conditions of its caller (see ClassLikeAnalyzer)
+                $local_clauses = $context->clauses;
 
                 $old_calling_method_id = $context->calling_method_id;
 
-                if ($fq_class_name === $source->getFQCLN()) {
-                    $class_analyzer->getMethodMutations($declaring_method_id->method_name, $context);
-                } else {
-                    $declaring_fq_class_name = $declaring_method_id->fq_class_name;
+                // the class whose code has the method: the class using the trait that declares it, or the ancestor
+                // the method appears in, as the class analyzer of the source only knows its own methods and traits
+                $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id)
+                    ?? $source_appearing_method_id;
+                $method_class_name = $appearing_method_id !== null
+                    ? $appearing_method_id->fq_class_name
+                    : $declaring_method_id->fq_class_name;
 
+                if ($method_class_name === $source->getFQCLN()) {
+                    $class_analyzer->getMethodMutations($method_name_lc, $context);
+                } else {
                     $old_self = $context->self;
-                    $context->self = $declaring_fq_class_name;
+                    $context->self = $method_class_name;
                     $project_analyzer->getMethodMutations(
-                        $declaring_method_id,
+                        new MethodIdentifier($method_class_name, $method_name_lc),
                         $context,
                         $source->getRootFilePath(),
                         $source->getRootFileName(),
+                        $source->getFileAnalyzer(),
                     );
                     $context->self = $old_self;
                 }
@@ -275,6 +309,12 @@ abstract class CallAnalyzer
                     $context->vars_in_scope[$var] = $type;
                 }
 
+                $context->clauses = $local_clauses;
+
+                if ($local_this_type !== null) {
+                    $context->vars_in_scope['$this'] = $local_this_type;
+                }
+
                 foreach ($local_vars_possibly_in_scope as $var => $_) {
                     $context->vars_possibly_in_scope[$var] = true;
                 }
@@ -283,7 +323,221 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Whether $source is code of a trait: it is analyzed once for each class using the trait, which share its closures
+     * (and the param types the hints of closure arguments write in them)
+     */
+    public static function isInTrait(StatementsSource $source): bool
+    {
+        while (!$source instanceof ClassLikeAnalyzer && ($parent_source = $source->getSource()) !== $source) {
+            $source = $parent_source;
+        }
+
+        return $source instanceof TraitAnalyzer;
+    }
+
+    /**
+     * Whether `static` of a call is the class using the trait the call is in, or its parent (`$this`, `self`, `static`,
+     * `parent`), which differs for each class using it: such a call doesn't resolve `static` in the hints of closure
+     * arguments
+     */
+    public static function isStaticOfTraitUser(
+        StatementsSource $source,
+        Context $context,
+        string $static_class,
+        bool $is_static = false,
+    ): bool {
+        $static_class = strtolower($static_class);
+
+        return ($is_static
+                || $static_class === strtolower((string) $context->self)
+                || $static_class === strtolower((string) $context->parent))
+            && self::isInTrait($source);
+    }
+
+    /**
+     * Forgets what is known of the properties of the arguments that the callee writes, itself or through the calls it
+     * passes them to (see ParamPropertyMutationResolver)
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    public static function forgetArgumentPropertiesWrittenByCallee(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $function_storage,
+        array $args,
+    ): void {
+        $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
+            $statements_analyzer,
+            $function_storage,
+        );
+
+        if (!$param_property_mutations) {
+            return;
+        }
+
+        foreach ($args as $offset => $arg) {
+            // only named arguments can follow an unpacked one
+            if ($arg->unpack) {
+                continue;
+            }
+
+            $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;
+
+            if ($arg->name !== null) {
+                foreach ($function_storage->params as $named_param) {
+                    if ($named_param->name === $arg->name->name) {
+                        $param = $named_param;
+                        break;
+                    }
+                }
+            }
+
+            $mutations = $param === null ? null : $param_property_mutations[$param->name] ?? null;
+
+            if ($mutations === null) {
+                continue;
+            }
+
+            $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($arg_var_id === null) {
+                continue;
+            }
+
+            self::forgetWrittenProperties($statements_analyzer, $context, $arg_var_id, $mutations);
+        }
+    }
+
+    /**
+     * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
+     * the variables they captured
+     */
+    public static function forgetCapturedPropertiesWrittenByClosure(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+    ): void {
+        foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if (!$closure instanceof TClosure || $closure->callable_id === null) {
+                continue;
+            }
+
+            // a closure declared in another file captured none of the variables of this one
+            $storage = $statements_analyzer->getCodebase()->file_storage_provider
+                ->get($statements_analyzer->getFilePath())
+                ->functions[$closure->callable_id] ?? null;
+
+            if ($storage === null || !$storage->captured_vars) {
+                continue;
+            }
+
+            $written = ParamPropertyMutationResolver::getCapturedPropertyMutations(
+                $statements_analyzer,
+                $storage,
+                $context,
+            );
+
+            foreach ($written as $var_name => $mutations) {
+                self::forgetWrittenProperties($statements_analyzer, $context, '$' . $var_name, $mutations);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, bool> $mutations the properties of $var_id written, as in
+     *                                       FunctionLikeStorage::$param_property_mutations
+     */
+    private static function forgetWrittenProperties(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        array $mutations,
+    ): void {
+        foreach ($mutations as $name => $writes_property) {
+            $property_id = $var_id . '->' . $name;
+
+            if ($writes_property) {
+                $context->forgetAssignedProperty($property_id);
+            } else {
+                $context->forgetPropertyOfHeldObject($property_id);
+
+                // which properties of the object it holds were written is not recorded
+                if (isset($context->vars_in_scope[$property_id])) {
+                    $held_type = $context->vars_in_scope[$property_id];
+
+                    foreach ($held_type->getAtomicTypes() as $atomic) {
+                        if ($atomic instanceof TObjectWithProperties) {
+                            foreach ($atomic->properties as $held_name => $_) {
+                                $held_type = self::forgetPropertyInCreationShape(
+                                    $statements_analyzer->getCodebase(),
+                                    $held_type,
+                                    (string) $held_name,
+                                );
+                            }
+                        }
+                    }
+
+                    $context->vars_in_scope[$property_id] = $held_type;
+                }
+            }
+
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->vars_in_scope[$var_id] = self::forgetPropertyInCreationShape(
+                    $statements_analyzer->getCodebase(),
+                    $context->vars_in_scope[$var_id],
+                    $name,
+                );
+            }
+
+            $context->forgetMethodResultsDependingOn($property_id);
+
+            if ($context->inside_conditional) {
+                $context->assigned_var_ids[$property_id] ??= 0;
+            }
+        }
+    }
+
+    /**
+     * The type with what the property holds forgotten in the shapes of objects of a class that takes any property, as
+     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes
+     *
+     * @psalm-mutation-free
+     */
+    public static function forgetPropertyInCreationShape(Codebase $codebase, Union $object_type, string $name): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
+                foreach ($atomic->getIntersectionTypes() as $intersection_type) {
+                    if ($intersection_type instanceof TNamedObject
+                        && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name)
+                    ) {
+                        $properties = $atomic->properties;
+                        $properties[$name] = Type::getMixed();
+                        $atomic = $atomic->setProperties($properties);
+                        $changed = true;
+
+                        break;
+                    }
+                }
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->getBuilder()->setTypes($atomic_types)->freeze() : $object_type;
+    }
+
+    /**
      * @param  list<PhpParser\Node\Arg>   $args
+     * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
+     *                                                         receiver declare it
      */
     public static function checkMethodArgs(
         ?MethodIdentifier $method_id,
@@ -292,6 +546,9 @@ abstract class CallAnalyzer
         Context $context,
         CodeLocation $code_location,
         StatementsAnalyzer $statements_analyzer,
+        bool $static_is_called_class = false,
+        ?FunctionLikeStorage $overload = null,
+        array $intersection_method_ids = [],
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -301,13 +558,18 @@ abstract class CallAnalyzer
                 $args,
                 null,
                 null,
-                true,
                 $context,
                 $template_result,
             ) !== false;
         }
 
-        $method_params = $codebase->methods->getMethodParams($method_id, $statements_analyzer, $args, $context);
+        $method_params = $overload !== null ? [] : $codebase->methods->getMethodParams(
+            $method_id,
+            $statements_analyzer,
+            $args,
+            $context,
+            $code_location,
+        );
 
         $fq_class_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
@@ -329,24 +591,50 @@ abstract class CallAnalyzer
                 $declaring_class_storage = $class_storage;
             }
 
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            // the copy of a trait method that takes parameter types in the class (see MethodSignatureInheritor)
+            $method_storage = $codebase->methods->getTraitMethodInClass($method_id)
+                ?? $codebase->methods->getStorage($declaring_method_id);
+
+            $template_result->self_class = ($class_storage->appearing_method_ids[$method_name]
+                ?? $declaring_method_id)->fq_class_name;
+
+            // the class using a trait holds the docblock its method inherits
+            $documenting_class_storage = $declaring_class_storage->is_trait ? $class_storage : $declaring_class_storage;
 
             if ($declaring_class_storage->user_defined
                 && !$method_storage->has_docblock_param_types
-                && isset($declaring_class_storage->documenting_method_ids[$method_name])
+                && isset($documenting_class_storage->documenting_method_ids[$method_name])
             ) {
-                $documenting_method_id = $declaring_class_storage->documenting_method_ids[$method_name];
+                $documenting_method_id = $documenting_class_storage->documenting_method_ids[$method_name];
 
                 $documenting_method_storage = $codebase->methods->getStorage($documenting_method_id);
 
+                // the inherited parameter types refer to the templates of the documenting method, bound by the call
+                // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
+                // otherwise (its taint sinks, named arguments)
                 if ($documenting_method_storage->template_types) {
-                    $method_storage = $documenting_method_storage;
+                    $template_result->template_types += $documenting_method_storage->template_types;
+
+                    $method_storage = clone $method_storage;
+                    $method_storage->template_types = $documenting_method_storage->template_types;
+                    $method_storage->template_defaults = $documenting_method_storage->template_defaults;
                 }
             }
 
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
-                $context->mergeFunctionExceptions($method_storage, $code_location);
+                $context->mergeFunctionExceptions(
+                    $method_storage,
+                    $code_location,
+                    $statements_analyzer->getCodebase(),
+                );
             }
+        }
+
+        // one storage per call, as for functions: the parameters and the return type of the overload, the sinks,
+        // `@param-out` and the rest of what the real parameters declare
+        if ($overload !== null) {
+            $method_storage = $method_storage?->withOverload($overload);
+            $method_params = $method_storage->params ?? $overload->params;
         }
 
         if (ArgumentsAnalyzer::analyze(
@@ -354,11 +642,31 @@ abstract class CallAnalyzer
             $args,
             $method_params,
             (string) $method_id,
-            $method_storage->allow_named_arg_calls ?? true,
             $context,
             $template_result,
         ) === false) {
             return false;
+        }
+
+        if (!$class_storage->user_defined) {
+            MethodCallProhibitionAnalyzer::checkDeprecatedArguments(
+                $statements_analyzer,
+                $class_storage->declaring_method_ids[$method_name] ?? $method_id,
+                $args,
+                $code_location,
+            );
+        }
+
+        if ($intersection_method_ids) {
+            $method_params = self::widenIntersectionParams(
+                $codebase,
+                $statements_analyzer,
+                $method_params,
+                $intersection_method_ids,
+                $args,
+                $context,
+                $code_location,
+            );
         }
 
         if (ArgumentsAnalyzer::checkArgumentsMatch(
@@ -371,6 +679,7 @@ abstract class CallAnalyzer
             $template_result,
             $code_location,
             $context,
+            $static_is_called_class,
         ) === false) {
             return false;
         }
@@ -385,6 +694,146 @@ abstract class CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * An object of an intersection type implements the method of every member, so an argument may fit any of their
+     * declarations: a parameter whose own declaration doesn't accept its argument takes the argument's type when each
+     * of its parts fits one of the declarations
+     *
+     * @param  list<FunctionLikeParameter> $method_params
+     * @param  list<MethodIdentifier> $intersection_method_ids
+     * @param  list<PhpParser\Node\Arg> $args
+     * @return list<FunctionLikeParameter>
+     */
+    private static function widenIntersectionParams(
+        Codebase $codebase,
+        StatementsAnalyzer $statements_analyzer,
+        array $method_params,
+        array $intersection_method_ids,
+        array $args,
+        Context $context,
+        CodeLocation $code_location,
+    ): array {
+        $declared_params = [];
+
+        foreach ($intersection_method_ids as $other_method_id) {
+            $other_class_storage = $codebase->classlike_storage_provider->get($other_method_id->fq_class_name);
+
+            $declared_params[] = [
+                $other_class_storage,
+                $codebase->methods->getMethodParams(
+                    $other_method_id,
+                    $statements_analyzer,
+                    $args,
+                    $context,
+                    $code_location,
+                ),
+            ];
+        }
+
+        $param_offsets = [];
+
+        foreach ($args as $argument_offset => $arg) {
+            if ($arg->unpack) {
+                continue;
+            }
+
+            $param_offsets[$argument_offset] = $argument_offset;
+
+            if ($arg->name !== null) {
+                unset($param_offsets[$argument_offset]);
+
+                foreach ($method_params as $offset => $method_param) {
+                    if ($method_param->name === $arg->name->name) {
+                        $param_offsets[$argument_offset] = $offset;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // a parameter several arguments go to (a named argument repeating a positional one) keeps its declared type
+        $argument_counts = array_count_values($param_offsets);
+
+        foreach ($param_offsets as $argument_offset => $i) {
+            $arg = $args[$argument_offset];
+            $param = $method_params[$i] ?? null;
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if ($argument_counts[$i] > 1
+                || $param === null
+                || $param->type === null
+                || $param->by_ref
+                || $param->is_variadic
+                || $param->type->hasTemplate()
+                || $arg_type === null
+                || $arg_type->hasMixed()
+                || $arg_type->hasTemplate()
+                || UnionTypeComparator::isContainedBy($codebase, $arg_type, $param->type)
+            ) {
+                continue;
+            }
+
+            $declared_types = [$param->type];
+
+            foreach ($declared_params as [$other_class_storage, $other_params]) {
+                $other_param = $other_params[$i] ?? null;
+
+                // the other declaration may name its parameters in another order
+                if ($arg->name !== null) {
+                    $other_param = null;
+
+                    foreach ($other_params as $candidate_param) {
+                        if ($candidate_param->name === $arg->name->name) {
+                            $other_param = $candidate_param;
+                            break;
+                        }
+                    }
+                }
+
+                if ($other_param === null
+                    || $other_param->by_ref
+                    || $other_param->is_variadic
+                    || $other_param->type?->hasTemplate()
+                ) {
+                    continue;
+                }
+
+                $declared_types[] = $other_param->type
+                    ? TypeExpander::expandUnion(
+                        $codebase,
+                        $other_param->type,
+                        $other_class_storage->name,
+                        $other_class_storage->name,
+                        $other_class_storage->parent_class,
+                    )
+                    : Type::getMixed();
+            }
+
+            foreach ($arg_type->getAtomicTypes() as $arg_atomic_type) {
+                $arg_part_type = new Union([$arg_atomic_type]);
+
+                if (!array_any(
+                    $declared_types,
+                    static fn(Union $declared_type): bool => UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $arg_part_type,
+                        $declared_type,
+                    ),
+                )) {
+                    continue 2;
+                }
+            }
+
+            $param = clone $param;
+            $param->type = $arg_type;
+            $param->signature_type = null;
+            $method_params[$i] = $param;
+        }
+
+        // only existing offsets were replaced
+        return array_values($method_params);
     }
 
     /**
@@ -424,7 +873,33 @@ abstract class CallAnalyzer
                                         $class_template_params + $template_types,
                                     );
                                 } else {
+                                    // the templates of the calling class in it are what the receiver bound them to, or
+                                    // else what they stand for
                                     $output_type_candidate = new Union([$atomic_type]);
+                                    $receiver_result = new TemplateResult([], []);
+
+                                    foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
+                                        $receiver_result->lower_bounds[$template_type->param_name]
+                                            [$template_type->defining_class] = [new TemplateBound(
+                                                self::getGenericParamForOffset(
+                                                    $template_type->defining_class,
+                                                    $template_type->param_name,
+                                                    $calling_class_storage->template_extended_params,
+                                                    $class_template_params + $template_types
+                                                        + [$template_type->param_name => [
+                                                            $template_type->defining_class => $template_type->as,
+                                                        ]],
+                                                ),
+                                            )];
+                                    }
+
+                                    if ($receiver_result->lower_bounds !== []) {
+                                        $output_type_candidate = TemplateInferredTypeReplacer::replace(
+                                            $output_type_candidate,
+                                            $receiver_result,
+                                            $codebase,
+                                        );
+                                    }
                                 }
 
                                 $output_type = Type::combineUnionTypes(
@@ -466,8 +941,9 @@ abstract class CallAnalyzer
     }
 
     /**
-     * @param  array<string, array<string, Union>>  $template_extended_params
-     * @param  array<string, array<string, Union>>  $found_generic_params
+     * @param array<string, array<string, Union>>  $template_extended_params
+     * @param array<string, array<string, Union>>  $found_generic_params
+     * @psalm-pure
      */
     public static function getGenericParamForOffset(
         string $fq_class_name,
@@ -502,11 +978,14 @@ abstract class CallAnalyzer
 
     /**
      * @param PhpParser\Node\Scalar\String_|PhpParser\Node\Expr\Array_|PhpParser\Node\Expr\BinaryOp\Concat $callable_arg
+     * @param ?Context $context resolves the variable of an `[$object, 'method']` argument that is not analysed yet,
+     *                          as in a params provider
      * @return list<non-empty-string>
      */
     public static function getFunctionIdsFromCallableArg(
         FileSource $file_source,
         PhpParser\Node\Expr $callable_arg,
+        ?Context $context = null,
     ): array {
         if ($callable_arg instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
             if ($callable_arg->left instanceof PhpParser\Node\Expr\ClassConstFetch
@@ -540,7 +1019,6 @@ abstract class CallAnalyzer
             return [];
         }
 
-        /** @psalm-suppress PossiblyNullPropertyFetch */
         if ($callable_arg->items[0]->key || $callable_arg->items[1]->key) {
             return [];
         }
@@ -573,27 +1051,91 @@ abstract class CallAnalyzer
             return [$fq_class_name . '::' . $method_name_arg->value];
         }
 
-        if (!$file_source instanceof StatementsAnalyzer
-            || !($class_arg_type = $file_source->node_data->getType($class_arg))
+        $class_arg_type = $file_source instanceof StatementsAnalyzer
+            ? $file_source->node_data->getType($class_arg)
+            : null;
+
+        if (!$class_arg_type
+            && $context
+            && $class_arg instanceof PhpParser\Node\Expr\Variable
+            && is_string($class_arg->name)
         ) {
+            $class_arg_type = $context->vars_in_scope['$' . $class_arg->name] ?? null;
+        }
+
+        if (!$class_arg_type) {
             return [];
         }
 
+        return self::getMethodIdsFromObjectType($class_arg_type, $method_name_arg->value);
+    }
+
+    /**
+     * @return list<non-empty-string>
+     */
+    public static function getFunctionIdsFromFirstClassCallable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $callable,
+    ): array {
+        if ($callable instanceof PhpParser\Node\Expr\FuncCall) {
+            if (!$callable->name instanceof Name) {
+                return [];
+            }
+
+            $function_id = $callable->name->toString();
+
+            if (!$callable->name instanceof Name\FullyQualified) {
+                $functions = $statements_analyzer->getCodebase()->functions;
+                $namespaced_function_id = $functions->getFullyQualifiedFunctionNameFromString(
+                    $function_id,
+                    $statements_analyzer,
+                );
+
+                if ($functions->functionExists($statements_analyzer, strtolower($namespaced_function_id))) {
+                    $function_id = $namespaced_function_id;
+                }
+            }
+
+            return [$function_id];
+        }
+
+        if ($callable instanceof PhpParser\Node\Expr\StaticCall) {
+            if (!$callable->class instanceof Name || !$callable->name instanceof Identifier) {
+                return [];
+            }
+
+            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                $callable->class,
+                $statements_analyzer->getAliases(),
+            );
+
+            return [$fq_class_name . '::' . $callable->name->name];
+        }
+
+        if ($callable instanceof PhpParser\Node\Expr\MethodCall
+            && $callable->name instanceof Identifier
+            && ($object_type = $statements_analyzer->node_data->getType($callable->var))
+        ) {
+            return self::getMethodIdsFromObjectType($object_type, $callable->name->name);
+        }
+
+        return [];
+    }
+
+    /**
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getMethodIdsFromObjectType(Union $object_type, string $method_name): array
+    {
         $method_ids = [];
 
-        foreach ($class_arg_type->getAtomicTypes() as $type_part) {
+        foreach ($object_type->getAtomicTypes() as $type_part) {
             if ($type_part instanceof TNamedObject) {
-                $method_id = $type_part->value . '::' . $method_name_arg->value;
+                $method_id = $type_part->value . '::' . $method_name;
 
-                foreach ($type_part->extra_types as $extra_type) {
-                    if ($extra_type instanceof TTemplateParam
-                        || $extra_type instanceof TObjectWithProperties
-                        || $extra_type instanceof TCallableObject
-                    ) {
-                        throw new UnexpectedValueException('Shouldn’t get a generic param here');
-                    }
-
-                    $method_id .= '&' . $extra_type->value . '::' . $method_name_arg->value;
+                foreach (CallableTypeComparator::getIntersectionClassNames($type_part->extra_types) as $class_name) {
+                    $method_id .= '&' . $class_name . '::' . $method_name;
                 }
 
                 $method_ids[] = '$' . $method_id;
@@ -601,6 +1143,51 @@ abstract class CallAnalyzer
         }
 
         return $method_ids;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function getUnqualifiedFunctionName(string $function_id): string
+    {
+        $separator_position = strrpos($function_id, '\\');
+
+        return $separator_position === false ? $function_id : substr($function_id, $separator_position + 1);
+    }
+
+    /**
+     * Reports a function that is called with another casing than the one it is declared with
+     *
+     * @param string $written_name the name of the call, qualified or not
+     */
+    public static function checkFunctionNameCase(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionStorage $function_storage,
+        string $written_name,
+        CodeLocation $code_location,
+        string $function_id,
+    ): void {
+        if ($function_storage->cased_name === null) {
+            return;
+        }
+
+        if ($function_storage->cased_name === $written_name) {
+            return;
+        }
+
+        $declared_name = self::getUnqualifiedFunctionName($function_storage->cased_name);
+        $written_name = self::getUnqualifiedFunctionName($written_name);
+
+        if ($declared_name !== $written_name) {
+            IssueBuffer::maybeAdd(
+                new WrongCaseFunction(
+                    'Function ' . $written_name . ' is declared as ' . $declared_name . ' and has wrong casing',
+                    $code_location,
+                    $function_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
@@ -628,6 +1215,11 @@ abstract class CallAnalyzer
                 && $codebase->functions->functionExists($statements_analyzer, $root_function_id)
             ) {
                 $function_id = $root_function_id;
+            } elseif ($context !== null
+                && (isset($context->phantom_functions[$function_id])
+                    || ($can_be_in_root_scope && isset($context->phantom_functions[$root_function_id])))
+            ) {
+                return false;
             } else {
                 IssueBuffer::maybeAdd(
                     new UndefinedFunction(
@@ -653,12 +1245,20 @@ abstract class CallAnalyzer
             return true;
         }
 
+        self::checkFunctionNameCase(
+            $statements_analyzer,
+            $function_storage,
+            $cased_function_id,
+            $code_location,
+            $function_id,
+        );
+
         $since_php_version_id = $function_storage->since_php_version_id;
 
         // A native function (from a stub or the runtime's reflection) with no `@since` is dated by
         // the versioned callmaps. A polyfill declared in PHP code makes it available.
         $is_native = $function_storage->location === null
-            || pathinfo($function_storage->location->file_path, PATHINFO_EXTENSION) === 'phpstub';
+            || $codebase->scanner->isStubFile($function_storage->location->file_path);
 
         if ($since_php_version_id === null && $is_native) {
             $since_php_version_id = InternalCallMapHandler::getIntroducingPhpVersionId($function_id);
@@ -668,7 +1268,7 @@ abstract class CallAnalyzer
             && $is_native
             && ($codebase->getGuardedPhpVersionId($context) ?? $codebase->analysis_php_version_id)
                 < $since_php_version_id
-            && !$codebase->functions->isDeclaredInCode($function_id)
+            && !$codebase->functions->isDeclaredInCode($function_id, $codebase->scanner)
         ) {
             IssueBuffer::maybeAdd(
                 new UndefinedFunction(
@@ -685,9 +1285,515 @@ abstract class CallAnalyzer
     }
 
     /**
+     * The assertions on a parameter with its offset replaced by the offset of the argument given for it, which differs
+     * when arguments are named. Assertions on a parameter no argument is given for are dropped.
+     *
+     * An assertion on a scalar parameter of an internal function doesn't narrow an argument that may be `mixed` in
+     * coercive mode: PHP converts a scalar or a Stringable object to the type of the parameter, so the argument keeps
+     * its own type (an `SplFileInfo` passed to `is_link()` is no `non-empty-string`).
+     *
+     * @param array<Possibilities> $assertions
+     * @param list<PhpParser\Node\Arg> $args
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getAssertionsOnArgs(
+        array $assertions,
+        FunctionLikeStorage $storage,
+        array $args,
+        ?NodeDataProvider $node_data = null,
+        bool $strict_types = false,
+    ): array {
+        if ($node_data !== null && !$strict_types && self::isInCallMap($storage)) {
+            $assertions = array_filter(
+                $assertions,
+                static fn(Possibilities $assertion): bool
+                    => !self::isOnAMixedArgumentOfAScalarParameter($assertion, $storage, $args, $node_data),
+            );
+        }
+
+        $arg_offsets = [];
+        $has_named_arg = false;
+
+        foreach ($args as $arg_offset => $arg) {
+            if ($arg->name === null) {
+                $arg_offsets[$arg_offset] ??= $arg_offset;
+                continue;
+            }
+
+            $has_named_arg = true;
+
+            foreach ($storage->params as $param_offset => $param) {
+                if ($param->name === $arg->name->name) {
+                    $arg_offsets[$param_offset] ??= $arg_offset;
+                }
+            }
+        }
+
+        if (!$has_named_arg) {
+            return array_values($assertions);
+        }
+
+        $assertions_on_args = [];
+
+        foreach ($assertions as $assertion) {
+            if (!is_int($assertion->var_id)) {
+                $assertions_on_args[] = $assertion;
+            } elseif (isset($arg_offsets[$assertion->var_id])) {
+                $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
+            }
+        }
+
+        return $assertions_on_args;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function isInCallMap(FunctionLikeStorage $storage): bool
+    {
+        $name = $storage->cased_name;
+
+        if ($name === null) {
+            return false;
+        }
+
+        if (!$storage instanceof MethodStorage) {
+            return InternalCallMapHandler::inCallMap($name);
+        }
+
+        return $storage->defining_fqcln !== null
+            && InternalCallMapHandler::inCallMap($storage->defining_fqcln . '::' . $name);
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    private static function isOnAMixedArgumentOfAScalarParameter(
+        Possibilities $assertion,
+        FunctionLikeStorage $storage,
+        array $args,
+        NodeDataProvider $node_data,
+    ): bool {
+        if (!is_int($assertion->var_id) || !isset($storage->params[$assertion->var_id])) {
+            return false;
+        }
+
+        $param = $storage->params[$assertion->var_id];
+
+        if ($param->type === null || $param->is_variadic) {
+            return false;
+        }
+
+        foreach ($param->type->getAtomicTypes() as $atomic_type) {
+            // a template is as scalar as its bound
+            $bound_types = $atomic_type instanceof TTemplateParam ? $atomic_type->as->getAtomicTypes() : [$atomic_type];
+
+            foreach ($bound_types as $bound_type) {
+                if (!$bound_type instanceof Scalar) {
+                    return false;
+                }
+            }
+        }
+
+        foreach ($args as $arg_offset => $arg) {
+            if ($arg->name === null ? $arg_offset === $assertion->var_id : $arg->name->name === $param->name) {
+                $arg_type = $node_data->getType($arg->value);
+
+                return $arg_type !== null && $arg_type->hasMixed();
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The assertions of a call minus those on `$this` and its properties, for a call with no object to assert them on
+     *
+     * @template TKey of array-key
+     * @param array<TKey, Possibilities> $possibilities
+     * @return array<TKey, Possibilities>
+     * @psalm-capabilities read-props
+     */
+    public static function removeThisAssertions(array $possibilities): array
+    {
+        return array_filter(
+            $possibilities,
+            static fn(Possibilities $assertion): bool => !is_string($assertion->var_id)
+                || ($assertion->var_id !== '$this' && !str_starts_with($assertion->var_id, '$this->')),
+        );
+    }
+
+    /**
+     * The assertions made by every possible target of a call
+     *
+     * @param non-empty-list<array<int, Possibilities>> $targets_assertions
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props
+     */
+    public static function getCommonAssertions(array $targets_assertions): array
+    {
+        $common = array_values(array_shift($targets_assertions));
+
+        foreach ($targets_assertions as $assertions) {
+            $ids = array_map(self::getPossibilitiesId(...), $assertions);
+
+            $common = array_values(array_filter(
+                $common,
+                static fn(Possibilities $possibilities): bool
+                    => in_array(self::getPossibilitiesId($possibilities), $ids, true),
+            ));
+        }
+
+        return $common;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getPossibilitiesId(Possibilities $possibilities): string
+    {
+        return $possibilities->var_id . ':' . implode('|', array_map(strval(...), $possibilities->rule));
+    }
+
+    /**
+     * `self` written in the assertions of a method of a trait, at any depth of the types, is the class using the trait
+     */
+    public static function resolveTraitSelf(Possibilities $possibilities, string $self_class): Possibilities
+    {
+        $rules = [];
+
+        foreach ($possibilities->rule as $rule) {
+            $atomic_type = $rule->getAtomicType();
+
+            if ($atomic_type === null) {
+                $rules[] = $rule;
+
+                continue;
+            }
+
+            $union = new Union([$atomic_type]);
+            (new TraitSelfResolver($self_class))->traverse($union);
+
+            foreach ($union->getAtomicTypes() as $resolved_atomic_type) {
+                $rules[] = $rule->setAtomicType($resolved_atomic_type);
+            }
+        }
+
+        return new Possibilities($possibilities->var_id, $rules);
+    }
+
+    /**
+     * An assertion on a static property of `self`, `parent` or `static` is about the property of the class they name
+     * in the called method, and also about that property named through `self::` of the caller or through the class
+     * the call names, when it is the same property. Those the caller cannot name are dropped.
+     *
+     * @param array<Possibilities> $assertions
+     * @param ?string $self_class the class `self` is in the called method, null for a function
+     * @param ?string $static_class the class `static` is in the called method, `static` when the call forwards the
+     *                              caller's, null when unknown
+     * @param ?string $called_class the class the call names, or the class of the object it is made on
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props
+     */
+    public static function resolveStaticPropertyAssertionClasses(
+        array $assertions,
+        Codebase $codebase,
+        Context $context,
+        ?string $self_class,
+        ?string $static_class,
+        ?string $called_class = null,
+    ): array {
+        $resolved_assertions = [];
+
+        foreach ($assertions as $assertion) {
+            if (!is_string($assertion->var_id)
+                || !preg_match('/^(self|parent|static)::\$(\w+)(.*)$/is', $assertion->var_id, $matches)
+            ) {
+                $resolved_assertions[] = $assertion;
+
+                continue;
+            }
+
+            [, $class_keyword, $property_name, $rest] = $matches;
+
+            $class = match (strtolower($class_keyword)) {
+                'self' => $self_class,
+                'parent' => $self_class !== null
+                    ? $codebase->classlikes->getStorageFor($self_class)?->parent_class
+                    : null,
+                default => $static_class,
+            };
+
+            if ($class === null) {
+                continue;
+            }
+
+            if ($class === 'static') {
+                $resolved_assertions[] = new Possibilities('static::$' . $property_name . $rest, $assertion->rule);
+
+                continue;
+            }
+
+            $class_storage = $codebase->classlikes->getStorageFor($class);
+
+            if ($class_storage === null) {
+                continue;
+            }
+
+            $asserted_classes = [$class_storage->name => true];
+
+            foreach ([$context->self, $called_class] as $alias_class) {
+                $alias_storage = $alias_class !== null ? $codebase->classlikes->getStorageFor($alias_class) : null;
+
+                if ($alias_storage !== null
+                    && isset($class_storage->appearing_property_ids[$property_name])
+                    && ($alias_storage->appearing_property_ids[$property_name] ?? null)
+                        === $class_storage->appearing_property_ids[$property_name]
+                ) {
+                    $asserted_classes[$alias_storage->name] = true;
+                }
+            }
+
+            foreach ($asserted_classes as $asserted_class => $_) {
+                $resolved_assertions[] = new Possibilities(
+                    $asserted_class . '::$' . $property_name . $rest,
+                    $assertion->rule,
+                );
+            }
+        }
+
+        return $resolved_assertions;
+    }
+
+    /**
+     * Lets the AfterMethodCallAnalysis handlers see the call, and returns the return type they leave
+     */
+    public static function dispatchAfterMethodCallAnalysis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        MethodIdentifier $method_id,
+        Context $context,
+        ?Union $return_type_candidate,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $event_dispatcher = $codebase->config->eventDispatcher;
+
+        if (!$event_dispatcher->hasAfterMethodCallAnalysisHandlers()) {
+            return $return_type_candidate;
+        }
+
+        $file_manipulations = [];
+
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($appearing_method_id !== null && $declaring_method_id !== null) {
+            /** @var PhpParser\Node\Expr\StaticCall|null $written_stmt set by AtomicStaticCallAnalyzer */
+            $written_stmt = $stmt->getAttribute(self::FORWARDED_STATIC_CALL_ATTRIBUTE);
+
+            $event = new AfterMethodCallAnalysisEvent(
+                $written_stmt ?? $stmt,
+                (string) $method_id,
+                (string) $appearing_method_id,
+                (string) $declaring_method_id,
+                $context,
+                $statements_analyzer,
+                $codebase,
+                $file_manipulations,
+                $return_type_candidate,
+            );
+
+            $event_dispatcher->dispatchAfterMethodCallAnalysis($event);
+            $file_manipulations = $event->getFileReplacements();
+            $return_type_candidate = $event->getReturnTypeCandidate();
+        }
+
+        if ($file_manipulations) {
+            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
+        }
+
+        return $return_type_candidate;
+    }
+
+    /**
+     * Applies the assertions of the called method to the context, and records its conditional ones on the call
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @param ?string $this_var_id the variable `$this` of the called method is, if any
+     * @param ?string $context_this_var_id the same, for the assertions applied to the context
+     * @param ?string $static_class the class `static` is in the called method, `static` when the call forwards the
+     *                              caller's, null when unknown
+     * @param TNamedObject|TTemplateParam|null $static_type what `static` is in the types of the assertions
+     * @param string|TNamedObject|TTemplateParam|null $context_static_type the same, for the assertions applied to the
+     *                                                                     context, any subclass of it for a class name
+     */
+    public static function applyMethodAssertions(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        Identifier $stmt_name,
+        array $args,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        TemplateResult $template_result,
+        Context $context,
+        string $fq_class_name,
+        ?string $this_var_id,
+        ?string $context_this_var_id,
+        ?string $static_class,
+        TNamedObject|TTemplateParam|null $static_type,
+        string|TNamedObject|TTemplateParam|null $context_static_type,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
+
+        // `self` in the assertions of a method of a trait is the class using the trait, where it appears
+        $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name
+            ?? $class_storage->name;
+
+        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
+
+        if ($assertions) {
+            $var_assertions = self::resolveStaticPropertyAssertionClasses(
+                self::getAssertionsOnArgs(
+                    $assertions,
+                    $method_storage,
+                    $args,
+                    $statements_analyzer->node_data,
+                    $context->strict_types,
+                ),
+                $codebase,
+                $context,
+                $trait_self_class,
+                $static_class,
+                $fq_class_name,
+            );
+
+            $apply_assertions = static function (Context $context) use (
+                $stmt_name,
+                $context_this_var_id,
+                $var_assertions,
+                $args,
+                $template_result,
+                $statements_analyzer,
+                $context_static_type,
+                $trait_self_class,
+            ): void {
+                self::applyAssertionsToContext(
+                    $stmt_name,
+                    $context_this_var_id,
+                    $var_assertions,
+                    $args,
+                    $template_result,
+                    $context,
+                    $statements_analyzer,
+                    $context_static_type,
+                    $trait_self_class,
+                );
+            };
+
+            $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
+
+            if ($union_receiver_assertions !== null) {
+                $union_receiver_assertions->apply($context, $apply_assertions);
+            } else {
+                $apply_assertions($context);
+            }
+        }
+
+        self::setConditionalAssertions(
+            $stmt,
+            $assertions_resolver,
+            $method_storage,
+            $class_storage,
+            $args,
+            $template_result,
+            $this_var_id,
+            $static_type,
+            $trait_self_class,
+            $static_class,
+            $fq_class_name,
+            $context,
+            $statements_analyzer,
+        );
+    }
+
+    /**
+     * Records what a method call asserts when it returns true and when it returns false
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @param ?string $this_var_id the object the method is called on, null when the call has none
+     * @param ?string $static_class the class `static` is in the called method, as for
+     *                              resolveStaticPropertyAssertionClasses()
+     */
+    public static function setConditionalAssertions(
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        AssertionsFromInheritanceResolver $assertions_resolver,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        array $args,
+        TemplateResult $template_result,
+        ?string $this_var_id,
+        TNamedObject|TTemplateParam|null $static_type,
+        string $self_class,
+        ?string $static_class,
+        string $called_class,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ([true, false] as $if_true) {
+            $assertions = $if_true
+                ? $assertions_resolver->resolveIfTrue($method_storage, $class_storage)
+                : $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+
+            if ($this_var_id === null) {
+                $assertions = self::removeThisAssertions($assertions);
+            }
+
+            if (!$assertions) {
+                continue;
+            }
+
+            $assertions = array_map(
+                static fn(Possibilities $assertion): Possibilities => self::resolveTraitSelf(
+                    $assertion->getUntemplatedCopy($template_result, $this_var_id, $codebase, $static_type),
+                    $self_class,
+                ),
+                self::resolveStaticPropertyAssertionClasses(
+                    self::getAssertionsOnArgs(
+                        $assertions,
+                        $method_storage,
+                        $args,
+                        $statements_analyzer->node_data,
+                        $context->strict_types,
+                    ),
+                    $codebase,
+                    $context,
+                    $self_class,
+                    $static_class,
+                    $called_class,
+                ),
+            );
+
+            if ($if_true) {
+                $statements_analyzer->node_data->setIfTrueAssertions($stmt, $assertions);
+            } else {
+                $statements_analyzer->node_data->setIfFalseAssertions($stmt, $assertions);
+            }
+        }
+    }
+
+    /**
      * @param Identifier|Name $expr
      * @param  Possibilities[] $var_assertions
      * @param  list<PhpParser\Node\Arg> $args
+     * @param string|TNamedObject|TTemplateParam|null $static_class_type what `static` is in the types of the
+     *                                                                   assertions, any subclass of it for a
+     *                                                                   class name
      */
     public static function applyAssertionsToContext(
         PhpParser\NodeAbstract $expr,
@@ -697,6 +1803,8 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        string|TNamedObject|TTemplateParam|null $static_class_type = null,
+        ?string $self_class = null,
     ): void {
         $type_assertions = [];
 
@@ -719,76 +1827,48 @@ abstract class CallAnalyzer
                 if ($arg_var_id) {
                     $assertion_var_id = $arg_var_id;
                 }
-            } elseif ($var_possibilities->var_id === '$this' && $thisName !== null) {
-                $assertion_var_id = $thisName;
-            } elseif (str_starts_with($var_possibilities->var_id, '$this->') && $thisName !== null) {
-                $assertion_var_id = $thisName . str_replace('$this->', '->', $var_possibilities->var_id);
-            } elseif (str_starts_with($var_possibilities->var_id, 'self::') && $context->self) {
-                $assertion_var_id = $context->self . str_replace('self::', '::', $var_possibilities->var_id);
+            } elseif ($var_possibilities->var_id === '$this'
+                || str_starts_with($var_possibilities->var_id, '$this->')
+            ) {
+                // `$this` is the object the method is called on, never the caller's: without one, as for `new`,
+                // there's nothing to assert
+                if ($thisName === null) {
+                    continue;
+                }
+
+                $assertion_var_id = $thisName . substr($var_possibilities->var_id, 5);
             } elseif (str_contains($var_possibilities->var_id, '::$')) {
                 // allow assertions to bring external static props into scope
                 $assertion_var_id = $var_possibilities->var_id;
+            } elseif ($var_possibilities->var_id === Context::PHP_SAPI_VAR_ID) {
+                // a guard asserting the SAPI narrows it like an inline check, so e.g. the code after it is CLI code
+                $assertion_var_id = Context::PHP_SAPI_VAR_ID;
+            } elseif (AssertionFinder::isArrayOffsetAssertionId($var_possibilities->var_id)) {
+                $assertion_var_id = AssertionFinder::getArrayOffsetVarId(
+                    $var_possibilities->var_id,
+                    $args,
+                    null,
+                    $statements_analyzer,
+                );
             } elseif (isset($context->vars_in_scope[$var_possibilities->var_id])) {
                 $assertion_var_id = $var_possibilities->var_id;
+            } elseif (AssertionFinder::splitArgumentOffsetVarId($var_possibilities->var_id) !== null) {
+                $assertion_var_id = AssertionFinder::getArgumentOffsetVarId(
+                    $var_possibilities->var_id,
+                    $args,
+                    $statements_analyzer,
+                );
             } elseif (str_contains($var_possibilities->var_id, '->')) {
-                $exploded = explode('->', $var_possibilities->var_id);
+                $assertion_var_id = AssertionFinder::getAssertedArgumentPropertyVarId(
+                    $expr,
+                    $args,
+                    $statements_analyzer,
+                    $var_possibilities->var_id,
+                );
 
-                if (count($exploded) < 2) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            'Assert notation is malformed',
-                            new CodeLocation($statements_analyzer, $expr),
-                        ),
-                    );
+                if ($assertion_var_id === null) {
                     continue;
                 }
-
-                [$var_id, $property] = $exploded;
-
-                $var_id = is_numeric($var_id) ? (int) $var_id : $var_id;
-
-                if (!is_int($var_id) || !isset($args[$var_id])) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            'Variable ' . $var_id . ' is not an argument so cannot be asserted',
-                            new CodeLocation($statements_analyzer, $expr),
-                        ),
-                    );
-                    continue;
-                }
-
-                $arg_value = $args[$var_id]->value;
-
-                $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg_value, null, $statements_analyzer);
-
-                if (!$arg_var_id) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            'Variable being asserted as argument ' . ($var_id+1) .  ' cannot be found in local scope',
-                            new CodeLocation($statements_analyzer, $expr),
-                        ),
-                    );
-                    continue;
-                }
-
-                if (count($exploded) === 2) {
-                    $failedMessage = AssertionFinder::isPropertyImmutableOnArgument(
-                        $property,
-                        $statements_analyzer->getNodeTypeProvider(),
-                        $statements_analyzer->getCodebase()->classlike_storage_provider,
-                        $arg_value,
-                        $arg_var_id,
-                    );
-
-                    if (null !== $failedMessage) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidDocblock($failedMessage, new CodeLocation($statements_analyzer, $expr)),
-                        );
-                        continue;
-                    }
-                }
-
-                $assertion_var_id = str_replace((string) $var_id, $arg_var_id, $var_possibilities->var_id);
             }
 
             $codebase = $statements_analyzer->getCodebase();
@@ -800,10 +1880,21 @@ abstract class CallAnalyzer
                     $assertion_type_atomic = $assertion_rule->getAtomicType();
 
                     if ($assertion_type_atomic) {
-                        $assertion_type = TemplateInferredTypeReplacer::replace(
-                            new Union([$assertion_type_atomic]),
-                            $template_result,
+                        // key-of<A::B>, value-of<A::B> and A::B* stand for the literals they name
+                        $assertion_type = TypeExpander::expandUnion(
                             $codebase,
+                            TemplateInferredTypeReplacer::replace(
+                                new Union([$assertion_type_atomic]),
+                                $template_result,
+                                $codebase,
+                            ),
+                            $self_class,
+                            is_string($static_class_type) ? new TNamedObject($static_class_type) : $static_class_type,
+                            null,
+                            true,
+                            false,
+                            // a given type is `static` as is: late static only when it already is
+                            $static_class_type instanceof TNamedObject && !$static_class_type->is_static,
                         );
 
                         if (count($assertion_type->getAtomicTypes()) === 1) {
@@ -814,8 +1905,52 @@ abstract class CallAnalyzer
                                     continue;
                                 }
 
-                                $assertion_rule = $assertion_rule->setAtomicType($atomic_type);
+                                if ($assertion_type_atomic instanceof TTemplateParam
+                                    && ($assertion_rule instanceof IsIdentical
+                                        || $assertion_rule instanceof IsNotIdentical
+                                        || $assertion_rule instanceof IsLooselyEqual
+                                        || $assertion_rule instanceof IsNotLooselyEqual)
+                                ) {
+                                    // =T and !=T compare with one value of the type T stands for, not with all of them
+                                    $assertion_rule = new ($assertion_rule::class)(
+                                        $atomic_type,
+                                        AssertionFinder::getComparand(
+                                            $atomic_type,
+                                            '*' . (int) $expr->getAttribute('startFilePos')
+                                                . ':' . (int) $expr->getAttribute('endFilePos')
+                                                . ':' . $assertion_type_atomic->param_name,
+                                        ),
+                                    );
+                                } else {
+                                    $assertion_rule = $assertion_rule->setAtomicType($atomic_type);
+                                }
+
                                 $orred_rules[] = $assertion_rule;
+                            }
+                        } elseif ($assertion_rule instanceof IsType) {
+                            $asserted_type = $context->vars_in_scope[$assertion_var_id] ?? null;
+                            if ($asserted_type
+                                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                                    $codebase,
+                                    $assertion_type,
+                                    $asserted_type,
+                                )
+                            ) {
+                                IssueBuffer::maybeAdd(
+                                    new TypeDoesNotContainType(
+                                        $asserted_type->getId() . ' is not contained by '
+                                        . $assertion_type->getId(),
+                                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                                        $asserted_type->getId() . ' ' . $assertion_type->getId(),
+                                    ),
+                                    $statements_analyzer->getSuppressedIssues(),
+                                );
+                            }
+
+                            // being of a union is being of one of its types, as for a union written out
+                            // in the docblock, whether or not the variable is in scope yet
+                            foreach ($assertion_type->getAtomicTypes() as $atomic_type) {
+                                $orred_rules[] = new IsType($atomic_type);
                             }
                         } elseif (isset($context->vars_in_scope[$assertion_var_id])) {
                             $asserted_type = $context->vars_in_scope[$assertion_var_id];
@@ -838,22 +1973,6 @@ abstract class CallAnalyzer
                                 }
                                 foreach ($intersection->getAtomicTypes() as $atomic_type) {
                                     $orred_rules[] = new IsIdentical($atomic_type);
-                                }
-                            } elseif ($assertion_rule instanceof IsType) {
-                                if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                                    $codebase,
-                                    $assertion_type,
-                                    $asserted_type,
-                                )) {
-                                    IssueBuffer::maybeAdd(
-                                        new TypeDoesNotContainType(
-                                            $asserted_type->getId() . ' is not contained by '
-                                            . $assertion_type->getId(),
-                                            new CodeLocation($statements_analyzer->getSource(), $expr),
-                                            $asserted_type->getId() . ' ' . $assertion_type->getId(),
-                                        ),
-                                        $statements_analyzer->getSuppressedIssues(),
-                                    );
                                 }
                             } else {
                                 // Ignore negations and loose assertions with union types
@@ -891,16 +2010,25 @@ abstract class CallAnalyzer
                         $statements_analyzer->getCodebase(),
                     );
                 } elseif ($single_rule instanceof Falsy) {
-                    $assert_clauses = Algebra::negateFormula(
-                        FormulaGenerator::getFormula(
-                            spl_object_id($arg_value),
-                            spl_object_id($arg_value),
+                    try {
+                        $assert_clauses = FormulaGenerator::getNegatedFormula(
+                            FormulaGenerator::getFormula(
+                                spl_object_id($arg_value),
+                                spl_object_id($arg_value),
+                                $arg_value,
+                                $context->self,
+                                $statements_analyzer,
+                                $codebase,
+                            ),
                             $arg_value,
+                            spl_object_id($arg_value),
                             $context->self,
                             $statements_analyzer,
                             $codebase,
-                        ),
-                    );
+                        );
+                    } catch (ComplicatedExpressionException) {
+                        $assert_clauses = [];
+                    }
                 } elseif ($single_rule instanceof IsType
                     && $single_rule->type instanceof TTrue
                 ) {
@@ -937,10 +2065,10 @@ abstract class CallAnalyzer
             $asserted_keys[$var_id] = true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
         if ($type_assertions) {
             $template_type_map = [];
+
+            IssueBuffer::startRecording();
 
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
@@ -957,29 +2085,32 @@ abstract class CallAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $expr),
             );
 
+            $recorded_issues = IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+
+            $changes_a_type = array_any(
+                array_keys($type_assertions),
+                static fn(string $var_id): bool => !isset($context->vars_in_scope[$var_id])
+                    || !isset($op_vars_in_scope[$var_id])
+                    || $op_vars_in_scope[$var_id]->getId(true) !== $context->vars_in_scope[$var_id]->getId(true),
+            );
+
+            foreach ($recorded_issues as $recorded_issue) {
+                // a call is only redundant if every assertion it makes is
+                if ($changes_a_type
+                    && ($recorded_issue instanceof RedundantCondition
+                        || $recorded_issue instanceof RedundantConditionGivenDocblockType)
+                ) {
+                    continue;
+                }
+
+                IssueBuffer::bubbleUp($recorded_issue);
+            }
+
             foreach ($changed_var_ids as $var_id => $_) {
                 if (isset($op_vars_in_scope[$var_id])) {
-                    $first_appearance = $statements_analyzer->getFirstAppearance($var_id);
-
-                    if ($first_appearance
-                        && isset($context->vars_in_scope[$var_id])
-                        && $context->vars_in_scope[$var_id]->hasMixed()
-                    ) {
-                        if (!$context->collect_initializations
-                            && !$context->collect_mutations
-                            && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                            && (!(($parent_source = $statements_analyzer->getSource())
-                                        instanceof FunctionLikeAnalyzer)
-                                    || !$parent_source->getSource() instanceof TraitAnalyzer)
-                        ) {
-                            $codebase->analyzer->decrementMixedCount($statements_analyzer->getFilePath());
-                        }
-
-                        IssueBuffer::remove(
-                            $statements_analyzer->getFilePath(),
-                            'MixedAssignment',
-                            $first_appearance->raw_file_start,
-                        );
+                    if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasMixed()) {
+                        $statements_analyzer->removeMixedAssignments($context, $var_id);
                     }
 
                     $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);
@@ -1041,14 +2172,46 @@ abstract class CallAnalyzer
                                 = $template_result->upper_bounds_unintersectable_types;
                         }
 
-                        if (!UnionTypeComparator::isContainedBy(
+                        $is_contained_by = UnionTypeComparator::isContainedBy(
                             $statements_analyzer->getCodebase(),
                             $lower_bound_type,
                             $upper_bound_type,
                             false,
                             false,
                             $union_comparison_result,
-                        )) {
+                        );
+
+                        if ($is_contained_by
+                            && ($union_comparison_result->type_variable_lower_bounds
+                                || $union_comparison_result->type_variable_upper_bounds)
+                        ) {
+                            // the lower bound is a type variable (a class template
+                            // minted at a construction site): the containment held
+                            // by recording a bound on it, which reconciles against
+                            // the construction-site inference once the function-like
+                            // has been analyzed — as a requirement of this call
+                            foreach ($union_comparison_result->type_variable_upper_bounds as [$_, $variable_bound]) {
+                                $variable_bound->from_argument_requirement = true;
+                            }
+
+                            $statements_analyzer->type_variable_tracker->addBounds(
+                                $union_comparison_result->type_variable_lower_bounds,
+                                $union_comparison_result->type_variable_upper_bounds,
+                                $code_location,
+                                $statements_analyzer->getSuppressedIssues(),
+                            );
+                        }
+
+                        // elements that may be mixed say nothing about the type the callback takes, as for
+                        // array_map(), whose callback is not checked against them either
+                        if (!$is_contained_by
+                            && $function_id === 'array_reduce'
+                            && $lower_bound_type->hasMixed()
+                        ) {
+                            continue;
+                        }
+
+                        if (!$is_contained_by) {
                             if ($union_comparison_result->type_coerced) {
                                 if ($union_comparison_result->type_coerced_from_mixed) {
                                     IssueBuffer::maybeAdd(
@@ -1082,13 +2245,21 @@ abstract class CallAnalyzer
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
                             } else {
+                                // some of the values may be of the type the callback takes
+                                $message = 'Type ' . $lower_bound_type->getId() . ' should be a subtype of '
+                                    . $upper_bound_type->getId();
+
                                 IssueBuffer::maybeAdd(
-                                    new InvalidArgument(
-                                        'Type ' . $lower_bound_type->getId() . ' should be a subtype of '
-                                                . $upper_bound_type->getId(),
-                                        $code_location,
-                                        $function_id,
-                                    ),
+                                    UnionTypeComparator::canBeContainedBy(
+                                        $statements_analyzer->getCodebase(),
+                                        $lower_bound_type,
+                                        $upper_bound_type,
+                                        true,
+                                        true,
+                                        coerced_parts_match: true,
+                                    )
+                                        ? new PossiblyInvalidArgument($message, $code_location, $function_id)
+                                        : new InvalidArgument($message, $code_location, $function_id),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
                             }
@@ -1117,9 +2288,13 @@ abstract class CallAnalyzer
                         continue;
                     }
 
+                    // type variables of different instantiations that stand for the same type are one type
                     $equality_types = array_unique(
                         array_map(
-                            static fn($bound_with_equality) => $bound_with_equality->type->getId(),
+                            static fn($bound_with_equality) => TypeVariableTracker::resolveTypeVariables(
+                                $bound_with_equality->type,
+                                $statements_analyzer->getCodebase(),
+                            )->getId(),
                             $bounds_with_equality,
                         ),
                     );
@@ -1163,5 +2338,110 @@ abstract class CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     *
+     * @return non-empty-list<Identifier>|null
+     */
+    public static function getLiteralMethodNames(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+    ): ?array {
+        if (!$stmt->name instanceof PhpParser\Node\Expr) {
+            return null;
+        }
+
+        $name_type = $statements_analyzer->node_data->getType($stmt->name);
+
+        if (!$name_type) {
+            return null;
+        }
+
+        $names = [];
+
+        foreach ($name_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString) {
+                return null;
+            }
+
+            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+        }
+
+        return $names;
+    }
+
+    /**
+     * The value naming the method of a call (`$object->$name()`, `A::$name()`) chooses the code it runs, like the name
+     * of `$name()` or the method of `[$object, $name]()`.
+     */
+    public static function addMethodNameSink(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        PhpParser\Node\Expr $name,
+        Context $context,
+    ): void {
+        $taint_flow_graph = $statements_analyzer->taint_flow_graph;
+        $name_type = $statements_analyzer->node_data->getType($name);
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!$taint_flow_graph
+            || $name_type === null
+            || $name_type->parent_nodes === []
+            || !self::canBeMethodName($name_type)
+            || $codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
+        ) {
+            return;
+        }
+
+        $sink = DataFlowNode::getForCallableArg(
+            'dynamic-method-call',
+            'variable-method-call',
+            0,
+            new CodeLocation($statements_analyzer->getSource(), $name),
+            TaintKind::INPUT_CALLABLE,
+        );
+
+        $taint_flow_graph->addSink($sink);
+
+        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0) {
+            $taint_flow_graph->addSource($sink->setTaints($taints));
+        }
+
+        foreach ($name_type->parent_nodes as $parent_node) {
+            $taint_flow_graph->addPath($parent_node, $sink, 'call', $added_taints, $removed_taints);
+        }
+    }
+
+    /**
+     * PHP throws before the call for a method name that is not a string, objects with `__toString()` included.
+     *
+     * @psalm-pure
+     */
+    private static function canBeMethodName(Union $name_type): bool
+    {
+        foreach ($name_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TArray
+                && !$atomic instanceof TKeyedArray
+                && !$atomic instanceof TNamedObject
+                && !$atomic instanceof TObject
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TBool
+                && !$atomic instanceof TInt
+                && !$atomic instanceof TFloat
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -14,9 +14,11 @@ use UnexpectedValueException;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
-use function filemtime;
+use function hash;
+use function hash_file;
 use function in_array;
 use function is_dir;
+use function is_file;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -40,14 +42,54 @@ class FileProvider
      */
     protected array $open_files_paths = [];
 
+    /**
+     * The contents that an editor has for the file, or with $go_to_source those on disk
+     *
+     * @psalm-external-mutation-free
+     */
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
-        if (!$go_to_source && isset($this->temp_files[$file_path])) {
-            return $this->temp_files[$file_path]['content'];
+        if (!$go_to_source) {
+            if (isset($this->temp_files[$file_path])) {
+                return $this->temp_files[$file_path]['content'];
+            }
+
+            if (isset(self::$open_files[$file_path])) {
+                return self::$open_files[$file_path];
+            }
+        }
+
+        /** @psalm-suppress ImpureFunctionCall */
+        if (!file_exists($file_path)) {
+            throw new UnexpectedValueException('File ' . $file_path . ' should exist to get contents');
+        }
+
+        /** @psalm-suppress ImpureFunctionCall */
+        if (is_dir($file_path)) {
+            throw new UnexpectedValueException('File ' . $file_path . ' is a directory');
+        }
+
+        /** @psalm-suppress ImpureFunctionCall */
+        $file_contents = (string) file_get_contents($file_path);
+
+        if (!isset($this->open_files_paths[$file_path])) {
+            self::$open_files[$file_path] = $file_contents;
+        }
+
+        return $file_contents;
+    }
+
+    /**
+     * The xxh128 hash of what getContents() returns, which a file read from disk is not kept for.
+     */
+    public function getContentsHash(string $file_path): string
+    {
+        if (isset($this->temp_files[$file_path])) {
+            return hash('xxh128', $this->temp_files[$file_path]['content']);
         }
 
         if (isset(self::$open_files[$file_path])) {
-            return self::$open_files[$file_path];
+            return hash('xxh128', self::$open_files[$file_path]);
         }
 
         if (!file_exists($file_path)) {
@@ -58,11 +100,13 @@ class FileProvider
             throw new UnexpectedValueException('File ' . $file_path . ' is a directory');
         }
 
-        $file_contents = (string) file_get_contents($file_path);
+        $hash = hash_file('xxh128', $file_path);
 
-        self::$open_files[$file_path] = $file_contents;
+        if ($hash === false) {
+            throw new UnexpectedValueException('File ' . $file_path . ' could not be read');
+        }
 
-        return $file_contents;
+        return $hash;
     }
 
     public function setContents(string $file_path, string $file_contents): void
@@ -81,6 +125,9 @@ class FileProvider
         file_put_contents($file_path, $file_contents);
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function setOpenContents(string $file_path, ?string $file_contents = null): void
     {
         if (isset(self::$open_files[$file_path])) {
@@ -88,15 +135,9 @@ class FileProvider
         }
     }
 
-    public function getModifiedTime(string $file_path): int
-    {
-        if (!file_exists($file_path)) {
-            throw new UnexpectedValueException('File should exist to get modified time');
-        }
-
-        return (int) filemtime($file_path);
-    }
-
+    /**
+     * @psalm-external-mutation-free
+     */
     public function addTemporaryFileChanges(string $file_path, string $new_content, ?int $version = null): void
     {
         if (isset($this->temp_files[$file_path]) &&
@@ -112,27 +153,81 @@ class FileProvider
         ];
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function removeTemporaryFileChanges(string $file_path): void
     {
         unset($this->temp_files[$file_path]);
     }
 
+    /**
+     * @return array<string, string>
+     */
     public function getOpenFilesPath(): array
     {
         return $this->open_files_paths;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function openFile(string $file_path): void
     {
         self::$open_files[$file_path] = $this->getContents($file_path, true);
         $this->open_files_paths[$file_path] = $file_path;
     }
 
+    /**
+     * Replaces the text that an editor has for its open files by the one on disk, where they differ
+     *
+     * @return list<string> the files that differ
+     */
+    public function useDiskContents(): array
+    {
+        $replaced = [];
+
+        foreach ($this->open_files_paths as $file_path) {
+            if (!is_file($file_path)) {
+                continue;
+            }
+
+            $contents = (string) file_get_contents($file_path);
+
+            if ($contents !== $this->getContents($file_path)) {
+                $replaced[] = $file_path;
+                self::$open_files[$file_path] = $contents;
+                unset($this->temp_files[$file_path]);
+            }
+        }
+
+        return $replaced;
+    }
+
+    /**
+     * Drops the contents read from disk, so that the next read gets what the file holds now. A file open in the editor
+     * keeps the contents of the editor.
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function forgetContents(string $file_path): void
+    {
+        if (!isset($this->open_files_paths[$file_path])) {
+            unset(self::$open_files[$file_path]);
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
     public function isOpen(string $file_path): bool
     {
         return isset($this->temp_files[$file_path]) || isset(self::$open_files[$file_path]);
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function closeFile(string $file_path): void
     {
         unset(

@@ -5,15 +5,118 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
+use function implode;
+use function range;
+use function sort;
+
+use const DIRECTORY_SEPARATOR;
+use const SORT_STRING;
 
 final class CastTest extends TestCase
 {
+    use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
-    #[Override]
-    public function providerValidCodeParse(): iterable
+    /**
+     * @param list<int> $values
+     * @psalm-pure
+     */
+    private static function sortedLiteralUnion(array $values, string $prefix, string $suffix): string
     {
+        $literals = array_map(static fn(int $value): string => $prefix . $value . $suffix, $values);
+        sort($literals, SORT_STRING);
+
+        return implode('|', $literals);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    public static function providerValidCodeParse(): iterable
+    {
+        yield 'templateBoundedByAClassAndIntersectedWithStringableCastsToString' => [
+            'code' => '<?php
+                interface Foo {}
+
+                /**
+                 * @template T as Foo
+                 * @param T&Stringable $n
+                 */
+                function cast($n): string {
+                    return (string) $n;
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'templateBoundedByObjectAndIntersectedWithStringableCastsToString' => [
+            'code' => '<?php
+                /**
+                 * @template T as object
+                 * @param T&Stringable $n
+                 */
+                function cast($n): string {
+                    return (string) $n;
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'intCastOfStringNotRepresentableAsInt' => [
+            'code' => '<?php
+                $a = (int) "1e999";
+                $b = (int) "9223372036854775807";
+                $c = (int) "1e3";
+                $d = (float) "1e999";',
+            'assertions' => [
+                '$a===' => 'int',
+                '$b===' => '9223372036854775807',
+                '$c===' => '1000',
+                '$d===' => 'float(INF)',
+            ],
+        ];
+
+        yield 'arithmeticOnDigitStringOutsideIntRangeIsFloat' => [
+            'code' => '<?php
+                $a = "99999999999999999999" + 1;
+                $b = "9223372036854775807" - 1;',
+            'assertions' => [
+                '$a===' => 'float',
+                '$b===' => 'int',
+            ],
+        ];
+
+        yield 'castOfAnIntersectionToStringIsWhatTheNarrowestToStringReturns' => [
+            'code' => '<?php
+                interface PlainString {
+                    public function __toString(): string;
+                }
+
+                interface NumericString {
+                    /** @return numeric-string */
+                    public function __toString(): string;
+                }
+
+                /** @var PlainString&NumericString $a */
+                $a = null;
+                $fromPlainFirst = (string) $a;
+
+                /** @var NumericString&PlainString $b */
+                $b = null;
+                $fromNumericFirst = (string) $b;',
+            'assertions' => [
+                '$fromPlainFirst===' => 'numeric-string',
+                '$fromNumericFirst===' => 'numeric-string',
+            ],
+        ];
+
         yield 'castOfFloatLiteralsToIntOnlyFoldsThoseInTheRangeOfAnInt' => [
             'code' => '<?php
                 $tooBig = (int) 1e30;
@@ -82,6 +185,7 @@ final class CastTest extends TestCase
                 $interpolated = "$n";
                 $interpolatedInBraces = "{$n}!";
                 $cast = (string) NAN;
+                $strval = strval(NAN);
                 $globalCast = (string) GLOBAL_NAN;
                 $constCast = (string) A::NOT_A_NUMBER;
                 $constant = A::NOT_A_NUMBER;
@@ -90,6 +194,7 @@ final class CastTest extends TestCase
                 '$interpolated===' => "'NAN'",
                 '$interpolatedInBraces===' => "'NAN!'",
                 '$cast===' => "'NAN'",
+                '$strval===' => "'NAN'",
                 '$globalCast===' => "'NAN'",
                 '$constCast===' => "'NAN'",
                 '$constInterpolated===' => "'NAN'",
@@ -143,7 +248,8 @@ final class CastTest extends TestCase
                 $interpolated = "$n";
                 $globalBig = (string) GLOBAL_BIG;
                 $constBig = (string) A::BIG;
-                $constInfinite = (string) A::INFINITE;',
+                $constInfinite = (string) A::INFINITE;
+                $strval = strval(1e30);',
             'assertions' => [
                 '$infinite===' => "'INF'",
                 '$negativelyInfinite===' => "'-INF'",
@@ -153,9 +259,99 @@ final class CastTest extends TestCase
                 '$globalBig===' => "'1.0E+30'",
                 '$constBig===' => "'1.0E+30'",
                 '$constInfinite===' => "'INF'",
+                '$strval===' => "'1.0E+30'",
             ],
         ];
 
+        yield 'strvalAndInterpolationConvertLikeAStringCast' => [
+            'code' => '<?php
+                /**
+                 * @param int<0, 2> $range
+                 * @param non-empty-lowercase-string $lower
+                 */
+                function f(int $int, ?int $nullable, bool $bool, int $range, string $lower): void {
+                    $cast = (string) $int;
+                    $strval = strval($int);
+                    $interpolated = "$int";
+                    /** @psalm-check-type-exact $cast = decimal-int-string */
+                    /** @psalm-check-type-exact $strval = decimal-int-string */
+                    /** @psalm-check-type-exact $interpolated = decimal-int-string */
+                    $nullable_strval = strval($nullable);
+                    $nullable_interpolated = "{$nullable}";
+                    /** @psalm-check-type-exact $nullable_strval = \'\'|decimal-int-string */
+                    /** @psalm-check-type-exact $nullable_interpolated = \'\'|decimal-int-string */
+                    $bool_strval = strval($bool);
+                    /** @psalm-check-type-exact $bool_strval = \'\'|\'1\' */
+                    $range_strval = strval($range);
+                    $range_interpolated = "$range";
+                    /** @psalm-check-type-exact $range_strval = \'0\'|\'1\'|\'2\' */
+                    /** @psalm-check-type-exact $range_interpolated = \'0\'|\'1\'|\'2\' */
+                    $lower_strval = strval($lower);
+                    $lower_interpolated = "$lower";
+                    /** @psalm-check-type-exact $lower_strval = non-empty-lowercase-string */
+                    /** @psalm-check-type-exact $lower_interpolated = non-empty-lowercase-string */
+                    $five = strval(5);
+                    /** @psalm-check-type-exact $five = \'5\' */
+                    $concatenated = "id $int";
+                    /** @psalm-check-type-exact $concatenated = non-falsy-string */
+                }
+            ',
+        ];
+        yield 'closureCastToArrayIsAListOfTheClosure' => [
+            'code' => '<?php
+                /**
+                 * @param Closure(string): void|non-empty-list<Closure(string): void> $writers
+                 */
+                function write_to(mixed $writers, string $message): void {
+                    $writers = (array) $writers;
+                    $writers[0]($message);
+                }
+
+                $closure = static fn(): int => 1;
+                $cast = (array) $closure;
+            ',
+            'assertions' => [
+                '$cast===' => 'list{Closure[pure]():1}',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'floatIsCastToANonNumericStringWhenInfiniteOrNotANumber' => [
+            'code' => '<?php
+                /** @param numeric $numeric */
+                function f(float $float, $numeric): void {
+                    $cast = (string) $float;
+                    $strval = strval($float);
+                    $interpolated = "$float";
+                    $numeric_strval = strval($numeric);
+                    $literal = strval(1.5);
+                    /** @psalm-check-type-exact $cast = non-empty-string */
+                    /** @psalm-check-type-exact $strval = non-empty-string */
+                    /** @psalm-check-type-exact $interpolated = non-empty-string */
+                    /** @psalm-check-type-exact $numeric_strval = non-empty-string */
+                    /** @psalm-check-type-exact $literal = \'1.5\' */
+                }
+
+                f(INF, NAN);
+            ',
+        ];
+        yield 'strvalOfAnObjectIsWhatItsToStringReturns' => [
+            'code' => '<?php
+                final class Name {
+                    /** @return lowercase-string */
+                    public function __toString(): string {
+                        return "name";
+                    }
+                }
+
+                function f(Name $name): void {
+                    $cast = (string) $name;
+                    $strval = strval($name);
+                    /** @psalm-check-type-exact $cast = lowercase-string */
+                    /** @psalm-check-type-exact $strval = lowercase-string */
+                }
+            ',
+        ];
         yield 'voidCastDiscardsValueWithoutError' => [
             'code' => '<?php
                 $x = strlen("hello");
@@ -167,34 +363,45 @@ final class CastTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.5',
         ];
-        yield 'SKIPPED-castFalseOrIntToInt' => [
+        yield 'voidCastDiscardsValueWithoutErrorOnPhp86' => [
+            'code' => '<?php
+                $x = strlen("hello");
+                (void) $x;
+                (void) strlen("world");
+                echo "reachable";
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.6',
+        ];
+        yield 'castFalseOrIntToInt' => [
             'code' => '<?php
                 /** @var false|int<10, 20> */
                 $intOrFalse = 10;
                 $int = (int) $intOrFalse;
             ',
             'assertions' => [
-                '$int===' => '0|int<10, 20>',
+                '$int===' => 'int<0, 20>',
             ],
         ];
-        yield 'SKIPPED-castTrueOrIntToInt' => [
+        yield 'castTrueOrIntToInt' => [
             'code' => '<?php
                 /** @var true|int<10, 20> */
                 $intOrTrue = 10;
                 $int = (int) $intOrTrue;
             ',
             'assertions' => [
-                '$int===' => '1|int<10, 20>',
+                '$int===' => 'int<1, 20>',
             ],
         ];
-        yield 'SKIPPED-castBoolOrIntToInt' => [
+        yield 'castBoolOrIntToInt' => [
             'code' => '<?php
                 /** @var bool|int<10, 20> */
                 $intOrBool = 10;
                 $int = (int) $intOrBool;
             ',
             'assertions' => [
-                '$int===' => '0|1|int<10, 20>',
+                '$int===' => 'int<0, 20>',
             ],
         ];
         yield 'castObjectWithPropertiesToArray' => [
@@ -215,6 +422,330 @@ final class CastTest extends TestCase
             'assertions' => [
                 '$string===' => "'-1'|'-2'|'-3'|'-4'|'-5'|'0'|'1'|'2'|'3'",
             ],
+        ];
+        yield 'castIntRangeKeepsLiteralsUpToTheLiteralLimit' => [
+            'code' => '<?php
+                /**
+                 * @var int<1, 128> $widest
+                 * @var int<1, 129> $tooWide
+                 */
+                $string = (string) $widest;
+                $wideString = (string) $tooWide;
+                $float = (float) $widest;
+                $wideFloat = (float) $tooWide;
+            ',
+            'assertions' => [
+                '$string===' => self::sortedLiteralUnion(range(1, 128), "'", "'"),
+                '$wideString===' => 'decimal-int-string',
+                '$float===' => self::sortedLiteralUnion(range(1, 128), 'float(', ')'),
+                '$wideFloat===' => 'float',
+            ],
+        ];
+        yield 'castOfAnIntRangeComparedInALoop' => [
+            'code' => '<?php
+                /**
+                 * @var int $code
+                 * @var string $line
+                 */
+                while (true) {
+                    if ($code < 100 || $code > 599 || $line !== (string) $code) {
+                        continue;
+                    }
+
+                    $matched = $line;
+                    break;
+                }
+            ',
+            'assertions' => [
+                '$matched===' => 'decimal-int-string',
+            ],
+        ];
+        yield 'arrayCastToStringIsTheArrayLiteral' => [
+            'code' => '<?php
+                /**
+                 * @param array<string> $arr
+                 * @param list{1, 2} $tuple
+                 * @param non-empty-array<int, string> $non_empty
+                 * @param list<int> $list
+                 */
+                function f(array $arr, array $tuple, array $non_empty, array $list): void {
+                    $cast = (string) $arr;
+                    $interpolated = "$arr";
+                    $prefixed = "A: $arr";
+                    /** @psalm-check-type-exact $cast = \'Array\' */
+                    /** @psalm-check-type-exact $interpolated = \'Array\' */
+                    /** @psalm-check-type-exact $prefixed = \'A: Array\' */
+                    $tuple_cast = (string) $tuple;
+                    $tuple_interpolated = "$tuple";
+                    /** @psalm-check-type-exact $tuple_cast = \'Array\' */
+                    /** @psalm-check-type-exact $tuple_interpolated = \'Array\' */
+                    $non_empty_cast = (string) $non_empty;
+                    $list_interpolated = "$list";
+                    /** @psalm-check-type-exact $non_empty_cast = \'Array\' */
+                    /** @psalm-check-type-exact $list_interpolated = \'Array\' */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['InvalidCast'],
+        ];
+        yield 'arrayAmongOtherTypesAddsTheArrayLiteralToTheCast' => [
+            'code' => '<?php
+                /**
+                 * @param array<string>|false $array_or_false
+                 * @param array<string>|int $array_or_int
+                 */
+                function f($array_or_false, $array_or_int): void {
+                    $interpolated = "$array_or_false";
+                    $cast = (string) $array_or_int;
+                    /** @psalm-check-type-exact $interpolated = \'\'|\'Array\' */
+                    /** @psalm-check-type-exact $cast = \'Array\'|decimal-int-string */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['PossiblyInvalidCast'],
+        ];
+        yield 'arrayBoundOfTemplateIsCastToTheArrayLiteral' => [
+            'code' => '<?php
+                /**
+                 * @template T of array<string>
+                 * @param T $array
+                 */
+                function f(array $array): void {
+                    $cast = (string) $array;
+                    $interpolated = "x$array";
+                    /** @psalm-check-type-exact $cast = \'Array\' */
+                    /** @psalm-check-type-exact $interpolated = \'xArray\' */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['InvalidCast'],
+        ];
+        yield 'interpolationOfEmptyStringsIsTheEmptyString' => [
+            'code' => '<?php
+                $empty1 = "";
+                $empty2 = "";
+                $both = "$empty1$empty2";
+                $one = "{$empty1}";
+            ',
+            'assertions' => [
+                '$both===' => "''",
+                '$one===' => "''",
+            ],
+        ];
+        yield 'interpolationWithANonEmptyPartIsNonEmpty' => [
+            'code' => '<?php
+                /**
+                 * @param non-empty-string $non_empty
+                 * @param int|null $nullable
+                 */
+                function f(string $non_empty, string $string, int $int, ?int $nullable): void {
+                    $first = "$non_empty$string";
+                    $last = "$string$non_empty";
+                    $int_part = "$string$int";
+                    $single = "$non_empty";
+                    /** @psalm-check-type-exact $first = non-empty-string */
+                    /** @psalm-check-type-exact $last = non-empty-string */
+                    /** @psalm-check-type-exact $int_part = non-empty-string */
+                    /** @psalm-check-type-exact $single = non-empty-string */
+                    $maybe_empty = "$string$string";
+                    $nullable_part = "$string$nullable";
+                    /** @psalm-check-type-exact $maybe_empty = string */
+                    /** @psalm-check-type-exact $nullable_part = string */
+                }
+            ',
+        ];
+        yield 'interpolationOfAToStringReturningATemplate' => [
+            'code' => '<?php
+                /** @template T of string */
+                final class Wrapper {
+                    /** @param T $value */
+                    public function __construct(private string $value) {}
+
+                    /** @return T */
+                    public function __toString(): string {
+                        return $this->value;
+                    }
+                }
+
+                /** @param Wrapper<string> $wrapper */
+                function f(Wrapper $wrapper): void {
+                    $wrapped = "[{$wrapper}]";
+                    $twice = "{$wrapper}{$wrapper}";
+                    /** @psalm-check-type-exact $wrapped = non-falsy-string */
+                    /** @psalm-check-type-exact $twice = string */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'interpolationWithClassStringUnionStaysNonEmpty' => [
+            'code' => '<?php
+                /**
+                 * @template T of object
+                 * @param class-string<T>|\'foo\'|\'bar\' $class
+                 */
+                function f(string $class): void {
+                    $prefixed = "x$class";
+                    /** @psalm-check-type-exact $prefixed = non-falsy-string */
+                }
+            ',
+        ];
+        yield 'arrayOrObjectCastToStringStaysAString' => [
+            'code' => '<?php
+                /** @param array<array-key, mixed>|object $value */
+                function f($value): void {
+                    $cast = (string) $value;
+                    $interpolated = "$value";
+                    $prefixed = "x$value";
+                    /** @psalm-check-type-exact $cast = string */
+                    /** @psalm-check-type-exact $interpolated = string */
+                    /** @psalm-check-type-exact $prefixed = non-falsy-string */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['InvalidCast'],
+        ];
+        yield 'objectAmongOtherTypesIsCastToAString' => [
+            'code' => '<?php
+                /**
+                 * @param object|int $object_or_int
+                 * @param array<array-key, mixed>|object|int $anything
+                 */
+                function f($object_or_int, $anything, string $suffix): void {
+                    $cast = (string) $object_or_int;
+                    $anything_cast = (string) $anything;
+                    $interpolated = "{$object_or_int}{$suffix}";
+                    $anything_interpolated = "{$anything}{$suffix}";
+                    $prefixed = "x{$object_or_int}";
+                    /** @psalm-check-type-exact $cast = string */
+                    /** @psalm-check-type-exact $anything_cast = string */
+                    /** @psalm-check-type-exact $interpolated = string */
+                    /** @psalm-check-type-exact $anything_interpolated = string */
+                    /** @psalm-check-type-exact $prefixed = non-falsy-string */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['InvalidCast', 'PossiblyInvalidCast'],
+        ];
+        yield 'interpolationWithANeverPartIsNever' => [
+            'code' => '<?php
+                final class NeverString {
+                    /** @return never */
+                    public function __toString(): string {
+                        throw new Exception();
+                    }
+                }
+
+                function single(NeverString $v): never {
+                    return "$v";
+                }
+
+                function prefixed(NeverString $v): never {
+                    return "x$v";
+                }
+
+                function suffixed(NeverString $v, string $s): never {
+                    return "$s{$v}y";
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['NoValue'],
+            'php_version' => '8.1',
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    public static function providerInvalidCodeParse(): iterable
+    {
+        yield 'redundantCastNamesTheCastOperator' => [
+            'code' => '<?php
+                function f(int $i): int {
+                    return (int) $i;
+                }',
+            'error_message' => 'Redundant cast (int) applied to int',
+        ];
+
+        yield 'redundantCastShowsTheRefinedType' => [
+            'code' => '<?php
+                function f(string $s): string {
+                    if ($s === "") {
+                        return "";
+                    }
+                    return (string) $s;
+                }',
+            'error_message' => 'Redundant cast (string) applied to non-empty-string',
+        ];
+
+        yield 'redundantCastGivenDocblockTypeShowsTheRefinedType' => [
+            'code' => '<?php
+                /** @param non-empty-string $s */
+                function f($s): string {
+                    return (string) $s;
+                }',
+            'error_message' => 'Redundant cast (string) applied to non-empty-string given docblock-provided type',
+        ];
+
+        yield 'redundantBoolCastOnTrue' => [
+            'code' => '<?php
+                function f(bool $b): bool {
+                    if ($b) {
+                        return (bool) $b;
+                    }
+                    return false;
+                }',
+            'error_message' => 'Redundant cast (bool) applied to true',
+        ];
+
+        yield 'redundantBoolCastOnFalse' => [
+            'code' => '<?php
+                function f(bool $b): bool {
+                    if (!$b) {
+                        return (bool) $b;
+                    }
+                    return true;
+                }',
+            'error_message' => 'Redundant cast (bool) applied to false',
+        ];
+
+        yield 'unsetCastIsRemovedInPhpEight' => [
+            'code' => '<?php
+                $foo = 1;
+                (unset) $foo;',
+            'error_message' => 'UnrecognizedExpression - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:3:17 - The (unset) cast was removed in PHP 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'arrayCastToStringIsInvalid' => [
+            'code' => '<?php
+                /** @param array<string> $arr */
+                function f(array $arr): string {
+                    return (string) $arr;
+                }',
+            'error_message' => 'InvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:4:37 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'arrayOrIntCastToStringIsPossiblyInvalid' => [
+            'code' => '<?php
+                /** @param array<string>|int $arr */
+                function f($arr): string {
+                    return "$arr";
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:4:29 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'arrayInterpolatedWithAPrefixIsInvalid' => [
+            'code' => '<?php
+                /** @param list{1, 2} $tuple */
+                function f(array $tuple): string {
+                    return "A: $tuple";
+                }',
+            'error_message' => 'InvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:4:32 - list{1, 2} cannot be cast to string',
         ];
     }
 }

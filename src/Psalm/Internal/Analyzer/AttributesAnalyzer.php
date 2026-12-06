@@ -16,9 +16,11 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Issue\InvalidAttribute;
+use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
@@ -29,7 +31,6 @@ use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_shift;
-use function array_values;
 use function assert;
 use function count;
 use function strtolower;
@@ -74,6 +75,8 @@ final class AttributesAnalyzer
             }
         }
 
+        self::reportPlaceholders($source, $attribute_groups, $suppressed_issues);
+
         foreach (self::iterateAttributeNodes($attribute_groups) as $attribute) {
             $fq_attribute_name = self::getFqAttributeName($source, $attribute);
 
@@ -81,7 +84,7 @@ final class AttributesAnalyzer
             $attribute_name_location = new CodeLocation($source, $attribute->name);
 
             // only the storage read resolves an alias: PHP checks repetition by the written name
-            $attribute_class_storage = $codebase->classlikes->classExists($fq_attribute_name)
+            $attribute_class_storage = $codebase->classlikes->classExists($fq_attribute_name, null, $context)
                 ? $codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($fq_attribute_name),
                 )
@@ -96,14 +99,17 @@ final class AttributesAnalyzer
                 $suppressed_issues,
             );
 
-            self::analyzeAttributeConstruction(
-                $source,
-                $context,
-                $fq_attribute_name,
-                $attribute,
-                $suppressed_issues,
-                $storage instanceof ClassLikeStorage ? $storage : null,
-            );
+            // the placeholders are gone from the arguments, which PHP never passes
+            if ($attribute->getAttribute(PartialApplicationVisitor::PLACEHOLDER_IN_ATTRIBUTE) !== true) {
+                self::analyzeAttributeConstruction(
+                    $source,
+                    $context,
+                    $fq_attribute_name,
+                    $attribute,
+                    $suppressed_issues,
+                    $storage instanceof ClassLikeStorage ? $storage : null,
+                );
+            }
 
             if (($attribute_class_flags & GlobalAttribute::IS_REPEATABLE) === 0) {
                 // Not IS_REPEATABLE
@@ -160,6 +166,31 @@ final class AttributesAnalyzer
         }
     }
 
+    /**
+     * Reports the argument placeholders PHP rejects in attributes, on every target (including those with no other
+     * attribute checks)
+     *
+     * @param array<array-key, AttributeGroup> $attribute_groups
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public static function reportPlaceholders(
+        SourceAnalyzer $source,
+        array $attribute_groups,
+        array $suppressed_issues,
+    ): void {
+        foreach (self::iterateAttributeNodes($attribute_groups) as $attribute) {
+            if ($attribute->getAttribute(PartialApplicationVisitor::PLACEHOLDER_IN_ATTRIBUTE) === true) {
+                IssueBuffer::maybeAdd(
+                    new ParseError(
+                        'Cannot create Closure as attribute argument',
+                        new CodeLocation($source, $attribute),
+                    ),
+                    $suppressed_issues,
+                );
+            }
+        }
+    }
+
     private static function getFqAttributeName(SourceAnalyzer $source, Attribute $attribute): string
     {
         return $attribute->name instanceof FullyQualified
@@ -184,8 +215,7 @@ final class AttributesAnalyzer
             $source,
             $fq_attribute_name,
             $attribute_name_location,
-            null,
-            null,
+            $context,
             $suppressed_issues,
             new ClassLikeNameOptions(
                 false,
@@ -248,11 +278,17 @@ final class AttributesAnalyzer
         $statements_analyzer = new StatementsAnalyzer(
             $source,
             new NodeDataProvider(),
+            false,
         );
-        $statements_analyzer->addSuppressedIssues(array_values($suppressed_issues));
+        // keep the char-offset keys so --find-unused-psalm-suppress can mark
+        // these suppressions as used (array_values would turn them into a list,
+        // which addSuppressedIssues re-keys by issue name, defeating the check)
+        $statements_analyzer->addSuppressedIssues($suppressed_issues);
 
         $had_returned = $context->has_returned;
         $context->has_returned = false;
+        $was_inside_attribute = $context->inside_attribute;
+        $context->inside_attribute = true;
 
         IssueBuffer::startRecording();
         $statements_analyzer->analyze(
@@ -261,6 +297,7 @@ final class AttributesAnalyzer
             strtolower($fq_attribute_name) === "attribute" ? new Context() : $context,
         );
         $context->has_returned = $had_returned;
+        $context->inside_attribute = $was_inside_attribute;
 
         $issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
@@ -318,7 +355,18 @@ final class AttributesAnalyzer
                     return GlobalAttribute::TARGET_ALL; // Fall back to default if it's invalid
                 }
 
-                return $first_arg_type->getSingleIntLiteral()->value;
+                $flags = $first_arg_type->getSingleIntLiteral()->value;
+
+                // the stub declares the targets of the latest PHP: #[\Override] reached class constants in 8.6
+                // (RFC override_constants)
+                if ($fq_attribute_name === 'Override'
+                    && $attribute_class_storage->user_defined === false
+                    && $source->getCodebase()->analysis_php_version_id < 8_06_00
+                ) {
+                    $flags &= ~GlobalAttribute::TARGET_CLASS_CONSTANT;
+                }
+
+                return $flags;
             }
         }
 
@@ -334,8 +382,9 @@ final class AttributesAnalyzer
     }
 
     /**
-     * @param iterable<AttributeGroup> $attribute_groups
+     * @param iterable[_]<AttributeGroup> $attribute_groups
      * @return Generator<int, Attribute>
+     * @psalm-capabilities read-props
      */
     private static function iterateAttributeNodes(iterable $attribute_groups): Generator
     {
@@ -396,7 +445,7 @@ final class AttributesAnalyzer
         }
 
         $arg_type = $statements_analyzer->getNodeTypeProvider()->getType($arg->value);
-        if ($arg_type === null || !$arg_type->isSingle() || !$arg_type->hasLiteralString()) {
+        if ($arg_type === null || !$arg_type->isSingleAtomic() || !$arg_type->hasLiteralString()) {
             return;
         }
 

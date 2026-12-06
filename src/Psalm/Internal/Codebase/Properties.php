@@ -5,20 +5,28 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
-use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\PropertyExistenceProvider;
 use Psalm\Internal\Provider\PropertyTypeProvider;
 use Psalm\Internal\Provider\PropertyVisibilityProvider;
 use Psalm\StatementsSource;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function explode;
 use function ltrim;
+use function str_starts_with;
+use function strlen;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -27,8 +35,6 @@ use function strtolower;
  */
 final class Properties
 {
-    public bool $collect_locations = false;
-
     public PropertyExistenceProvider $property_existence_provider;
 
     public PropertyTypeProvider $property_type_provider;
@@ -38,7 +44,6 @@ final class Properties
 
     public function __construct(
         private readonly ClassLikeStorageProvider $classlike_storage_provider,
-        public FileReferenceProvider $file_reference_provider,
         private readonly ClassLikes $classlikes,
     ) {
         $this->property_existence_provider = new PropertyExistenceProvider();
@@ -50,6 +55,7 @@ final class Properties
      * Whether or not a given property exists
      */
     public function propertyExists(
+        Codebase $codebase,
         string $property_id,
         bool $read_mode,
         ?StatementsSource $source = null,
@@ -87,74 +93,32 @@ final class Properties
             && $context
             && $context->self !== $fq_class_name
             && !$context->collect_initializations
-            && !$context->collect_mutations
         ) {
-            if ($context->calling_method_id) {
-                $this->file_reference_provider->addMethodReferenceToClass(
-                    $context->calling_method_id,
-                    $fq_class_name_lc,
-                );
-            } else {
-                $this->file_reference_provider->addNonMethodReferenceToClass(
-                    $source->getFilePath(),
-                    $fq_class_name_lc,
-                );
-            }
+            $codebase->addReferenceToClass($fq_class_name_lc, $code_location, $context, $source->getFilePath());
         }
 
         if (isset($class_storage->declaring_property_ids[$property_name])) {
             $declaring_property_class = strtolower($class_storage->declaring_property_ids[$property_name]);
 
-            if ($context && $context->calling_method_id) {
-                $this->file_reference_provider->addMethodReferenceToClassMember(
-                    $context->calling_method_id,
-                    $declaring_property_class . '::$' . $property_name,
-                    false,
-                );
-
-                if ($read_mode) {
-                    $this->file_reference_provider->addMethodReferenceToClassProperty(
-                        $context->calling_method_id,
-                        $declaring_property_class . '::$' . $property_name,
-                    );
-                }
-            } elseif ($source) {
-                $this->file_reference_provider->addFileReferenceToClassMember(
-                    $source->getFilePath(),
-                    $declaring_property_class . '::$' . $property_name,
-                    false,
-                );
-
-                if ($read_mode) {
-                    $this->file_reference_provider->addFileReferenceToClassProperty(
-                        $source->getFilePath(),
-                        $declaring_property_class . '::$' . $property_name,
-                    );
-                }
-            }
-
-            if ($this->collect_locations && $code_location) {
-                $this->file_reference_provider->addCallingLocationForClassProperty(
-                    $code_location,
-                    $declaring_property_class . '::$' . $property_name,
-                );
-            }
+            $codebase->addReferenceToProperty(
+                $declaring_property_class,
+                $property_name,
+                $read_mode,
+                $code_location,
+                $context,
+                $source?->getFilePath(),
+            );
 
             return true;
         }
 
-        if ($context && $context->calling_method_id) {
-            $this->file_reference_provider->addMethodReferenceToMissingClassMember(
-                $context->calling_method_id,
-                $fq_class_name_lc . '::$' . $property_name,
-            );
-        } elseif ($source) {
-            $this->file_reference_provider->addFileReferenceToMissingClassMember(
-                $source->getFilePath(),
-                $fq_class_name_lc . '::$' . $property_name,
-            );
-        }
-
+        $codebase->addReferenceToMissingProperty(
+            $fq_class_name_lc,
+            $property_name,
+            $code_location,
+            $context,
+            $source?->getFilePath(),
+        );
         return false;
     }
 
@@ -219,6 +183,9 @@ final class Properties
         return null;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public function getStorage(string $property_id): PropertyStorage
     {
         // remove leading backslash if it exists
@@ -240,6 +207,9 @@ final class Properties
         throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     public function hasStorage(string $property_id): bool
     {
         // remove leading backslash if it exists
@@ -299,13 +269,20 @@ final class Properties
         }
 
         if ($storage->type) {
+            $pseudo_property_type = $this->getPseudoTypeOfProperty($class_storage, $property_name, $property_set);
+
+            if ($pseudo_property_type !== null) {
+                return $pseudo_property_type;
+            }
+
             if ($property_set) {
-                if (isset($class_storage->pseudo_property_set_types['$'.$property_name])) {
-                    return $class_storage->pseudo_property_set_types['$'.$property_name];
-                }
-            } else {
-                if (isset($class_storage->pseudo_property_get_types['$'.$property_name])) {
-                    return $class_storage->pseudo_property_get_types['$'.$property_name];
+                $setter_param_type = $storage->hook_set?->param_type;
+                // a write from outside the hooks goes through the set hook, one inside them sets the backing value
+                if ($setter_param_type !== null
+                    && ($declaring_class_storage->is_interface
+                        || !self::isInHookOf($source, $declaring_class_storage->name, $property_name))
+                ) {
+                    return $setter_param_type;
                 }
             }
 
@@ -325,5 +302,132 @@ final class Properties
         }
 
         return null;
+    }
+
+    /**
+     * The `@property` type that replaces the type of a property of the class, where the property is accessible.
+     *
+     * A `@property` of the class where the property appears, or of one of its ancestors or used traits, describes the
+     * magic property that `__get()` or `__set()` serves where the property is inaccessible, or the magic property of
+     * the ancestor or trait. It doesn't replace the type of the property where the property is accessible. A
+     * `@property` of a subclass of that class narrows the type of the property.
+     *
+     * @psalm-capabilities read-props
+     */
+    public function getPseudoTypeOfProperty(
+        ClassLikeStorage $class_storage,
+        string $property_name,
+        bool $property_set,
+    ): ?Union {
+        $key = '$' . $property_name;
+        $pseudo_property_type = self::getPseudoPropertyTypes($class_storage, $property_set)[$key] ?? null;
+        $appearing_property_id = $class_storage->appearing_property_ids[$property_name] ?? null;
+
+        // without `__get()` or `__set()`, a `@property` can only narrow the type of the property
+        if ($pseudo_property_type === null
+            || $appearing_property_id === null
+            || (!isset($class_storage->declaring_method_ids['__get'])
+                && !isset($class_storage->declaring_method_ids['__set']))
+        ) {
+            return $pseudo_property_type;
+        }
+
+        [$appearing_class] = explode('::$', $appearing_property_id);
+        $appearing_class_storage = $this->classlike_storage_provider->get($appearing_class);
+
+        if (!isset(self::getPseudoPropertyTypes($appearing_class_storage, $property_set)[$key])) {
+            return $pseudo_property_type;
+        }
+
+        $declaring_class_storage = $this->classlike_storage_provider->get(
+            $class_storage->declaring_property_ids[$property_name] ?? $appearing_class,
+        );
+        $property_storage = $declaring_class_storage->properties[$property_name] ?? null;
+
+        if ($property_storage === null || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+            return null;
+        }
+
+        // a public property is never served by `__get()` or `__set()`: a `@property` of the class where it appears,
+        // of a subclass, or of the trait that declares it narrows it
+        for ($storage = $class_storage;;) {
+            if (isset(self::getDeclaredPseudoPropertyNames($storage, $property_set)[$key])) {
+                return $pseudo_property_type;
+            }
+
+            if (strtolower($storage->name) === strtolower($appearing_class) || $storage->parent_class === null) {
+                break;
+            }
+
+            $storage = $this->classlike_storage_provider->get($storage->parent_class);
+        }
+
+        return $declaring_class_storage->is_trait
+            && isset(self::getDeclaredPseudoPropertyNames($declaring_class_storage, $property_set)[$key])
+                ? $pseudo_property_type
+                : null;
+    }
+
+    /**
+     * @return array<string, Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getPseudoPropertyTypes(ClassLikeStorage $storage, bool $property_set): array
+    {
+        return $property_set ? $storage->pseudo_property_set_types : $storage->pseudo_property_get_types;
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getDeclaredPseudoPropertyNames(ClassLikeStorage $storage, bool $property_set): array
+    {
+        return $property_set
+            ? $storage->declared_pseudo_property_set_names
+            : $storage->declared_pseudo_property_get_names;
+    }
+
+    /**
+     * Whether the code is in a hook of the property
+     */
+    public static function isInHookOf(?StatementsSource $source, string $class_name, string $property_name): bool
+    {
+        while ($source !== null) {
+            if ($source instanceof ClosureAnalyzer
+                && ($hook_id = $source->getPropertyHookId()) !== null
+            ) {
+                // the hook of a trait's property is analysed for the class using the trait
+                $hook_class = explode('::$', $hook_id, 2)[0];
+                $hook_property_id = $hook_class . '::$' . $property_name;
+                $declaring_class = $source->getCodebase()->properties->getDeclaringClassForProperty(
+                    $hook_property_id,
+                    true,
+                );
+
+                return $declaring_class !== null
+                    && strtolower($declaring_class) === strtolower($class_name)
+                    // property names are case-sensitive
+                    && str_starts_with(substr($hook_id, strlen($hook_class)), '::$' . $property_name . '::');
+            }
+
+            // a hook contains only closures, not other functions or classes
+            if ($source instanceof ClassLikeAnalyzer
+                || $source instanceof FileAnalyzer
+                || ($source instanceof FunctionLikeAnalyzer && !$source instanceof ClosureAnalyzer)
+            ) {
+                return false;
+            }
+
+            $parent_source = $source->getSource();
+
+            if ($parent_source === $source) {
+                return false;
+            }
+
+            $source = $parent_source;
+        }
+
+        return false;
     }
 }

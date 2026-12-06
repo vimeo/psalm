@@ -8,6 +8,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
@@ -17,35 +18,61 @@ use Psalm\Type\Union;
  * Denotes the `callable` type. Can result from an `is_callable` check.
  *
  * @psalm-immutable
+ * @api
+ * @psalm-import-type CapabilitySet from Capabilities
  */
-final class TCallable extends Atomic implements TCallableInterface
+final class TCallable extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
     use CallableTrait;
 
-    public string $value;
+    public string $value = 'callable';
 
     /**
      * Constructs a new instance of a generic type
      *
      * @param list<FunctionLikeParameter> $params
+     * @param CapabilitySet|Union $purity A capability set or a purity type (see {@see CallableTrait::$purity})
+     * @param ?non-empty-lowercase-string $callable_id The id of the underlying function/method, when
+     *                                        known. It does not affect the structural type, but keeps the
+     *                                        callables of different functions apart in a union, and is used to
+     *                                        re-dispatch taint sinks/sources on invocation.
      */
     public function __construct(
-        string $value = 'callable',
         ?array $params = null,
         ?Union $return_type = null,
-        ?bool $is_pure = null,
+        int|Union $purity = Capabilities::ALL,
         bool $from_docblock = false,
+        public ?string $callable_id = null,
     ) {
-        $this->value = $value;
         $this->params = $params;
         $this->return_type = $return_type;
-        $this->is_pure = $is_pure;
+        $this->purity = self::purityFrom($purity);
         parent::__construct($from_docblock);
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * Callables of different functions or methods are kept apart, though their types read the same
+     */
+    #[Override]
+    public function getKey(bool $include_extra = true): string
+    {
+        $key = $this->getPurityString() . $this->getParamString() . $this->getReturnTypeString();
+
+        return $this->callable_id === null ? $key : $key . '#' . $this->callable_id;
+    }
+
+    #[Override]
+    public function equals(Atomic $other_type, bool $ensure_source_equality): bool
+    {
+        return $other_type instanceof self
+            && $this->callable_id === $other_type->callable_id
+            && parent::equals($other_type, $ensure_source_equality);
+    }
+
+    /**
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -60,7 +87,10 @@ final class TCallable extends Atomic implements TCallableInterface
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
-        return $this->params === null && $this->return_type === null;
+        return $this->params === null
+            && $this->return_type === null
+            && $this->hasFixedPurity()
+            && $this->getCapabilities() === Capabilities::ALL;
     }
 
     /**
@@ -74,10 +104,11 @@ final class TCallable extends Atomic implements TCallableInterface
             return $this;
         }
         return new static(
-            $this->value,
             $replaced[0],
             $replaced[1],
-            $this->is_pure,
+            $replaced[2],
+            $this->from_docblock,
+            $this->callable_id,
         );
     }
     /**
@@ -112,10 +143,11 @@ final class TCallable extends Atomic implements TCallableInterface
             return $this;
         }
         return new static(
-            $this->value,
             $replaced[0],
             $replaced[1],
-            $this->is_pure,
+            $replaced[2],
+            $this->from_docblock,
+            $this->callable_id,
         );
     }
 
@@ -123,5 +155,15 @@ final class TCallable extends Atomic implements TCallableInterface
     protected function getChildNodeKeys(): array
     {
         return $this->getCallableChildNodeKeys();
+    }
+
+    /**
+     * @return true
+     * @psalm-pure
+     */
+    #[Override]
+    public function isCallableType(): bool
+    {
+        return true;
     }
 }

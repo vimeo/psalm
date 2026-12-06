@@ -16,10 +16,143 @@ final class TypeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'instanceofAnInterfaceKeepsOnlyTheClassesThatMayImplementIt' => [
+                'code' => '<?php
+                    interface Marker {}
+                    final class Implementing implements Marker {}
+                    final class Unrelated {}
+                    class Open {}
+
+                    function check(Implementing|Unrelated|Open $x): void {
+                        if ($x instanceof Marker) {
+                            /** @psalm-check-type-exact $x = Implementing|Marker&Open */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalListsOfOtherValueTypesCanBothBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $li
+                     * @param list<string> $ls
+                     */
+                    function check(array $li, array $ls): int {
+                        if ($li === $ls) {
+                            /** @psalm-check-type-exact $li = array<never, never> */;
+                        }
+
+                        return match ($li) {
+                            $ls => 1,
+                            default => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalListsKeepTheValuesOfBothTypes' => [
+                'code' => '<?php
+                    class Open {}
+
+                    /**
+                     * @param list<int|string> $int_or_string
+                     * @param list<int|bool> $int_or_bool
+                     * @param list<list<int>> $int_lists
+                     * @param list<list<string>> $string_lists
+                     * @param list<object{foo: int}> $shapes
+                     * @param list<Open> $objects
+                     */
+                    function check(
+                        array $int_or_string,
+                        array $int_or_bool,
+                        array $int_lists,
+                        array $string_lists,
+                        array $shapes,
+                        array $objects,
+                    ): void {
+                        if ($int_or_string === $int_or_bool) {
+                            /** @psalm-check-type-exact $int_or_string = list<int> */;
+                        }
+
+                        if ($int_lists === $string_lists) {
+                            /** @psalm-check-type-exact $int_lists = list<array<never, never>> */;
+                        }
+
+                        if ($shapes === $objects) {
+                            /** @psalm-check-type-exact $shapes = list<Open&object{foo:int}> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalArrayShapesWithOptionalKeysAreKept' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: int|string} $int_or_string
+                     * @param array{x?: int|bool} $int_or_bool
+                     */
+                    function check(array $int_or_string, array $int_or_bool): void {
+                        if ($int_or_string === $int_or_bool) {
+                            /** @psalm-check-type-exact $int_or_string = array{x?: int} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
+                'code' => '<?php
+                    class Open {}
+                    interface Marker {}
+                    class WithPrivateFoo {
+                        private string $foo = "";
+                    }
+
+                    /**
+                     * @param object{foo: int} $shape
+                     * @param object{foo: int}|int $shape_or_int
+                     */
+                    function check(object $shape, object|int $shape_or_int): void {
+                        if ($shape instanceof Open) {
+                            /** @psalm-check-type-exact $shape = Open&object{foo:int} */;
+                        }
+
+                        if ($shape instanceof WithPrivateFoo) {
+                            /** @psalm-check-type-exact $shape = WithPrivateFoo&object{foo:int} */;
+                        }
+
+                        if ($shape instanceof Marker) {
+                            /** @psalm-check-type-exact $shape = Marker&object{foo:int} */;
+                        }
+
+                        if ($shape_or_int instanceof Open) {
+                            /** @psalm-check-type-exact $shape_or_int = Open&object{foo:int} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closedResourceIsTruthyLikeAnyResource' => [
+                'code' => '<?php
+                    /** @param resource|closed-resource|null $stream */
+                    function check($stream): bool {
+                        return $stream ? true : false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'sealArray' => [
                 'code' => '<?php
                     /** @var array */
@@ -41,7 +174,7 @@ final class TypeTest extends TestCase
                         $b = $a;
                     }',
                 'assertions' => [
-                    '$a===' => 'list{0?: 0, 1?: 1}',
+                    '$a===' => 'array<never, never>|list{0, 1}',
                     '$b===' => 'list{0, 1}|null',
                 ],
             ],
@@ -164,6 +297,8 @@ final class TypeTest extends TestCase
                             $b = $a ? $a->fooFoo() : null;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithTernaryIfNullGuard' => [
                 'code' => '<?php
@@ -178,6 +313,8 @@ final class TypeTest extends TestCase
                             $b = $a === null ? null : $a->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithTernaryEmptyGuard' => [
                 'code' => '<?php
@@ -192,6 +329,8 @@ final class TypeTest extends TestCase
                             $b = empty($a) ? null : $a->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithTernaryIsNullGuard' => [
                 'code' => '<?php
@@ -206,6 +345,8 @@ final class TypeTest extends TestCase
                             $b = is_null($a) ? null : $a->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithIfGuard' => [
                 'code' => '<?php
@@ -222,6 +363,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithTernaryGuardWithThis' => [
                 'code' => '<?php
@@ -240,6 +383,8 @@ final class TypeTest extends TestCase
                             $b = $this->a ? $this->a->fooFoo() : null;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithTernaryIfNullGuardWithThis' => [
                 'code' => '<?php
@@ -258,6 +403,8 @@ final class TypeTest extends TestCase
                             $b = $this->a === null ? null : $this->a->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithIfGuardWithThis' => [
                 'code' => '<?php
@@ -279,6 +426,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithExceptionThrown' => [
                 'code' => '<?php
@@ -297,6 +446,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithRedefinitionAndElse' => [
                 'code' => '<?php
@@ -321,6 +472,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithBooleanIfGuard' => [
                 'code' => '<?php
@@ -342,6 +495,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithNonNullBooleanIfGuard' => [
                 'code' => '<?php
@@ -363,6 +518,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithNonNullBooleanIfGuardAndBooleanAnd' => [
                 'code' => '<?php
@@ -384,6 +541,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodInConditionWithIfGuardBefore' => [
                 'code' => '<?php
@@ -412,6 +571,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithBooleanIfGuardBefore' => [
                 'code' => '<?php
@@ -435,6 +596,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedRedefinition' => [
                 'code' => '<?php
@@ -453,6 +616,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedRedefinitionInElse' => [
                 'code' => '<?php
@@ -474,6 +639,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedNestedRedefinition' => [
                 'code' => '<?php
@@ -504,6 +671,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedSwitchRedefinition' => [
                 'code' => '<?php
@@ -532,6 +701,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedSwitchRedefinitionDueToException' => [
                 'code' => '<?php
@@ -561,6 +732,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedSwitchThatAlwaysReturns' => [
                 'code' => '<?php
@@ -587,6 +760,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedNestedRedefinitionWithReturn' => [
                 'code' => '<?php
@@ -613,6 +788,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedNestedRedefinitionWithElseReturn' => [
                 'code' => '<?php
@@ -639,6 +816,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedNestedRedefinitionWithElseifReturn' => [
                 'code' => '<?php
@@ -668,6 +847,8 @@ final class TypeTest extends TestCase
                             $one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedSwitchBreak' => [
                 'code' => '<?php
@@ -692,6 +873,8 @@ final class TypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedRedefinitionOnThis' => [
                 'code' => '<?php
@@ -715,6 +898,8 @@ final class TypeTest extends TestCase
                             $this->one->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'arrayUnionTypeAssertion' => [
                 'code' => '<?php
@@ -837,6 +1022,8 @@ final class TypeTest extends TestCase
                             $var->fooFoo();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'unionTypeFlowWithElseif' => [
                 'code' => '<?php
@@ -941,6 +1128,8 @@ final class TypeTest extends TestCase
 
                     $b = new B();
                     $b->barBar(null);',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'objectToNullableObjectParam' => [
                 'code' => '<?php
@@ -953,6 +1142,8 @@ final class TypeTest extends TestCase
 
                     $b = new B();
                     $b->barBar(new A);',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'paramCoercion' => [
                 'code' => '<?php
@@ -1016,6 +1207,145 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $a
+                     * @param list<non-empty-string> $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string> */
+                            /** @psalm-check-type-exact $b = non-empty-list<non-empty-string> */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, name?: string} $a
+                     * @param array{id: int|string} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{id: int} */
+                            /** @psalm-check-type-exact $b = array{id: int} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithDifferentOptionalKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, name?: string} $a
+                     * @param array{id: int, tags?: list<string>} $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        if ($a === $b) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
+            'identicalListAndShapeWithOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int|string> $a
+                     * @param array{0: int, 1?: int} $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        if ($a === $b) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
+            'identicalShapesWithDisjointOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, b?: int} $a
+                     * @param array{a?: string, b?: int} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{b?: int} */
+                            /** @psalm-check-type-exact $b = array{b?: int} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOnlyDisjointOptionalKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int} $a
+                     * @param array{a?: string} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                    }',
+            ],
+            'identicalShapesWithFallbackKeepTheirDisjointOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, ...<string, int|string>} $a
+                     * @param array{a?: string, ...<string, int|string>} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{a?: int, ...<string, int|string>} */
+                        }
+                    }',
+            ],
+            'identicalListsWithDisjointFirstOptionalKeyAreEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, 1?: int} $a
+                     * @param list{0?: string, 1?: int} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                    }',
+            ],
+            'identicalOpenShapesWithDisjointOptionalKeyKeepTheirRequiredKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, a?: int, ...<string, int|string>} $a
+                     * @param array{id: int|string, a?: string, ...<string, int|string>} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{a?: int, id: int, ...<string, int|string>} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOptionalArraysOfOtherValuesKeepThemEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{items?: array<int>, tag?: bool} $a
+                     * @param array{items?: array<string>, tag?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{items?: array<never, never>, tag?: bool} */
+                        }
+                    }',
+            ],
+            'identicalListsWithDisjointOptionalElementExcludeTheNextOnes' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, 1?: string, 2?: bool} $a
+                     * @param list{0?: int, 1?: float, 2?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list{0?: int} */
+                        }
+                    }',
+            ],
             'isIntOnUnaryPlus' => [
                 'code' => '<?php
                     $a = +"5";
@@ -1042,6 +1372,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'trueFalseTest' => [
                 'code' => '<?php
@@ -1268,6 +1599,7 @@ final class TypeTest extends TestCase
                     '$c===' => 'int',
                     '$d===' => 'int',
                 ],
+                'ignored_issues' => ['DeprecatedFunction'],
             ],
             'narrowWithCountToAllowNonTupleKeyedArray' => [
                 'code' => '<?php
@@ -1363,12 +1695,65 @@ final class TypeTest extends TestCase
     }
 
     /**
-     * @return iterable<string,array{code:string,error_message:string,ignored_issues?:list<string>,php_version?:string}>
+     * @return iterable<string,array{code:string,error_message:string,error_levels?:list<string>,php_version?:string}>
+     * @psalm-pure
      */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'instanceofAFinalClassOnAnObjectShapeIsImpossible' => [
+                'code' => '<?php
+                    final class Closed {}
+
+                    /** @param object{foo: int} $shape */
+                    function check(object $shape): void {
+                        if ($shape instanceof Closed) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Cannot resolve types for $shape - object{foo:int} does not contain Closed',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAClassWithAPropertyOfAnotherTypeOnAnObjectShapeIsImpossible' => [
+                'code' => '<?php
+                    class WithStringFoo {
+                        public string $foo = "";
+                    }
+
+                    /** @param object{foo: int} $shape */
+                    function check(object $shape): void {
+                        if ($shape instanceof WithStringFoo) {}
+                    }',
+                'error_message' => 'Cannot resolve types for $shape - object{foo:int} does not contain WithStringFoo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertingAListOfOtherValuesIsImpossible' => [
+                'code' => '<?php
+                    /** @psalm-assert list<string> $x */
+                    function assertStrings(mixed $x): void {}
+
+                    /** @param list<int> $li */
+                    function check(array $li): void {
+                        assertStrings($li);
+                    }',
+                'error_message' => 'Cannot resolve types for $li - list<int> does not contain list<string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalNonEmptyListAndListOfOtherValuesIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param list<string> $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyUndefinedVariable' => [
                 'code' => '<?php
                     if (rand(0, 1)) {
@@ -1392,6 +1777,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodCallWithThis' => [
                 'code' => '<?php
@@ -1411,6 +1797,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithIfGuard' => [
                 'code' => '<?php
@@ -1433,6 +1820,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithWrongBooleanIfGuard' => [
                 'code' => '<?php
@@ -1455,6 +1843,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithWrongIfGuardedBefore' => [
                 'code' => '<?php
@@ -1479,6 +1868,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithWrongBooleanIfGuardBefore' => [
                 'code' => '<?php
@@ -1503,6 +1893,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedNestedIncompleteRedefinition' => [
                 'code' => '<?php
@@ -1531,6 +1922,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedSwitchRedefinitionNoDefault' => [
                 'code' => '<?php
@@ -1556,6 +1948,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedSwitchRedefinitionEmptyDefault' => [
                 'code' => '<?php
@@ -1584,6 +1977,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'nullableMethodWithGuardedNestedRedefinitionWithUselessElseReturn' => [
                 'code' => '<?php
@@ -1614,6 +2008,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'variableReassignmentInIfWithOutsideCall' => [
                 'code' => '<?php

@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider;
 use Closure;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\MethodVisibilityProviderEvent;
 use Psalm\Plugin\EventHandler\MethodVisibilityProviderInterface;
 use Psalm\StatementsSource;
@@ -27,14 +28,16 @@ final class MethodVisibilityProvider
      */
     private static array $handlers = [];
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct()
     {
         self::$handlers = [];
     }
 
     /**
-     * @param class-string<LegacyMethodVisibilityProviderInterface>
-     *     |class-string<MethodVisibilityProviderInterface> $class
+     * @param class-string<MethodVisibilityProviderInterface> $class
      */
     public function registerClass(string $class): void
     {
@@ -52,9 +55,14 @@ final class MethodVisibilityProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
+            ? Perf\Collector::wrap($c, 'MethodVisibility')
+            : $c;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public function has(string $fq_classlike_name): bool
     {
         return isset(self::$handlers[strtolower($fq_classlike_name)]);

@@ -215,14 +215,14 @@ return array (
       'old' => 
       array (
         0 => 'mixed',
-        'ack_callback' => 'callable|null',
-        'nack_callback=' => 'callable|null',
+        'ack_callback' => 'callable[impure]|null',
+        'nack_callback=' => 'callable[impure]|null',
       ),
       'new' => 
       array (
         0 => 'void',
-        'ackCallback' => 'callable|null',
-        'nackCallback=' => 'callable|null',
+        'ackCallback' => 'callable[impure]|null',
+        'nackCallback=' => 'callable[impure]|null',
       ),
     ),
     'amqpchannel::setprefetchcount' => 
@@ -256,12 +256,12 @@ return array (
       'old' => 
       array (
         0 => 'mixed',
-        'return_callback' => 'callable|null',
+        'return_callback' => 'callable[impure]|null',
       ),
       'new' => 
       array (
         0 => 'void',
-        'returnCallback' => 'callable|null',
+        'returnCallback' => 'callable[impure]|null',
       ),
     ),
     'amqpchannel::starttransaction' => 
@@ -1002,14 +1002,14 @@ return array (
       'old' => 
       array (
         0 => 'void',
-        'callback' => 'callable|null',
+        'callback' => 'callable[impure]|null',
         'flags=' => 'int',
         'consumer_tag=' => 'string',
       ),
       'new' => 
       array (
         0 => 'void',
-        'callback=' => 'callable|null',
+        'callback=' => 'callable[impure]|null',
         'flags=' => 'int|null',
         'consumerTag=' => 'null|string',
       ),
@@ -1439,6 +1439,18 @@ return array (
         'asInt64=' => 'bool',
       ),
     ),
+    'mysqli_get_client_version' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'link' => 'mixed',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+      ),
+    ),
     'openssl_random_pseudo_bytes' => 
     array (
       'old' => 
@@ -1509,7 +1521,7 @@ return array (
       array (
         0 => 'null|string',
         'regex' => 'array<array-key, mixed>|string',
-        'callback' => 'callable(array<array-key, string>):string',
+        'callback' => 'callable[impure](array<array-key, string>):string',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1518,7 +1530,7 @@ return array (
       array (
         0 => 'null|string',
         'regex' => 'array<array-key, mixed>|string',
-        'callback' => 'callable(array<array-key, string>):string',
+        'callback' => 'callable[impure](array<array-key, string>):string',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1531,7 +1543,7 @@ return array (
       array (
         0 => 'array<array-key, string>|null',
         'pattern' => 'array<array-key, mixed>|string',
-        'callback' => 'callable(array<array-key, string>):string',
+        'callback' => 'callable[impure](array<array-key, string>):string',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1540,7 +1552,7 @@ return array (
       array (
         0 => 'array<array-key, string>|null',
         'pattern' => 'array<array-key, mixed>|string',
-        'callback' => 'callable(array<array-key, string>):string',
+        'callback' => 'callable[impure](array<array-key, string>):string',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1552,7 +1564,7 @@ return array (
       'old' => 
       array (
         0 => 'null|string',
-        'pattern' => 'array<string, callable(array<array-key, mixed>):string>',
+        'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1560,7 +1572,7 @@ return array (
       'new' => 
       array (
         0 => 'null|string',
-        'pattern' => 'array<string, callable(array<array-key, mixed>):string>',
+        'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1572,7 +1584,7 @@ return array (
       'old' => 
       array (
         0 => 'array<array-key, string>|null',
-        'pattern' => 'array<string, callable(array<array-key, mixed>):string>',
+        'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1580,7 +1592,7 @@ return array (
       'new' => 
       array (
         0 => 'array<array-key, string>|null',
-        'pattern' => 'array<string, callable(array<array-key, mixed>):string>',
+        'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
@@ -1594,7 +1606,7 @@ return array (
         0 => 'false|resource',
         'command' => 'string',
         'descriptorspec' => 'array<array-key, mixed>',
-        '&pipes' => 'array<array-key, resource>',
+        '&w pipes' => 'array<array-key, resource>',
         'cwd=' => 'null|string',
         'env=' => 'array<array-key, mixed>|null',
         'other_options=' => 'array<array-key, mixed>|null',
@@ -1604,7 +1616,7 @@ return array (
         0 => 'false|resource',
         'command' => 'array<array-key, mixed>|string',
         'descriptorspec' => 'array<array-key, mixed>',
-        '&pipes' => 'array<array-key, resource>',
+        '&w pipes' => 'array<array-key, resource>',
         'cwd=' => 'null|string',
         'env=' => 'array<array-key, mixed>|null',
         'other_options=' => 'array<array-key, mixed>|null',
@@ -1645,12 +1657,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'Closure|null',
+        0 => 'Closure[impure]|null',
         'object' => 'object',
       ),
       'new' => 
       array (
-        0 => 'Closure|null',
+        0 => 'Closure[impure]|null',
         'object=' => 'object',
       ),
     ),
@@ -1757,6 +1769,19 @@ return array (
         'data=' => 'mixed',
       ),
     ),
+    'splobserver::update' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'SplSubject' => 'SplSubject',
+      ),
+      'new' => 
+      array (
+        0 => 'void',
+        'subject' => 'SplSubject',
+      ),
+    ),
     'splpriorityqueue::compare' => 
     array (
       'old' => 
@@ -1796,6 +1821,32 @@ return array (
       array (
         0 => 'int',
         'mode' => 'int',
+      ),
+    ),
+    'splsubject::attach' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'SplObserver' => 'SplObserver',
+      ),
+      'new' => 
+      array (
+        0 => 'void',
+        'observer' => 'SplObserver',
+      ),
+    ),
+    'splsubject::detach' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'SplObserver' => 'SplObserver',
+      ),
+      'new' => 
+      array (
+        0 => 'void',
+        'observer' => 'SplObserver',
       ),
     ),
     'spltempfileobject::fwrite' => 
@@ -1847,6 +1898,56 @@ return array (
         'allowable_tags=' => 'list<non-empty-string>|string',
       ),
     ),
+    'tidy_get_head' => 
+    array (
+      'old' => 
+      array (
+        0 => 'null|tidyNode',
+      ),
+      'new' => 
+      array (
+        0 => 'null|tidyNode',
+        'object' => 'tidy',
+      ),
+    ),
+    'tidy_get_html' => 
+    array (
+      'old' => 
+      array (
+        0 => 'null|tidyNode',
+      ),
+      'new' => 
+      array (
+        0 => 'null|tidyNode',
+        'object' => 'tidy',
+      ),
+    ),
+    'tidy_get_root' => 
+    array (
+      'old' => 
+      array (
+        0 => 'null|tidyNode',
+      ),
+      'new' => 
+      array (
+        0 => 'null|tidyNode',
+        'object' => 'tidy',
+      ),
+    ),
+    'tidy_getopt' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool|int|string',
+        'option' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool|int|string',
+        'object' => 'tidy',
+        'option' => 'string',
+      ),
+    ),
     'unserialize' => 
     array (
       'old' => 
@@ -1866,6 +1967,10 @@ return array (
   'removed' => 
   array (
     'reflectionfunctionabstract::export' => 
+    array (
+      0 => 'null|string',
+    ),
+    'reflector::export' => 
     array (
       0 => 'null|string',
     ),

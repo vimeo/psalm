@@ -2,12 +2,12 @@
 
 // Reopens of pre-existing classes to refine their types / add PHP 8.2 methods. These stay version
 // gated (loaded only when analysing >= 8.2). The genuinely-new 8.2 class SensitiveParameterValue
-// lives in PhpVersionedClasses.phpstub (always loaded, `@since` tagged); the refined str_split
-// signature lives in Php82Functions.phpstub.
+// lives in PhpVersionedClasses.phpstub (always loaded, `@since` tagged); the refined str_split,
+// iterator_to_array and iterator_count signatures live in Php82Functions.phpstub.
 
 namespace {
     class ReflectionClass implements Reflector {
-        /** @psalm-pure */
+        /** @psalm-capabilities read-props */
         public function isReadOnly(): bool {}
     }
 
@@ -21,7 +21,8 @@ namespace {
     * @psalm-immutable
     *
     * @template-covariant Start of string|DateTimeInterface
-    * @implements IteratorAggregate<int, DateTimeInterface>
+    * @template-covariant TDate of DateTimeInterface
+    * @implements IteratorAggregate<int, TDate>
     */
     class DatePeriod implements IteratorAggregate
     {
@@ -33,10 +34,12 @@ namespace {
         * @param (Start is string ? int-mask<self::EXCLUDE_START_DATE, self::INCLUDE_END_DATE> : DateInterval) $interval
         * @param (Start is string ? never : (DateTimeInterface|positive-int)) $end
         * @param (Start is string ? never : int-mask<self::EXCLUDE_START_DATE, self::INCLUDE_END_DATE>) $options
+        *
+        * @psalm-this-out self<Start, (Start is string ? DateTime : Start)>
         */
         public function __construct($start, $interval = 0, $end = 1, $options = 0) {}
 
-        /** @psalm-return (Start is string ? Iterator<int, DateTime> : Iterator<int, Start>) */
+        /** @psalm-return Iterator<int, TDate> */
         public function getIterator(): Iterator {}
     }
 }

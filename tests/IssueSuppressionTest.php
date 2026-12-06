@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -52,6 +54,7 @@ final class IssueSuppressionTest extends TestCase
                      * @psalm-suppress MixedMethodCall
                      * @psalm-suppress MissingReturnType
                      * @psalm-suppress UnusedVariable
+                     * @psalm-mutation-free
                      */
                     public function b() {
                         B::fooFoo()->barBar()->bat()->baz()->bam()->bas()->bee()->bet()->bes()->bis();
@@ -86,7 +89,10 @@ final class IssueSuppressionTest extends TestCase
         $this->addFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',
             '<?php
-                /** @psalm-suppress all */
+                /** 
+                 * @psalm-suppress all
+                 * @psalm-mutation-free
+                 */
                 function foo(): string {
                     return "foo";
                 }',
@@ -123,6 +129,7 @@ final class IssueSuppressionTest extends TestCase
 
                 /** @psalm-suppress MissingThrowsDocblock */
                 if (rand(0, 1)) {
+                    /** @psalm-mutation-free */
                     function example2 (): void {
                         throw new Exception();
                     }
@@ -145,6 +152,7 @@ final class IssueSuppressionTest extends TestCase
             '<?php
                 /** @psalm-suppress MissingThrowsDocblock */
                 if (rand(0, 1)) {
+                    /** @psalm-mutation-free */
                     function example (): void {}
                 }',
         );
@@ -163,7 +171,10 @@ final class IssueSuppressionTest extends TestCase
         $this->addFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',
             '<?php
-                /** @psalm-suppress MissingThrowsDocblock */
+                /**
+                 * @psalm-mutation-free 
+                 * @psalm-suppress MissingThrowsDocblock 
+                 */
                 function example1 (): void {
                     /** @psalm-suppress MissingThrowsDocblock */
                     throw new Exception();
@@ -264,10 +275,158 @@ final class IssueSuppressionTest extends TestCase
         IssueBuffer::processUnusedSuppressions($this->project_analyzer->getCodebase()->file_provider);
     }
 
+    public function testPluginAppendedClassSuppressionIsNotReportedAsUnused(): void
+    {
+        $this->analyzeWithPluginSuppression(
+            '<?php
+                /**
+                 * @psalm-suppress UndefinedClass
+                 */
+                final class Foo {
+                    public function foo(): void {
+                        new Missing();
+                    }
+                }
+            ',
+            static function (ClassLikeStorage $storage): void {
+                $storage->suppressed_issues[] = 'MissingConstructor';
+            },
+        );
+    }
+
+    public function testUnusedClassSuppressionIsReportedDespitePluginAppendedOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress - tests/somefile.php:3:36');
+
+        $this->analyzeWithPluginSuppression(
+            '<?php
+                /**
+                 * @psalm-suppress UndefinedClass
+                 */
+                final class Foo {}
+            ',
+            static function (ClassLikeStorage $storage): void {
+                $storage->suppressed_issues[] = 'MissingConstructor';
+            },
+        );
+    }
+
+    public function testLoneUnusedPsalmSuppressOnClassIsReportedDespitePluginAppendedOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress');
+
+        $this->analyzeWithPluginSuppression(
+            '<?php
+                /**
+                 * @psalm-suppress UnusedPsalmSuppress
+                 */
+                final class Foo {}
+            ',
+            static function (ClassLikeStorage $storage): void {
+                $storage->suppressed_issues[] = 'MissingConstructor';
+            },
+        );
+    }
+
+    public function testPluginAppendedMethodSuppressionIsNotReportedAsUnused(): void
+    {
+        $this->analyzeWithPluginSuppression(
+            '<?php
+                final class Foo {
+                    /**
+                     * @psalm-suppress UndefinedClass
+                     */
+                    public function foo(): void {
+                        new Missing();
+                    }
+                }
+            ',
+            static function (ClassLikeStorage $storage): void {
+                $storage->methods['foo']->suppressed_issues[] = 'PossiblyUnusedMethod';
+            },
+        );
+    }
+
+    public function testUnusedMethodSuppressionIsReportedDespitePluginAppendedOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress - tests/somefile.php:4:40');
+
+        $this->analyzeWithPluginSuppression(
+            '<?php
+                final class Foo {
+                    /**
+                     * @psalm-suppress UndefinedClass
+                     */
+                    public function foo(): void {}
+                }
+            ',
+            static function (ClassLikeStorage $storage): void {
+                $storage->methods['foo']->suppressed_issues[] = 'PossiblyUnusedMethod';
+            },
+        );
+    }
+
+    public function testLoneUnusedPsalmSuppressOnMethodIsReportedDespitePluginAppendedOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress');
+
+        $this->analyzeWithPluginSuppression(
+            '<?php
+                final class Foo {
+                    /**
+                     * @psalm-suppress UnusedPsalmSuppress
+                     */
+                    public function foo(): void {}
+                }
+            ',
+            static function (ClassLikeStorage $storage): void {
+                $storage->methods['foo']->suppressed_issues[] = 'PossiblyUnusedMethod';
+            },
+        );
+    }
+
+    /**
+     * Scans $code, lets $append_suppression edit the storage of class Foo the way a plugin does in
+     * afterCodebasePopulated() (psalm/plugin-phpunit's TestCaseHandler, psalm/plugin-laravel's
+     * SuppressHandler), then analyzes it. analyzeFile() throws a CodeException for any issue left,
+     * UnusedPsalmSuppress included.
+     *
+     * @param Closure(ClassLikeStorage): void $append_suppression
+     */
+    private function analyzeWithPluginSuppression(string $code, Closure $append_suppression): void
+    {
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $append_suppression($codebase->classlike_storage_provider->get('Foo'));
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'suppressionBeforeTheExpressionOfAShortEcho' => [
+                'code' => '<?php
+                    function render(): void {
+                        ?>
+                        <?=/** @psalm-suppress UndefinedVariable, MixedArgument */$title?>
+                        <?php
+                        echo /** @psalm-suppress UndefinedVariable, MixedArgument */ $body;
+                    }',
+            ],
             'undefinedClassSimple' => [
                 'code' => '<?php
                     class A {
@@ -363,21 +522,14 @@ final class IssueSuppressionTest extends TestCase
             'methodSignatureMismatchSuppressedAtClassLevel' => [
                 'code' => '<?php
                     class ParentClass {
-                        /**
-                         * @psalm-suppress MissingParamType
-                         * @return mixed
-                         */
-                        public function func($var) {
-                            return $var;
+                        public function func(): ?string {
+                            return null;
                         }
                     }
 
                     /** @psalm-suppress MethodSignatureMismatch */
                     class MismatchMethod extends ParentClass {
-                        /** @return mixed */
-                        public function func(string $var) {
-                            return $var;
-                        }
+                        public function func(): void {}
                     }
                 ',
             ],
@@ -421,10 +573,21 @@ final class IssueSuppressionTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'suppressionsOfSeveralEchoedExpressionsEndWithTheEcho' => [
+                'code' => '<?php
+                    function render(): void {
+                        echo /** @psalm-suppress UndefinedVariable */ $a, /** @psalm-suppress MixedArgument */ $b;
+                        echo $c;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+            ],
             'undefinedClassOneLineWithLineAfter' => [
                 'code' => '<?php
                     class A {

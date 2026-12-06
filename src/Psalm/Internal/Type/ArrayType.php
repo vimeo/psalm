@@ -18,9 +18,13 @@ use function count;
 
 /**
  * @internal
+ * @psalm-immutable
  */
 final class ArrayType
 {
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(public Union $key, public Union $value, public bool $is_list, public ?int $count)
     {
     }
@@ -33,6 +37,7 @@ final class ArrayType
      *         )
      *     )
      * )
+     * @psalm-mutation-free
      */
     public static function infer(Atomic $type): ?self
     {
@@ -73,11 +78,17 @@ final class ArrayType
     }
 
     // Reconciliation widens unsupported keys; containment must intersect with array-key instead.
+    /**
+     * @psalm-capabilities read-props
+     */
     public static function refineKeyType(Union $key_type): Union
     {
         return self::refineKeyTypeInner($key_type) ?? $key_type;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function refineKeyTypeInner(Union $key_type): ?Union
     {
         $refined = false;

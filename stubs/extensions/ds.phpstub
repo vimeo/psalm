@@ -4,18 +4,33 @@ namespace Ds;
 
 use ArrayAccess;
 use Countable;
+use IteratorAggregate;
 use JsonSerializable;
 use OutOfBoundsException;
 use OutOfRangeException;
 use Traversable;
 use UnderflowException;
 
+interface Hashable
+{
+    /**
+     * @param mixed $obj
+     */
+    public function equals($obj): bool;
+
+    /**
+     * @return mixed
+     */
+    public function hash();
+}
+
 /**
  * @template-covariant TKey
  * @template-covariant TValue
- * @extends Traversable<TKey, TValue>
+ * @psalm-purity-template TPurity(impure)
+ * @extends IteratorAggregate[TPurity]<TKey, TValue>
  */
-interface Collection extends Traversable, Countable, JsonSerializable
+interface Collection extends IteratorAggregate, Countable, JsonSerializable
 {
     /**
      * @return Collection<TKey, TValue>
@@ -38,6 +53,12 @@ interface Collection extends Traversable, Countable, JsonSerializable
      * @psalm-mutation-free
      */
     public function count(): int;
+
+    /**
+     * @return array<TKey, TValue>
+     * @psalm-mutation-free
+     */
+    public function jsonSerialize(): array;
 }
 
 /**
@@ -58,6 +79,14 @@ final class Deque implements Sequence
      * @psalm-mutation-free
      */
     public function copy(): Deque
+    {
+    }
+
+    /**
+     * @return Traversable[pure]<int, TValue>
+     * @psalm-capabilities read-props
+     */
+    public function getIterator(): Traversable
     {
     }
 
@@ -114,9 +143,11 @@ final class Deque implements Sequence
     }
 
     /**
-     * @param (callable(TValue): bool)|null $callback
+     * @psalm-purity-template P
+     * @param (callable[P](TValue): bool)|null $callback
      * @return Deque<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function filter(callable $callback = null): Deque
     {
@@ -150,6 +181,40 @@ final class Deque implements Sequence
     }
 
     /**
+     * @param int $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool
+    {
+    }
+
+    /**
+     * @param int $offset
+     * @return TValue
+     * @throws \OutOfRangeException
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset)
+    {
+    }
+
+    /**
+     * @param int|null $offset
+     * @param TValue $value
+     * @throws \OutOfRangeException
+     */
+    public function offsetSet($offset, $value): void
+    {
+    }
+
+    /**
+     * @param int $offset
+     */
+    public function offsetUnset($offset): void
+    {
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function join(?string $glue = null): string
@@ -167,9 +232,11 @@ final class Deque implements Sequence
 
     /**
      * @template TNewValue
-     * @param callable(TValue): TNewValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TNewValue $callback
      * @return Deque<TNewValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function map(callable $callback): Deque
     {
@@ -195,10 +262,12 @@ final class Deque implements Sequence
 
     /**
      * @template TCarry
-     * @param callable(TCarry, TValue): TCarry $callback
+     * @psalm-purity-template P
+     * @param callable[P](TCarry, TValue): TCarry $callback
      * @param TCarry $initial
      * @return TCarry
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function reduce(callable $callback, $initial = null)
     {
@@ -237,11 +306,63 @@ final class Deque implements Sequence
     }
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
      * @return Deque<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function sorted(callable $comparator = null): Deque
+    {
+    }
+
+    /**
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TValue $callback
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
+     */
+    public function apply(callable $callback): void
+    {
+    }
+
+    /**
+     * @param TValue ...$values
+     * @throws \OutOfRangeException
+     */
+    public function insert(int $index, ...$values): void
+    {
+    }
+
+    /**
+     * @param TValue ...$values
+     */
+    public function push(...$values): void
+    {
+    }
+
+    /**
+     * @param TValue $value
+     * @throws \OutOfRangeException
+     */
+    public function set(int $index, $value): void
+    {
+    }
+
+    /**
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
+     */
+    public function sort(callable $comparator = null): void
+    {
+    }
+
+    /**
+     * @param TValue ...$values
+     */
+    public function unshift(...$values): void
     {
     }
 }
@@ -284,6 +405,14 @@ final class Map implements Collection, ArrayAccess
     }
 
     /**
+     * @return Traversable[pure]<TKey, TValue>
+     * @psalm-capabilities read-props
+     */
+    public function getIterator(): Traversable
+    {
+    }
+
+    /**
      * @return array<TKey, TValue>
      * @psalm-mutation-free
      */
@@ -306,7 +435,10 @@ final class Map implements Collection, ArrayAccess
     }
 
     /**
-     * @param callable(TKey, TValue): TValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TKey, TValue): TValue $callback
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
      */
     public function apply(callable $callback): void
     {
@@ -388,9 +520,11 @@ final class Map implements Collection, ArrayAccess
     }
 
     /**
-     * @param (callable(TKey, TValue): bool)|null $callback
+     * @psalm-purity-template P
+     * @param (callable[P](TKey, TValue): bool)|null $callback
      * @return Map<TKey, TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function filter(callable $callback = null): Map
     {
@@ -413,6 +547,39 @@ final class Map implements Collection, ArrayAccess
     }
 
     /**
+     * @param TKey $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool
+    {
+    }
+
+    /**
+     * @param TKey $offset
+     * @return TValue
+     * @throws OutOfBoundsException
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset)
+    {
+    }
+
+    /**
+     * @param TKey $offset
+     * @param TValue $value
+     */
+    public function offsetSet($offset, $value): void
+    {
+    }
+
+    /**
+     * @param TKey $offset
+     */
+    public function offsetUnset($offset): void
+    {
+    }
+
+    /**
      * @return Set<TKey>
      * @psalm-mutation-free
      */
@@ -422,9 +589,11 @@ final class Map implements Collection, ArrayAccess
 
     /**
      * @template TNewValue
-     * @param callable(TKey, TValue): TNewValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TKey, TValue): TNewValue $callback
      * @return Map<TKey, TNewValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function map(callable $callback): Map
     {
@@ -455,10 +624,12 @@ final class Map implements Collection, ArrayAccess
 
     /**
      * @template TCarry
-     * @param callable(TCarry, TKey, TValue): TCarry $callback
+     * @psalm-purity-template P
+     * @param callable[P](TCarry, TKey, TValue): TCarry $callback
      * @param TCarry $initial
      * @return TCarry
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function reduce(callable $callback, $initial = null)
     {
@@ -496,32 +667,42 @@ final class Map implements Collection, ArrayAccess
     }
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
      */
     public function sort(callable $comparator = null)
     {
     }
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
      * @return Map<TKey, TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function sorted(callable $comparator = null): Map
     {
     }
 
     /**
-     * @param (callable(TKey, TKey): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TKey, TKey): int)|null $comparator
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
      */
     public function ksort(callable $comparator = null)
     {
     }
 
     /**
-     * @param (callable(TKey, TKey): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TKey, TKey): int)|null $comparator
      * @return Map<TKey, TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function ksorted(callable $comparator = null): Map
     {
@@ -637,7 +818,10 @@ interface Sequence extends Collection, ArrayAccess
     public function sum();
 
     /**
-     * @param callable(TValue): TValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TValue $callback
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
      */
     public function apply(callable $callback): void;
 
@@ -648,9 +832,11 @@ interface Sequence extends Collection, ArrayAccess
     public function contains(...$values): bool;
 
     /**
-     * @param (callable(TValue): bool)|null $callback
+     * @psalm-purity-template P
+     * @param (callable[P](TValue): bool)|null $callback
      * @return Sequence<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function filter(callable $callback = null): Sequence;
 
@@ -676,6 +862,32 @@ interface Sequence extends Collection, ArrayAccess
     public function get(int $index);
 
     /**
+     * @param int $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool;
+
+    /**
+     * @param int $offset
+     * @return TValue
+     * @throws \OutOfRangeException
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset);
+
+    /**
+     * @param int|null $offset
+     * @param TValue $value
+     * @throws \OutOfRangeException
+     */
+    public function offsetSet($offset, $value): void;
+
+    /**
+     * @param int $offset
+     */
+    public function offsetUnset($offset): void;
+
+    /**
      * @param TValue ...$values
      * @throws \OutOfRangeException
      */
@@ -695,9 +907,11 @@ interface Sequence extends Collection, ArrayAccess
 
     /**
      * @template TNewValue
-     * @param callable(TValue): TNewValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TNewValue $callback
      * @return Sequence<TNewValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function map(callable $callback): Sequence;
 
@@ -722,10 +936,12 @@ interface Sequence extends Collection, ArrayAccess
 
     /**
      * @template TCarry
-     * @param callable(TCarry, TValue): TCarry $callback
+     * @psalm-purity-template P
+     * @param callable[P](TCarry, TValue): TCarry $callback
      * @param TCarry $initial
      * @return TCarry
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function reduce(callable $callback, $initial = null);
 
@@ -760,14 +976,19 @@ interface Sequence extends Collection, ArrayAccess
     public function slice(int $index, ?int $length = null): Sequence;
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
      */
     public function sort(callable $comparator = null);
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
      * @return Sequence<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function sorted(callable $comparator = null): Sequence;
 
@@ -796,6 +1017,14 @@ final class Vector implements Sequence
      * @psalm-mutation-free
      */
     public function copy(): Vector
+    {
+    }
+
+    /**
+     * @return Traversable[pure]<int, TValue>
+     * @psalm-capabilities read-props
+     */
+    public function getIterator(): Traversable
     {
     }
 
@@ -852,9 +1081,11 @@ final class Vector implements Sequence
     }
 
     /**
-     * @param (callable(TValue): bool)|null $callback
+     * @psalm-purity-template P
+     * @param (callable[P](TValue): bool)|null $callback
      * @return Vector<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function filter(callable $callback = null): Vector
     {
@@ -888,6 +1119,40 @@ final class Vector implements Sequence
     }
 
     /**
+     * @param int $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool
+    {
+    }
+
+    /**
+     * @param int $offset
+     * @return TValue
+     * @throws \OutOfRangeException
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset)
+    {
+    }
+
+    /**
+     * @param int|null $offset
+     * @param TValue $value
+     * @throws \OutOfRangeException
+     */
+    public function offsetSet($offset, $value): void
+    {
+    }
+
+    /**
+     * @param int $offset
+     */
+    public function offsetUnset($offset): void
+    {
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function join(?string $glue = null): string
@@ -905,9 +1170,11 @@ final class Vector implements Sequence
 
     /**
      * @template TNewValue
-     * @param callable(TValue): TNewValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TNewValue $callback
      * @return Vector<TNewValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function map(callable $callback): Vector
     {
@@ -933,10 +1200,12 @@ final class Vector implements Sequence
 
     /**
      * @template TCarry
-     * @param callable(TCarry, TValue): TCarry $callback
+     * @psalm-purity-template P
+     * @param callable[P](TCarry, TValue): TCarry $callback
      * @param TCarry $initial
      * @return TCarry
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function reduce(callable $callback, $initial = null)
     {
@@ -975,11 +1244,63 @@ final class Vector implements Sequence
     }
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
      * @return Vector<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function sorted(callable $comparator = null): Vector
+    {
+    }
+
+    /**
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TValue $callback
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
+     */
+    public function apply(callable $callback): void
+    {
+    }
+
+    /**
+     * @param TValue ...$values
+     * @throws \OutOfRangeException
+     */
+    public function insert(int $index, ...$values): void
+    {
+    }
+
+    /**
+     * @param TValue ...$values
+     */
+    public function push(...$values): void
+    {
+    }
+
+    /**
+     * @param TValue $value
+     * @throws \OutOfRangeException
+     */
+    public function set(int $index, $value): void
+    {
+    }
+
+    /**
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
+     */
+    public function sort(callable $comparator = null): void
+    {
+    }
+
+    /**
+     * @param TValue ...$values
+     */
+    public function unshift(...$values): void
     {
     }
 }
@@ -1003,6 +1324,14 @@ final class Set implements Collection, ArrayAccess
      * @psalm-mutation-free
      */
     public function copy(): Set
+    {
+    }
+
+    /**
+     * @return Traversable[pure]<int, TValue>
+     * @psalm-capabilities read-props
+     */
+    public function getIterator(): Traversable
     {
     }
 
@@ -1068,9 +1397,11 @@ final class Set implements Collection, ArrayAccess
     }
 
     /**
-     * @param (callable(TValue): bool)|null $callback
+     * @psalm-purity-template P
+     * @param (callable[P](TValue): bool)|null $callback
      * @return Set<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function filter(callable $callback = null): Set
     {
@@ -1095,6 +1426,39 @@ final class Set implements Collection, ArrayAccess
     }
 
     /**
+     * @param never $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool
+    {
+    }
+
+    /**
+     * @param int $offset
+     * @return TValue
+     * @throws \OutOfRangeException
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset)
+    {
+    }
+
+    /**
+     * @param null $offset
+     * @param TValue $value
+     */
+    public function offsetSet($offset, $value): void
+    {
+    }
+
+    /**
+     * @param never $offset
+     */
+    public function offsetUnset($offset): void
+    {
+    }
+
+    /**
      * @template TValue2
      * @param Set<TValue2> $set
      * @return Set<TValue&TValue2>
@@ -1115,8 +1479,11 @@ final class Set implements Collection, ArrayAccess
 
     /**
      * @template TNewValue
-     * @param callable(TValue): TNewValue $callback
+     * @psalm-purity-template P
+     * @param callable[P](TValue): TNewValue $callback
      * @return Set<TNewValue>
+     * @psalm-capabilities read-props
+     * @psalm-purity-from-template P
      */
     public function map(callable $callback): Set
     {
@@ -1156,16 +1523,21 @@ final class Set implements Collection, ArrayAccess
     }
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-purity-from-template P
      */
     public function sort(callable $comparator = null): void
     {
     }
 
     /**
-     * @param (callable(TValue, TValue): int)|null $comparator
+     * @psalm-purity-template P
+     * @param (callable[P](TValue, TValue): int)|null $comparator
      * @return Set<TValue>
      * @psalm-mutation-free
+     * @psalm-purity-from-template P
      */
     public function sorted(callable $comparator = null): Set
     {
@@ -1215,6 +1587,16 @@ final class Stack implements Collection, ArrayAccess
     }
 
     /**
+     * Iterating it removes its values
+     *
+     * @return Traversable<int, TValue>
+     * @psalm-capabilities write-this-props
+     */
+    public function getIterator(): Traversable
+    {
+    }
+
+    /**
      * @return list<TValue>
      * @psalm-mutation-free
      */
@@ -1271,6 +1653,38 @@ final class Stack implements Collection, ArrayAccess
      * @param TValue ...$values
      */
     public function push(...$values): void
+    {
+    }
+
+    /**
+     * @param never $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool
+    {
+    }
+
+    /**
+     * @param never $offset
+     * @return never
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset)
+    {
+    }
+
+    /**
+     * @param null $offset
+     * @param TValue $value
+     */
+    public function offsetSet($offset, $value): void
+    {
+    }
+
+    /**
+     * @param never $offset
+     */
+    public function offsetUnset($offset): void
     {
     }
 }
@@ -1298,6 +1712,16 @@ final class Queue implements Collection, ArrayAccess
     }
 
     /**
+     * Iterating it removes its values
+     *
+     * @return Traversable<int, TValue>
+     * @psalm-capabilities write-this-props
+     */
+    public function getIterator(): Traversable
+    {
+    }
+
+    /**
      * @return list<TValue>
      * @psalm-mutation-free
      */
@@ -1356,6 +1780,38 @@ final class Queue implements Collection, ArrayAccess
     public function push(...$values): void
     {
     }
+
+    /**
+     * @param never $offset
+     * @psalm-mutation-free
+     */
+    public function offsetExists($offset): bool
+    {
+    }
+
+    /**
+     * @param never $offset
+     * @return never
+     * @psalm-mutation-free
+     */
+    public function offsetGet($offset)
+    {
+    }
+
+    /**
+     * @param null $offset
+     * @param TValue $value
+     */
+    public function offsetSet($offset, $value): void
+    {
+    }
+
+    /**
+     * @param never $offset
+     */
+    public function offsetUnset($offset): void
+    {
+    }
 }
 
 /**
@@ -1369,6 +1825,16 @@ final class PriorityQueue implements Collection
      * @psalm-mutation-free
      */
     public function copy(): PriorityQueue
+    {
+    }
+
+    /**
+     * Iterating it removes its values
+     *
+     * @return Traversable<int, TValue>
+     * @psalm-capabilities write-this-props
+     */
+    public function getIterator(): Traversable
     {
     }
 

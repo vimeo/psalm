@@ -7,6 +7,7 @@ namespace Psalm\Internal\PhpVisitor\Reflector;
 use AssertionError;
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
@@ -14,9 +15,12 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
-use Psalm\IssueBuffer;
-use Psalm\Type\TaintKindGroup;
+use Psalm\Storage\Capabilities;
+use Psalm\Storage\CapabilitiesParseException;
+use Psalm\Storage\TemplateVariance;
+use RuntimeException;
 
 use function array_keys;
 use function array_shift;
@@ -24,7 +28,6 @@ use function array_unique;
 use function count;
 use function explode;
 use function implode;
-use function in_array;
 use function pathinfo;
 use function preg_last_error_msg;
 use function preg_match;
@@ -33,7 +36,6 @@ use function preg_split;
 use function reset;
 use function str_contains;
 use function str_ends_with;
-use function str_replace;
 use function str_starts_with;
 use function stripos;
 use function strlen;
@@ -50,9 +52,16 @@ use const PATHINFO_EXTENSION;
 final class FunctionLikeDocblockParser
 {
     /**
+     * The assertion target of `PHP_SAPI` and `php_sapi_name()`. The `$` of a parameter target is dropped, so
+     * `PHP_SAPI` itself would clash with a parameter named `$PHP_SAPI`; this can't.
+     */
+    public const PHP_SAPI_ASSERTION_TARGET = '\\PHP_SAPI';
+
+    /**
      * @throws DocblockParseException if there was a problem parsing the docblock
      */
     public static function parse(
+        Codebase $codebase,
         PhpParser\Comment\Doc $comment,
         CodeLocation $code_location,
         string $cased_function_id,
@@ -78,67 +87,15 @@ final class FunctionLikeDocblockParser
         }
 
         if (isset($parsed_docblock->combined_tags['param'])) {
-            foreach ($parsed_docblock->combined_tags['param'] as $offset => $param) {
-                $line_parts = CommentAnalyzer::splitDocLine($param);
+            self::extractParams(
+                $comment,
+                $parsed_docblock->combined_tags['param'],
+                $info,
+                $code_location,
+                $cased_function_id,
+            );
 
-                if (count($line_parts) === 1 && isset($line_parts[0][0]) && $line_parts[0][0] === '$') {
-                    continue;
-                }
-
-                if (count($line_parts) > 1) {
-                    if (preg_match('/^&?(\.\.\.)?&?\$[A-Za-z0-9_]+,?$/', $line_parts[1])
-                        && ($line_parts[0] === '' || $line_parts[0][0] !== '{')
-                    ) {
-                        $line_parts[1] = str_replace('&', '', $line_parts[1]);
-
-                        $line_parts[1] = (string) preg_replace('/,$/', '', $line_parts[1], 1);
-
-                        $end = $offset + strlen($line_parts[0]);
-
-                        $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
-
-                        if ($line_parts[0] === ''
-                            || ($line_parts[0][0] === '$'
-                                && !preg_match('/^\$this(\||$)/', $line_parts[0]))
-                        ) {
-                            throw new IncorrectDocblockException('Misplaced variable');
-                        }
-
-                        $info_param = [
-                            'name' => trim($line_parts[1]),
-                            'type' => $line_parts[0],
-                            'line_number' => $comment->getStartLine() + substr_count(
-                                $comment_text,
-                                "\n",
-                                0,
-                                $offset - $comment->getStartFilePos(),
-                            ),
-                            'start' => $offset,
-                            'end' => $end,
-                        ];
-
-                        if (isset($line_parts[1]) && isset($line_parts[2])) {
-                            $description = substr($param, strlen($line_parts[0]) + strlen($line_parts[1]) + 2);
-                            $info_param['description'] = trim($description);
-                            // Handle multiline description.
-                            $info_param['description'] = (string) preg_replace(
-                                '/\\n \\*\\s+/um',
-                                ' ',
-                                $info_param['description'],
-                            );
-                        }
-
-                        $info->params[] = $info_param;
-                    }
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            'Badly-formatted @param in docblock for ' . $cased_function_id,
-                            $code_location,
-                        ),
-                    );
-                }
-            }
+            self::checkDuplicatedParams($parsed_docblock, $info);
         }
 
         foreach (['param-out', 'param-closure-this'] as $tag) {
@@ -151,6 +108,7 @@ final class FunctionLikeDocblockParser
                     $comment_text,
                     $cased_function_id,
                     $code_location,
+                    $info,
                 );
 
                 if ($parsed === null) {
@@ -170,19 +128,17 @@ final class FunctionLikeDocblockParser
                 foreach ($parsed_docblock->tags[$alias] as $offset => $param) {
                     $line_parts = CommentAnalyzer::splitDocLine($param);
 
-                    if (count($line_parts) > 0) {
-                        $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+                    $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
 
-                        $info->self_out = [
-                            'type' => $line_parts[0],
-                            'line_number' => $comment->getStartLine() + substr_count(
-                                $comment_text,
-                                "\n",
-                                0,
-                                $offset - $comment->getStartFilePos(),
-                            ),
-                        ];
-                    }
+                    $info->self_out = [
+                        'type' => $line_parts[0],
+                        'line_number' => $comment->getStartLine() + substr_count(
+                            $comment_text,
+                            "\n",
+                            0,
+                            $offset - $comment->getStartFilePos(),
+                        ),
+                    ];
                 }
                 break;
             }
@@ -191,6 +147,16 @@ final class FunctionLikeDocblockParser
         if (isset($parsed_docblock->tags['psalm-flow'])) {
             foreach ($parsed_docblock->tags['psalm-flow'] as $param) {
                 $info->flows[] = trim($param);
+            }
+        }
+
+        foreach ($parsed_docblock->tags['psalm-overload'] ?? [] as $offset => $overload_entry) {
+            $info->overloads[] = ['entry' => trim($overload_entry), 'offset' => $offset];
+        }
+
+        foreach (['query', 'prepare', 'execute', 'bind', 'insert', 'update', 'select', 'fetch'] as $kind) {
+            foreach ($parsed_docblock->tags['psalm-database-' . $kind] ?? [] as $text) {
+                $info->database_calls[] = [$kind, trim($text)];
             }
         }
 
@@ -212,188 +178,41 @@ final class FunctionLikeDocblockParser
             }
         }
 
-        if (isset($parsed_docblock->tags['psalm-taint-sink'])) {
-            foreach ($parsed_docblock->tags['psalm-taint-sink'] as $param) {
-                $param_parts = preg_split('/\s+/', trim($param));
-                if ($param_parts === false) {
-                    throw new AssertionError(preg_last_error_msg());
-                }
+        self::parseTaintTags($parsed_docblock, $info, $codebase, $code_location, $cased_function_id);
 
-                if (count($param_parts) >= 2) {
-                    $info->taint_sink_params[] = ['name' => $param_parts[1], 'taint' => $param_parts[0]];
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            '@psalm-taint-sink expects 2 arguments',
-                            $code_location,
-                        ),
-                    );
-                }
-            }
-        }
-
-        // support for MediaWiki taint plugin
-        if (isset($parsed_docblock->tags['param-taint'])) {
-            foreach ($parsed_docblock->tags['param-taint'] as $param) {
-                $param_parts = preg_split('/\s+/', trim($param));
-                if ($param_parts === false) {
-                    throw new AssertionError(preg_last_error_msg());
-                }
-
-                if (count($param_parts) === 2) {
-                    $taint_type = $param_parts[1];
-
-                    if (str_starts_with($taint_type, 'exec_')) {
-                        $taint_type = substr($taint_type, 5);
-
-                        if ($taint_type === 'tainted') {
-                            $taint_type = TaintKindGroup::GROUP_INPUT;
-                        }
-
-                        if ($taint_type === 'misc') {
-                            // @todo `text` is semantically not defined in `TaintKind`, maybe drop it
-                            $taint_type = 'text';
-                        }
-
-                        $info->taint_sink_params[] = ['name' => $param_parts[0], 'taint' => $taint_type];
-                    }
-                }
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-taint-source'])) {
-            foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
-                $param_parts = preg_split('/\s+/', trim($param));
-                if ($param_parts === false) {
-                    throw new AssertionError(preg_last_error_msg());
-                }
-
-                if ($param_parts[0]) {
-                    $info->taint_source_types[] = $param_parts[0];
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            '@psalm-taint-source expects 1 argument',
-                            $code_location,
-                        ),
-                    );
-                }
-            }
-        } elseif (isset($parsed_docblock->tags['return-taint'])) {
-            // support for MediaWiki taint plugin
-            foreach ($parsed_docblock->tags['return-taint'] as $param) {
-                $param_parts = preg_split('/\s+/', trim($param));
-                if ($param_parts === false) {
-                    throw new AssertionError(preg_last_error_msg());
-                }
-
-                if ($param_parts[0]) {
-                    if ($param_parts[0] === 'tainted') {
-                        $param_parts[0] = TaintKindGroup::GROUP_INPUT;
-                    }
-
-                    if ($param_parts[0] === 'misc') {
-                        // @todo `text` is semantically not defined in `TaintKind`, maybe drop it
-                        $param_parts[0] = 'text';
-                    }
-
-                    if ($param_parts[0] !== 'none') {
-                        $info->taint_source_types[] = $param_parts[0];
-                    }
-                }
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-taint-unescape'])) {
-            foreach ($parsed_docblock->tags['psalm-taint-unescape'] as $param) {
-                $param = trim($param);
-                if ($param === '') {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            '@psalm-taint-unescape expects 1 argument',
-                            $code_location,
-                        ),
-                    );
-                } else {
-                    $info->added_taints[] = $param;
-                }
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-taint-escape'])) {
-            foreach ($parsed_docblock->tags['psalm-taint-escape'] as $param) {
-                $param = trim($param);
-                if ($param === '') {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            '@psalm-taint-escape expects 1 argument',
-                            $code_location,
-                        ),
-                    );
-                } elseif ($param[0] === '(') {
-                    $line_parts = CommentAnalyzer::splitDocLine($param);
-
-                    $info->removed_taints[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
-                } else {
-                    $info->removed_taints[] = explode(' ', $param)[0];
-                }
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-assert-untainted'])) {
-            foreach ($parsed_docblock->tags['psalm-assert-untainted'] as $param) {
-                $param = trim($param);
-
-                $info->assert_untainted_params[] = ['name' => $param];
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-taint-specialize'])) {
-            $info->specialize_call = true;
+        if (isset($parsed_docblock->tags['psalm-cli-only'])) {
+            $info->cli_only = true;
         }
 
         if (isset($parsed_docblock->tags['global'])) {
             foreach ($parsed_docblock->tags['global'] as $offset => $global) {
-                $line_parts = CommentAnalyzer::splitDocLine($global);
+                $parsed = CommentAnalyzer::parseVariableDocLine($global, false);
 
-                if (count($line_parts) === 1 && isset($line_parts[0][0]) && $line_parts[0][0] === '$') {
+                if ($parsed === false) {
+                    $info->docblock_issues[] = new InvalidDocblock(
+                        'Badly-formatted @global in docblock for ' . $cased_function_id,
+                        $code_location,
+                    );
+
                     continue;
                 }
 
-                if (count($line_parts) > 1) {
-                    if (!preg_match('/\[[^\]]+\]/', $line_parts[0])
-                        && preg_match('/^(\.\.\.)?&?\$[A-Za-z0-9_]+,?$/', $line_parts[1])
-                        && $line_parts[0][0] !== '{'
-                    ) {
-                        if ($line_parts[1][0] === '&') {
-                            $line_parts[1] = substr($line_parts[1], 1);
-                        }
-
-                        if ($line_parts[0][0] === '$' && !preg_match('/^\$this(\||$)/', $line_parts[0])) {
-                            throw new IncorrectDocblockException('Misplaced variable');
-                        }
-
-                        $line_parts[1] = (string) preg_replace('/,$/', '', $line_parts[1], 1);
-
-                        $info->globals[] = [
-                            'name' => $line_parts[1],
-                            'type' => $line_parts[0],
-                            'line_number' => $comment->getStartLine() + substr_count(
-                                $comment_text,
-                                "\n",
-                                0,
-                                $offset - $comment->getStartFilePos(),
-                            ),
-                        ];
-                    }
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new InvalidDocblock(
-                            'Badly-formatted @param in docblock for ' . $cased_function_id,
-                            $code_location,
-                        ),
-                    );
+                if ($parsed === null) {
+                    continue;
                 }
+
+                $info->globals[] = [
+                    'name' => $parsed['name'],
+                    'type' => $parsed['type'],
+                    'line_number' => $comment->getStartLine() + substr_count(
+                        $comment_text,
+                        "\n",
+                        0,
+                        $offset - $comment->getStartFilePos(),
+                    ),
+                    'start' => $offset,
+                    'end' => $offset + $parsed['type_length'],
+                ];
             }
         }
 
@@ -433,13 +252,22 @@ final class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['throws'])) {
             foreach ($parsed_docblock->tags['throws'] as $offset => $throws_entry) {
-                // Take everything up to the first whitespace that is not inside
-                // generic parameters, e.g. `Foo<int, string>|Bar description`
-                preg_match('/^(?:[^\s<]++|(<(?:[^<>]++|(?1))*+>))++/', $throws_entry, $matches);
+                // Take everything up to the first whitespace that is not inside generic parameters or next to
+                // a `|`, e.g. `Foo<int, string> | Bar description`
+                preg_match(
+                    '/^(?:[^\s<|]++|(<(?:[^<>]++|(?1))*+>)|(?: |\n *\*?)*\|(?: |\n *\*?)*)++/',
+                    $throws_entry,
+                    $matches,
+                );
                 $throws_class = $matches[0] ?? '';
 
                 if ($throws_class === '') {
                     throw new IncorrectDocblockException('Unexpectedly empty @throws');
+                }
+
+                // `@throws void` says that nothing is thrown
+                if (strtolower($throws_class) === 'void') {
+                    continue;
                 }
 
                 $info->throws[] = [
@@ -463,112 +291,87 @@ final class FunctionLikeDocblockParser
         }
 
         $templates = [];
-        if (isset($parsed_docblock->combined_tags['template'])) {
-            foreach ($parsed_docblock->combined_tags['template'] as $offset => $template_line) {
-                $template_type = preg_split('/[\s]+/', CommentAnalyzer::sanitizeDocblockType($template_line));
-                if ($template_type === false) {
-                    throw new AssertionError(preg_last_error_msg());
-                }
 
-                $template_name = array_shift($template_type);
+        if (isset($parsed_docblock->tags['psalm-purity-template'])) {
+            // a purity template is a template whose values are capability sets
+            foreach ($parsed_docblock->tags['psalm-purity-template'] as $purity_template_line) {
+                foreach (PurityTemplateParser::parse($purity_template_line) as $purity_template) {
+                    if ($purity_template['default'] !== null || $purity_template['lower'] !== null) {
+                        throw new IncorrectDocblockException(
+                            'Only the purity templates of a class can have a default or a lower bound',
+                        );
+                    }
 
-                if (!$template_name) {
-                    throw new IncorrectDocblockException('Empty @template tag');
-                }
-
-                $source_prefix = 'none';
-                if (isset($parsed_docblock->tags['psalm-template'][$offset])) {
-                    $source_prefix = 'psalm';
-                } elseif (isset($parsed_docblock->tags['phpstan-template'][$offset])) {
-                    $source_prefix = 'phpstan';
-                }
-
-                if (count($template_type) > 1
-                    && in_array(strtolower($template_type[0]), ['as', 'super', 'of'], true)
-                ) {
-                    $template_modifier = strtolower(array_shift($template_type));
-                    $templates[$template_name][$source_prefix] = [
-                        $template_name,
-                        $template_modifier,
-                        implode(' ', $template_type),
-                        false,
-                    ];
-                } else {
-                    $templates[$template_name][$source_prefix] = [$template_name, null, null, false];
+                    $templates[$purity_template['name']]['psalm']
+                        = [$purity_template['name'], 'of', $purity_template['bound'], TemplateVariance::Invariant, 0];
+                    $info->purity_templates[] = $purity_template['name'];
                 }
             }
         }
 
-        foreach ($templates as $template_entries) {
-            foreach (['psalm', 'phpstan', 'none'] as $source_prefix) {
-                if (isset($template_entries[$source_prefix])) {
-                    $info->templates[] = $template_entries[$source_prefix];
-                    break;
-                }
-            }
+        [$templates, $info->template_defaults] = TemplateTagParser::parseTags(
+            $parsed_docblock,
+            $comment,
+            ['template' => TemplateVariance::Invariant],
+            $templates,
+        );
+
+        foreach ($templates as [$template_name, $modifier, $bound]) {
+            $info->templates[] = [$template_name, $modifier, $bound, false];
         }
 
-        foreach (['psalm-assert', 'phpstan-assert'] as $assert) {
-            if (isset($parsed_docblock->tags[$assert])) {
-                foreach ($parsed_docblock->tags[$assert] as $assertion) {
-                    $line_parts = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
-
-                    $info->assertions[] = [
-                        'type'       => $line_parts[0],
-                        'param_name' => $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1],
-                    ];
-                }
-
-                break;
-            }
-        }
-
-        foreach (['psalm-assert-if-true', 'phpstan-assert-if-true'] as $assert) {
-            if (isset($parsed_docblock->tags[$assert])) {
-                foreach ($parsed_docblock->tags[$assert] as $assertion) {
-                    $line_parts = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
-
-                    $info->if_true_assertions[] = [
-                        'type'       => $line_parts[0],
-                        'param_name' => $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1],
-                    ];
-                }
-
-                break;
-            }
-        }
-
-        foreach (['psalm-assert-if-false', 'phpstan-assert-if-false'] as $assert) {
-            if (isset($parsed_docblock->tags[$assert])) {
-                foreach ($parsed_docblock->tags[$assert] as $assertion) {
-                    $line_parts = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
-
-                    $info->if_false_assertions[] = [
-                        'type'       => $line_parts[0],
-                        'param_name' => $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1],
-                    ];
-                }
-
-                break;
-            }
-        }
+        $info->assertions = self::parseAssertions($parsed_docblock, ['psalm-assert', 'phpstan-assert']);
+        $info->if_true_assertions = self::parseAssertions(
+            $parsed_docblock,
+            ['psalm-assert-if-true', 'phpstan-assert-if-true'],
+        );
+        $info->if_false_assertions = self::parseAssertions(
+            $parsed_docblock,
+            ['psalm-assert-if-false', 'phpstan-assert-if-false'],
+        );
 
         $info->variadic = isset($parsed_docblock->tags['psalm-variadic']);
-        $info->pure = isset($parsed_docblock->tags['psalm-pure'])
-            || isset($parsed_docblock->tags['phpstan-pure'])
-            || isset($parsed_docblock->tags['pure']);
+        if (isset($parsed_docblock->tags['psalm-pure'])) {
+            $info->capabilities = Capabilities::NONE;
+            $info->has_mutations_annotation = true;
+        } elseif (isset($parsed_docblock->tags['psalm-mutation-free'])) {
+            $info->capabilities = Capabilities::MUTATION_FREE;
+            $info->has_mutations_annotation = true;
+        } elseif (isset($parsed_docblock->tags['psalm-external-mutation-free'])) {
+            $info->capabilities = Capabilities::EXTERNAL_MUTATION_FREE;
+            $info->has_mutations_annotation = true;
+        } elseif (isset($parsed_docblock->tags['psalm-impure'])) {
+            $info->capabilities = Capabilities::ALL;
+            $info->has_mutations_annotation = true;
+        } elseif (isset($parsed_docblock->tags['psalm-capabilities'])) {
+            $info->capabilities = Capabilities::NONE;
+            $info->has_mutations_annotation = true;
 
-        if (isset($parsed_docblock->tags['psalm-mutation-free'])) {
-            $info->mutation_free = true;
+            foreach ($parsed_docblock->tags['psalm-capabilities'] as $capabilities_line) {
+                try {
+                    $info->capabilities |= Capabilities::fromList($capabilities_line);
+                } catch (CapabilitiesParseException) {
+                    // a purity type, possibly through type aliases: resolved by the scanner
+                    $info->capabilities_expressions[] = trim($capabilities_line);
+                }
+            }
+        } elseif (isset($parsed_docblock->tags['phpstan-pure']) || isset($parsed_docblock->tags['pure'])) {
+            $info->capabilities = Capabilities::NONE;
+            $info->has_mutations_annotation = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-external-mutation-free'])) {
-            $info->external_mutation_free = true;
+        if (isset($parsed_docblock->tags['psalm-purity-from-template'])) {
+            foreach ($parsed_docblock->tags['psalm-purity-from-template'] as $param) {
+                foreach (preg_split('/[\s,]+/', trim($param)) ?: [] as $token) {
+                    if ($token === '') {
+                        continue;
+                    }
+                    $info->purity_from_templates[] = $token;
+                }
+            }
         }
 
-        if (isset($parsed_docblock->tags['no-named-arguments'])) {
-            $info->no_named_args = true;
-        }
+        $info->named_arguments = DocblockParser::getNamedArguments($parsed_docblock);
 
         $info->ignore_nullable_return = isset($parsed_docblock->tags['psalm-ignore-nullable-return']);
         $info->ignore_falsable_return = isset($parsed_docblock->tags['psalm-ignore-falsable-return']);
@@ -584,13 +387,362 @@ final class FunctionLikeDocblockParser
     }
 
     /**
+     * Registers the taint a docblock names. What is wrong with it is added to the issues found while scanning.
+     *
+     * @param list<CodeIssue> $scan_issues
+     */
+    public static function registerTaint(
+        Codebase $codebase,
+        string $taint_type,
+        CodeLocation $code_location,
+        array &$scan_issues,
+    ): ?int {
+        try {
+            return $codebase->getOrRegisterTaint($taint_type);
+        } catch (RuntimeException $e) {
+            $scan_issues[] = new InvalidDocblock($e->getMessage(), $code_location);
+
+            return null;
+        }
+    }
+
+    /**
+     * Reads `@psalm-taint-sink (<conditional>) $param`
+     */
+    private static function parseConditionalTaintSink(
+        string $sink,
+        FunctionDocblockComment $info,
+        CodeLocation $code_location,
+        string $cased_function_id,
+    ): void {
+        $line_parts = CommentAnalyzer::splitDocLine(trim($sink));
+
+        if (isset($line_parts[1]) && str_starts_with($line_parts[1], '$')) {
+            $info->conditional_taint_sink_params[] = [
+                'name' => $line_parts[1],
+                'type' => CommentAnalyzer::sanitizeDocblockType($line_parts[0]),
+            ];
+        } else {
+            $info->docblock_issues[] = new InvalidDocblock(
+                '@psalm-taint-sink expects 2 arguments in docblock for ' . $cased_function_id,
+                $code_location,
+            );
+        }
+    }
+
+    /**
+     * The assertions of the first of $tags the docblock has
+     *
+     * @param list<string> $tags
+     * @return list<array{type: string, param_name: string}>
+     * @psalm-capabilities read-props
+     */
+    private static function parseAssertions(ParsedDocblock $parsed_docblock, array $tags): array
+    {
+        foreach ($tags as $tag) {
+            if (!isset($parsed_docblock->tags[$tag])) {
+                continue;
+            }
+
+            $assertions = [];
+            foreach ($parsed_docblock->tags[$tag] as $assertion) {
+                $line_parts = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
+
+                if (self::isPhpSapiAssertionTarget($line_parts[1])) {
+                    $param_name = self::PHP_SAPI_ASSERTION_TARGET;
+                } else {
+                    $param_name = $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1];
+                }
+
+                $assertions[] = [
+                    'type'       => $line_parts[0],
+                    'param_name' => $param_name,
+                ];
+            }
+
+            return $assertions;
+        }
+
+        return [];
+    }
+
+    /**
+     * Reads the taint annotations: `@psalm-taint-*`, `@psalm-assert-untainted` and those of the MediaWiki taint plugin
+     */
+    private static function parseTaintTags(
+        ParsedDocblock $parsed_docblock,
+        FunctionDocblockComment $info,
+        Codebase $codebase,
+        CodeLocation $code_location,
+        string $cased_function_id,
+    ): void {
+        if (isset($parsed_docblock->tags['psalm-taint-sink'])) {
+            foreach ($parsed_docblock->tags['psalm-taint-sink'] as $param) {
+                // a conditional type: the taints the parameter is a sink of depend on the arguments of the call
+                if (str_starts_with(trim($param), '(')) {
+                    self::parseConditionalTaintSink($param, $info, $code_location, $cased_function_id);
+
+                    continue;
+                }
+
+                $param_parts = preg_split('/\s+/', trim($param));
+                if ($param_parts === false) {
+                    throw new AssertionError(preg_last_error_msg());
+                }
+
+                if (count($param_parts) >= 2 && $param_parts[0] === 'none') {
+                    $info->taint_sink_params[] = ['name' => $param_parts[1], 'taint' => 0];
+                } elseif (count($param_parts) >= 2) {
+                    $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
+                    if ($t !== null) {
+                        $info->taint_sink_params[] = ['name' => $param_parts[1], 'taint' => $t];
+                    }
+                } else {
+                    $info->docblock_issues[] = new InvalidDocblock(
+                        '@psalm-taint-sink expects 2 arguments in docblock for ' . $cased_function_id,
+                        $code_location,
+                    );
+                }
+            }
+        }
+
+        // support for MediaWiki taint plugin
+        if (isset($parsed_docblock->tags['param-taint'])) {
+            foreach ($parsed_docblock->tags['param-taint'] as $param) {
+                $param_parts = preg_split('/\s+/', trim($param));
+                if ($param_parts === false) {
+                    throw new AssertionError(preg_last_error_msg());
+                }
+
+                if (count($param_parts) === 2) {
+                    $taint_type = $param_parts[1];
+
+                    if (str_starts_with($taint_type, 'exec_')) {
+                        $taint_type = substr($taint_type, 5);
+                        $t = self::registerTaint($codebase, $taint_type, $code_location, $info->scan_issues);
+                        if ($t !== null) {
+                            $info->taint_sink_params[] = ['name' => $param_parts[0], 'taint' => $t];
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isset($parsed_docblock->tags['psalm-taint-source'])) {
+            foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
+                if (str_starts_with(trim($param), '(')) {
+                    $line_parts = CommentAnalyzer::splitDocLine(trim($param));
+                    $info->conditional_taint_sources[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+
+                    continue;
+                }
+
+                $param_parts = preg_split('/\s+/', trim($param));
+                if ($param_parts === false) {
+                    throw new AssertionError(preg_last_error_msg());
+                }
+
+                if ($param_parts[0] === 'none' && !str_starts_with($param_parts[1] ?? '', 'return[')) {
+                    $info->no_taint_source = true;
+                } elseif ($param_parts[0]) {
+                    $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
+                    $keys = isset($param_parts[1]) && str_starts_with($param_parts[1], 'return[')
+                        ? self::parseReturnKeys($param_parts[1])
+                        : null;
+                    if ($keys === []) {
+                        // the whole of what is returned is a source, as the annotation says no key it can read
+                        $info->docblock_issues[] = new InvalidDocblock(
+                            '@psalm-taint-source expects keys of the return like return[\'key\'] in docblock for '
+                                . $cased_function_id,
+                            $code_location,
+                        );
+                    }
+
+                    if ($t !== null) {
+                        if ($keys !== null && $keys !== []) {
+                            $info->taint_source_keys[] = [$keys, $t];
+                        } else {
+                            $info->taint_source_types |= $t;
+                        }
+                    }
+                } else {
+                    $info->docblock_issues[] = new InvalidDocblock(
+                        '@psalm-taint-source expects 1 argument in docblock for ' . $cased_function_id,
+                        $code_location,
+                    );
+                }
+            }
+
+            if ($info->no_taint_source && count($parsed_docblock->tags['psalm-taint-source']) > 1) {
+                $info->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source none can\'t be combined with another source in docblock for '
+                        . $cased_function_id,
+                    $code_location,
+                );
+                $info->no_taint_source = false;
+            }
+        } elseif (isset($parsed_docblock->tags['return-taint'])) {
+            // support for MediaWiki taint plugin
+            foreach ($parsed_docblock->tags['return-taint'] as $param) {
+                $param_parts = preg_split('/\s+/', trim($param));
+                if ($param_parts === false) {
+                    throw new AssertionError(preg_last_error_msg());
+                }
+
+                if ($param_parts[0]) {
+                    if ($param_parts[0] !== 'none') {
+                        $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
+                        if ($t !== null) {
+                            $info->taint_source_types |= $t;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isset($parsed_docblock->tags['psalm-taint-unescape'])) {
+            foreach ($parsed_docblock->tags['psalm-taint-unescape'] as $param) {
+                $param = trim($param);
+                if ($param === '') {
+                    $info->docblock_issues[] = new InvalidDocblock(
+                        '@psalm-taint-unescape expects 1 argument in docblock for ' . $cased_function_id,
+                        $code_location,
+                    );
+                } else {
+                    $info->added_taints[] = $param;
+                }
+            }
+        }
+
+        if (isset($parsed_docblock->tags['psalm-taint-escape'])) {
+            foreach ($parsed_docblock->tags['psalm-taint-escape'] as $param) {
+                $param = trim($param);
+                if ($param === '') {
+                    $info->docblock_issues[] = new InvalidDocblock(
+                        '@psalm-taint-escape expects 1 argument in docblock for ' . $cased_function_id,
+                        $code_location,
+                    );
+                } elseif ($param[0] === '(') {
+                    $line_parts = CommentAnalyzer::splitDocLine($param);
+
+                    $info->conditionally_removed_taints[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+                } else {
+                    $info->removed_taints[] = explode(' ', $param)[0];
+                }
+            }
+        }
+
+        if (isset($parsed_docblock->tags['psalm-assert-untainted'])) {
+            foreach ($parsed_docblock->tags['psalm-assert-untainted'] as $param) {
+                $param = trim($param);
+
+                $info->assert_untainted_params[] = ['name' => $param];
+            }
+        }
+
+        if (isset($parsed_docblock->tags['psalm-taint-specialize'])) {
+            $info->specialize_call = true;
+        }
+
+        if (isset($parsed_docblock->tags['psalm-return-fresh'])) {
+            $info->returns_fresh = true;
+        }
+    }
+
+    /**
+     * @param array<int, string> $params
+     * @throws IncorrectDocblockException
+     */
+    private static function extractParams(
+        PhpParser\Comment\Doc $comment,
+        array $params,
+        FunctionDocblockComment $info,
+        CodeLocation $code_location,
+        string $cased_function_id,
+    ): void {
+        $comment_text = $comment->getText();
+
+        foreach ($params as $offset => $param) {
+            $parsed = CommentAnalyzer::parseVariableDocLine($param, true);
+
+            if ($parsed === false) {
+                $info->docblock_issues[] = new InvalidDocblock(
+                    'Badly-formatted @param in docblock for ' . $cased_function_id,
+                    $code_location,
+                );
+
+                continue;
+            }
+
+            if ($parsed === null) {
+                continue;
+            }
+
+            $info_param = [
+                'name' => $parsed['name'],
+                'type' => $parsed['type'],
+                'line_number' => $comment->getStartLine() + substr_count(
+                    $comment_text,
+                    "\n",
+                    0,
+                    $offset - $comment->getStartFilePos(),
+                ),
+                'start' => $offset,
+                'end' => $offset + $parsed['type_length'],
+            ];
+
+            if ($parsed['has_description']) {
+                // the description follows the name as written: `& $x`, or on the next line
+                $description = (string) preg_replace(
+                    '/^[\s*]*&?[\s*]*\S+/',
+                    '',
+                    substr($param, $parsed['type_length']),
+                );
+                $info_param['description'] = trim($description);
+                // Handle multiline description.
+                $info_param['description'] = (string) preg_replace(
+                    '/\\n \\*\\s+/um',
+                    ' ',
+                    $info_param['description'],
+                );
+            }
+
+            $info->params[] = $info_param;
+        }
+    }
+
+    /**
+     * The keys of `return['key']['other']` (quoted with ' or ", or digits), outermost first, or [] if it isn't
+     * that
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function parseReturnKeys(string $target): array
+    {
+        if (preg_match('/^return(?:\[(?:\'[^\'\]]*\'|"[^"\]]*"|\d+)\])+$/', $target) !== 1) {
+            return [];
+        }
+
+        // `'a']['b'`, split on `][`: the keys can't hold `]`
+        $keys = [];
+        foreach (explode('][', substr($target, strlen('return['), -1)) as $key) {
+            $keys[] = str_starts_with($key, '\'') || str_starts_with($key, '"') ? substr($key, 1, -1) : $key;
+        }
+
+        return $keys;
+    }
+
+    /**
      * @psalm-pure
      * @param list<string> $line_parts
      * @return array{string, string}&array<int<0, max>, string> $line_parts
      */
     private static function sanitizeAssertionLineParts(array $line_parts): array
     {
-        if (count($line_parts) < 2 || !str_contains($line_parts[1], '$')) {
+        if (count($line_parts) < 2
+            || (!str_contains($line_parts[1], '$') && !self::isPhpSapiAssertionTarget($line_parts[1]))
+        ) {
             throw new IncorrectDocblockException('Misplaced variable');
         }
 
@@ -609,6 +761,19 @@ final class FunctionLikeDocblockParser
         }
 
         return $line_parts;
+    }
+
+    /**
+     * Whether an assertion targets the SAPI PHP runs in, `PHP_SAPI` or `php_sapi_name()`, as comparing them inline
+     * narrows it (e.g. `@psalm-assert 'cli' PHP_SAPI` on a function that throws outside the command line)
+     *
+     * @psalm-pure
+     */
+    private static function isPhpSapiAssertionTarget(string $target): bool
+    {
+        $target = str_starts_with($target, '\\') ? substr($target, 1) : $target;
+
+        return $target === 'PHP_SAPI' || strtolower($target) === 'php_sapi_name()';
     }
 
     /**
@@ -637,13 +802,24 @@ final class FunctionLikeDocblockParser
             $line_parts = CommentAnalyzer::splitDocLine($return_block);
 
             if ($line_parts[0][0] !== '{') {
-                if ($line_parts[0][0] === '$' && !preg_match('/^\$this(\||$)/', $line_parts[0])) {
+                if ($line_parts[0][0] === '$'
+                    && !preg_match('/^\$this *(\||$)/', CommentAnalyzer::sanitizeDocblockType($line_parts[0]))
+                ) {
                     throw new IncorrectDocblockException('Misplaced variable');
                 }
 
                 $end = $offset + strlen($line_parts[0]);
 
                 $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+
+                if ($line_parts[0] === '') {
+                    $info->docblock_issues[] = new InvalidDocblock(
+                        'Badly-formatted @return in docblock for ' . $cased_function_id,
+                        $code_location,
+                    );
+
+                    break;
+                }
 
                 $info->return_type = array_shift($line_parts);
                 $info->return_type_description = $line_parts ? implode(' ', $line_parts) : null;
@@ -658,11 +834,9 @@ final class FunctionLikeDocblockParser
                 $info->return_type_start = $offset;
                 $info->return_type_end = $end;
             } else {
-                IssueBuffer::maybeAdd(
-                    new InvalidDocblock(
-                        'Badly-formatted @param in docblock for ' . $cased_function_id,
-                        $code_location,
-                    ),
+                $info->docblock_issues[] = new InvalidDocblock(
+                    'Badly-formatted @param in docblock for ' . $cased_function_id,
+                    $code_location,
                 );
             }
 
@@ -672,6 +846,7 @@ final class FunctionLikeDocblockParser
 
     /**
      * @throws DocblockParseException if a duplicate is found
+     * @psalm-mutation-free
      */
     private static function checkDuplicatedTags(ParsedDocblock $parsed_docblock): void
     {
@@ -681,43 +856,30 @@ final class FunctionLikeDocblockParser
         ) {
             throw new DocblockParseException('Found duplicated @return or prefixed @return tag');
         }
-
-        self::checkDuplicatedParams($parsed_docblock->tags['param'] ?? []);
-        self::checkDuplicatedParams($parsed_docblock->tags['psalm-param'] ?? []);
-        self::checkDuplicatedParams($parsed_docblock->tags['phpstan-param'] ?? []);
     }
 
     /**
-     * @param array<int, string> $param
-     * @throws DocblockParseException  if a duplicate is found
+     * The same name may be documented once per tag kind (`@param` and `@psalm-param`)
+     *
+     * @throws DocblockParseException if a duplicate is found
+     * @psalm-mutation-free
      */
-    private static function checkDuplicatedParams(array $param): void
+    private static function checkDuplicatedParams(ParsedDocblock $parsed_docblock, FunctionDocblockComment $info): void
     {
-        $list_names = self::extractAllParamNames($param);
+        foreach (['param', 'psalm-param', 'phpstan-param'] as $tag) {
+            $offsets = $parsed_docblock->tags[$tag] ?? [];
+            $names = [];
 
-        if (count($list_names) !== count(array_unique($list_names))) {
-            throw new DocblockParseException('Found duplicated @param or prefixed @param tag');
-        }
-    }
+            foreach ($info->params as $param) {
+                if (isset($offsets[$param['start']])) {
+                    $names[] = str_starts_with($param['name'], '...') ? substr($param['name'], 3) : $param['name'];
+                }
+            }
 
-    /**
-     * @param array<int, string> $lines
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function extractAllParamNames(array $lines): array
-    {
-        $names = [];
-
-        foreach ($lines as $line) {
-            $split_by_dollar = explode('$', $line, 2);
-            if (count($split_by_dollar) > 1) {
-                $split_by_space = explode(' ', $split_by_dollar[1], 2);
-                $names[] = $split_by_space[0];
+            if (count($names) !== count(array_unique($names))) {
+                throw new DocblockParseException('Found duplicated @param or prefixed @param tag');
             }
         }
-
-        return $names;
     }
 
     private static function checkUnexpectedTags(
@@ -756,6 +918,7 @@ final class FunctionLikeDocblockParser
     /**
      * @param list<int> $offsets
      * @return list<int>
+     * @psalm-pure
      */
     private static function tagOffsetsToLines(array $offsets, PhpParser\Comment\Doc $comment): array
     {
@@ -766,6 +929,9 @@ final class FunctionLikeDocblockParser
         return $ret;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function docblockLineNumber(PhpParser\Comment\Doc $comment, int $offset): int
     {
         return $comment->getStartLine() + substr_count(
@@ -792,54 +958,27 @@ final class FunctionLikeDocblockParser
         string $comment_text,
         string $cased_function_id,
         CodeLocation $code_location,
+        FunctionDocblockComment $info,
     ): ?array {
-        $line_parts = CommentAnalyzer::splitDocLine($param);
+        $parsed = CommentAnalyzer::parseVariableDocLine($param, true);
 
-        if (count($line_parts) === 1 && isset($line_parts[0][0]) && $line_parts[0][0] === '$') {
-            return null;
-        }
-
-        if (count($line_parts) <= 1) {
-            IssueBuffer::maybeAdd(
-                new InvalidDocblock(
-                    'Badly-formatted @' . $tag . ' in docblock for ' . $cased_function_id,
-                    $code_location,
-                ),
+        if ($parsed === false) {
+            $info->docblock_issues[] = new InvalidDocblock(
+                'Badly-formatted @' . $tag . ' in docblock for ' . $cased_function_id,
+                $code_location,
             );
 
             return null;
         }
 
-        if (preg_match('/\[[^\]]+\]/', $line_parts[0])
-            || !preg_match('/^(\.\.\.)?&?\$[A-Za-z0-9_]+,?$/', $line_parts[1])
-            || $line_parts[0][0] === '{'
-        ) {
+        if ($parsed === null) {
             return null;
         }
 
-        // the name is matched against the parameter's own name later, which carries neither
-        // marker; `...` comes first so that `...&$name` also loses its `&`
-        if (str_starts_with($line_parts[1], '...')) {
-            $line_parts[1] = substr($line_parts[1], 3);
-        }
-
-        if ($line_parts[1][0] === '&') {
-            $line_parts[1] = substr($line_parts[1], 1);
-        }
-
-        $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
-
-        if ($line_parts[0] === ''
-            || ($line_parts[0][0] === '$' && !preg_match('/^\$this(\||$)/', $line_parts[0]))
-        ) {
-            throw new IncorrectDocblockException('Misplaced variable');
-        }
-
-        $line_parts[1] = (string) preg_replace('/,$/', '', $line_parts[1], 1);
-
+        // the name is matched against the parameter's own name later, which carries no `...`
         return [
-            'name' => trim($line_parts[1]),
-            'type' => str_replace("\n", '', $line_parts[0]),
+            'name' => str_starts_with($parsed['name'], '...') ? substr($parsed['name'], 3) : $parsed['name'],
+            'type' => $parsed['type'],
             'line_number' => $comment->getStartLine() + substr_count(
                 $comment_text,
                 "\n",

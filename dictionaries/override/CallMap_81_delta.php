@@ -31,17 +31,6 @@ return array (
       'quality=' => 'int',
       'speed=' => 'int',
     ),
-    'mysqli_fetch_column' => 
-    array (
-      0 => 'false|float|int|null|string',
-      'result' => 'mysqli_result',
-      'column=' => 'int',
-    ),
-    'mysqli_result::fetch_column' => 
-    array (
-      0 => 'false|float|int|null|string',
-      'column=' => 'int',
-    ),
     'reflectionenum::getbackingtype' => 
     array (
       0 => 'ReflectionType|null',
@@ -294,6 +283,23 @@ return array (
         'pattern=' => 'null|string',
       ),
     ),
+    'define' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'constant_name' => 'string',
+        'value' => 'array<array-key, mixed>|null|scalar',
+        'case_insensitive=' => 'false',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'constant_name' => 'string',
+        'value' => 'mixed',
+        'case_insensitive=' => 'false',
+      ),
+    ),
     'domdocument::createcomment' => 
     array (
       'old' => 
@@ -329,6 +335,28 @@ return array (
       array (
         0 => 'DOMText',
         'data' => 'string',
+      ),
+    ),
+    'eventhttprequest::gethost' => 
+    array (
+      'old' => 
+      array (
+        0 => 'null|string',
+      ),
+      'new' => 
+      array (
+        0 => 'string',
+      ),
+    ),
+    'eventhttprequest::geturi' => 
+    array (
+      'old' => 
+      array (
+        0 => 'null|string',
+      ),
+      'new' => 
+      array (
+        0 => 'string',
       ),
     ),
     'filteriterator::getinneriterator' => 
@@ -2495,18 +2523,12 @@ return array (
         0 => 'false|resource',
         'uri=' => 'null|string',
         'port=' => 'int',
-        'wallet=' => 'string',
-        'password=' => 'string',
-        'auth_mode=' => 'int',
       ),
       'new' => 
       array (
         0 => 'LDAP\\Connection|false',
         'uri=' => 'null|string',
         'port=' => 'int',
-        'wallet=' => 'string',
-        'password=' => 'string',
-        'auth_mode=' => 'int',
       ),
     ),
     'ldap_count_entries' => 
@@ -3253,13 +3275,13 @@ return array (
       array (
         0 => 'bool',
         'ldap' => 'resource',
-        'callback' => 'callable|null',
+        'callback' => 'callable[impure]|null',
       ),
       'new' => 
       array (
         0 => 'bool',
         'ldap' => 'LDAP\\Connection',
-        'callback' => 'callable|null',
+        'callback' => 'callable[impure]|null',
       ),
     ),
     'ldap_start_tls' => 
@@ -3398,6 +3420,17 @@ return array (
       array (
         0 => 'MongoDB\\BSON\\Int64',
         'asInt64=' => 'bool',
+      ),
+      'new' => 
+      array (
+        0 => 'MongoDB\\BSON\\Int64',
+      ),
+    ),
+    'mongodb\\driver\\cursorinterface::getid' => 
+    array (
+      'old' => 
+      array (
+        0 => 'MongoDB\\Driver\\CursorId',
       ),
       'new' => 
       array (
@@ -3663,6 +3696,17 @@ return array (
         'socket=' => 'null|string',
       ),
     ),
+    'mysqli::get_charset' => 
+    array (
+      'old' => 
+      array (
+        0 => 'object',
+      ),
+      'new' => 
+      array (
+        0 => 'null|object',
+      ),
+    ),
     'mysqli_execute' => 
     array (
       'old' => 
@@ -3765,6 +3809,17 @@ return array (
         'params=' => 'list<mixed>|null',
       ),
     ),
+    'mysqli_stmt::get_warnings' => 
+    array (
+      'old' => 
+      array (
+        0 => 'object',
+      ),
+      'new' => 
+      array (
+        0 => 'false|mysqli_warning',
+      ),
+    ),
     'mysqli_stmt_execute' => 
     array (
       'old' => 
@@ -3803,6 +3858,34 @@ return array (
         0 => 'Iterator|null',
       ),
     ),
+    'ocicollection::getelem' => 
+    array (
+      'old' => 
+      array (
+        0 => 'mixed',
+        'index' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'false|float|null|string',
+        'index' => 'int',
+      ),
+    ),
+    'odbc_data_source' => 
+    array (
+      'old' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'odbc' => 'resource',
+        'fetch_type' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'array<array-key, mixed>|false|null',
+        'odbc' => 'resource',
+        'fetch_type' => 'int',
+      ),
+    ),
     'openssl_decrypt' => 
     array (
       'old' => 
@@ -3826,6 +3909,17 @@ return array (
         'iv=' => 'string',
         'tag=' => 'null|string',
         'aad=' => 'string',
+      ),
+    ),
+    'outeriterator::getinneriterator' => 
+    array (
+      'old' => 
+      array (
+        0 => 'Iterator',
+      ),
+      'new' => 
+      array (
+        0 => 'Iterator|null',
       ),
     ),
     'pg_affected_rows' => 
@@ -5859,19 +5953,6 @@ return array (
         'value=' => 'null|string',
       ),
     ),
-    'soapclient::__setlocation' => 
-    array (
-      'old' => 
-      array (
-        0 => 'string',
-        'location=' => 'null|string',
-      ),
-      'new' => 
-      array (
-        0 => 'null|string',
-        'location=' => 'null|string',
-      ),
-    ),
     'splfileobject::fputcsv' => 
     array (
       'old' => 
@@ -5898,13 +5979,13 @@ return array (
       array (
         0 => 'array<array-key, mixed>|int',
         'format' => 'string',
-        '&...vars=' => 'float|int|string',
+        '&...w vars=' => 'float|int|string',
       ),
       'new' => 
       array (
         0 => 'array<array-key, mixed>|int|null',
         'format' => 'string',
-        '&...vars=' => 'float|int|string',
+        '&...w vars=' => 'float|int|string',
       ),
     ),
     'spltempfileobject::fputcsv' => 
@@ -5933,13 +6014,13 @@ return array (
       array (
         0 => 'array<array-key, mixed>|int',
         'format' => 'string',
-        '&...vars=' => 'float|int|string',
+        '&...w vars=' => 'float|int|string',
       ),
       'new' => 
       array (
         0 => 'array<array-key, mixed>|int|null',
         'format' => 'string',
-        '&...vars=' => 'float|int|string',
+        '&...w vars=' => 'float|int|string',
       ),
     ),
     'stream_select' => 
@@ -6112,6 +6193,19 @@ return array (
         '&write' => 'array<array-key, mixed>|null',
         '&except' => 'array<array-key, mixed>|null',
         'timeout=' => 'float|null',
+      ),
+    ),
+    'xsltprocessor::transformtoxml' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|string',
+        'document' => 'DOMDocument',
+      ),
+      'new' => 
+      array (
+        0 => 'false|null|string',
+        'document' => 'DOMDocument',
       ),
     ),
   ),

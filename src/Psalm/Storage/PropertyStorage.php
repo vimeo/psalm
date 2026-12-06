@@ -9,6 +9,9 @@ use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Type\Union;
 
+/**
+ * @api
+ */
 final class PropertyStorage implements HasAttributesInterface
 {
     use CustomMetadataTrait;
@@ -37,6 +40,11 @@ final class PropertyStorage implements HasAttributesInterface
      */
     public bool $is_final = false;
 
+    /**
+     * Whether the property is declared `abstract`
+     */
+    public bool $is_abstract = false;
+
     public ?CodeLocation $location = null;
 
     public ?CodeLocation $stmt_location = null;
@@ -49,9 +57,36 @@ final class PropertyStorage implements HasAttributesInterface
 
     public ?Union $signature_type = null;
 
+    /**
+     * Whether $type comes from the property's own docblock
+     *
+     * @internal
+     */
+    public bool $has_docblock_type = false;
+
+    /**
+     * Whether $type is the docblock type of the overridden property, this one having none
+     *
+     * @internal
+     */
+    public bool $inherited_type = false;
+
+    /**
+     * The type the property has from its own declaration, when $type is inherited
+     *
+     * @internal
+     */
+    public ?Union $own_type = null;
+
     public ?Union $suggested_type = null;
 
     public bool $has_default = false;
+
+    /**
+     * Whether the running PHP declares a native type of the property of a reflected builtin class that isn't recorded,
+     * as the PHP version analysed is older
+     */
+    public bool $has_unrecorded_signature_type = false;
 
     public bool $deprecated = false;
 
@@ -63,6 +98,23 @@ final class PropertyStorage implements HasAttributesInterface
     public ?int $since_php_version_id = null;
 
     public bool $readonly = false;
+
+    /**
+     * Declared readonly, or in a readonly class
+     *
+     * @internal
+     */
+    public bool $native_readonly = false;
+
+    /** Natively readonly with a declared default: from PHP 8.6 the default is its initialising assignment */
+    public bool $readonly_default = false;
+
+    /**
+     * Natively readonly and declared `public(set)`: any scope may initialise it
+     *
+     * @internal
+     */
+    public bool $readonly_public_set = false;
 
     /**
      * Whether or not to allow mutation by internal methods
@@ -93,6 +145,14 @@ final class PropertyStorage implements HasAttributesInterface
     public ?PropertyHookStorage $hook_get = null;
     public ?PropertyHookStorage $hook_set = null;
 
+    /**
+     * A hooked property with no value of its own: none of its hooks reads or writes it
+     */
+    public bool $is_virtual = false;
+
+    /**
+     * @psalm-mutation-free
+     */
     public function getInfo(): string
     {
         $visibility_text = self::getVisibilityText($this->visibility);
@@ -106,6 +166,7 @@ final class PropertyStorage implements HasAttributesInterface
 
     /**
      * @param ClassLikeAnalyzer::VISIBILITY_* $visibility
+     * @psalm-pure
      */
     public static function getVisibilityText(int $visibility): string
     {
@@ -116,6 +177,9 @@ final class PropertyStorage implements HasAttributesInterface
         };
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function hasAsymmetricVisibility(): bool
     {
         return $this->set_visibility !== $this->visibility;

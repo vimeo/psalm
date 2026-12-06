@@ -28,9 +28,22 @@ echo $adder(true);
 
 ## Pure callables
 
-For situations where the `callable` needs to be pure or immutable, the subtypes `pure-callable` and `pure-Closure` are also available.
+A callable type carries the capabilities (see [the purity model](../purity_model.md#capabilities))
+the callable may use, given in square brackets after the keyword:
 
-This can be useful when the `callable` is used in a function marked with `@psalm-pure` or `@psalm-mutation-free`, for example:
+* `Closure[pure](int): int` / `callable[pure](int): int` - a pure callable, also written `pure-Closure(int): int` / `pure-callable(int): int`
+* `Closure[write-props|io](): void` - any combination of capabilities
+* `Closure[P](): void` - a purity template declared with `@psalm-purity-template`
+* `Closure[_](): void` - in a parameter's type only, at any depth: the function inherits its purity from that parameter (see [purity templates](../purity_model.md#purity-templates))
+* `Closure(): void` / `callable(): void` - an impure callable (the default), also written `impure-Closure(): void` / `impure-callable(): void`
+
+The parameter list may be left out: `Closure[pure]` is any pure closure.
+
+A callable needing fewer capabilities fits where more are allowed: a `pure-Closure` can be passed
+for a `Closure[io]` parameter, but not the other way round. A closure's capabilities are inferred
+from its body, so its type carries what it actually does.
+
+This can be useful when the `callable` is used in a function with few capabilities (see [`@psalm-capabilities`](../supported_annotations.md#psalm-capabilities)), for example:
 
 ```php
 <?php
@@ -41,7 +54,7 @@ class intList {
     
     /**
      * @param pure-callable(int, int): int $callback
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props
      */
     public function walk(callable $callback): int {
         return array_reduce($this->items, $callback, 0);
@@ -50,9 +63,7 @@ class intList {
 
 $list = new intList([1,2,3]);
 
-// This is ok, as the callable is pure
-echo $list->walk(fn (int $c, int $v): int => $c + $v);
+echo $list->walk(fn (int $c, int $v): int => $c + $v); // no issue: the closure is pure
 
-// This will cause an InvalidArgument error, as the closure calls an impure function
-echo $list->walk(fn (int $c, int $v): int => $c + random_int(1, $v));
+echo $list->walk(fn (int $c, int $v): int => $c + random_int(1, $v)); // ArgumentTypeCoercion: the closure calls random_int(), which requires io
 ```

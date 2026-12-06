@@ -16,10 +16,539 @@ final class ForTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'forFromAnIntBelowEveryValueOfTheEndIsEntered' => [
+                'code' => '<?php
+                    /**
+                     * @param int<1, max> $size
+                     * @return non-empty-list<int>
+                     */
+                    function reproduce(int $size): array {
+                        $result = [];
+                        for ($i = 1; $i <= $size; $i++) {
+                            $result[] = $i;
+                        }
+
+                        return $result;
+                    }
+
+                    /** @param int<min, 9> $n */
+                    function countDown(int $n): int {
+                        for ($i = 10; $i > $n; $i--) {
+                            $last = $i;
+                        }
+
+                        return $last;
+                    }
+
+                    /** @param non-empty-list<int> $a */
+                    function lastItem(array $a): int {
+                        for ($i = 0; $i < count($a); $i++) {
+                            $item = $a[$i];
+                        }
+
+                        return $item;
+                    }',
+            ],
+            'varAssignedRightOfAndInTheConditionIsDefinedInTheBodyAndStep' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        for ($i = 0; $i < 9 && false !== $j = strpos($s, ":"); $i = $j) {
+                            echo $j;
+                        }
+                    }',
+            ],
+            'varAssignedRightOfAndInTheLastOfTheCommaSeparatedConditionsIsDefinedInTheBody' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        for ($i = 0; $k = $i, $i < 9 && false !== $j = strpos($s, ":", $k); $i = $j + 1) {
+                            echo $j;
+                        }
+                    }',
+            ],
+            'operandOfTheAndOfTheConditionNarrowsTheNextOnes' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "abcd" : null;
+                    }
+                    for ($x = g(); $x !== null && strlen($x) > 3 && $x[0] === "a"; $x = g()) {
+                        echo $x;
+                    }',
+            ],
+            'varAssignedAndNarrowedInTheConditionIsNotRedundantlyNarrowedAgain' => [
+                'code' => '<?php
+                    function f(bool $b, int $n): void {
+                        for (; $b && ($x = rand(0, 1) ? "a" : null) !== null && strlen($x) > $n;) {
+                            echo $x;
+                        }
+                    }',
+            ],
+            'clauseOfTheLeftOperandOfTheAndOfTheConditionHoldsInTheBody' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $more): void {
+                        for (; ($a !== null || $b !== null) && $more;) {
+                            if ($a === null) {
+                                echo strlen($b);
+                            }
+                            $more = (bool) rand(0, 1);
+                        }
+                    }',
+            ],
+            'varUnsetBeforeContinueAndAssignedByThePostExpressionStaysDefined' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $x = 1) {
+                            if ($i) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        return $x;
+                    }',
+            ],
+            'forWithoutAConditionIsOnlyLeftByABreak' => [
+                'code' => '<?php
+                    function withInit(): string {
+                        for ($i = 0;; $i++) {
+                            echo $i;
+
+                            if (rand(0, 1)) {
+                                $x = "s";
+                                break;
+                            }
+                        }
+
+                        return $x;
+                    }
+
+                    function withATrueCondition(): string {
+                        for ($i = 0; true; $i++) {
+                            echo $i;
+
+                            if (rand(0, 1)) {
+                                $x = "s";
+                                break;
+                            }
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'postExpressionSeesWhatTheBodyNarrowed' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for (; ; print $a->n) {
+                            if ($a === null) {
+                                return;
+                            }
+                        }
+                    }',
+            ],
+            'postExpressionSeesWhatTheBodyAndItsContinuesNarrowed' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for (; ; print $a->n) {
+                            if ($a === null) {
+                                return;
+                            }
+
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            echo "x";
+                        }
+                    }',
+            ],
+            'postExpressionOfALoopAssigningSeesWhatTheBodyNarrowedBeforeAContinue' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for ($i = 0; ; $i++, print $a->n) {
+                            if ($a === null) {
+                                return;
+                            }
+
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            echo $i;
+                        }
+                    }',
+            ],
+            'postExpressionOfABodyThatAlwaysBreaksSeesTheVariablesBeforeTheLoop' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(A $a): void {
+                        for (; ; print $a->n) {
+                            $a = null;
+                            break;
+                        }
+                    }',
+            ],
+            'postExpressionOfABodyThatAlwaysReturnsIsNotReached' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for (; ; print $a->n) {
+                            if ($a === null) {
+                                throw new Exception();
+                            }
+
+                            return;
+                        }
+                    }',
+            ],
+            'forCounterIncrementedThroughAReferenceIsWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $i = 0;
+                        $r = &$i;
+                        for (; rand(0, 1);) {
+                            $r += rand(1, 3);
+                        }
+                        /** @psalm-check-type-exact $i = int<0, max> */;
+                    }
+                    PHP,
+            ],
+            'forTypeGoingIntoAByReferenceArgumentReachesTheVariablesItFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = [0];
+                        $b = [0];
+                        $c = 0;
+                        for (; rand(0, 1); $c = "s") {
+                            $z = 1;
+                            $a = $b;
+                            array_push($b, $c);
+                        }
+                        /** @psalm-check-type-exact $a = list{0: 0, 1?: 's'|0, ...<'s'|0>} */;
+                    }
+                    PHP,
+            ],
+            'forVariableBoundByReferenceInTheConditionIsDefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, ?int> $arr */
+                    function f(array $arr, string $k): void {
+                        for (; ($v = &$arr[$k]) !== null;) {
+                            $arr[$k] = null;
+                        }
+                        /** @psalm-check-type-exact $v = null */;
+                    }
+                    PHP,
+            ],
+            'forChainReadByThePostExpressionAfterAContinueIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        $d = 0;
+                        for (; rand(0, 1); $a = $b) {
+                            $z = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            $b = $c;
+                            $c = $d;
+                            $d = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'forChainThroughNestedForeachValuesIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        for (; rand(0, 1);) {
+                            foreach ([$b] as $a) {}
+                            foreach ([$c] as $b) {}
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'preIncrementInAConditionThatHoldsOnlyForTheFirstValueExitsWithTheNextOne' => [
+                'code' => '<?php
+                    for ($try = 8; ++$try < 10;) {
+                        echo $try;
+                    }',
+                'assertions' => [
+                    '$try===' => '10',
+                ],
+            ],
+            'forIntRangeShiftedByEveryIterationIsWidened' => [
+                'code' => '<?php
+                    function f(): int {
+                        $total = 0;
+                        for ($i = 0; $i < 100; $i++) {
+                            $total += rand(1, 3);
+                        }
+                        /** @psalm-check-type-exact $total = int<1, max> */;
+                        return $total;
+                    }',
+            ],
+            'forIntRangeShiftedInAnArrayOffsetIsWidened' => [
+                'code' => '<?php
+                    function f(stdClass $o): int {
+                        $a = ["n" => 0, "o" => $o];
+                        for ($i = 0; $i < 100; $i++) {
+                            $a["n"] -= rand(1, 3);
+                        }
+                        /** @psalm-check-type-exact $a = array{n: int<min, -1>, o: stdClass} */;
+                        return $a["n"];
+                    }',
+            ],
+            'forIntRangeComputedFromTheCounterIsNotWidened' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 0;
+                        for ($i = 0; $i < 10; $i++) {
+                            $x = $i * 2;
+                        }
+                        /** @psalm-check-type-exact $x = int<0, 18> */;
+                        return $x;
+                    }',
+            ],
+            'forIntRangeShiftedByThePostExpressionOfABodyEndingInAReturnIsWidened' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; ; $i += rand(1, 3)) {
+                            if ($i > 10) {
+                                echo "reachable";
+                            }
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            return;
+                        }
+                    }',
+            ],
+            'forIntRangeShiftedByThePostExpressionBeforeAReturnIsWidened' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; ; $i += rand(1, 3)) {
+                            if ($i < 10) {
+                                continue;
+                            }
+                            /** @psalm-check-type-exact $i = int<10, max> */;
+                            return $i;
+                        }
+                    }',
+            ],
+            'forEverVariableIsWhatTheBreaksLeave' => [
+                'code' => '<?php
+                    function f(): void {
+                        for (;;) {
+                            $x = rand(0, 1) ? "s" : null;
+                            if ($x === null) {
+                                continue;
+                            }
+                            break;
+                        }
+                        /** @psalm-check-type-exact $x = "s" */;
+                    }',
+            ],
+            'mixedConditionVariableOfAForLoopIsNotNonEmptyAfterIt' => [
+                'code' => '<?php
+                    function check(mixed $m): void {
+                        for ($i = 0; $i < 3 && $m; $i++) {
+                        }
+
+                        $after = $m;
+                        /** @psalm-check-type-exact $after = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'variableNarrowedAndReassignedByAnIfKeepsTheTypesOfBothBranches' => [
+                'code' => '<?php
+                    function normalize(array|string|int $raw): array {
+                        if (!is_array($raw)) {
+                            $raw = [];
+                        }
+
+                        /** @psalm-check-type-exact $raw = array<array-key, mixed> */
+                        return $raw;
+                    }
+
+                    function toggle(): void {
+                        $flag = true;
+
+                        while (rand(0, 1)) {
+                            if ($flag) {
+                                $flag = false;
+                            } else {
+                                $flag = true;
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $flag = bool */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'flagToggledByAnIfAndAnElseifKeepsBothValuesAfterTheLoop' => [
+                'code' => '<?php
+                    function toggle(): void {
+                        $flag = false;
+
+                        for ($i = 0; $i < 10; $i++) {
+                            if ($flag) {
+                                $flag = false;
+                            } elseif ($i > 8) {
+                                $flag = true;
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $flag = bool */;
+
+                        if ($flag) {
+                            echo "Flag set";
+                        }
+                    }
+
+                    class Config {}
+
+                    /** @param mixed $raw */
+                    function defaulted(?Config $config, $raw): void {
+                        if ($config === null) {
+                            $config = new Config();
+                        }
+
+                        /** @psalm-check-type-exact $config = Config */;
+
+                        if (!is_array($raw)) {
+                            $raw = [];
+                        }
+
+                        /** @psalm-check-type-exact $raw = array<array-key, mixed> */;
+                    }
+
+                    function pick(bool $flag, int $i): void {
+                        if ($flag) {
+                            $flag = false;
+                        } elseif ($i > 8) {
+                            $flag = true;
+                        }
+
+                        /** @psalm-check-type-exact $flag = bool */;
+                    }',
+            ],
+            'variableAssignedSeveralTimesInTheForConditionHasTheLastAssignedType' => [
+                'code' => '<?php
+                    for (; $value = 42, $value = rand(0, 1) === 1;) {
+                        break;
+                    }',
+                'assertions' => [
+                    '$value===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'variableDefinedBeforeAForAndAssignedSeveralTimesInItsConditionHasWhatTheLastConditionLeaves' => [
+                'code' => '<?php
+                    $value = "a";
+                    for (; $value = 42, $value = rand(0, 1) === 1;) {
+                        echo "again";
+                    }',
+                'assertions' => [
+                    '$value===' => 'false',
+                ],
+            ],
+            'variableDefinedBeforeAForAndAssignedInALaterConditionHasWhatTheLastConditionLeaves' => [
+                'code' => '<?php
+                    $value = "a";
+                    for (; print("x"), $value = random_int(0, 3);) {
+                        echo "again";
+                    }',
+                'assertions' => [
+                    '$value===' => '0',
+                ],
+            ],
+            'variableAssignedInALaterCommaSeparatedForConditionIsDefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function next_int(): int {
+                        return 1;
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $first = next_int(), $second = next_int(); ++$i) {
+                            echo $first;
+                        }
+
+                        return $second;
+                    }',
+            ],
+            'variableAssignedInTheForConditionIsDefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function next_int(): int {
+                        return 1;
+                    }
+
+                    function f(): int {
+                        for (; $value = next_int(); ) {
+                            echo $value;
+                        }
+
+                        return $value;
+                    }',
+            ],
+            'variableAssignedAfterAnInnerLoopThatOnlyBreaksItself' => [
+                'code' => '<?php
+                    function f(): int {
+                        $foo = 0;
+
+                        for ($i = 0; $i < 10; ++$i) {
+                            for ($j = 0; $j < 10; ++$j) {
+                                break;
+                            }
+
+                            $foo = 1;
+                        }
+
+                        return $foo;
+                    }',
+            ],
+            'narrowedPropertyOfLoopVariableIsKeptWhenTheVariableIsReassigned' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                    }
+
+                    function f(Node $node): void {
+                        if ($node->next !== null) {
+                            for ($i = 0; $i < 2; $i++) {
+                                $node = $node->next ?? new Node();
+                            }
+                            if ($node->next === null) {
+                                echo "end";
+                            }
+                        }
+                    }',
+            ],
             'forTrue' => [
                 'code' => '<?php
                     function ret(): int {
@@ -190,13 +719,301 @@ final class ForTest extends TestCase
                         }
                     }',
             ],
+            'forLoopWithAlwaysTruthyLastConditionIsInfinite' => [
+                'code' => '<?php
+                    function g(): int {
+                        for ($i = 0; $i < 5, true; $i++) {
+                            if (rand(0, 1)) {
+                                return $i;
+                            }
+                        }
+                    }',
+            ],
+            'forLoopBodyOnlyGetsTheLastCondition' => [
+                'code' => '<?php
+                    function f(?int $a, int $n): void {
+                        for ($i = 0; $a !== null, $i < $n; $i++) {
+                            if ($a === null) {
+                                echo "null";
+                            }
+                        }
+                    }',
+            ],
+            'forLoopIsOnlyLeftByTheLastCondition' => [
+                'code' => '<?php
+                    $a = rand(0, 1) ? null : rand();
+                    for (; rand(0, 1), $a !== null;) {
+                        echo "";
+                    }
+                    $n = rand();
+                    for ($i = 0, $j = 0; $i < 10, $j < $n; $i++, $j++) {
+                        echo "";
+                    }',
+                'assertions' => [
+                    '$a===' => 'null',
+                    '$i===' => 'int<0, max>',
+                ],
+            ],
+            'forVarAssignedBeforeContinueAndAtTheEndOfTheBody' => [
+                'code' => '<?php
+                    for ($i = 0; $i < 10; $i++) {
+                        if (rand(0, 1)) {
+                            $z = 1;
+                            continue;
+                        }
+                        $z = 2;
+                    }',
+                'assertions' => [
+                    '$z===' => '1|2',
+                ],
+            ],
+            'countClauseOnMixedPropertyAppendedToInNestedLoop' => [
+                'code' => '<?php
+                    final class Features {
+                        public $props = [];
+                    }
+
+                    final class Parser {
+                        public $features;
+
+                        public function __construct() {
+                            $this->features = new Features();
+                        }
+
+                        private function other(): void {
+                            $this->features->props = [];
+                        }
+
+                        public function parse(int $n, int $m): void {
+                            $this->other();
+                            for ($i = 0; $i < $n; ++$i) {
+                                if ($i >= 32 || count($this->features->props) >= 32) {
+                                    break;
+                                }
+                                for ($j = 0; $j < $m; ++$j) {
+                                    if ($j >= 32 || count($this->features->props) >= 32) {
+                                        break;
+                                    }
+                                    $c = count($this->features->props);
+                                    $this->features->props[$c] = $j;
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType', 'MixedPropertyAssignment', 'MixedPropertyFetch', 'MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'countClauseOnMixedVariableWrittenInNestedLoop' => [
+                'code' => '<?php
+                    /** @param mixed $props */
+                    function f($props, int $n, int $m): void {
+                        for ($i = 0; $i < $n; ++$i) {
+                            if (count($props) >= 32) {
+                                break;
+                            }
+                            for ($j = 0; $j < $m; ++$j) {
+                                if (count($props) >= 32) {
+                                    break;
+                                }
+                                $c = count($props);
+                                $props[$c] = $j;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'countClauseOnMixedVariableWrittenThroughReferenceInNestedLoop' => [
+                'code' => '<?php
+                    /** @param mixed $props */
+                    function f($props, int $n, int $m): void {
+                        for ($i = 0; $i < $n; ++$i) {
+                            if (count($props) >= 32) {
+                                break;
+                            }
+                            for ($j = 0; $j < $m; ++$j) {
+                                if (count($props) >= 32) {
+                                    break;
+                                }
+                                $r = &$props;
+                                $c = count($r);
+                                $r[$c] = $j;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'countClauseOnMixedVariableWrittenInClosureUsingItByReference' => [
+                'code' => '<?php
+                    /** @param mixed $props */
+                    function f($props, int $n, int $m): void {
+                        for ($i = 0; $i < $n; ++$i) {
+                            if (count($props) >= 32) {
+                                break;
+                            }
+                            for ($j = 0; $j < $m; ++$j) {
+                                if (count($props) >= 32) {
+                                    break;
+                                }
+                                $f = function () use (&$props, $j): void {
+                                    $props[] = $j;
+                                };
+                                $f();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'forToAnEndItsStartMayExceedMayNotBeEntered' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, max> $size
+                     * @return non-empty-list<int>
+                     */
+                    function reproduce(int $size): array {
+                        $result = [];
+                        for ($i = 1; $i <= $size; $i++) {
+                            $result[] = $i;
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'forToAnEndTheBodyLowersMayNotBeEntered' => [
+                'code' => '<?php
+                    function f(): int {
+                        $n = 1;
+                        for ($i = 0; $i < $n; $i++) {
+                            $n = 0;
+                            $x = 1;
+                        }
+
+                        return $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedRightOfAndInTheConditionIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): void {
+                        for (; $b && false !== $j = strpos($s, ":");) {
+                            echo $j;
+                        }
+                        echo $j;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+            ],
+            'operandOfTheAndOfTheConditionIsRiskyTruthyFalsy' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        for ($i = 0; $i < 9 && ($j = strpos($s, ":")); $i++) {
+                            echo $j;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:49',
+            ],
+            'varAssignedRightOfAndInACommaSeparatedConditionBeforeTheLastIsPossiblyUndefinedInTheBody' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): void {
+                        for ($i = 0; $b && false !== $j = strpos($s, ":"), $i < 3; $i++) {
+                            echo $j;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'varAssignedInTheBodyIsPossiblyUndefinedAfterALoopWhoseLastConditionIsAnAnd' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b): void {
+                        for (; true, $a && $b;) {
+                            $x = 1;
+                            break;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+            ],
+            'classCheckedMissingOnTheLeftOfAndInTheConditionIsUndefinedOnTheRight' => [
+                'code' => '<?php
+                    for (; class_exists(Optional::class) === false && Optional::available();) {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'forBreakBeforeDefinitionAndBreakAfter' => [
+                'code' => '<?php
+                    for ($i = 0; $i < 4; $i++) {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+
+                        $car = "Volvo";
+
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    echo $car;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:26',
+            ],
+            'flagFalseInEveryBranchThatChangesItIsStillAlwaysFalsy' => [
+                'code' => '<?php
+                    function check(bool $flag, int $i): void {
+                        if ($flag) {
+                            $flag = false;
+                        } elseif ($i > 8) {
+                            $flag = false;
+                        }
+
+                        if ($flag) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'variableAssignedAfterAnInnerLoopBreakingTheOuterOneIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; ++$i) {
+                            for ($j = 0; $j < 10; ++$j) {
+                                break 2;
+                            }
+
+                            $foo = 1;
+                        }
+
+                        echo $foo;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedAfterASwitchAndALoopBreakingTheOuterLoopIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; ++$i) {
+                            switch (true) {
+                                case true:
+                                    for ($j = 0; $j < 10; ++$j) {
+                                        break 3;
+                                    }
+                            }
+
+                            $foo = 1;
+                        }
+
+                        echo $foo;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'possiblyUndefinedArrayInWhileAndForeach' => [
                 'code' => '<?php
                     for ($i = 0; $i < 4; $i++) {
@@ -234,6 +1051,188 @@ final class ForTest extends TestCase
 
                     echo $i * $j;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'countClauseOnMixedVariableNotWrittenInNestedLoop' => [
+                'code' => '<?php
+                    /** @param mixed $props */
+                    function f($props, int $n, int $m): void {
+                        for ($i = 0; $i < $n; ++$i) {
+                            if (count($props) >= 32) {
+                                break;
+                            }
+                            for ($j = 0; $j < $m; ++$j) {
+                                if (count($props) >= 32) {
+                                    break;
+                                }
+                                echo $j;
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'countClauseOnMixedVariableWrittenInClosureUsingItByValue' => [
+                'code' => '<?php
+                    /** @param mixed $props */
+                    function f($props, int $n, int $m): void {
+                        for ($i = 0; $i < $n; ++$i) {
+                            if (count($props) >= 32) {
+                                break;
+                            }
+                            for ($j = 0; $j < $m; ++$j) {
+                                if (count($props) >= 32) {
+                                    break;
+                                }
+                                $f = function () use ($props, $j): void {
+                                    $props[] = $j;
+                                };
+                                $f();
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+                'error_levels' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'countClauseOnMixedVariableWrittenInArrowFunction' => [
+                'code' => '<?php
+                    /** @param mixed $props */
+                    function f($props, int $n, int $m): void {
+                        for ($i = 0; $i < $n; ++$i) {
+                            if (count($props) >= 32) {
+                                break;
+                            }
+                            for ($j = 0; $j < $m; ++$j) {
+                                if (count($props) >= 32) {
+                                    break;
+                                }
+                                $f = fn(): int => $props[] = $j;
+                                $f();
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+                'error_levels' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'countClauseOnMixedPropertyWrittenByAnonymousClassMethodToItsOwnProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var mixed */
+                        public $props = [];
+
+                        public function f(int $n, int $m): void {
+                            for ($i = 0; $i < $n; ++$i) {
+                                if (count($this->props) >= 32) {
+                                    break;
+                                }
+                                for ($j = 0; $j < $m; ++$j) {
+                                    if (count($this->props) >= 32) {
+                                        break;
+                                    }
+                                    $o = new class {
+                                        /** @var mixed */
+                                        public $props = [];
+
+                                        public function add(): void {
+                                            $this->props[] = 1;
+                                        }
+                                    };
+                                    $o->add();
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+                'error_levels' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'forPossiblyNotEnteredVarAssignedBeforeContinue' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        for ($i = 0; $i < $n; $i++) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            $z = 2;
+                        }
+
+                        return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for (; ; print $a->n) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'postExpressionOfALoopAssigningAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for ($i = 0; ; $i++, print $a->n) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'postExpressionAfterAContinueTheBodyDidNotNarrowAPropertyBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public ?string $s = null; }
+                    function f(A $a): void {
+                        for ($i = 0; ; $i++, print strlen($a->s)) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a->s === null) {
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'postExpressionReadingAVariableUnsetBeforeAContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        for ($i = 0; ; $i++, print $x) {
+                            if (rand(0, 1)) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'forVarNotAssignedBeforeContinue' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 10; $i++) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            $z = 2;
+                        }
+
+                        return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
         ];
     }

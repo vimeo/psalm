@@ -26,6 +26,7 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @throws Foo
+                 * @psalm-mutation-free
                  */
                 function bar() : void {}',
         );
@@ -33,6 +34,28 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testVoidAsThrowsMeansNothingIsThrown(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Foo;
+
+                /**
+                 * @throws void
+                 * @psalm-pure
+                 */
+                function bar() : int {
+                    return 1;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
     public function testNonThrowableClassAsThrows(): void
@@ -47,6 +70,7 @@ final class ThrowsAnnotationTest extends TestCase
 
                 /**
                  * @throws Foo
+                 * @psalm-mutation-free
                  */
                 function bar() : void {}',
         );
@@ -54,6 +78,281 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testIntersectionWithThrowableAsThrows(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface A {}
+
+                interface C {
+                    /**
+                     * @throws A&\Throwable
+                     */
+                    public function c(): void;
+
+                    /**
+                     * @throws A&\Throwable|RuntimeException
+                     */
+                    public function d(): void;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testIntersectionWithoutThrowableAsThrows(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface A {}
+                interface B {}
+
+                interface C {
+                    /**
+                     * @throws A&B
+                     */
+                    public function c(): void;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testInvalidIntersectionIsReportedOnceNamingTheGroup(): void
+    {
+        $this->expectExceptionMessage('Class supplied for @throws A&B does not implement Throwable');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface A {}
+                interface B {}
+
+                interface C {
+                    /**
+                     * @throws A&B
+                     */
+                    public function c(): void;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testClassDeclaredOnItsOwnBesideAnIntersectionOfItIsStillChecked(): void
+    {
+        $this->expectExceptionMessage('Class supplied for @throws NotAnException does not implement Throwable');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface NotAnException {}
+
+                /**
+                 * @throws NotAnException
+                 * @throws NotAnException&\\Throwable
+                 */
+                function f(): void {}',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testClassDeclaredOnItsOwnInAUnionWithAnIntersectionOfItIsStillChecked(): void
+    {
+        $this->expectExceptionMessage('Class supplied for @throws NotAnException does not implement Throwable');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface NotAnException {}
+
+                /**
+                 * @throws NotAnException|(NotAnException&\\Throwable)
+                 */
+                function f(): void {}',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testParenthesesAroundAnIntersectionAsThrows(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface A {}
+
+                interface C {
+                    /**
+                     * @throws (A&\Throwable)|\RuntimeException
+                     */
+                    public function c(): void;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testOneInvalidIntersectionAmongSeveralAsThrows(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface A {}
+                interface B {}
+
+                interface C {
+                    /**
+                     * @throws A&B|A&\Throwable|B&\Throwable
+                     */
+                    public function c(): void;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testCatchingTheThrowableOfAnIntersectionCoversTheGroup(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                final class MarkedException extends RuntimeException implements Marker {}
+                class Svc {
+                    /** @throws Marker&\Throwable */
+                    public function run(): void {
+                        throw new MarkedException();
+                    }
+                }
+                function caller(Svc $s): void {
+                    try {
+                        $s->run();
+                    } catch (\Throwable) {
+                    }
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testDeclaringTheThrowableOfAnIntersectionCoversTheGroup(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                final class MarkedException extends RuntimeException implements Marker {}
+                class Svc {
+                    /** @throws Marker&\Throwable */
+                    public function run(): void {
+                        throw new MarkedException();
+                    }
+                }
+                /** @throws Throwable */
+                function caller(Svc $s): void {
+                    $s->run();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testNotHandlingAnIntersectionInTheCallerIsReported(): void
+    {
+        $this->expectExceptionMessage('Throwable is thrown but not caught');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                final class MarkedException extends RuntimeException implements Marker {}
+                class Svc {
+                    /** @throws Marker&\Throwable */
+                    public function run(): void {
+                        throw new MarkedException();
+                    }
+                }
+                function caller(Svc $s): void {
+                    $s->run();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testInheritedIntersectionThrowsCoversTheGroupInTheCaller(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                final class MarkedException extends RuntimeException implements Marker {}
+                class Svc {
+                    /** @throws Marker&\Throwable */
+                    public function run(): void {
+                        throw new MarkedException();
+                    }
+                }
+                class Child extends Svc {
+                    public function run(): void {
+                        throw new MarkedException();
+                    }
+                }
+                function caller(Child $s): void {
+                    try {
+                        $s->run();
+                    } catch (\Throwable) {
+                    }
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
     public function testInheritedThrowableClassAsThrows(): void
@@ -66,6 +365,7 @@ final class ThrowsAnnotationTest extends TestCase
                 class Foo {
                     /**
                      * @throws MyException|Throwable
+                     * @psalm-mutation-free
                      */
                     public function bar() : void {}
                 }',
@@ -78,6 +378,8 @@ final class ThrowsAnnotationTest extends TestCase
 
     public function testGenericThrowableClassAsThrows(): void
     {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
@@ -166,6 +468,210 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testUndocumentedCallInForeachLoop(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                        foreach ([1, 2] as $value) {
+                            documented();
+                        }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedThrowInForeachLoop(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                        foreach ([1, 2] as $value) {
+                            throw new Exception();
+                        }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedCallInForLoop(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                        for ($i = 0; $i < 3; $i++) {
+                            documented();
+                        }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedCallInDoWhileCondition(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): bool {
+                    return (bool) rand(0, 1);
+                }
+
+                function foo(): void {
+                    do {
+                        echo "";
+                    } while (documented());
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedCallInDoWhileConditionAfterAnAssigningBody(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): bool {
+                    return (bool) rand(0, 1);
+                }
+
+                function foo(): void {
+                    $i = 0;
+                    do {
+                        $i++;
+                    } while (documented());
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedThrowInForLoop(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                        for ($i = 0; $i < 3; $i++) {
+                            throw new Exception();
+                        }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedCallInWhileLoop(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                        while (rand(0, 1)) {
+                            documented();
+                        }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testUndocumentedThrowInWhileLoop(): void
+    {
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                        while (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCaughtThrowInLoopIsNotReported(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws Exception */
+                function documented(): void {}
+
+                function foo(): void {
+                    foreach ([1, 2] as $value) {
+                        try {
+                            documented();
+                        } catch (Exception) {
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testUndocumentedThrow(): void
     {
         $this->expectExceptionMessage('MissingThrowsDocblock');
@@ -175,6 +681,9 @@ final class ThrowsAnnotationTest extends TestCase
         $this->addFile(
             'somefile.php',
             '<?php
+                /**
+                 * @psalm-pure
+                 */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
                         throw new \RangeException("Cannot divide by zero");
@@ -203,6 +712,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -222,6 +732,99 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testDocumentedThrowUnionWithSpacesAroundPipe(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @throws RangeException | InvalidArgumentException
+                 * @psalm-pure
+                 */
+                function foo(int $x, int $y) : int {
+                    if ($y === 0) {
+                        throw new \RangeException("Cannot divide by zero");
+                    }
+
+                    if ($y < 0) {
+                        throw new \InvalidArgumentException("This is also bad");
+                    }
+
+                    return intdiv($x, $y);
+                }
+
+                /**
+                 * @throws RangeException
+                 *     |InvalidArgumentException
+                 * @psalm-pure
+                 */
+                function bar(int $x, int $y) : int {
+                    if ($y === 0) {
+                        throw new \RangeException("Cannot divide by zero");
+                    }
+
+                    if ($y < 0) {
+                        throw new \InvalidArgumentException("This is also bad");
+                    }
+
+                    return intdiv($x, $y);
+                }
+
+                /**
+                 * @throws RangeException |InvalidArgumentException when $y is not positive
+                 * @psalm-pure
+                 */
+                function baz(int $x, int $y) : int {
+                    if ($y === 0) {
+                        throw new \RangeException("Cannot divide by zero");
+                    }
+
+                    if ($y < 0) {
+                        throw new \InvalidArgumentException("This is also bad");
+                    }
+
+                    return intdiv($x, $y);
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testThrowsTypeFollowedByDescription(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class T1 {
+                    public static function t1(): void {}
+                }
+
+                /**
+                 * @throws RangeException {@see T1::t1()}
+                 */
+                function foo(): void {
+                    throw new \RangeException();
+                }
+
+                /**
+                 * @throws RangeException : when the moon is full
+                 */
+                function bar(): void {
+                    throw new \RangeException();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
     public function testDocumentedParentThrow(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
@@ -231,6 +834,7 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @throws Exception
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -259,6 +863,7 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @throws Throwable
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y < 0) {
@@ -286,6 +891,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -319,6 +925,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -335,6 +942,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function bar(int $x, int $y) : void {
                     foo($x, $y);
@@ -357,6 +965,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \TypeError
+                     * @psalm-pure
                      */
                     public static function notReallyThrowing(int $a): string
                     {
@@ -393,6 +1002,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -432,6 +1042,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -470,6 +1081,7 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @throws
+                 * @psalm-mutation-free
                  */
                 function foo(int $x, int $y) : int {}',
         );
@@ -489,6 +1101,7 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws RangeException
                  * @throws InvalidArgumentException
+                 * @psalm-pure
                  */
                 function foo(int $x, int $y) : int {
                     if ($y === 0) {
@@ -525,6 +1138,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \InvalidArgumentException
+                     * @psalm-mutation-free
                      */
                     public function test(): void;
                 }
@@ -533,6 +1147,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * {@inheritdoc}
+                     * @psalm-mutation-free
                      */
                     public function test(): void
                     {
@@ -558,12 +1173,16 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \InvalidArgumentException
+                     * @psalm-mutation-free
                      */
                     public function test(): void;
                 }
 
                 class Bar implements Foo
                 {
+                    /**
+                     * @psalm-mutation-free
+                     */
                     public function test(): void
                     {
                         throw new \InvalidArgumentException();
@@ -588,6 +1207,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \InvalidArgumentException
+                     * @psalm-mutation-free
                      */
                     public function test(): void;
                 }
@@ -597,6 +1217,7 @@ final class ThrowsAnnotationTest extends TestCase
                     /**
                      * {@inheritdoc}
                      * @throws \OutOfBoundsException
+                     * @psalm-mutation-free
                      */
                     public function test(): void
                     {
@@ -622,6 +1243,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \InvalidArgumentException
+                     * @psalm-mutation-free
                      */
                     public function test(): void;
                 }
@@ -631,6 +1253,7 @@ final class ThrowsAnnotationTest extends TestCase
                     /**
                      * {@inheritdoc}
                      * @throws \OutOfBoundsException
+                     * @psalm-mutation-free
                      */
                     public function test(): void
                     {
@@ -658,6 +1281,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \InvalidArgumentException
+                     * @psalm-mutation-free
                      */
                     public function test(): void;
                 }
@@ -666,6 +1290,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws \OutOfBoundsException
+                     * @psalm-mutation-free
                      */
                     public function test(): void
                     {
@@ -691,6 +1316,7 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @return void
+                 * @psalm-mutation-free
                  */
                 function foo() : void {
                     try {
@@ -715,6 +1341,7 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @throws \RuntimeException
+                 * @psalm-mutation-free
                  */
                 function method(): void
                 {
@@ -743,11 +1370,13 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 final class Monkey {
-                    /** @throws InvalidArgumentException */
+                    /** @throws InvalidArgumentException
+                     * @psalm-mutation-free */
                     public function spendsItsDay(): void {
                         $this->havingFun();
                     }
-                    /** @throws \Monkey\Shit */
+                    /** @throws \Monkey\Shit
+                     * @psalm-mutation-free */
                     private function havingFun(): void {}
                 }
             ',
@@ -777,6 +1406,7 @@ final class ThrowsAnnotationTest extends TestCase
                 {
                     /**
                      * @throws Throwable
+                     * @psalm-mutation-free
                      */
                     private function methodOne(): void {
                         $this->methodTwo();
@@ -784,6 +1414,7 @@ final class ThrowsAnnotationTest extends TestCase
 
                     /**
                      * @throws TestExceptionInterface
+                     * @psalm-mutation-free
                      */
                     private function methodTwo(): void {}
                 }

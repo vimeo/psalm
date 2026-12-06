@@ -4,20 +4,23 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\FileManipulation;
 
-use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
 use Psalm\DocComment;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Storage\Capabilities;
 
 use function ltrim;
 use function str_replace;
 use function strlen;
+use function strpos;
 use function strrpos;
 use function substr;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class ClassDocblockManipulator
 {
@@ -30,14 +33,19 @@ final class ClassDocblockManipulator
 
     private readonly int $docblock_end;
 
-    private bool $immutable = false;
+    /**
+     * A bitmask of {@see Capabilities} constants
+     *
+     * @var CapabilitySet|null
+     */
+    private ?int $capabilities = null;
 
     private readonly string $indentation;
 
     public static function getForClass(
         ProjectAnalyzer $project_analyzer,
         string $file_path,
-        Class_ $stmt,
+        ClassLike $stmt,
     ): self {
         if (isset(self::$manipulators[$file_path][$stmt->getLine()])) {
             return self::$manipulators[$file_path][$stmt->getLine()];
@@ -52,7 +60,7 @@ final class ClassDocblockManipulator
 
     private function __construct(
         ProjectAnalyzer $project_analyzer,
-        private readonly Class_ $stmt,
+        private readonly ClassLike $stmt,
         string $file_path,
     ) {
         $docblock = $stmt->getDocComment();
@@ -70,9 +78,13 @@ final class ClassDocblockManipulator
         $this->indentation = str_replace(ltrim($first_line), '', $first_line);
     }
 
-    public function makeImmutable(): void
+    /**
+     * @param CapabilitySet $capabilities a bitmask of {@see Capabilities} constants
+     * @psalm-external-mutation-free
+     */
+    public function setCapabilities(int $capabilities): void
     {
-        $this->immutable = true;
+        $this->capabilities = $capabilities;
     }
 
     /**
@@ -91,9 +103,19 @@ final class ClassDocblockManipulator
 
         $modified_docblock = false;
 
-        if ($this->immutable) {
+        if ($this->capabilities !== null) {
             $modified_docblock = true;
-            $parsed_docblock->tags['psalm-immutable'] = [''];
+
+            unset($parsed_docblock->tags['psalm-pure']);
+            unset($parsed_docblock->tags['psalm-immutable']);
+            unset($parsed_docblock->tags['psalm-mutation-free']);
+            unset($parsed_docblock->tags['psalm-external-mutation-free']);
+            unset($parsed_docblock->tags['psalm-mutable']);
+            unset($parsed_docblock->tags['psalm-capabilities']);
+            $annotation = Capabilities::toClassAnnotation($this->capabilities);
+            $space = strpos($annotation, ' ');
+            $tag = $space === false ? $annotation : substr($annotation, 0, $space);
+            $parsed_docblock->tags[$tag] = [$space === false ? '' : substr($annotation, $space + 1)];
         }
 
         if (!$modified_docblock) {
@@ -115,7 +137,7 @@ final class ClassDocblockManipulator
         $file_manipulations = [];
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
-            if ($manipulator->immutable) {
+            if ($manipulator->capabilities !== null) {
                 $file_manipulations[$manipulator->docblock_start] = new FileManipulation(
                     $manipulator->docblock_start,
                     $manipulator->docblock_end,
@@ -127,6 +149,9 @@ final class ClassDocblockManipulator
         return $file_manipulations;
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function clearCache(): void
     {
         self::$manipulators = [];

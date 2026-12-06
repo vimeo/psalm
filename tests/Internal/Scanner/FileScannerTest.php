@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Scanner;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Config;
@@ -17,9 +18,7 @@ use Psalm\Tests\TestConfig;
 
 final class FileScannerTest extends TestCase
 {
-    /**
-     * @dataProvider providerScan
-     */
+    #[DataProvider('providerScan')]
     public function testScan(
         Config $config,
         string $file_contents,
@@ -49,6 +48,111 @@ final class FileScannerTest extends TestCase
         self::assertEquals($expected_file_storage, $file_storage);
     }
 
+    public function testGlobalDocblockClassesAreQueuedForScanning(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            /**
+             * @global Bar\\GlobalDocClass $dep
+             */
+            function some_function() {
+                global $dep;
+            }');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertArrayHasKey('foo\\bar\\globaldocclass', $file_storage->referenced_classlikes);
+    }
+
+    public function testClassAliasesDefinesAndGlobalsOfOneFile(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            class A {}
+
+            class_alias(A::class, "Foo\\\\B");
+            define("FIRST", 1);
+            \define("SECOND", 2);
+
+            function f(): void {
+                global $declared;
+                $GLOBALS["fetched"] = 1;
+                class_alias("Foo\\\\A", "Foo\\\\C");
+                define("THIRD", 3);
+            }');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertSame(['foo\\b' => true, 'foo\\c' => true], $file_storage->possible_class_aliases);
+        self::assertFalse($file_storage->has_dynamic_class_alias);
+        self::assertSame(['first' => 1, 'second' => 1, 'third' => 1], $file_storage->declared_constants);
+        self::assertFalse($file_storage->has_dynamic_define);
+        self::assertSame(['declared' => true, 'fetched' => true], $file_storage->global_variables);
+        self::assertFalse($file_storage->has_dynamic_global);
+    }
+
+    public function testDefineImportedAsClassAlias(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            use function define as class_alias;
+
+            class_alias("BAR", 1);');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertSame(['bar' => 1], $file_storage->declared_constants);
+    }
+
+    public function testDynamicClassAliasDefineAndGlobalsOfOneFile(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            $alias = "class_alias";
+            $definer = define(...);
+            extract($GLOBALS);');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertTrue($file_storage->has_dynamic_class_alias);
+        self::assertTrue($file_storage->has_dynamic_define);
+        self::assertTrue($file_storage->has_dynamic_global);
+    }
+
     /**
      * @return iterable<string, list{Config, string, FileStorage}>
      */
@@ -75,6 +179,9 @@ final class FileScannerTest extends TestCase
         ];
         $file_storage->referenced_classlikes = [
             'globalclass' => 'GlobalClass',
+        ];
+        $file_storage->global_variables = [
+            'global' => true,
         ];
         yield 'referenceConfiguredGlobalClass' => [
             $config,

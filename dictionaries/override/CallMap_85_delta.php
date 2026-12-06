@@ -3,6 +3,11 @@
 return array (
   'added' => 
   array (
+    'curl_multi_get_handles' => 
+    array (
+      0 => 'list<CurlHandle>',
+      'multi_handle' => 'CurlMultiHandle',
+    ),
   ),
   'changed' => 
   array (
@@ -969,17 +974,34 @@ return array (
         'countryOrRawOffset=' => 'int|null|string',
       ),
     ),
+    'ldap_get_option' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'ldap' => 'LDAP\\Connection',
+        'option' => 'int',
+        '&w value=' => 'array<array-key, mixed>|int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'ldap' => 'LDAP\\Connection|null',
+        'option' => 'int',
+        '&w value=' => 'array<array-key, mixed>|int|string',
+      ),
+    ),
     'libxml_set_external_entity_loader' => 
     array (
       'old' => 
       array (
         0 => 'bool',
-        'resolver_function' => 'callable(string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
+        'resolver_function' => 'callable[impure](string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
       ),
       'new' => 
       array (
         0 => 'true',
-        'resolver_function' => 'callable(string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
+        'resolver_function' => 'callable[impure](string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
       ),
     ),
     'openssl_private_decrypt' => 
@@ -1096,13 +1118,13 @@ return array (
       array (
         0 => 'bool',
         'prompt' => 'string',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
       ),
       'new' => 
       array (
         0 => 'true',
         'prompt' => 'string',
-        'callback' => 'callable',
+        'callback' => 'callable[impure]',
       ),
     ),
     'readline_clear_history' => 
@@ -1114,6 +1136,19 @@ return array (
       'new' => 
       array (
         0 => 'true',
+      ),
+    ),
+    'shm_detach' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'shm' => 'SysvSharedMemory',
+      ),
+      'new' => 
+      array (
+        0 => 'true',
+        'shm' => 'SysvSharedMemory',
       ),
     ),
     'soapclient::__dorequest' => 
@@ -1320,8 +1355,8 @@ return array (
     'amqpchannel::setconfirmcallback' => 
     array (
       0 => 'void',
-      'ackCallback' => 'callable|null',
-      'nackCallback=' => 'callable|null',
+      'ackCallback' => 'callable[impure]|null',
+      'nackCallback=' => 'callable[impure]|null',
     ),
     'amqpchannel::setprefetchcount' => 
     array (
@@ -1336,7 +1371,7 @@ return array (
     'amqpchannel::setreturncallback' => 
     array (
       0 => 'void',
-      'returnCallback' => 'callable|null',
+      'returnCallback' => 'callable[impure]|null',
     ),
     'amqpchannel::starttransaction' => 
     array (
@@ -1719,7 +1754,7 @@ return array (
     'amqpqueue::consume' => 
     array (
       0 => 'void',
-      'callback=' => 'callable|null',
+      'callback=' => 'callable[impure]|null',
       'flags=' => 'int|null',
       'consumerTag=' => 'null|string',
     ),
@@ -1859,7 +1894,7 @@ return array (
     'grpc\\callcredentials::createfromplugin' => 
     array (
       0 => 'Grpc\\CallCredentials',
-      'callback' => 'Closure',
+      'callback' => 'Closure[impure]',
     ),
     'grpc\\channel::__construct' => 
     array (
@@ -3568,7 +3603,7 @@ return array (
     'imagick::setprogressmonitor' => 
     array (
       0 => 'bool',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'imagick::setregistry' => 
     array (
@@ -4756,7 +4791,7 @@ return array (
     array (
       0 => 'void',
       'persistent_id=' => 'null|string',
-      'callback=' => 'callable|null',
+      'callback=' => 'callable[impure]|null',
       'connection_str=' => 'null|string',
     ),
     'memcached::add' => 
@@ -4880,7 +4915,7 @@ return array (
     array (
       0 => 'false|mixed',
       'key' => 'string',
-      'cache_cb=' => 'callable|null',
+      'cache_cb=' => 'callable[impure]|null',
       'get_flags=' => 'int',
     ),
     'memcached::getallkeys' => 
@@ -4892,7 +4927,7 @@ return array (
       0 => 'false|mixed',
       'server_key' => 'string',
       'key' => 'string',
-      'cache_cb=' => 'callable|null',
+      'cache_cb=' => 'callable[impure]|null',
       'get_flags=' => 'int',
     ),
     'memcached::getdelayed' => 
@@ -4900,7 +4935,7 @@ return array (
       0 => 'bool',
       'keys' => 'array<array-key, mixed>',
       'with_cas=' => 'bool',
-      'value_cb=' => 'callable|null',
+      'value_cb=' => 'callable[impure]|null',
     ),
     'memcached::getdelayedbykey' => 
     array (
@@ -4908,7 +4943,7 @@ return array (
       'server_key' => 'string',
       'keys' => 'array<array-key, mixed>',
       'with_cas=' => 'bool',
-      'value_cb=' => 'callable|null',
+      'value_cb=' => 'callable[impure]|null',
     ),
     'memcached::getlastdisconnectedserver' => 
     array (
@@ -5124,7 +5159,7 @@ return array (
     'redis::auth' => 
     array (
       0 => 'bool',
-      'credentials' => 'string',
+      'credentials' => 'array{0?: string, 1?: string, pass?: string, user?: string}|string',
     ),
     'redis::bgrewriteaof' => 
     array (
@@ -5726,7 +5761,7 @@ return array (
     array (
       0 => 'bool',
       'patterns' => 'array<array-key, mixed>',
-      'cb' => 'callable',
+      'cb' => 'callable[impure]',
     ),
     'redis::pttl' => 
     array (
@@ -6026,7 +6061,7 @@ return array (
     array (
       0 => 'bool',
       'channels' => 'array<array-key, mixed>',
-      'cb' => 'callable',
+      'cb' => 'callable[impure]',
     ),
     'redis::sunion' => 
     array (
@@ -6367,7 +6402,7 @@ return array (
     ),
     'redisarray::_function' => 
     array (
-      0 => 'bool|callable',
+      0 => 'bool|callable[impure]',
     ),
     'redisarray::_hosts' => 
     array (
@@ -6376,7 +6411,7 @@ return array (
     'redisarray::_rehash' => 
     array (
       0 => 'bool|null',
-      'fn=' => 'callable|null',
+      'fn=' => 'callable[impure]|null',
     ),
     'redisarray::_target' => 
     array (
@@ -6448,7 +6483,7 @@ return array (
       'timeout=' => 'float',
       'read_timeout=' => 'float',
       'persistent=' => 'bool',
-      'auth=' => 'null|string',
+      'auth=' => 'array{0?: string, 1?: string, pass?: string, user?: string}|null|string',
       'context=' => 'array<array-key, mixed>|null',
     ),
     'rediscluster::_masters' => 
@@ -6999,7 +7034,7 @@ return array (
     array (
       0 => 'void',
       'patterns' => 'array<array-key, mixed>',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'rediscluster::pttl' => 
     array (
@@ -7247,7 +7282,7 @@ return array (
     array (
       0 => 'void',
       'channels' => 'array<array-key, mixed>',
-      'cb' => 'callable',
+      'cb' => 'callable[impure]',
     ),
     'rediscluster::sunion' => 
     array (
@@ -7542,222 +7577,6 @@ return array (
       'weights=' => 'array<array-key, mixed>|null',
       'aggregate=' => 'null|string',
     ),
-    'ssh2_auth_agent' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-    ),
-    'ssh2_auth_hostbased_file' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-      'hostname' => 'string',
-      'pubkeyfile' => 'string',
-      'privkeyfile' => 'string',
-      'passphrase=' => 'null|string',
-      'local_username=' => 'null|string',
-    ),
-    'ssh2_auth_none' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-    ),
-    'ssh2_auth_password' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-      'password' => 'string',
-    ),
-    'ssh2_auth_pubkey_file' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'username' => 'string',
-      'pubkeyfile' => 'string',
-      'privkeyfile' => 'string',
-      'passphrase=' => 'null|string',
-    ),
-    'ssh2_connect' => 
-    array (
-      0 => 'false|resource',
-      'host' => 'string',
-      'port=' => 'int',
-      'methods=' => 'array<array-key, mixed>|null',
-      'callbacks=' => 'array<array-key, mixed>|null',
-    ),
-    'ssh2_disconnect' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-    ),
-    'ssh2_exec' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'command' => 'string',
-      'pty=' => 'bool',
-      'env=' => 'array<array-key, mixed>|null',
-      'width=' => 'int',
-      'height=' => 'int',
-      'width_height_type=' => 'int',
-    ),
-    'ssh2_fetch_stream' => 
-    array (
-      0 => 'false|resource',
-      'channel' => 'resource',
-      'streamid' => 'int',
-    ),
-    'ssh2_fingerprint' => 
-    array (
-      0 => 'false|string',
-      'session' => 'resource',
-      'flags=' => 'int',
-    ),
-    'ssh2_forward_listen' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'port' => 'int',
-      'host=' => 'string',
-      'max_connections=' => 'int',
-    ),
-    'ssh2_methods_negotiated' => 
-    array (
-      0 => 'array<array-key, mixed>',
-      'session' => 'resource',
-    ),
-    'ssh2_publickey_add' => 
-    array (
-      0 => 'bool',
-      'pkey' => 'resource',
-      'algoname' => 'string',
-      'blob' => 'string',
-      'overwrite=' => 'bool',
-      'attributes=' => 'array<array-key, mixed>|null',
-    ),
-    'ssh2_publickey_init' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-    ),
-    'ssh2_publickey_list' => 
-    array (
-      0 => 'array<array-key, mixed>|false',
-      'pkey' => 'resource',
-    ),
-    'ssh2_publickey_remove' => 
-    array (
-      0 => 'bool',
-      'pkey' => 'resource',
-      'algoname' => 'string',
-      'blob' => 'string',
-    ),
-    'ssh2_scp_recv' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'remote_file' => 'string',
-      'local_file' => 'string',
-    ),
-    'ssh2_scp_send' => 
-    array (
-      0 => 'bool',
-      'session' => 'resource',
-      'local_file' => 'string',
-      'remote_file' => 'string',
-      'create_mode=' => 'int',
-    ),
-    'ssh2_sftp' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-    ),
-    'ssh2_sftp_chmod' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'filename' => 'string',
-      'mode' => 'int',
-    ),
-    'ssh2_sftp_lstat' => 
-    array (
-      0 => 'array{0: int, 10: int, 11: int, 12: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: int, 7: int, 8: int, 9: int, atime: int, blksize: int, blocks: int, ctime: int, dev: int, gid: int, ino: int, mode: int, mtime: int, nlink: int, rdev: int, size: int, uid: int}|false',
-      'sftp' => 'resource',
-      'path' => 'string',
-    ),
-    'ssh2_sftp_mkdir' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'dirname' => 'string',
-      'mode=' => 'int',
-      'recursive=' => 'bool',
-    ),
-    'ssh2_sftp_readlink' => 
-    array (
-      0 => 'false|non-falsy-string',
-      'sftp' => 'resource',
-      'link' => 'string',
-    ),
-    'ssh2_sftp_realpath' => 
-    array (
-      0 => 'false|non-falsy-string',
-      'sftp' => 'resource',
-      'filename' => 'string',
-    ),
-    'ssh2_sftp_rename' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'from' => 'string',
-      'to' => 'string',
-    ),
-    'ssh2_sftp_rmdir' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'dirname' => 'string',
-    ),
-    'ssh2_sftp_stat' => 
-    array (
-      0 => 'array{0: int, 10: int, 11: int, 12: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: int, 7: int, 8: int, 9: int, atime: int, blksize: int, blocks: int, ctime: int, dev: int, gid: int, ino: int, mode: int, mtime: int, nlink: int, rdev: int, size: int, uid: int}|false',
-      'sftp' => 'resource',
-      'path' => 'string',
-    ),
-    'ssh2_sftp_symlink' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'target' => 'string',
-      'link' => 'string',
-    ),
-    'ssh2_sftp_unlink' => 
-    array (
-      0 => 'bool',
-      'sftp' => 'resource',
-      'filename' => 'string',
-    ),
-    'ssh2_shell' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'termtype=' => 'string',
-      'env=' => 'array<array-key, mixed>|null',
-      'width=' => 'int',
-      'height=' => 'int',
-      'width_height_type=' => 'int',
-    ),
-    'ssh2_tunnel' => 
-    array (
-      0 => 'false|resource',
-      'session' => 'resource',
-      'host' => 'string',
-      'port' => 'int',
-    ),
     'swoole\\atomic::add' => 
     array (
       0 => 'int',
@@ -7891,7 +7710,7 @@ return array (
     'swoole\\coroutine::create' => 
     array (
       0 => 'false|int',
-      'func' => 'callable',
+      'func' => 'callable[impure]',
       '...param=' => 'mixed',
     ),
     'swoole\\coroutine::getuid' => 
@@ -8022,6 +7841,7 @@ return array (
     array (
       0 => 'bool',
       'data' => 'array<array-key, mixed>|string',
+      'length=' => 'int|null',
     ),
     'swoole\\coroutine\\http\\client::setdefer' => 
     array (
@@ -8042,14 +7862,14 @@ return array (
     array (
       0 => 'false|int',
       'fd' => 'int',
-      'read_callback=' => 'callable|null',
-      'write_callback=' => 'callable|null',
+      'read_callback=' => 'callable[impure]|null',
+      'write_callback=' => 'callable[impure]|null',
       'events=' => 'int',
     ),
     'swoole\\event::defer' => 
     array (
       0 => 'bool',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\event::del' => 
     array (
@@ -8064,8 +7884,8 @@ return array (
     array (
       0 => 'bool',
       'fd' => 'int',
-      'read_callback=' => 'callable|null',
-      'write_callback=' => 'callable|null',
+      'read_callback=' => 'callable[impure]|null',
+      'write_callback=' => 'callable[impure]|null',
       'events=' => 'int',
     ),
     'swoole\\event::wait' => 
@@ -8132,6 +7952,7 @@ return array (
       'filename' => 'string',
       'offset=' => 'int',
       'length=' => 'int',
+      'delete_file=' => 'bool',
     ),
     'swoole\\http\\response::status' => 
     array (
@@ -8148,7 +7969,7 @@ return array (
     array (
       0 => 'bool',
       'event_name' => 'string',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\http\\server::start' => 
     array (
@@ -8231,7 +8052,7 @@ return array (
     array (
       0 => 'bool',
       'signal_no' => 'int',
-      'callback=' => 'callable|null',
+      'callback=' => 'callable[impure]|null',
     ),
     'swoole\\process::start' => 
     array (
@@ -8268,7 +8089,7 @@ return array (
     array (
       0 => 'bool',
       'command' => 'string',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\redis\\server::start' => 
     array (
@@ -8359,7 +8180,7 @@ return array (
     array (
       0 => 'bool',
       'event_name' => 'string',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\server::pause' => 
     array (
@@ -8396,6 +8217,7 @@ return array (
       'filename' => 'string',
       'offset=' => 'int',
       'length=' => 'int',
+      'delete_file=' => 'bool',
     ),
     'swoole\\server::sendmessage' => 
     array (
@@ -8444,7 +8266,7 @@ return array (
       0 => 'false|int',
       'data' => 'string',
       'taskWorkerIndex=' => 'int',
-      'finishCallback=' => 'callable|null',
+      'finishCallback=' => 'callable[impure]|null',
     ),
     'swoole\\server::taskwait' => 
     array (
@@ -8467,11 +8289,11 @@ return array (
     array (
       0 => 'bool',
       'event_name' => 'string',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\server\\port::set' => 
     array (
-      0 => 'void',
+      0 => 'bool',
       'settings' => 'array<array-key, mixed>',
     ),
     'swoole\\table::column' => 
@@ -8553,7 +8375,7 @@ return array (
     array (
       0 => 'false|int',
       'ms' => 'int',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
       '...params=' => 'mixed',
     ),
     'swoole\\timer::clear' => 
@@ -8570,7 +8392,7 @@ return array (
     array (
       0 => 'false|int',
       'ms' => 'int',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
       '...params=' => 'string',
     ),
     'swoole\\websocket\\server::exist' => 
@@ -8582,7 +8404,7 @@ return array (
     array (
       0 => 'bool',
       'event_name' => 'string',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole\\websocket\\server::pack' => 
     array (
@@ -8629,14 +8451,14 @@ return array (
     array (
       0 => 'int',
       'fd' => 'int',
-      'read_callback=' => 'callable|null',
-      'write_callback=' => 'callable|null',
+      'read_callback=' => 'callable[impure]|null',
+      'write_callback=' => 'callable[impure]|null',
       'events=' => 'int',
     ),
     'swoole_event_defer' => 
     array (
       0 => 'bool',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
     ),
     'swoole_event_del' => 
     array (
@@ -8651,8 +8473,8 @@ return array (
     array (
       0 => 'bool',
       'fd' => 'int',
-      'read_callback=' => 'callable|null',
-      'write_callback=' => 'callable|null',
+      'read_callback=' => 'callable[impure]|null',
+      'write_callback=' => 'callable[impure]|null',
       'events=' => 'int',
     ),
     'swoole_event_wait' => 
@@ -8697,7 +8519,8 @@ return array (
     array (
       0 => 'int',
       'ms' => 'int',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
+      '...params=' => 'mixed',
     ),
     'swoole_timer_exists' => 
     array (
@@ -8708,7 +8531,8 @@ return array (
     array (
       0 => 'int',
       'ms' => 'int',
-      'callback' => 'callable',
+      'callback' => 'callable[impure]',
+      '...params=' => 'mixed',
     ),
     'swoole_version' => 
     array (
@@ -8730,7 +8554,7 @@ return array (
       0 => 'ZMQSocket',
       'type' => 'int',
       'dsn' => 'string',
-      'on_new_socket=' => 'callable',
+      'on_new_socket=' => 'callable[impure]',
     ),
     'zmqcontext::ispersistent' => 
     array (
@@ -8757,7 +8581,7 @@ return array (
     'zmqdevice::setidlecallback' => 
     array (
       0 => 'ZMQDevice',
-      'idle_callback' => 'callable',
+      'idle_callback' => 'callable[impure]',
       'timeout' => 'int',
       'user_data=' => 'mixed',
     ),
@@ -8769,7 +8593,7 @@ return array (
     'zmqdevice::settimercallback' => 
     array (
       0 => 'ZMQDevice',
-      'idle_callback' => 'callable',
+      'idle_callback' => 'callable[impure]',
       'timeout' => 'int',
       'user_data=' => 'mixed',
     ),
@@ -8814,7 +8638,7 @@ return array (
       'ZMQContext' => 'ZMQContext',
       'type' => 'int',
       'persistent_id=' => 'string',
-      'on_new_socket=' => 'callable',
+      'on_new_socket=' => 'callable[impure]',
     ),
     'zmqsocket::bind' => 
     array (
@@ -8892,7 +8716,7 @@ return array (
       0 => 'bool',
       'scheme' => 'string',
       'cert' => 'string',
-      'completion_cb=' => 'callable',
+      'completion_cb=' => 'callable[impure]',
     ),
     'zookeeper::close' => 
     array (
@@ -8902,7 +8726,7 @@ return array (
     array (
       0 => 'void',
       'host' => 'string',
-      'watcher_cb=' => 'callable',
+      'watcher_cb=' => 'callable[impure]',
       'recv_timeout=' => 'int',
     ),
     'zookeeper::create' => 
@@ -8923,13 +8747,13 @@ return array (
     array (
       0 => 'bool',
       'path' => 'string',
-      'watcher_cb=' => 'callable',
+      'watcher_cb=' => 'callable[impure]',
     ),
     'zookeeper::get' => 
     array (
       0 => 'string',
       'path' => 'string',
-      'watcher_cb=' => 'callable',
+      'watcher_cb=' => 'callable[impure]',
       '&stat_info=' => 'array<array-key, mixed>',
       'max_size=' => 'int',
     ),
@@ -8942,7 +8766,7 @@ return array (
     array (
       0 => 'array<array-key, mixed>|false',
       'path' => 'string',
-      'watcher_cb=' => 'callable',
+      'watcher_cb=' => 'callable[impure]',
     ),
     'zookeeper::getclientid' => 
     array (
@@ -8997,7 +8821,7 @@ return array (
     'zookeeper::setwatcher' => 
     array (
       0 => 'bool',
-      'watcher_cb' => 'callable',
+      'watcher_cb' => 'callable[impure]',
     ),
     'zookeeper_dispatch' => 
     array (
@@ -9013,7 +8837,7 @@ return array (
     'zookeeperconfig::get' => 
     array (
       0 => 'string',
-      'watcher_cb=' => 'callable',
+      'watcher_cb=' => 'callable[impure]',
       '&stat_info=' => 'array<array-key, mixed>',
     ),
     'zookeeperconfig::remove' => 

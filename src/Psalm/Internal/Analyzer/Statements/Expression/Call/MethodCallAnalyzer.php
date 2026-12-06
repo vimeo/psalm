@@ -7,16 +7,22 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use AssertionError;
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TemplateResult;
-use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DirectConstructorCall;
 use Psalm\Issue\InvalidMethodCall;
 use Psalm\Issue\InvalidScope;
@@ -32,16 +38,23 @@ use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_reduce;
 use function count;
+use function implode;
+use function in_array;
 use function is_string;
 use function strtolower;
 
@@ -50,12 +63,17 @@ use function strtolower;
  */
 final class MethodCallAnalyzer extends CallAnalyzer
 {
+    /**
+     * @param bool $receiver_analyzed the receiver was analysed already (offsetGet() for `$a[0]`): it is not
+     *      evaluated again
+     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
         Context $context,
         bool $real_method_call = true,
         ?TemplateResult $template_result = null,
+        bool $receiver_analyzed = false,
     ): bool {
         $was_inside_call = $context->inside_call;
 
@@ -65,12 +83,24 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $existing_stmt_var_type = null;
 
-        if (!$real_method_call) {
+        if (!$real_method_call || $receiver_analyzed) {
             $existing_stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
         }
 
         if ($existing_stmt_var_type) {
             $statements_analyzer->node_data->setType($stmt->var, $existing_stmt_var_type);
+
+            // the call uses its receiver, which may have been analysed only as the target of an assignment
+            // (offsetSet() for `$a[] = $v`)
+            if ($receiver_analyzed && $statements_analyzer->data_flow_graph) {
+                foreach ($existing_stmt_var_type->parent_nodes as $parent_node) {
+                    $statements_analyzer->data_flow_graph->addPath(
+                        $parent_node,
+                        DataFlowNode::getForVariableUse(),
+                        'use-inside-call',
+                    );
+                }
+            }
         } elseif (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
             $context->inside_call = $was_inside_call;
 
@@ -79,15 +109,36 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {
             $context->inside_call = true;
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
 
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
                 $context->inside_call = $was_inside_call;
+                $context->inside_isset = $was_inside_isset;
 
                 return false;
             }
+
+            $context->inside_isset = $was_inside_isset;
+
+            self::addMethodNameSink($statements_analyzer, $stmt, $stmt->name, $context);
         }
 
         $context->inside_call = $was_inside_call;
+
+        // `$object->$name()` with `$name` one of known strings calls each of those methods
+        $literal_method_names = self::getLiteralMethodNames($statements_analyzer, $stmt);
+
+        $called_method_names = $stmt->name instanceof PhpParser\Node\Identifier
+            ? [$stmt->name->name]
+            : ($literal_method_names !== null
+                ? array_map(
+                    static fn(PhpParser\Node\Identifier $name): string => $name->name,
+                    $literal_method_names,
+                )
+                : null);
+        $called_method_name = $called_method_names !== null ? implode('|', $called_method_names) : null;
 
         if ($stmt->var instanceof PhpParser\Node\Expr\Variable) {
             if (is_string($stmt->var->name) && $stmt->var->name === 'this' && !$statements_analyzer->getFQCLN()) {
@@ -102,8 +153,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 }
             }
 
+            $source = $statements_analyzer->getSource();
+
             if ($stmt->name instanceof PhpParser\Node\Identifier
                 && strtolower($stmt->name->name) === '__construct'
+                // a lazy ghost initializer constructs the object it is given
+                && !($source instanceof ClosureAnalyzer && $source->getInitializedObjectParam() === $stmt->var->name)
             ) {
                 IssueBuffer::maybeAdd(
                     new DirectConstructorCall(
@@ -133,43 +188,49 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
+        $receiver_type = $class_type
+            ? TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $class_type)
+            : null;
+
         if ($class_type
-            && $stmt->name instanceof PhpParser\Node\Identifier
+            && $called_method_name !== null
             && ($class_type->isNull() || $class_type->isVoid())
         ) {
             return !IssueBuffer::accepts(
                 new NullReference(
-                    'Cannot call method ' . $stmt->name->name . ' on null value',
+                    'Cannot call method ' . $called_method_name . ' on null value',
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
 
-        if ($class_type
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            && $class_type->isNullable()
-            && !$class_type->ignore_nullable_issues
-            && !($stmt->name->name === 'offsetGet' && $context->inside_isset)
-            && $receiver_state !== NullsafeChainState::ShortCircuit
+        if ($receiver_type
+            && $called_method_name !== null
+            && $receiver_type->isNullable()
+            && !$receiver_type->ignore_nullable_issues
+            && !($called_method_names !== null
+                && in_array('offsetGet', $called_method_names, true)
+                && $context->inside_isset)
+            && !$receiver_state->isNullOnlyByShortCircuit()
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullReference(
-                    'Cannot call method ' . $stmt->name->name . ' on possibly null value',
+                    'Cannot call method ' . $called_method_name . ' on possibly null value',
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
 
-        if ($class_type
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            && $class_type->isFalsable()
-            && !$class_type->ignore_falsable_issues
+        if ($receiver_type
+            && $called_method_name !== null
+            && $receiver_type->isFalsable()
+            && !$receiver_type->ignore_falsable_issues
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseReference(
-                    'Cannot call method ' . $stmt->name->name . ' on possibly false value',
+                    'Cannot call method ' . $called_method_name . ' on possibly false value',
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -183,10 +244,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
         if (!$class_type) {
             $class_type = Type::getMixed();
         }
-        
-        $class_type = TypeVariableTracker::resolveTypeVariables($class_type, $codebase);
 
-        $lhs_types = $class_type->getAtomicTypes();
+        // A bare type variable minted for a class template resolves to its
+        // construction-site shape: the concrete object it stands for is what a
+        // method is actually being called on. Only top-level variables resolve —
+        // one nested in a generic object (e.g. `Box<`_0>`) stays live so later
+        // calls can still constrain it.
+        $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
+
+        $lhs_types = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->getAtomicTypes();
 
         foreach ($lhs_types as $k => $lhs_type_part) {
             if ($lhs_type_part instanceof TConditional) {
@@ -201,42 +267,48 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $result = new AtomicMethodCallAnalysisResult();
 
-        $possible_new_class_types = [];
-        foreach ($lhs_types as $lhs_type_part) {
-            AtomicMethodCallAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt,
-                $codebase,
-                $context,
-                $class_type,
-                $lhs_type_part,
-                $lhs_type_part instanceof TNamedObject
-                    || $lhs_type_part instanceof TTemplateParam
-                    ? $lhs_type_part
-                    : null,
-                false,
-                $lhs_var_id,
-                $result,
-                $template_result,
-            );
-            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])
-                && ($possible_new_class_type = $context->vars_in_scope[$lhs_var_id]) instanceof Union
-                && !$possible_new_class_type->equals($class_type)) {
-                $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
-            }
-        }
-        if (!$stmt->isFirstClassCallable()
+        $method_var_id = !$stmt->isFirstClassCallable()
             && !$stmt->getArgs()
-            && $lhs_var_id && $stmt->name instanceof PhpParser\Node\Identifier
-        ) {
-            if ($codebase->config->memoize_method_calls || $result->can_memoize) {
-                $method_var_id = $lhs_var_id . '->' . strtolower($stmt->name->name) . '()';
+            && $lhs_var_id
+            && $stmt->name instanceof PhpParser\Node\Identifier
+            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . '()'
+            : null;
 
+        // a memoized call returns what the same call returned before, even if it may change what it returns next
+        $memoized_type = $method_var_id !== null ? $context->vars_in_scope[$method_var_id] ?? null : null;
+
+        $possible_new_class_types = self::analyzeAtomicCalls(
+            $statements_analyzer,
+            $stmt,
+            $codebase,
+            $context,
+            $class_type,
+            $lhs_types,
+            $lhs_var_id,
+            $result,
+            $template_result,
+            $literal_method_names,
+        );
+
+        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        if ($method_var_id !== null) {
+            // the initialization pass skips the purity analysis that decides it,
+            // so it relies on what the normal pass of this call found
+            $was_memoizable = $context->collect_initializations
+                && $stmt->getAttribute('memoizable', false);
+
+            if ($codebase->config->memoize_method_calls || $result->can_memoize || $was_memoizable) {
                 if (isset($context->vars_in_scope[$method_var_id])) {
                     $result->return_type = $context->vars_in_scope[$method_var_id];
+                } elseif ($memoized_type !== null) {
+                    // forgotten by the call itself
+                    $result->return_type = $memoized_type;
+                    $context->vars_in_scope[$method_var_id] = $memoized_type;
                 } elseif ($result->return_type !== null) {
+                    // forgotten by calls that may mutate the receiver, unless the class is immutable
                     $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                        'has_mutations' => false,
+                        'has_mutations' => $result->can_memoize && $result->memoized_result_has_mutations,
                     ]);
                 }
 
@@ -253,13 +325,44 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        $magic_args_analyzed = null;
+
+        // issues from the arguments precede the issues of the call itself
+        if ($result->non_existent_magic_method_ids && !$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+            $magic_args_analyzed = self::checkMethodArgs(
+                null,
+                $stmt->getArgs(),
+                new TemplateResult([], []),
+                $context,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $statements_analyzer,
+            );
+        }
+
+        foreach ($result->magic_call_classes as $magic_call_class) {
+            $result->return_type = MagicCallTaints::taintCall(
+                $statements_analyzer,
+                $stmt,
+                $magic_call_class,
+                '__call',
+                $result->return_type,
+                $class_type->parent_nodes,
+            );
+
+            // the calls of other receiver types may be errors, which end the analysis
+            if ($result->return_type !== null) {
+                $statements_analyzer->node_data->setType($stmt, $result->return_type);
+            }
+        }
+
         if ($result->invalid_method_call_types) {
             $invalid_class_type = $result->invalid_method_call_types[0];
 
             if ($result->has_valid_method_call_type || $result->has_mixed_method_call) {
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidMethodCall(
-                        'Cannot call method on possible ' . $invalid_class_type . ' variable ' . $lhs_var_id,
+                        'Cannot call method on possible ' . $invalid_class_type . ' variable '
+                            . ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var),
                         new CodeLocation($source, $stmt->name),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -267,7 +370,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             } else {
                 IssueBuffer::maybeAdd(
                     new InvalidMethodCall(
-                        'Cannot call method on ' . $invalid_class_type . ' variable ' . $lhs_var_id,
+                        'Cannot call method on ' . $invalid_class_type . ' variable '
+                            . ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var),
                         new CodeLocation($source, $stmt->name),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -369,34 +473,31 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $stmt_type = $result->return_type;
 
         // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
-        if ($receiver_state !== NullsafeChainState::None && $class_type->isNullable()) {
-            $receiver_state->afterLink($stmt_type && $stmt_type->isNullable())->markOn($stmt);
+        if ($receiver_state !== NullsafeChainState::None
+            && TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->isNullable()
+        ) {
+            $receiver_state->afterLink($stmt_type)->markOn($stmt);
 
             if ($stmt_type && !$stmt_type->isNullable()) {
                 $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
             }
         }
 
+        if ($result->returns_by_ref) {
+            $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
+        }
+
         if ($stmt_type) {
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-            if ($stmt_type->isNever()) {
+            // a method of a receiver that is never is not known: the call is never, but nothing says it exits
+            if ($stmt_type->isNever() && !$class_type->isNever()) {
                 $context->has_returned = true;
             }
         }
 
-        if ($result->returns_by_ref) {
-            if (!$stmt_type) {
-                $stmt_type = Type::getMixed();
-                $statements_analyzer->node_data->setType($stmt, $stmt_type);
-            }
-
-            $stmt_type = $stmt_type->setByRef($result->returns_by_ref);
-        }
-
         if ($codebase->store_node_types
             && !$context->collect_initializations
-            && !$context->collect_mutations
             && $stmt_type
         ) {
             $codebase->analyzer->addNodeType(
@@ -408,14 +509,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$result->existent_method_ids) {
-            return $stmt->isFirstClassCallable() || self::checkMethodArgs(
+            return $stmt->isFirstClassCallable() || ($magic_args_analyzed ?? self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
                 new TemplateResult([], []),
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
                 $statements_analyzer,
-            );
+            ));
         }
 
         // if we called a method on this nullable variable, remove the nullable status here
@@ -427,29 +528,54 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && !$result->invalid_method_call_types
             && ($class_type->from_docblock || $class_type->isNullable())
             && $real_method_call
+            // what an argument writes into the receiver's variable (`$h->foo($h = null)`) is not the object the method
+            // was called on
+            && !FormulaGenerator::argumentsMayReassign(
+                $stmt,
+                $lhs_var_id,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+                $statements_analyzer->node_data,
+            )
         ) {
+            // the method call may have written a bare type variable back into
+            // scope; resolve it again so the narrowed type keeps a concrete
+            // object
+            $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
+
             $types = $class_type->getAtomicTypes();
 
             foreach ($types as $key => &$type) {
-                // A type variable that survived here is a valid method-call
-                // receiver — the call landed on its inferred object bound — so
-                // it belongs with the concrete object types rather than being
-                // stripped as a non-object, which would leave nothing behind.
+                // A type variable that survived here (one with no bounds to
+                // resolve it through) is a valid method-call receiver — the
+                // call landed on it — so it belongs with the concrete object
+                // types rather than being stripped as a non-object, which
+                // would leave nothing behind.
                 if (!$type instanceof TNamedObject
                     && !$type instanceof TObject
                     && !$type instanceof TConditional
                     && !$type instanceof TTypeVariable
+                    && !$type instanceof TTemplateValueOf
                 ) {
                     unset($types[$key]);
                 } else {
                     $type = $type->setFromDocblock(false);
                 }
             }
+            unset($type);
+
             if (!$types) {
                 throw new AssertionError("We must have some types here!");
             }
 
-            $context->removeVarFromConflictingClauses($lhs_var_id, null, $statements_analyzer);
+            // narrowed, not written: the enclosing scopes keep their clauses about it
+            $context->clauses = Context::filterClauses(
+                $lhs_var_id,
+                $context->clauses,
+                null,
+                $statements_analyzer,
+                value_changed: false,
+            );
 
             $class_type = $class_type->getBuilder()->setTypes($types);
             $class_type->from_docblock = false;
@@ -457,5 +583,181 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Analyses the call on each type of the receiver, with each method its name can be
+     *
+     * @param array<Atomic> $lhs_types
+     * @param non-empty-list<PhpParser\Node\Identifier>|null $literal_method_names
+     * @return list<Union> the types the receiver may have after the call
+     */
+    private static function analyzeAtomicCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Codebase $codebase,
+        Context $context,
+        Union $class_type,
+        array $lhs_types,
+        ?string $lhs_var_id,
+        AtomicMethodCallAnalysisResult $result,
+        ?TemplateResult $template_result,
+        ?array $literal_method_names,
+    ): array {
+        $name = $stmt->name;
+        $calls = [];
+        $call_count = 0;
+
+        foreach ($lhs_types as $lhs_type_part) {
+            // the method name matters only on an object whose methods are known
+            $method_names = $literal_method_names !== null
+                && ($lhs_type_part instanceof TNamedObject
+                    || $lhs_type_part instanceof TTemplateParam
+                    || $lhs_type_part instanceof TObjectWithProperties)
+                ? $literal_method_names
+                : [$name];
+
+            $calls[] = [$lhs_type_part, $method_names];
+            $call_count += count($method_names);
+        }
+
+        // a call of one of several methods asserts only what each method it can run asserts
+        $targets_if_true_assertions = [];
+        $targets_if_false_assertions = [];
+
+        // `$r instanceof A ? 'a' : 'b'` names a method of each receiver: a method is missing when its receiver has
+        // none of the methods, or when no receiver has it
+        $correlated = $literal_method_names !== null && count($literal_method_names) > 1 && count($lhs_types) > 1;
+        $receivers_with_a_method = [];
+        $names_of_a_method = [];
+        $missing_class_method_ids = [];
+        $missing_interface_method_ids = [];
+        $missing_magic_method_ids = [];
+
+        $possible_new_class_types = [];
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
+
+        foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
+            foreach ($method_names as $method_name) {
+                $aside = $result->setAsideFoundMethods();
+
+                $union_receiver_assertions?->startReceiver();
+
+                $stmt->name = $method_name;
+
+                try {
+                    AtomicMethodCallAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt,
+                        $codebase,
+                        $context,
+                        $class_type,
+                        $lhs_type_part,
+                        $lhs_type_part instanceof TNamedObject
+                            || $lhs_type_part instanceof TTemplateParam
+                            ? $lhs_type_part
+                            : null,
+                        false,
+                        $lhs_var_id,
+                        $result,
+                        $template_result,
+                    );
+                } finally {
+                    $stmt->name = $name;
+                }
+
+                // a receiver without the method (null, false, a missing method) never returns
+                $found_method = $result->existent_method_ids || $result->has_mixed_method_call;
+
+                // nor does one whose method never returns
+                $returns = $found_method
+                    && ($call_count < 2
+                        || $result->has_mixed_method_call
+                        || !UnionReceiverAssertions::neverReturn(
+                            $codebase,
+                            array_keys($result->existent_method_ids),
+                        ));
+
+                if ($returns) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
+                $correlated_call = $correlated && $method_name instanceof PhpParser\Node\Identifier;
+
+                if ($correlated_call) {
+                    if ($found_method) {
+                        $receivers_with_a_method[$receiver] = true;
+                        $names_of_a_method[$method_name->toLowerString()] = true;
+                    }
+
+                    foreach ($result->non_existent_class_method_ids as $method_id) {
+                        $missing_class_method_ids[] = [$receiver, $method_name->toLowerString(), $method_id];
+                    }
+
+                    foreach ($result->non_existent_interface_method_ids as $method_id) {
+                        $missing_interface_method_ids[] = [$receiver, $method_name->toLowerString(), $method_id];
+                    }
+
+                    foreach ($result->non_existent_magic_method_ids as $method_id) {
+                        $missing_magic_method_ids[] = [$receiver, $method_name->toLowerString(), $method_id];
+                    }
+                }
+
+                // a correlated call's missing methods are reported once every receiver is known
+                $result->addBackFoundMethods($aside, $correlated_call);
+
+                if ($call_count > 1) {
+                    if ($returns) {
+                        $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
+                            ?? [];
+                        $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
+                            ?? [];
+                    }
+
+                    $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
+                    $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
+                }
+            }
+
+            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])
+                && ($possible_new_class_type = $context->vars_in_scope[$lhs_var_id]) instanceof Union
+                && !$possible_new_class_type->equals($class_type)) {
+                $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
+            }
+        }
+
+        $union_receiver_assertions?->endCall($context, $codebase);
+
+        if ($targets_if_true_assertions && $targets_if_false_assertions) {
+            $statements_analyzer->node_data->setIfTrueAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_true_assertions),
+            );
+            $statements_analyzer->node_data->setIfFalseAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_false_assertions),
+            );
+        }
+
+        foreach ($missing_class_method_ids as [$receiver, $method_name_lc, $method_id]) {
+            if (!isset($receivers_with_a_method[$receiver]) || !isset($names_of_a_method[$method_name_lc])) {
+                $result->non_existent_class_method_ids[] = $method_id;
+            }
+        }
+
+        foreach ($missing_interface_method_ids as [$receiver, $method_name_lc, $method_id]) {
+            if (!isset($receivers_with_a_method[$receiver]) || !isset($names_of_a_method[$method_name_lc])) {
+                $result->non_existent_interface_method_ids[] = $method_id;
+            }
+        }
+
+        foreach ($missing_magic_method_ids as [$receiver, $method_name_lc, $method_id]) {
+            if (!isset($receivers_with_a_method[$receiver]) || !isset($names_of_a_method[$method_name_lc])) {
+                $result->non_existent_magic_method_ids[] = $method_id;
+            }
+        }
+
+        return $possible_new_class_types;
     }
 }

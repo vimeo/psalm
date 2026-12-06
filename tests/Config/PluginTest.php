@@ -6,39 +6,57 @@ namespace Psalm\Tests\Config;
 
 use InvalidArgumentException;
 use Override;
-use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Exception\ConfigException;
+use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
-use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\AfterEveryFunctionCallAnalysisInterface;
+use Psalm\Plugin\EventHandler\AfterFunctionCallAnalysisInterface;
+use Psalm\Plugin\EventHandler\AfterMethodCallAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
+use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
+use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
-use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
-use stdClass;
+use Psalm\Type;
+use Psalm\Type\Union;
 
+use function array_fill_keys;
+use function array_keys;
+use function basename;
 use function dirname;
 use function get_class;
 use function getcwd;
 use function microtime;
 use function ob_end_clean;
 use function ob_start;
+use function restore_error_handler;
+use function set_error_handler;
+use function sort;
 use function sprintf;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 
-final class PluginTest extends TestCase
+final class PluginTest extends DeferredAnalyzerTestCase
 {
     #[Override]
     public static function setUpBeforeClass(): void
@@ -52,17 +70,10 @@ final class PluginTest extends TestCase
         new TestConfig();
     }
 
-    #[Override]
-    public function setUp(): void
-    {
-        RuntimeCaches::clearAll();
-        $this->file_provider = new FakeFileProvider();
-    }
-
     private function getProjectAnalyzerWithConfig(Config $config): ProjectAnalyzer
     {
         $config->setIncludeCollector(new IncludeCollector());
-        return new ProjectAnalyzer(
+        $p = new ProjectAnalyzer(
             $config,
             new Providers(
                 $this->file_provider,
@@ -70,6 +81,37 @@ final class PluginTest extends TestCase
             ),
             new ReportOptions(),
         );
+        $p->initExtraFiles();
+        $p->initProjectFiles();
+        return $p;
+    }
+
+    public function testUnknownPluginClassSuggestsInstallingItsPackage(): void
+    {
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <plugins>
+                    <pluginClass class="Vendor\\NotInstalled\\Plugin" />
+                </plugins>
+            </psalm>',
+        );
+
+        try {
+            $this->getProjectAnalyzerWithConfig($config);
+            $this->fail('Expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertSame('Failed to load plugin Vendor\NotInstalled\Plugin', $e->getMessage());
+            $this->assertSame(
+                'Vendor\NotInstalled\Plugin is not a known class:'
+                . ' is the Composer package that provides it installed?',
+                $e->getPrevious()?->getMessage(),
+            );
+        }
     }
 
     public function testStringAnalyzerPlugin(): void
@@ -194,6 +236,117 @@ final class PluginTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    /**
+     * @return list<string> the messages of the IncorrectFunctionCasing issues
+     */
+    private function analyzeWithFunctionCasingChecker(string $code): array
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/FunctionCasingChecker.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        $this->project_analyzer->getCodebase()->config->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $messages = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'IncorrectFunctionCasing') {
+                $messages[] = $issue->message . ' (line ' . $issue->line_from . ')';
+            }
+        }
+
+        return $messages;
+    }
+
+    public function testFunctionCasingCheckerAcceptsTheAliasOfATraitMethod(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeWithFunctionCasingChecker(
+                '<?php
+                trait T {
+                    public function doThing(): void {}
+                }
+
+                class A {
+                    use T { doThing as aliasedThing; }
+                }
+
+                function f(A $a): void {
+                    $a->doThing();
+                    $a->aliasedThing();
+                }',
+            ),
+        );
+    }
+
+    public function testFunctionCasingCheckerExpectsTheCasingOfTheTraitAlias(): void
+    {
+        self::assertSame(
+            [
+                'Function is incorrectly cased, expecting doThing (line 11)',
+                'Function is incorrectly cased, expecting aliasedThing (line 12)',
+            ],
+            $this->analyzeWithFunctionCasingChecker(
+                '<?php
+                trait T {
+                    public function doThing(): void {}
+                }
+
+                class A {
+                    use T { doThing as aliasedThing; }
+                }
+
+                function f(A $a): void {
+                    $a->dothing();
+                    $a->aliasedthing();
+                }',
+            ),
+        );
+    }
+
+    public function testFunctionCasingCheckerExpectsTheCasingOfAMethodThatOverridesATraitAlias(): void
+    {
+        self::assertSame(
+            ['Function is incorrectly cased, expecting bar (line 13)'],
+            $this->analyzeWithFunctionCasingChecker(
+                '<?php
+                trait T {
+                    public function foo(): void {}
+                }
+
+                class A {
+                    use T { foo as bAr; }
+
+                    public function bar(): void {}
+                }
+
+                function f(A $a): void {
+                    $a->BAR();
+                }',
+            ),
+        );
+    }
+
     public function testEchoAnalyzerPluginWithJustHtml(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -310,12 +463,13 @@ final class PluginTest extends TestCase
                 '<?xml version="1.0"?>
                 <psalm
                     errorLevel="1"
+                    loadLibraryPlugins="false"
                 >
                     <projectFiles>
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\FilePlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FilePlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -345,6 +499,140 @@ final class PluginTest extends TestCase
                 'after-analysis' => true,
             ],
             $file_storage->custom_metadata,
+        );
+    }
+
+    public function testBeforeFileAnalysisHookMarksTheTopLevelCodeOfAFileCliOnly(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $hook = new class implements BeforeFileAnalysisInterface {
+            #[Override]
+            public static function beforeAnalyzeFile(BeforeFileAnalysisEvent $event): void
+            {
+                if (str_starts_with(basename($event->getStatementsSource()->getFilePath()), 'console')) {
+                    $event->markFileAsCliOnly();
+                }
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($hook));
+        $codebase->config->throw_exception = false;
+        $codebase->config->respect_include_once = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $files = [
+            'console.php' => '<?php
+                /** @psalm-cli-only */
+                function import(): void {}
+
+                require __DIR__ . "/helper.php";
+                import();
+                array_map(function (int $i): void {
+                    import();
+                }, [1]);
+                array_map(fn(int $i) => import(), [1]);
+                echo (string) $_GET["name"];
+
+                function handle(): void {
+                    import();
+                    echo (string) $_GET["name"];
+                }
+
+                return new /** @psalm-cli-only */ class {};',
+            'helper.php' => '<?php
+                import();
+                echo (string) $_GET["name"];',
+            'web.php' => '<?php
+                require __DIR__ . "/console.php";
+                import();
+                echo (string) $_GET["name"];
+
+                /** @psalm-cli-only */
+                function boot(): void {
+                    require __DIR__ . "/boot.php";
+                }
+
+                /** @psalm-cli-only */
+                function prepare(): void {
+                    require_once __DIR__ . "/once.php";
+                }
+
+                require_once __DIR__ . "/once.php";
+                require __DIR__ . "/console_ns.php";
+                require __DIR__ . "/command_child.php";',
+            'boot.php' => '<?php
+                import();',
+            'once.php' => '<?php
+                import();',
+            'console_ns.php' => '<?php
+                namespace App;
+
+                \import();
+                echo (string) $_GET["name"];
+
+                class Command
+                {
+                    public int $x;
+
+                    public function __construct()
+                    {
+                        $this->x = 1;
+                    }
+                }',
+            'command_child.php' => '<?php
+                namespace App;
+
+                final class ChildCommand extends Command
+                {
+                    public int $y;
+
+                    public function __construct()
+                    {
+                        parent::__construct();
+                        $this->y = 2;
+                    }
+                }',
+        ];
+        foreach ($files as $name => $code) {
+            $this->addFile($dir . $name, $code);
+            $codebase->addFilesToAnalyze([$dir . $name => $dir . $name]);
+        }
+
+        $this->analyzeFile($dir . 'web.php', new Context(), false, true);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'CliOnlyCall' || $issue->type === 'TaintedHtml') {
+                    $issues[] = basename($issue->file_path) . ':' . $issue->line_from . ' ' . $issue->type;
+                }
+            }
+        }
+        sort($issues);
+
+        self::assertSame(
+            [
+                'console.php:14 CliOnlyCall',
+                'console.php:15 TaintedHtml',
+                'once.php:2 CliOnlyCall',
+                'web.php:3 CliOnlyCall',
+                'web.php:4 TaintedHtml',
+            ],
+            $issues,
         );
     }
 
@@ -503,6 +791,7 @@ final class PluginTest extends TestCase
             /**
              * @return void
              * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
+             * @psalm-mutation-free
              */
             #[Override]
             public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
@@ -537,7 +826,7 @@ final class PluginTest extends TestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\PropertyPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\PropertyPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -576,7 +865,7 @@ final class PluginTest extends TestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -593,6 +882,7 @@ final class PluginTest extends TestCase
 
                 interface I {}
                 class Foo2 implements I {
+                    /** @psalm-mutation-free */
                     public function id(): int { return 1; }
                 }
 
@@ -600,10 +890,13 @@ final class PluginTest extends TestCase
                  * @method static int magicMethod(string $s)  this method return type gets overridden
                  */
                 class Foo {
+                    /** @psalm-mutation-free */
                     public function __call(string $method_name, array $args) {}
+                    /** @psalm-mutation-free */
                     public static function __callStatic(string $method_name, array $args) {}
                 }
 
+                /** @psalm-mutation-free */
                 function i(I $i): void {}
 
                 $foo = new Foo();
@@ -617,6 +910,466 @@ final class PluginTest extends TestCase
                 $foo2->id();
                 i($foo2);
                 echo $foo2->id();',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodParamsProviderReceivesTheLocationOfTheCall(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Foo {
+                    /** @psalm-mutation-free */
+                    public function __call(string $method_name, array $args) {}
+                }
+
+                $foo = new Foo();
+                $foo->magicMethod3("hello");',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodProviderAnalyzesNarrowingArgumentOnce(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                    phpVersion="8.0"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Foo {
+                    /** @psalm-mutation-free */
+                    public function __call(string $method_name, array $args) {}
+                }
+
+                function f(Foo $foo, ?string $s): void {
+                    echo $foo->magicMethod($s ?? throw new \LogicException());
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodProviderSeesResolvedTypeVariables(): void
+    {
+        require_once __DIR__ . '/Plugin/TypeVariablePlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\TypeVariablePlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // the class template of Collection is carried as a type variable while
+        // run() is analyzed; the plugin must nonetheless see the receiver of
+        // describe() as an object, and the receiver of names() as a generic
+        // object over an object, or it types both calls as mixed
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                /** @template T */
+                class Collection {
+                    /** @param list<T> $items */
+                    public function __construct(array $items) {}
+
+                    /** @param T $item */
+                    public function add($item): void {}
+
+                    /** @return list<T> */
+                    public function all(): array { return []; }
+
+                    /** @return list<string> */
+                    public function names(): array { return []; }
+                }
+
+                class Item {
+                    public function describe(): string { return ""; }
+                }
+
+                function run(): void {
+                    $items = new Collection([new Item()]);
+
+                    foreach ($items->all() as $item) {
+                        $description = $item->describe();
+                        echo strlen($description);
+                    }
+
+                    $names = $items->names();
+                    echo implode(",", $names);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodProviderGivenAStarTypeParameterSeesItsBound(): void
+    {
+        $this->analyzeWithTemplateParameterPlugin('
+            /** @param Box<*> $box */
+            function run(Box $box): void {
+                takesObject($box->get());
+
+                foreach ($box->all() as $item) {
+                    takesObject($item);
+                }
+            }');
+    }
+
+    public function testPluginReadingTheTypeParamsOfAStarReceiverSeesTheBounds(): void
+    {
+        $this->analyzeWithTemplateParameterPlugin('
+            abstract class Model {
+                public function save(): bool {
+                    return true;
+                }
+            }
+
+            /**
+             * @template TRelated of Model
+             * @template TParent of Model
+             */
+            final class Relation {
+                public function related(): object {
+                    throw new \Exception();
+                }
+            }
+
+            /** @param Relation<*, *> $any */
+            function run(Relation $any): void {
+                $related = $any->related();
+                /** @psalm-check-type-exact $related = Model */
+                $related->save();
+            }');
+    }
+
+    public function testPluginRebuildingAStarArgumentMeansThatType(): void
+    {
+        $this->analyzeWithTemplateParameterPlugin('
+            abstract class Model {}
+
+            final class Pivot extends Model {}
+
+            /**
+             * @template TRelated of Model
+             * @template TParent of Model
+             */
+            final class Relation {
+                public function withPivot(): static {
+                    return $this;
+                }
+
+                /** @return TParent */
+                public function parent(): Model {
+                    throw new \Exception();
+                }
+            }
+
+            /** @param Relation<Model, *> $relation */
+            function run(Relation $relation): void {
+                $refined = $relation->withPivot();
+                /** @psalm-check-type-exact $refined = Relation<Model, Pivot> */
+                $parent = $refined->parent();
+                /** @psalm-check-type-exact $parent = Pivot */
+            }');
+    }
+
+    public function testPluginRebuildingEqualArgumentsKeepsTheStar(): void
+    {
+        $this->analyzeWithTemplateParameterPlugin('
+            abstract class Model {}
+
+            /**
+             * @template TRelated of Model
+             * @template TParent of Model
+             */
+            final class Relation {
+                public function rebuilt(): static {
+                    return $this;
+                }
+            }
+
+            /** @param Relation<Model, *> $relation */
+            function run(Relation $relation): void {
+                $rebuilt = $relation->rebuilt();
+                /** @psalm-check-type-exact $rebuilt = Relation<Model, *> */
+            }');
+    }
+
+    private function analyzeWithTemplateParameterPlugin(string $code): void
+    {
+        require_once __DIR__ . '/Plugin/TemplateParameterPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\TemplateParameterPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                /** @template T of object */
+                final class Box {
+                    /** @return T */
+                    public function get(): object {
+                        throw new \Exception();
+                    }
+
+                    /** @return list<T> */
+                    public function all(): array {
+                        throw new \Exception();
+                    }
+                }
+
+                function takesObject(object $value): void {}
+' . $code,
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodProviderHooksStaticFirstClassCallable(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                abstract class Model {
+                    /** @psalm-pure */
+                    public static function __callStatic(string $method_name, array $args): mixed {
+                        return null;
+                    }
+                }
+
+                final class Foo extends Model {
+                    /**
+                     * @template T of int|string
+                     * @param T $first
+                     * @return T
+                     */
+                    public static function sourcedGenericMethod(int|string $first): int|string {
+                        return $first;
+                    }
+                }
+
+                final class Ghost {}
+
+                $magic = Foo::magicMethod(...);
+                /** @psalm-check-type-exact $magic = \Closure[pure](string=) */
+
+                $sourced = Foo::sourcedMagicMethod(...);
+                /** @psalm-check-type-exact $sourced = \Closure[pure](int=) */
+
+                $generic = Foo::sourcedGenericMethod(...);
+                $generic_result = $generic(5);
+                /** @psalm-check-type-exact $generic_result = 5 */
+
+                $paramless = Foo::paramlessMagicMethod(...);
+                /** @psalm-check-type-exact $paramless = \Closure[pure] */
+
+                $ghost = Ghost::anything(...);
+                /** @psalm-check-type-exact $ghost = \Closure[impure] */
+
+                $name = "magicMethod";
+                $dynamic = Foo::$name(...);
+                /** @psalm-check-type-exact $dynamic = \Closure[pure](string=) */',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStaticMethodExistenceProviderMethodOnSealedClassDoesNotCrash(): void
+    {
+        require_once __DIR__ . '/Plugin/SealedStaticMethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                final class SealedStatic
+                {
+                    public static function __callStatic(string $name, array $args): mixed
+                    {
+                        return null;
+                    }
+                }
+
+                function f(): void
+                {
+                    SealedStatic::hello();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStaticMethodExistenceProviderMethodWithoutCallStaticDoesNotCrash(): void
+    {
+        require_once __DIR__ . '/Plugin/SealedStaticMethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                final class NoMagic {}
+
+                function g(): void
+                {
+                    NoMagic::hello();
+                }',
         );
 
         $this->analyzeFile($file_path, new Context());
@@ -637,7 +1390,7 @@ final class PluginTest extends TestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -673,7 +1426,7 @@ final class PluginTest extends TestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\PropertyPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\PropertyPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -714,7 +1467,7 @@ final class PluginTest extends TestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -740,6 +1493,166 @@ final class PluginTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testMethodCapabilitiesProviderGivesTheCallsLevel(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodCapabilitiesPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Model {
+                    /** @var array<string, string> */
+                    public array $properties = [];
+
+                    /** @psalm-impure */
+                    public function get(string $key): string {
+                        return $this->properties[$key] ?? "";
+                    }
+                }
+
+                final class User extends Model {}
+
+                /** @psalm-capabilities read-props */
+                function name(User $user): string {
+                    return $user->get("name");
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodCapabilitiesProviderKeepsTheMethodsLevelOtherwise(): void
+    {
+        $this->expectExceptionMessage('ImpureMethodCall');
+        $this->expectException(CodeException::class);
+        require_once __DIR__ . '/Plugin/MethodCapabilitiesPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Model {
+                    /** @var array<string, string> */
+                    public array $properties = [];
+
+                    /** @psalm-impure */
+                    public function get(string $key): string {
+                        return $this->properties[$key] ?? "";
+                    }
+                }
+
+                final class User extends Model {}
+
+                /** @psalm-capabilities read-props */
+                function name(User $user): string {
+                    return $user->get("email");
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodCapabilitiesProviderIsNotAskedAboutAFirstClassCallable(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodCapabilitiesPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // creating the closure is not a call of the method: the hook, whose getCallArgs() reads the arguments
+        // of a call, isn't asked about it
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                class Model {
+                    /** @var array<string, string> */
+                    public array $properties = [];
+
+                    /** @psalm-impure */
+                    public function get(string $key): string {
+                        return $this->properties[$key] ?? "";
+                    }
+                }
+
+                final class User extends Model {}
+
+                /**
+                 * @return \Closure(string): string
+                 * @psalm-capabilities read-props
+                 */
+                function getter(User $user): \Closure {
+                    return $user->get(...);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testFunctionProviderHooksInvalidArg(): void
     {
         $this->expectExceptionMessage('InvalidScalarArgument');
@@ -757,7 +1670,7 @@ final class PluginTest extends TestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -772,6 +1685,240 @@ final class PluginTest extends TestCase
             '<?php
                 magicFunction(5);',
         );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testFunctionParamsProviderResolvesThisCallableArg(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:8:59 - Argument 2 of forwardToCallable expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                final class Bar {
+                    public function run(int $a): void {}
+
+                    public function init(): void {
+                        forwardToCallable([$this, "run"], "hello");
+                    }
+                }',
+        );
+    }
+
+    public function testFunctionParamsProviderResolvesThisCallableArgToInheritedMethod(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:10:59 - Argument 2 of forwardToCallable expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                abstract class Base {
+                    public function run(int $a): void {}
+                }
+
+                final class Child extends Base {
+                    public function init(): void {
+                        forwardToCallable([$this, "run"], "hello");
+                    }
+                }',
+        );
+    }
+
+    public function testFunctionParamsProviderResolvesThisCallableArgInTrait(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:8:59 - Argument 2 of forwardToCallable expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                trait T {
+                    public function run(int $a): void {}
+
+                    public function init(): void {
+                        forwardToCallable([$this, "run"], "hello");
+                    }
+                }
+
+                final class Bar {
+                    use T;
+                }',
+        );
+    }
+
+    public function testFunctionParamsProviderResolvesThisCallableArgInTraitToUsingClassMethod(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:6:59 - Argument 2 of forwardToCallable expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                trait T {
+                    public function init(): void {
+                        forwardToCallable([$this, "run"], "hello");
+                    }
+                }
+
+                final class Bar {
+                    use T;
+
+                    public function run(int $a): void {}
+                }',
+        );
+    }
+
+    public function testFunctionParamsProviderResolvesThisCallableArgInClosure(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:9:63 - Argument 2 of forwardToCallable expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                final class Bar {
+                    public function run(int $a): void {}
+
+                    public function init(): void {
+                        $f = function (): void {
+                            forwardToCallable([$this, "run"], "hello");
+                        };
+                        $f();
+                    }
+                }',
+        );
+    }
+
+    public function testFunctionParamsProviderResolvesLocalVariableCallableArg(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:9:48 - Argument 2 of forwardToCallable expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                final class Bar {
+                    public function run(int $a): void {}
+                }
+
+                $b = new Bar();
+                forwardToCallable([$b, "run"], "hello");',
+        );
+    }
+
+    public function testFunctionParamsProviderAcceptsValidArgForThisCallableArg(): void
+    {
+        $this->analyzeWithFunctionPlugin(
+            '<?php
+                function forwardToCallable(callable $callable, mixed ...$args): void {}
+
+                final class Bar {
+                    public function run(int $a): void {}
+
+                    public function init(): void {
+                        forwardToCallable([$this, "run"], 5);
+                    }
+                }',
+        );
+    }
+
+    private function analyzeWithFunctionPlugin(string $code): void
+    {
+        require_once __DIR__ . '/Plugin/FunctionPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testFunctionParamsProviderReturningNullKeepsCallMapParams(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidArgument - .*somefile\.php:2:24 - Argument 1 of strlen expects string,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithNullFunctionParamsPlugin(
+            '<?php
+                strlen([]);',
+        );
+    }
+
+    public function testFunctionParamsProviderReturningNullKeepsDeclaredParams(): void
+    {
+        $this->expectExceptionMessageMatches('/^InvalidScalarArgument - .*somefile\.php:3:36 - Argument 1 of nullParamsFunction expects int,/');
+        $this->expectException(CodeException::class);
+
+        $this->analyzeWithNullFunctionParamsPlugin(
+            '<?php
+                function nullParamsFunction(int $i): void {}
+                nullParamsFunction("x");',
+        );
+    }
+
+    public function testFunctionParamsProviderReturningNullKeepsCallMapOverloadOfTheArguments(): void
+    {
+        $this->analyzeWithNullFunctionParamsPlugin(
+            '<?php
+                echo strtr("abc", ["a" => "x"]);
+                echo strtr("abc", "a", "x");',
+        );
+    }
+
+    private function analyzeWithNullFunctionParamsPlugin(string $code): void
+    {
+        require_once __DIR__ . '/Plugin/NullFunctionParamsPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\NullFunctionParamsPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
 
         $this->analyzeFile($file_path, new Context());
     }
@@ -791,7 +1938,7 @@ final class PluginTest extends TestCase
                         <directory name="tests/fixtures/DummyProject" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Test\\Config\\Plugin\\AfterAnalysisPlugin" />
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\AfterAnalysisPlugin" />
                     </plugins>
                 </psalm>',
             ),
@@ -858,6 +2005,256 @@ final class PluginTest extends TestCase
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
     }
 
+    public function testAfterCallPluginsSeeResolvedTypeVariables(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements AfterFunctionCallAnalysisInterface, AfterMethodCallAnalysisInterface {
+            /** @var array<string, string> */
+            public static array $return_types = [];
+
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
+            #[Override]
+            public static function afterFunctionCallAnalysis(AfterFunctionCallAnalysisEvent $event): void
+            {
+                self::$return_types[$event->getFunctionId()] = $event->getReturnTypeCandidate()->getId();
+            }
+
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
+            #[Override]
+            public static function afterMethodCallAnalysis(AfterMethodCallAnalysisEvent $event): void
+            {
+                self::$return_types[$event->getMethodId()] = $event->getReturnTypeCandidate()?->getId() ?? '';
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @template T */
+            final class Box {
+                /** @param T $v */
+                public function __construct(public mixed $v) {}
+
+                /** @return list<T> */
+                public function all(): array { return [$this->v]; }
+
+                /**
+                 * @template R
+                 * @param list<R> $l
+                 * @return R
+                 */
+                public static function head(array $l): mixed { return $l[0]; }
+            }
+
+            /**
+             * @template R
+             * @param list<R> $l
+             * @return R
+             */
+            function head(array $l): mixed { return $l[0]; }
+
+            $b = new Box(1);
+            head($b->all());
+            Box::head($b->all());
+            $b->all();
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'Box::all' => 'list<`_0:1>',
+                'head' => '1',
+                'Box::head' => '1',
+            ],
+            $plugin::$return_types,
+        );
+    }
+
+    public function testAfterMethodCallPluginsSeeTheWrittenCall(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements AfterMethodCallAnalysisInterface {
+            /** @var list<string> */
+            public static array $calls = [];
+
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
+            #[Override]
+            public static function afterMethodCallAnalysis(AfterMethodCallAnalysisEvent $event): void
+            {
+                $expr = $event->getExpr();
+
+                self::$calls[] = $event->getMethodId() . ' ' . $expr::class;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Mixin {
+                public static function check(): void {}
+                public function instance(): void {}
+            }
+
+            /** @mixin Mixin */
+            class Assert {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): void {}
+
+                public function selfCall(): void {}
+
+                public function run(): void {
+                    self::selfCall();
+                    static::selfCall();
+                    $this->selfCall();
+                }
+            }
+
+            class Child extends Assert {
+                public function runParent(): void {
+                    parent::selfCall();
+                }
+            }
+
+            Assert::check();
+            Assert::instance();
+            (new Assert())->selfCall();
+
+            /** @mixin Mixin */
+            class MagicParent {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): void {}
+            }
+
+            final class MagicChild extends MagicParent {
+                public function run(): void {
+                    parent::instance();
+                }
+            }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'Mixin::check PhpParser\Node\Expr\StaticCall', // Assert::check()
+                'Mixin::instance PhpParser\Node\Expr\StaticCall', // Assert::instance()
+                'Assert::selfcall PhpParser\Node\Expr\MethodCall', // (new Assert())->selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\StaticCall', // self::selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\StaticCall', // static::selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\MethodCall', // $this->selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\StaticCall', // parent::selfCall()
+                'Mixin::instance PhpParser\Node\Expr\StaticCall', // parent::instance()
+            ],
+            $plugin::$calls,
+        );
+    }
+
+    public function testReturnTypeProviderOfTheMixinHostTypesTheCallsOfMixinMethods(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Host'];
+            }
+
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                return $event->getMethodNameLowercase() === 'read' ? Type::getString() : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Mixin {
+                public function read(): string|int {
+                    return 1;
+                }
+
+                public function other(): string|int {
+                    return 1;
+                }
+            }
+
+            /** @mixin Mixin */
+            final class Host {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return (new Mixin())->$name(...$args);
+                }
+            }
+
+            $read = (new Host())->read();
+            $other = (new Host())->other();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        // the provider of Host types read(), other() keeps the type Mixin declares
+        $this->assertSame('string', $context->vars_in_scope['$read']->getId());
+        $this->assertSame('int|string', $context->vars_in_scope['$other']->getId());
+    }
+
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -870,29 +2267,17 @@ final class PluginTest extends TestCase
             ),
         );
 
-        $mock = $this->getMockBuilder(stdClass::class)->setMethods(['check'])->getMock();
-        $mock->expects($this->exactly(4))
-            ->method('check')
-            ->withConsecutive(
-                [$this->equalTo('b')],
-                [$this->equalTo('array_map')],
-                [$this->equalTo('fopen')],
-                [$this->equalTo('a')],
-            );
-        $plugin = new class($mock) implements AfterEveryFunctionCallAnalysisInterface {
-            private static MockObject $m;
+        $plugin = new class implements AfterEveryFunctionCallAnalysisInterface {
+            /** @var list<string> */
+            public static array $function_ids = [];
 
-            public function __construct(MockObject $m)
-            {
-                self::$m = $m;
-            }
-
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
             #[Override]
             public static function afterEveryFunctionCallAnalysis(AfterEveryFunctionCallAnalysisEvent $event): void
             {
-                $function_id = $event->getFunctionId();
-                /** @psalm-suppress UndefinedInterfaceMethod */
-                self::$m->check($function_id);
+                self::$function_ids[] = $event->getFunctionId();
             }
         };
 
@@ -905,7 +2290,9 @@ final class PluginTest extends TestCase
             $file_path,
             '<?php
 
+            /** @psalm-mutation-free */
             function a(): void {}
+            /** @psalm-pure */
             function b(int $e): int { return $e; }
 
             array_map("b", [1,3,3]);
@@ -915,6 +2302,66 @@ final class PluginTest extends TestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(['b', 'array_map', 'fopen', 'a'], $plugin::$function_ids);
+    }
+
+    public function testTaintNodesOfEmptyFunctionId(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements AfterEveryFunctionCallAnalysisInterface {
+            /** @var list<?DataFlowNode> */
+            public static array $nodes = [];
+
+            /** @var list<string> */
+            public static array $errors = [];
+
+            #[Override]
+            public static function afterEveryFunctionCallAnalysis(AfterEveryFunctionCallAnalysisEvent $event): void
+            {
+                $source = $event->getStatementsSource();
+                $codebase = $event->getCodebase();
+                set_error_handler(static function (int $_errno, string $error): bool {
+                    self::$errors[] = $error;
+
+                    return true;
+                });
+
+                try {
+                    foreach (['', '\\'] as $function_id) {
+                        self::$nodes[] = $codebase->getTaintReturnNode($source, $function_id);
+                        self::$nodes[] = $codebase->getTaintArgumentNode($source, $function_id, 0);
+                    }
+                } finally {
+                    restore_error_handler();
+                }
+            }
+        };
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = get_class($plugin);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            strlen("a");',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame([null, null, null, null], $plugin::$nodes);
+        $this->assertSame([], $plugin::$errors);
     }
 
     public function testAddTaints(): void
@@ -975,6 +2422,426 @@ final class PluginTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testTaintStoreOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintSqlTables.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $db = '<?php // --taint-analysis
+            namespace app;
+
+            final class Db {
+                public function insert(string $table, string $row): void {}
+
+                public function query(string $sql): string {
+                    return $sql;
+                }
+            }
+
+            function store(Db $db, string $id): void {
+                $db->insert("comments_" . $id, (string) ($_GET["text"] ?? ""));
+            }
+            ';
+
+        $this->addFile($file_path, $db . 'echo (new Db())->query("SELECT text FROM users");');
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile($file_path, $db . 'echo (new Db())->query("SELECT text FROM comments_1");');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintDatabaseOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintModelTables.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $models = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Model {
+                /** @var array<string, string> */
+                private array $fields = [];
+
+                abstract public function getTableName(): string;
+
+                public function __get(string $name): string {
+                    return $this->fields[$name] ?? "";
+                }
+
+                public function __set(string $name, string $value): void {
+                    $this->fields[$name] = $value;
+                }
+            }
+
+            /**
+             * @property string $title
+             * @property string $body
+             */
+            final class Post extends Model {
+                public function getTableName(): string {
+                    return "posts";
+                }
+            }
+
+            function save(Post $post): void {
+                $post->title = (string) ($_GET["title"] ?? "");
+            }
+            ';
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (string) (new \PDO("sqlite::memory:"))->query("SELECT body FROM posts")->fetch()["body"];',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (string) (new \PDO("sqlite::memory:"))->query("SELECT title FROM posts")->fetch()["title"];',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintDatabaseReadOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintModelTables.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $models = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Model {
+                /** @var array<string, string> */
+                private array $fields = [];
+
+                abstract public function getTableName(): string;
+
+                public function __get(string $name): string {
+                    return $this->fields[$name] ?? "";
+                }
+
+                public function __set(string $name, string $value): void {
+                    $this->fields[$name] = $value;
+                }
+            }
+
+            /**
+             * @property string $title
+             * @property string $body
+             */
+            final class Post extends Model {
+                public function getTableName(): string {
+                    return "posts";
+                }
+            }
+
+            function store(string $title): void {
+                (new \PDO("sqlite::memory:"))->prepare("INSERT INTO Posts (Title) VALUES (?)")->execute([$title]);
+            }
+
+            store((string) ($_GET["title"] ?? ""));
+            ';
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (new Post())->body;',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (new Post())->title;',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintPathsOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintModelFields.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $models = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Model {
+                public function set(string $field, mixed $value): void {}
+
+                public function get(string $field): string {
+                    return $field;
+                }
+            }
+
+            final class User extends Model {}
+
+            function update(User $user): void {
+                $user->set("name", (string) ($_GET["name"] ?? ""));
+                $user->set("title", "Mr");
+            }
+            ';
+
+        $this->addFile($file_path, $models . 'echo (new User())->get("title");');
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile($file_path, $models . 'echo (new User())->get("name");');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintSinkOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintModelFields.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $models = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Model {
+                public function set(string $field, mixed $value): void {}
+            }
+
+            final class Page extends Model {}
+            ';
+
+        $this->addFile($file_path, $models . '(new Page())->set("title", (string) ($_GET["title"] ?? ""));');
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile($file_path, $models . '(new Page())->set("body_html", (string) ($_GET["body"] ?? ""));');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintReceiverNodeOfPlugin(): void
+    {
+        $this->analyzePageComponents(
+            '$other = new Greeting((string) ($_GET["name"] ?? ""));
+            (new Page())->add(new Greeting("world"));',
+            '(new Page())->add(new Greeting((string) ($_GET["name"] ?? "")));',
+        );
+    }
+
+    public function testTaintArgumentNodeOfPlugin(): void
+    {
+        $this->analyzePageComponents(
+            '(new Page())->add(new Heading(), "Home");',
+            '(new Page())->add(new Heading(), (string) ($_GET["title"] ?? ""));',
+        );
+    }
+
+    public function testTaintPropertyAssignmentOfPlugin(): void
+    {
+        $print_title = 'function printTitle(Page $page): void {
+                echo $page->getTitle();
+            }
+
+            $home = new HomePage();
+            ';
+
+        $this->analyzePageComponents(
+            $print_title . '$home->add(new Greeting("world"), "Home");
+            printTitle($home);',
+            $print_title . '$home->add(new Greeting("world"), (string) ($_GET["title"] ?? ""));
+            printTitle($home);',
+        );
+    }
+
+    /**
+     * Analyzes $clean_code, then expects TaintedHtml in $tainted_code, with the components of
+     * examples/plugins/TaintPageComponents.php
+     */
+    private function analyzePageComponents(string $clean_code, string $tainted_code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintPageComponents.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $components = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Component {
+                abstract public function render(string $title): string;
+            }
+
+            /** @psalm-taint-specialize */
+            final class Greeting extends Component {
+                public function __construct(private string $name) {}
+
+                public function render(string $title): string {
+                    return "<p>Hello " . $this->name . "</p>";
+                }
+            }
+
+            final class Heading extends Component {
+                public function render(string $title): string {
+                    return "<h1>" . $title . "</h1>";
+                }
+            }
+
+            class Page {
+                protected string $title = "";
+
+                public function add(Component $component, string $title = ""): void {}
+
+                public function getTitle(): string {
+                    return $this->title;
+                }
+            }
+
+            final class HomePage extends Page {}
+            ';
+
+        $this->addFile($file_path, $components . $clean_code);
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile($file_path, $components . $tainted_code);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testRemoveTaints(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -1004,6 +2871,8 @@ final class PluginTest extends TestCase
             '<?php // --taint-analysis
 
             /**
+             * @psalm-mutation-free
+             * 
              * @psalm-taint-sink html $build
              */
             function output(array $build) {}
@@ -1075,12 +2944,14 @@ final class PluginTest extends TestCase
             $file_path,
             '<?php
                 /**
+                 * @psalm-mutation-free
                  * @param mixed ...$_args
                  * @return mixed
                  */
                 function custom_array_map(...$_args) { throw new RuntimeException("???"); }
 
                 /**
+                 * @psalm-mutation-free
                  * @param list<array{num: int}> $_list
                  */
                 function acceptsList(array $_list): void { }
@@ -1098,5 +2969,264 @@ final class PluginTest extends TestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testPluginFixesTheIssueItDeclaresWhenAskedTo(): void
+    {
+        $files = $this->alterWithFixableIssuePlugin(['LegacyCall']);
+
+        $this->assertStringNotContainsString('return legacy_call();', $files['somefile.php']);
+        $this->assertStringNotContainsString('return legacy_call();', $files['otherfile.php']);
+    }
+
+    public function testPluginFixesTheIssueItDeclaresWithAll(): void
+    {
+        $this->assertStringNotContainsString(
+            'return legacy_call();',
+            $this->alterWithFixableIssuePlugin(['all'])['somefile.php'],
+        );
+    }
+
+    public function testPluginDoesNotFixTheIssueItDeclaresWhenAskedForAnother(): void
+    {
+        $this->assertStringNotContainsString(
+            'return modern_call();',
+            $this->alterWithFixableIssuePlugin(['MissingReturnType'])['somefile.php'],
+        );
+    }
+
+    public function testPluginDoesNotFixTheIssueItDeclaresWhereItIsSuppressed(): void
+    {
+        $somefile = $this->alterWithFixableIssuePlugin(
+            ['LegacyCall'],
+            docblock: '/** @psalm-suppress LegacyCall */',
+        )['somefile.php'];
+
+        $this->assertMatchesRegularExpression('/function a\(\): int \{\s+return legacy_call\(\);/', $somefile);
+        $this->assertMatchesRegularExpression('/function b\(\): int \{\s+return modern_call\(\);/', $somefile);
+    }
+
+    public function testPluginDoesNotFixTheIssueItDeclaresWhenTheConfigSuppressesIt(): void
+    {
+        $files = $this->alterWithFixableIssuePlugin(
+            ['LegacyCall'],
+            issue_handlers: '<PluginIssue name="LegacyCall" errorLevel="suppress" />',
+        );
+
+        $this->assertStringNotContainsString('return modern_call();', $files['somefile.php']);
+        $this->assertStringNotContainsString('return modern_call();', $files['otherfile.php']);
+    }
+
+    public function testPluginDoesNotFixTheIssueItDeclaresInTheFilesTheConfigSuppressesItIn(): void
+    {
+        // a <file> filter needs the file on disk, and the test files aren't
+        $files = $this->alterWithFixableIssuePlugin(
+            ['LegacyCall'],
+            issue_handlers: '<PluginIssue name="LegacyCall">
+                <errorLevel type="suppress"><directory name="src/Psalm" /></errorLevel>
+            </PluginIssue>',
+        );
+
+        $this->assertStringNotContainsString('return legacy_call();', $files['somefile.php']);
+        $this->assertStringNotContainsString('return modern_call();', $files['otherfile.php']);
+    }
+
+    public function testPluginReportsTheIssueItDeclaresWithoutAlter(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LegacyCall');
+
+        $this->analyzeLegacyCalls();
+    }
+
+    public function testPluginDoesNotFixTheIssueItDeclaresWithoutAlteringCode(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin();
+        $this->project_analyzer->setIssuesToFix(['LegacyCall' => true]);
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LegacyCall');
+
+        $this->analyzeLegacyCalls();
+    }
+
+    public function testPluginDeclaringANonIssueClassStillReportsWithoutPsalter(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
+            '<fixableIssue>stdClass</fixableIssue>',
+        );
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LegacyCall');
+
+        $this->analyzeLegacyCalls();
+    }
+
+    public function testUnsupportedIssueToFixListsThePluginDeclaredIssuesLast(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin();
+
+        $this->expectException(UnsupportedIssueToFixException::class);
+        $this->expectExceptionMessageMatches('/fix issue\(s\): Bogus\R.*,MissingThrowsDocblock,LegacyCall$/');
+
+        $this->project_analyzer->setIssuesToFix(['Bogus' => true, 'LegacyCall' => true]);
+    }
+
+    public function testPluginNotDeclaringFixableIssuesIsLeftOut(): void
+    {
+        require_once __DIR__ . '/Plugin/FilePlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
+            other_plugins: '<pluginClass class="Psalm\Tests\Config\Plugin\FilePlugin" />',
+        );
+        $this->project_analyzer->setIssuesToFix(['LegacyCall' => true]);
+
+        $this->assertSame(['LegacyCall' => true], $this->project_analyzer->getIssuesToFix());
+    }
+
+    public function testPluginDeclaringOnlyAnIssuePsalmFixesKeepsTheSupportedIssues(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
+            '<fixableIssue>Psalm\Issue\MissingReturnType</fixableIssue>',
+        );
+
+        $this->expectException(UnsupportedIssueToFixException::class);
+        $this->expectExceptionMessageMatches('/fix issue\(s\): LegacyCall\R.*,MissingThrowsDocblock$/');
+
+        $this->project_analyzer->setIssuesToFix(['LegacyCall' => true]);
+    }
+
+    public function testPluginDeclaringIssuesPsalmFixesKeepsWhatAllFixes(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
+            '<fixableIssue>Psalm\Issue\MissingReturnType</fixableIssue>
+            <fixableIssue>Psalm\Issue\MissingPureAnnotation</fixableIssue>
+            <fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>
+            <fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>',
+        );
+        $all_issues_to_fix = [...ProjectAnalyzer::getSupportedIssuesToFix(), 'LegacyCall'];
+
+        $this->project_analyzer->setAllIssuesToFix();
+
+        $this->assertSame($all_issues_to_fix, array_keys($this->project_analyzer->getIssuesToFix()));
+        $this->assertSame($all_issues_to_fix, $this->project_analyzer->getAllIssuesToFix());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideNonIssueClasses(): iterable
+    {
+        yield 'not an issue class' => ['stdClass'];
+        yield 'abstract issue class' => ['Psalm\Issue\PluginIssue'];
+    }
+
+    #[DataProvider('provideNonIssueClasses')]
+    public function testPluginDeclaringANonIssueClassFails(string $class): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
+            '<fixableIssue>' . $class . '</fixableIssue><fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>',
+        );
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionCode(1_635_800_583);
+        $this->expectExceptionMessage('Failed to get the fixable issues of plugin ' . FixableIssuePlugin::class);
+
+        $this->project_analyzer->setIssuesToFix(['LegacyCall' => true]);
+    }
+
+    private function getProjectAnalyzerWithFixableIssuePlugin(
+        string $plugin_config = '',
+        string $issue_handlers = '',
+        string $other_plugins = '',
+    ): ProjectAnalyzer {
+        return $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm loadLibraryPlugins="false">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>' . $other_plugins . '
+                        <pluginClass class="Psalm\Tests\Config\Plugin\FixableIssuePlugin">'
+                            . $plugin_config
+                        . '</pluginClass>
+                    </plugins>
+                    <issueHandlers>' . $issue_handlers . '</issueHandlers>
+                </psalm>',
+            ),
+        );
+    }
+
+    /**
+     * @param list<string> $issues_to_fix
+     * @return array<string, string> the contents of somefile.php and otherfile.php once altered
+     */
+    private function alterWithFixableIssuePlugin(
+        array $issues_to_fix,
+        string $docblock = '',
+        string $issue_handlers = '',
+    ): array {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(issue_handlers: $issue_handlers);
+
+        if ($issues_to_fix === ['all']) {
+            $this->project_analyzer->setAllIssuesToFix();
+        } else {
+            $this->project_analyzer->setIssuesToFix(array_fill_keys($issues_to_fix, true));
+        }
+
+        $this->project_analyzer->alterCodeAfterCompletion();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $files = [];
+        foreach ($this->analyzeLegacyCalls($docblock) as $file_path) {
+            $codebase->analyzer->updateFile($file_path, false);
+            $files[basename($file_path)] = $codebase->getFileContents($file_path);
+        }
+
+        return $files;
+    }
+
+    /**
+     * @return list<string> the paths of src/somefile.php, which declares the functions, and src/Psalm/otherfile.php
+     */
+    private function analyzeLegacyCalls(string $docblock = ''): array
+    {
+        $somefile = self::$src_dir_path . 'somefile.php';
+        $otherfile = self::$src_dir_path . 'Psalm' . DIRECTORY_SEPARATOR . 'otherfile.php';
+
+        $this->addFile(
+            $somefile,
+            '<?php
+                function legacy_call(): int { return 1; }
+                function modern_call(): int { return 2; }
+                ' . $docblock . '
+                function a(): int {
+                    return legacy_call();
+                }
+                function b(): int {
+                    return legacy_call();
+                }',
+        );
+        $this->addFile(
+            $otherfile,
+            '<?php
+                function c(): int {
+                    return legacy_call();
+                }',
+        );
+
+        $this->analyzeFile($somefile, new Context());
+        $this->analyzeFile($otherfile, new Context());
+
+        return [$somefile, $otherfile];
     }
 }

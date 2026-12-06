@@ -6,31 +6,29 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Assignment;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Issue\ImplicitToStringCast;
-use Psalm\Issue\InvalidPropertyAssignmentValue;
-use Psalm\Issue\MixedPropertyTypeCoercion;
-use Psalm\Issue\PossiblyInvalidPropertyAssignmentValue;
-use Psalm\Issue\PropertyTypeCoercion;
-use Psalm\Issue\UndefinedPropertyAssignment;
-use Psalm\IssueBuffer;
+use Psalm\Issue\ImpureStaticProperty;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function explode;
+use function strcspn;
+use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -51,6 +49,14 @@ final class StaticPropertyAssignmentAnalyzer
             $stmt,
             $context->self,
             $statements_analyzer,
+        );
+
+        $statements_analyzer->signalMutation(
+            Capabilities::WRITE_GLOBALS,
+            $context,
+            'writing a static property',
+            ImpureStaticProperty::class,
+            $stmt,
         );
 
         $lhs_type = $statements_analyzer->node_data->getType($stmt->class);
@@ -108,7 +114,6 @@ final class StaticPropertyAssignmentAnalyzer
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 $codebase->analyzer->addNodeReference(
                     $statements_analyzer->getFilePath(),
@@ -123,14 +128,13 @@ final class StaticPropertyAssignmentAnalyzer
                 );
             }
 
-            if (!$codebase->properties->propertyExists($property_id, false, $statements_analyzer, $context)) {
-                IssueBuffer::maybeAdd(
-                    new UndefinedPropertyAssignment(
-                        'Static property ' . $property_id . ' is not defined',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        $property_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
+            if (!$codebase->propertyExists($property_id, false, $statements_analyzer, $context)) {
+                PropertyAccessAnalyzer::reportUndefinedProperty(
+                    $statements_analyzer,
+                    $stmt,
+                    $property_id,
+                    true,
+                    is_static_property: true,
                 );
 
                 return null;
@@ -153,65 +157,37 @@ final class StaticPropertyAssignmentAnalyzer
                 false,
             );
 
-            $declaring_property_id = strtolower($declaring_property_class) . '::$' . $prop_name;
-
             if ($codebase->alter_code && $stmt->class instanceof PhpParser\Node\Name) {
-                $moved_class = $codebase->classlikes->handleClassLikeReferenceInMigration(
-                    $codebase,
+                StaticPropertyFetchAnalyzer::handleMigration(
                     $statements_analyzer,
+                    $stmt,
                     $stmt->class,
+                    $context,
                     $fq_class_name,
-                    $context->calling_method_id,
+                    $declaring_property_class,
+                    $prop_name->name,
                 );
-
-                if (!$moved_class) {
-                    foreach ($codebase->property_transforms as $original_pattern => $transformation) {
-                        if ($declaring_property_id === $original_pattern) {
-                            [$old_declaring_fq_class_name] = explode('::$', $declaring_property_id);
-                            [$new_fq_class_name, $new_property_name] = explode('::$', $transformation);
-
-                            $file_manipulations = [];
-
-                            if (strtolower($new_fq_class_name) !== $old_declaring_fq_class_name) {
-                                $file_manipulations[] = new FileManipulation(
-                                    (int) $stmt->class->getAttribute('startFilePos'),
-                                    (int) $stmt->class->getAttribute('endFilePos') + 1,
-                                    Type::getStringFromFQCLN(
-                                        $new_fq_class_name,
-                                        $statements_analyzer->getNamespace(),
-                                        $statements_analyzer->getAliasedClassesFlipped(),
-                                        null,
-                                    ),
-                                );
-                            }
-
-                            $file_manipulations[] = new FileManipulation(
-                                (int) $stmt->name->getAttribute('startFilePos'),
-                                (int) $stmt->name->getAttribute('endFilePos') + 1,
-                                '$' . $new_property_name,
-                            );
-
-                            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-                        }
-                    }
-                }
             }
 
             $class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
 
             if ($var_id) {
+                self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             }
 
-            InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
-                $statements_analyzer,
-                $stmt,
-                $property_id,
-                $class_storage,
-                $assignment_value_type,
-                $context,
-                null,
-            );
+            if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
+                InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
+                    $statements_analyzer,
+                    $graph,
+                    $stmt,
+                    $property_id,
+                    $class_storage,
+                    $assignment_value_type,
+                    $context,
+                    null,
+                );
+            }
 
             $class_property_type = $codebase->properties->getPropertyType(
                 $property_id,
@@ -251,6 +227,17 @@ final class StaticPropertyAssignmentAnalyzer
                 $fq_class_name,
                 $fq_class_name,
                 $class_storage->parent_class,
+                true,
+                false,
+                $codebase->classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_class_name),
+                )->final,
+            );
+
+            $assignment_location = new CodeLocation(
+                $statements_analyzer->getSource(),
+                $assignment_value ?? $stmt,
+                $context->include_location,
             );
 
             $union_comparison_results = new TypeComparisonResult();
@@ -264,94 +251,128 @@ final class StaticPropertyAssignmentAnalyzer
                 $union_comparison_results,
             );
 
-            if ($union_comparison_results->type_coerced) {
-                if ($union_comparison_results->type_coerced_from_mixed) {
-                    IssueBuffer::maybeAdd(
-                        new MixedPropertyTypeCoercion(
-                            ($var_id ?? $property_id) . ' expects \'' . $class_property_type->getId() . '\', '
-                                . ' parent type `' . $assignment_value_type->getId() . '` provided',
-                            new CodeLocation(
-                                $statements_analyzer->getSource(),
-                                $assignment_value ?? $stmt,
-                                $context->include_location,
-                            ),
-                            $property_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new PropertyTypeCoercion(
-                            ($var_id ?? $property_id) . ' expects \'' . $class_property_type->getId() . '\', '
-                                . ' parent type \'' . $assignment_value_type->getId() . '\' provided',
-                            new CodeLocation(
-                                $statements_analyzer->getSource(),
-                                $assignment_value ?? $stmt,
-                                $context->include_location,
-                            ),
-                            $property_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            }
-
-            if ($union_comparison_results->to_string_cast) {
-                IssueBuffer::maybeAdd(
-                    new ImplicitToStringCast(
-                        ($var_id ?? $property_id) . ' expects \'' . $class_property_type . '\', '
-                            . '\'' . $assignment_value_type . '\' provided with a __toString method',
-                        new CodeLocation(
-                            $statements_analyzer->getSource(),
-                            $assignment_value ?? $stmt,
-                            $context->include_location,
-                        ),
-                    ),
+            if ($type_match_found
+                && ($union_comparison_results->type_variable_lower_bounds
+                    || $union_comparison_results->type_variable_upper_bounds)
+            ) {
+                $statements_analyzer->type_variable_tracker->addPropertyAssignmentBounds(
+                    $union_comparison_results,
+                    $property_id,
+                    $assignment_location,
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
 
-            if (!$type_match_found && !$union_comparison_results->type_coerced) {
-                if (UnionTypeComparator::canBeContainedBy($codebase, $assignment_value_type, $class_property_type)) {
-                    if (IssueBuffer::accepts(
-                        new PossiblyInvalidPropertyAssignmentValue(
-                            ($var_id ?? $property_id) . ' with declared type \''
-                                . $class_property_type->getId() . '\' cannot be assigned type \''
-                                . $assignment_value_type->getId() . '\'',
-                            new CodeLocation(
-                                $statements_analyzer->getSource(),
-                                $assignment_value ?? $stmt,
-                            ),
-                            $property_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    )) {
-                        return false;
-                    }
-                } else {
-                    if (IssueBuffer::accepts(
-                        new InvalidPropertyAssignmentValue(
-                            ($var_id ?? $property_id) . ' with declared type \'' . $class_property_type->getId()
-                                . '\' cannot be assigned type \''
-                                . $assignment_value_type->getId() . '\'',
-                            new CodeLocation(
-                                $statements_analyzer->getSource(),
-                                $assignment_value ?? $stmt,
-                            ),
-                            $property_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    )) {
-                        return false;
-                    }
-                }
+            $mismatch_reporter = new PropertyTypeMismatchReporter(
+                $statements_analyzer,
+                $assignment_value_type,
+                $class_property_type,
+                $assignment_location,
+                $var_id ?? $property_id,
+                $property_id,
+                $context->strict_types,
+            );
+
+            if ($mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)
+                && $type_match_found
+            ) {
+                $mismatch_reporter->reportNullAndFalse();
             }
 
             if ($var_id) {
+                self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             }
         }
 
         return null;
+    }
+
+    /**
+     * `self::$p`, `static::$p`, `parent::$p` and `Foo::$p` can name the same property: what is known of the others
+     * does not hold after one of them is written
+     */
+    public static function forgetAliasesOfStaticProperty(
+        Codebase $codebase,
+        Context $context,
+        string $var_id,
+    ): void {
+        $separator = strpos($var_id, '::$');
+
+        if ($separator === false) {
+            return;
+        }
+
+        $assigned_class = substr($var_id, 0, $separator);
+        $property_end = strcspn($var_id, '[-', $separator + 3);
+        $property_id = substr($var_id, $separator + 3, $property_end);
+
+        foreach ($context->vars_in_scope as $other_id => $_) {
+            $other_separator = strpos($other_id, '::$');
+
+            if ($other_separator === false
+                || $other_id === $var_id
+                || substr($other_id, $other_separator + 3, strcspn($other_id, '[-', $other_separator + 3))
+                    !== $property_id
+            ) {
+                continue;
+            }
+
+            $other_class = substr($other_id, 0, $other_separator);
+
+            // the offsets and properties of the very property that is assigned stay as they are
+            if ($other_class === $assigned_class) {
+                continue;
+            }
+
+            if (self::mayBeTheSameProperty($codebase, $context, $assigned_class, $other_class, $property_id)) {
+                $context->remove($other_id);
+            }
+        }
+    }
+
+    private static function mayBeTheSameProperty(
+        Codebase $codebase,
+        Context $context,
+        string $first,
+        string $second,
+        string $property_name,
+    ): bool {
+        $first_class = self::resolveRelativeClass($context, $first);
+        $second_class = self::resolveRelativeClass($context, $second);
+
+        if ($first_class === null || $second_class === null) {
+            return true;
+        }
+
+        if (Context::getStaticPropertyDeclaringClass($codebase, $first_class, $property_name)
+            === Context::getStaticPropertyDeclaringClass($codebase, $second_class, $property_name)
+        ) {
+            return true;
+        }
+
+        // `static` can also be a descendant of the class the code is in, with a property of its own
+        return (strtolower($first) === 'static' && self::classExtends($codebase, $second_class, $first_class))
+            || (strtolower($second) === 'static' && self::classExtends($codebase, $first_class, $second_class));
+    }
+
+    private static function classExtends(Codebase $codebase, string $class, string $possible_parent): bool
+    {
+        return $codebase->classOrInterfaceExists($class)
+            && $codebase->classOrInterfaceExists($possible_parent)
+            && $codebase->classExtends($class, $possible_parent);
+    }
+
+    /**
+     * @return ?string null when the class that `self`, `static` or `parent` stands for is unknown
+     * @psalm-capabilities read-props
+     */
+    private static function resolveRelativeClass(Context $context, string $class): ?string
+    {
+        return match (strtolower($class)) {
+            'self', 'static' => $context->self,
+            'parent' => $context->parent,
+            default => $class,
+        };
     }
 }

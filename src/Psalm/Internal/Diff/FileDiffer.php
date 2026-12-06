@@ -22,6 +22,7 @@ use function substr;
  * Algorithmica 1.1 (1986): 251-266.
  *
  * @internal
+ * @psalm-immutable
  */
 final class FileDiffer
 {
@@ -52,7 +53,7 @@ final class FileDiffer
 
                 $y = $x - $k;
 
-                while ($x < $n && $y < $m && $a[$x] === $b[$y]) {
+                while ($x < $n && $y >= 0 && $y < $m && $a[$x] === $b[$y]) {
                     ++$x;
                     ++$y;
                 }

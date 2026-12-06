@@ -22,6 +22,7 @@ use function implode;
  * Denotes an object with specified member variables e.g. `object{foo:int, bar:string}`.
  *
  * @psalm-immutable
+ * @api
  */
 final class TObjectWithProperties extends TObject
 {
@@ -35,12 +36,14 @@ final class TObjectWithProperties extends TObject
      * @param array<string|int, Union> $properties
      * @param array<lowercase-string, string> $methods
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
+     * @param array<string|int, Union> $narrowed_from the declared type of each property that a condition narrowed
      */
     public function __construct(
         public array $properties,
         public array $methods = [],
         array $extra_types = [],
         bool $from_docblock = false,
+        public array $narrowed_from = [],
     ) {
         $this->extra_types = $extra_types;
 
@@ -68,6 +71,20 @@ final class TObjectWithProperties extends TObject
     }
 
     /**
+     * @param array<string|int, Union> $narrowed_from
+     */
+    public function setNarrowedFrom(array $narrowed_from): self
+    {
+        if ($narrowed_from === $this->narrowed_from) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->narrowed_from = $narrowed_from;
+
+        return $cloned;
+    }
+
+    /**
      * @param array<lowercase-string, string> $methods
      */
     public function setMethods(array $methods): self
@@ -85,13 +102,9 @@ final class TObjectWithProperties extends TObject
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
-        $extra_types = '';
-
-        if ($this->extra_types) {
-            $extra_types = '&' . implode('&', $this->extra_types);
-        }
+        $extra_types = $this->getIntersectionTypesId($exact);
 
         $properties_string = implode(
             ', ',
@@ -164,18 +177,8 @@ final class TObjectWithProperties extends TObject
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): string {
-        return $this->getKey();
-    }
-
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
@@ -193,7 +196,9 @@ final class TObjectWithProperties extends TObject
             return false;
         }
 
-        if ($this->methods !== $other_type->methods) {
+        if ($this->methods !== $other_type->methods
+            || !$this->intersectionTypesEqual($other_type->extra_types, $ensure_source_equality)
+        ) {
             return false;
         }
 
@@ -301,15 +306,21 @@ final class TObjectWithProperties extends TObject
         );
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {
         return ['properties', 'extra_types'];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getAssertionString(): string
     {
-        return $this->getKey();
+        return 'object';
     }
 }

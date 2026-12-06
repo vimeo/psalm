@@ -59,8 +59,11 @@ final class ReflectionTest extends TestCase
         self::assertSame(ClassLikeAnalyzer::VISIBILITY_PUBLIC, $storage->properties['publicWrite']->set_visibility);
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'ReflectionClass::newInstance' => [
             'code' => <<<'PHP'
@@ -98,7 +101,7 @@ final class ReflectionTest extends TestCase
                     throw new Exception();
                 }
                 PHP,
-            'assertions' => ['$a===' => 'ReflectionClass<stdClass&Iterator>'],
+            'assertions' => ['$a===' => 'ReflectionClass<stdClass&Iterator[impure]<mixed, mixed>>'],
         ];
         yield 'ReflectionClass::implementsInterface' => [
             'code' => <<<'PHP'
@@ -108,7 +111,7 @@ final class ReflectionTest extends TestCase
                     throw new Exception();
                 }
                 PHP,
-            'assertions' => ['$a===' => 'ReflectionClass<stdClass&Iterator>'],
+            'assertions' => ['$a===' => 'ReflectionClass<stdClass&Iterator[impure]<mixed, mixed>>'],
         ];
         yield 'ReflectionClass::isInstance' => [
             'code' => <<<'PHP'
@@ -150,7 +153,7 @@ final class ReflectionTest extends TestCase
                 <?php
                 $r = new ReflectionObject(new stdClass());
                 PHP,
-            'assertions' => ['$r===' => 'ReflectionObject<stdClass>'],
+            'assertions' => ['$r===' => 'ReflectionObject<`_0:stdClass>'],
         ];
         yield 'ReflectionObject::getName returns class-string' => [
             'code' => <<<'PHP'
@@ -176,7 +179,7 @@ final class ReflectionTest extends TestCase
                 }
                 $r = new ReflectionObject(makeObject());
                 PHP,
-            'assertions' => ['$r===' => 'ReflectionObject<object>'],
+            'assertions' => ['$r===' => 'ReflectionObject<`_0:object>'],
         ];
         yield 'ReflectionObject keeps a template type' => [
             'code' => <<<'PHP'
@@ -218,7 +221,7 @@ final class ReflectionTest extends TestCase
                     throw new Exception();
                 }
                 PHP,
-            'assertions' => ['$a===' => 'ReflectionObject<stdClass&Iterator>'],
+            'assertions' => ['$a===' => 'ReflectionObject<stdClass&Iterator[impure]<mixed, mixed>>'],
         ];
         yield 'ReflectionObject::implementsInterface' => [
             'code' => <<<'PHP'
@@ -228,7 +231,7 @@ final class ReflectionTest extends TestCase
                     throw new Exception();
                 }
                 PHP,
-            'assertions' => ['$a===' => 'ReflectionObject<stdClass&Iterator>'],
+            'assertions' => ['$a===' => 'ReflectionObject<stdClass&Iterator[impure]<mixed, mixed>>'],
         ];
         yield 'ReflectionObject::isInstance' => [
             'code' => <<<'PHP'
@@ -285,10 +288,29 @@ final class ReflectionTest extends TestCase
                 PHP,
             'assertions' => ['$b===' => 'list<ReflectionAttribute<Override>>'],
         ];
+        yield 'ReflectionClass of an object names its class' => [
+            'code' => <<<'PHP'
+                <?php
+                $a = new ReflectionClass(new stdClass());
+                $name = $a->getName();
+                $property = $a->name;
+                if (!$a->isSubclassOf(Iterator::class)) {
+                    throw new Exception();
+                }
+                PHP,
+            'assertions' => [
+                '$name===' => 'class-string<stdClass>',
+                '$property===' => 'class-string<stdClass>',
+                '$a===' => 'ReflectionClass<stdClass&Iterator[impure]<mixed, mixed>>',
+            ],
+        ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         yield 'ReflectionObject rejects string argument' => [
             'code' => <<<'PHP'

@@ -25,10 +25,15 @@ final class Composer
      * Retrieve the path to composer.json file.
      *
      * @see https://github.com/composer/composer/blob/5df1797d20c6ab1eb606dc0f0d76a16ba57ddb7f/src/Composer/Factory.php#L233
+     * @psalm-capabilities read-globals
      */
     public static function getJsonFilePath(string $root): string
     {
-        $file_name = getenv('COMPOSER') ?: 'composer.json';
+        $file_name = CliUtils::chosenByOperator(getenv('COMPOSER'));
+        if ($file_name === false || $file_name === '') {
+            $file_name = 'composer.json';
+        }
+
         $file_name = basename(trim($file_name));
 
         return $root . '/' . $file_name;
@@ -38,6 +43,7 @@ final class Composer
      * Retrieve the path to composer.lock file.
      *
      * @see https://github.com/composer/composer/blob/5df1797d20c6ab1eb606dc0f0d76a16ba57ddb7f/src/Composer/Factory.php#L238
+     * @psalm-capabilities read-globals
      */
     public static function getLockFilePath(string $root): string
     {

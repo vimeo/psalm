@@ -28,6 +28,7 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -42,10 +43,16 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
         if (!$statements_analyzer instanceof StatementsAnalyzer) {
             throw new UnexpectedValueException();
         }
+        $context = $event->getContext();
 
         $arg_names = array_flip(['value', 'filter', 'options']);
         $call_args = [];
         foreach ($event->getCallArgs() as $idx => $arg) {
+            // which parameters it gives isn't known
+            if ($arg->unpack) {
+                return null;
+            }
+
             if (isset($arg->name)) {
                 $call_args[$arg_names[$arg->name->name]] = $arg;
             } else {
@@ -80,6 +87,7 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
             $helper = FilterUtils::getOptionsArgValueOrError(
                 $call_args[2],
                 $statements_analyzer,
+                $context,
                 $codebase,
                 $code_location,
                 $function_id,
@@ -114,8 +122,10 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
             $function_id,
         );
 
-        if (!$default) {
-            [$fails_type] = FilterUtils::getFailsNotSetType($flags_int_used);
+        $throws_on_failure = FilterUtils::throwsOnFailure($codebase, $flags_int_used);
+
+        if (!$default || $throws_on_failure) {
+            [$fails_type] = FilterUtils::getFailsNotSetType($flags_int_used, $throws_on_failure);
         } else {
             $fails_type = $default;
         }

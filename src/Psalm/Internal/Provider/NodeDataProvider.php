@@ -4,21 +4,30 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Closure;
 use Override;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\If_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeAbstract;
+use Psalm\Internal\Clause;
+use Psalm\Internal\Codebase\StringContext;
 use Psalm\NodeTypeProvider;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Possibilities;
 use Psalm\Type\Union;
 use SplObjectStorage;
+use UnexpectedValueException;
+
+use function array_pop;
+use function count;
 
 /**
  * @internal
@@ -33,20 +42,167 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     private SplObjectStorage $node_assertions;
 
+    /**
+     * The formulas of `&&` and `||` expressions, with the conditional id and negation they were made for
+     *
+     * @var SplObjectStorage<Expr, array{int, bool, list<Clause>}>
+     */
+    private SplObjectStorage $formulas;
+
+    /**
+     * What `||` expressions reconciled where their left side is false, for the `||` they are the left side of
+     *
+     * @var SplObjectStorage<Expr, NegatedLeftReconciliation>
+     */
+    private SplObjectStorage $negated_left_reconciliations;
+
     /** @var SplObjectStorage<Node, array<int, Possibilities>> */
     private SplObjectStorage $node_if_true_assertions;
 
     /** @var SplObjectStorage<Node, array<int, Possibilities>> */
     private SplObjectStorage $node_if_false_assertions;
 
+    /** @var SplObjectStorage<Expr, list<string>> */
+    private SplObjectStorage $node_literal_prefixes;
+
+    /** @var SplObjectStorage<Expr, StringContext> */
+    private SplObjectStorage $node_string_contexts;
+
+    /** @var SplObjectStorage<Expr, true> */
+    private SplObjectStorage $written_by_reference;
+
+    /** @var SplObjectStorage<Expr, non-empty-array<string, true>> */
+    private SplObjectStorage $vars_written_by_call;
+
+    /**
+     * Expressions analysed already, whose analysis is not repeated (see markEvaluated()), with how many times
+     * they were marked
+     *
+     * @var SplObjectStorage<Expr, positive-int>
+     */
+    private SplObjectStorage $evaluated;
+
+    /**
+     * Array fetches whose offset was checked in this pass: a fetch that is read and written (`$a[$k]++`) is
+     * analyzed twice, and its offset is reported once
+     *
+     * @var SplObjectStorage<Expr, true>
+     */
+    private SplObjectStorage $offset_checked;
+
+    /** @var SplObjectStorage<If_, true> */
+    private SplObjectStorage $impossible_implicit_elses;
+
     public bool $cache_assertions = true;
 
+    /**
+     * What restores each entry a trial analysis overwrote: see startTrial()
+     *
+     * @var list<Closure(): void>|null
+     */
+    private ?array $trial_log = null;
+
+    /**
+     * Where each trial in progress starts in $trial_log
+     *
+     * @var list<int>
+     */
+    private array $trial_starts = [];
+
+    /**
+     * @psalm-capabilities read-props
+     */
     public function __construct()
     {
         $this->node_types = new SplObjectStorage();
         $this->node_assertions = new SplObjectStorage();
+        $this->formulas = new SplObjectStorage();
+        $this->negated_left_reconciliations = new SplObjectStorage();
         $this->node_if_true_assertions = new SplObjectStorage();
         $this->node_if_false_assertions = new SplObjectStorage();
+        $this->node_literal_prefixes = new SplObjectStorage();
+        $this->node_string_contexts = new SplObjectStorage();
+        $this->written_by_reference = new SplObjectStorage();
+        $this->vars_written_by_call = new SplObjectStorage();
+        $this->evaluated = new SplObjectStorage();
+        $this->offset_checked = new SplObjectStorage();
+        $this->impossible_implicit_elses = new SplObjectStorage();
+    }
+
+    /**
+     * Starts a trial analysis: what is written until rollbackTrial() is undone then, so that analysing nodes again
+     * in another context leaves what their real analysis recorded
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function startTrial(): void
+    {
+        $this->trial_log ??= [];
+        $this->trial_starts[] = count($this->trial_log);
+    }
+
+    public function rollbackTrial(): void
+    {
+        $start = array_pop($this->trial_starts);
+
+        if ($start === null || $this->trial_log === null) {
+            throw new UnexpectedValueException('No trial analysis to roll back');
+        }
+
+        for ($i = count($this->trial_log) - 1; $i >= $start; $i--) {
+            ($this->trial_log[$i])();
+            array_pop($this->trial_log);
+        }
+
+        if ($this->trial_starts === []) {
+            $this->trial_log = null;
+        }
+    }
+
+    /**
+     * @template TNode of object
+     * @template TValue
+     * @param SplObjectStorage<TNode, TValue> $storage
+     * @param TNode $node
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function logWrite(SplObjectStorage $storage, object $node): void
+    {
+        if ($storage->offsetExists($node)) {
+            $value = $storage[$node];
+            $this->trial_log[] = static function () use ($storage, $node, $value): void {
+                $storage[$node] = $value;
+            };
+        } else {
+            $this->trial_log[] = static function () use ($storage, $node): void {
+                unset($storage[$node]);
+            };
+        }
+    }
+
+    /**
+     * Records whether the conditions of an if without an else matched every value of a variable, so that nothing
+     * goes past the if without going through one of its branches
+     */
+    public function setImplicitElseImpossible(If_ $node, bool $impossible): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->impossible_implicit_elses, $node);
+        }
+
+        if ($impossible) {
+            $this->impossible_implicit_elses[$node] = true;
+        } else {
+            unset($this->impossible_implicit_elses[$node]);
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isImplicitElseImpossible(If_ $node): bool
+    {
+        return isset($this->impossible_implicit_elses[$node]);
     }
 
     /**
@@ -55,11 +211,16 @@ final class NodeDataProvider implements NodeTypeProvider
     #[Override]
     public function setType(NodeAbstract $node, Union $type): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_types, $node);
+        }
+
         $this->node_types[$node] = $type;
     }
 
     /**
      * @param Expr|Name|Return_ $node
+     * @psalm-capabilities read-props
      */
     #[Override]
     public function getType(NodeAbstract $node): ?Union
@@ -76,11 +237,16 @@ final class NodeDataProvider implements NodeTypeProvider
             return;
         }
 
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_assertions, $node);
+        }
+
         $this->node_assertions[$node] = $assertions;
     }
 
     /**
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null
+     * @psalm-capabilities read-props
      */
     public function getAssertions(Expr $node): ?array
     {
@@ -92,17 +258,81 @@ final class NodeDataProvider implements NodeTypeProvider
     }
 
     /**
-     * @param FuncCall|MethodCall|StaticCall|New_ $node
+     * @param list<Clause> $clauses
+     */
+    public function setFormula(Expr $node, int $conditional_object_id, bool $inside_negation, array $clauses): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->formulas, $node);
+        }
+
+        $this->formulas[$node] = [$conditional_object_id, $inside_negation, $clauses];
+    }
+
+    /**
+     * @return array{int, bool, list<Clause>}|null
+     * @psalm-capabilities read-props
+     */
+    public function getFormula(Expr $node): ?array
+    {
+        return $this->formulas[$node] ?? null;
+    }
+
+    /**
+     * Forgets the formula of an expression analysed again, whose operands may have other types
+     */
+    public function forgetFormula(Expr $node): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->formulas, $node);
+        }
+
+        unset($this->formulas[$node]);
+    }
+
+    public function setNegatedLeftReconciliation(Expr $node, NegatedLeftReconciliation $reconciliation): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->negated_left_reconciliations, $node);
+        }
+
+        $this->negated_left_reconciliations[$node] = $reconciliation;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getNegatedLeftReconciliation(Expr $node): ?NegatedLeftReconciliation
+    {
+        return $this->negated_left_reconciliations[$node] ?? null;
+    }
+
+    public function forgetNegatedLeftReconciliation(Expr $node): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->negated_left_reconciliations, $node);
+        }
+
+        unset($this->negated_left_reconciliations[$node]);
+    }
+
+    /**
+     * @param FuncCall|MethodCall|NullsafeMethodCall|StaticCall|New_ $node
      * @param array<int, Possibilities>  $assertions
      */
     public function setIfTrueAssertions(Expr $node, array $assertions): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_if_true_assertions, $node);
+        }
+
         $this->node_if_true_assertions[$node] = $assertions;
     }
 
     /**
-     * @param Expr\FuncCall|MethodCall|StaticCall|New_ $node
+     * @param Expr\CallLike $node
      * @return array<int, Possibilities>|null
+     * @psalm-capabilities read-props
      */
     public function getIfTrueAssertions(Expr $node): ?array
     {
@@ -115,16 +345,159 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setIfFalseAssertions(Expr $node, array $assertions): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_if_false_assertions, $node);
+        }
+
         $this->node_if_false_assertions[$node] = $assertions;
     }
 
     /**
-     * @param FuncCall|MethodCall|StaticCall|New_ $node
+     * @param Expr\CallLike $node
      * @return array<int, Possibilities>|null
+     * @psalm-capabilities read-props
      */
     public function getIfFalseAssertions(Expr $node): ?array
     {
         return $this->node_if_false_assertions[$node] ?? null;
+    }
+
+    /**
+     * The literal strings a string concatenation or interpolation can start with (see
+     * ConcatAnalyzer::getLiteralPrefixes())
+     *
+     * @param list<string> $prefixes
+     */
+    public function setLiteralPrefixes(Expr $node, array $prefixes): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_literal_prefixes, $node);
+        }
+
+        $this->node_literal_prefixes[$node] = $prefixes;
+    }
+
+    /**
+     * @return list<string>|null
+     * @psalm-capabilities read-props
+     */
+    public function getLiteralPrefixes(Expr $node): ?array
+    {
+        return $this->node_literal_prefixes[$node] ?? null;
+    }
+
+    /**
+     * Where the text of a string concatenation or interpolation ends (see StringContext)
+     */
+    public function setStringContext(Expr $node, StringContext $context): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_string_contexts, $node);
+        }
+
+        $this->node_string_contexts[$node] = $context;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getStringContext(Expr $node): ?StringContext
+    {
+        return $this->node_string_contexts[$node] ?? null;
+    }
+
+    /**
+     * Records an argument passed to a by-reference parameter, which the call may assign
+     */
+    public function markWrittenByReference(Expr $node): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->written_by_reference, $node);
+        }
+
+        $this->written_by_reference[$node] = true;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isWrittenByReference(Expr $node): bool
+    {
+        return isset($this->written_by_reference[$node]);
+    }
+
+    /**
+     * Records the variables of the scope that calling the callable may write through what a closure captured by
+     * reference
+     *
+     * @param array<string, true> $var_ids
+     */
+    public function setVarIdsWrittenByCall(Expr $callable, array $var_ids): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->vars_written_by_call, $callable);
+        }
+
+        if ($var_ids) {
+            $this->vars_written_by_call[$callable] = $var_ids;
+        } else {
+            unset($this->vars_written_by_call[$callable]);
+        }
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    public function getVarIdsWrittenByCall(Expr $callable): array
+    {
+        return $this->vars_written_by_call[$callable] ?? [];
+    }
+
+    /**
+     * Until unmarkEvaluated(), ExpressionAnalyzer::analyze() keeps the type of these expressions instead of
+     * analysing them again: their side effects happen once
+     *
+     * @param list<Expr> $nodes
+     */
+    public function markEvaluated(array $nodes): void
+    {
+        foreach ($nodes as $node) {
+            if ($this->trial_log !== null) {
+                $this->logWrite($this->evaluated, $node);
+            }
+
+            $this->evaluated[$node] = ($this->evaluated[$node] ?? 0) + 1;
+        }
+    }
+
+    /**
+     * @param list<Expr> $nodes
+     */
+    public function unmarkEvaluated(array $nodes): void
+    {
+        foreach ($nodes as $node) {
+            $count = $this->evaluated[$node] ?? 0;
+
+            if ($this->trial_log !== null) {
+                $this->logWrite($this->evaluated, $node);
+            }
+
+            if ($count > 1) {
+                $this->evaluated[$node] = $count - 1;
+            } else {
+                unset($this->evaluated[$node]);
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isEvaluated(Expr $node): bool
+    {
+        return $this->evaluated->count() !== 0
+            && isset($this->evaluated[$node], $this->node_types[$node]);
     }
 
     public function isPureCompatible(Expr $node): bool
@@ -136,6 +509,37 @@ final class NodeDataProvider implements NodeTypeProvider
 
     public function clearNodeOfTypeAndAssertions(Expr $node): void
     {
-        unset($this->node_types[$node], $this->node_assertions[$node]);
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_types, $node);
+            $this->logWrite($this->node_assertions, $node);
+            $this->logWrite($this->node_literal_prefixes, $node);
+            $this->logWrite($this->node_string_contexts, $node);
+            $this->logWrite($this->offset_checked, $node);
+        }
+
+        unset(
+            $this->node_types[$node],
+            $this->node_assertions[$node],
+            $this->node_literal_prefixes[$node],
+            $this->node_string_contexts[$node],
+            $this->offset_checked[$node],
+        );
+    }
+
+    public function markOffsetChecked(Expr $node): void
+    {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->offset_checked, $node);
+        }
+
+        $this->offset_checked[$node] = true;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isOffsetChecked(Expr $node): bool
+    {
+        return isset($this->offset_checked[$node]);
     }
 }

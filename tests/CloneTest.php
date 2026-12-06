@@ -13,8 +13,11 @@ final class CloneTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
             'cloneCorrect' => [
@@ -54,6 +57,17 @@ final class CloneTest extends TestCase
                 'assertions' => ['$b===' => 'Foo'],
                 'ignored_issues' => [],
                 'php_version' => '8.5',
+            ],
+            'cloneWithPropertiesIsStillValidOnPhp86' => [
+                'code' => '<?php
+                    class Foo {
+                        public function __construct(public int $x) {}
+                    }
+                    $o = new Foo(1);
+                    $b = clone($o, ["x" => 2]);',
+                'assertions' => ['$b===' => 'Foo'],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
             ],
             'cloneWithReadonlyPropertyAllowed' => [
                 'code' => '<?php
@@ -226,7 +240,7 @@ final class CloneTest extends TestCase
                 'code' => '<?php
                     $f = clone(...);',
                 'assertions' => [],
-                'ignored_issues' => ['UnusedVariable'],
+                'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
             'cloneCalledThroughVariableFunctionNotIntercepted' => [
@@ -271,8 +285,11 @@ final class CloneTest extends TestCase
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
             'invalidIntClone' => [
@@ -464,6 +481,19 @@ final class CloneTest extends TestCase
                     }
                     /** @param int|string $v */
                     function make(Foo $o, $v): void {
+                        clone($o, ["x" => $v]);
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'cloneWithParentTypeAndInvalidTypeValue' => [
+                'code' => '<?php
+                    final class Bar {}
+                    class Foo {
+                        public function __construct(public Bar $x) {}
+                    }
+                    function make(Foo $o, object|int $v): void {
                         clone($o, ["x" => $v]);
                     }',
                 'error_message' => 'PossiblyInvalidPropertyAssignmentValue',

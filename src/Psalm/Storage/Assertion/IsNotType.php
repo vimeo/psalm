@@ -11,6 +11,7 @@ use Psalm\Type\Atomic;
 
 /**
  * @psalm-immutable
+ * @api
  */
 final class IsNotType extends Assertion
 {
@@ -19,6 +20,9 @@ final class IsNotType extends Assertion
     {
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function isNegation(): bool
     {
@@ -33,7 +37,7 @@ final class IsNotType extends Assertion
 
     public function __toString(): string
     {
-        return '!' . $this->type->getId();
+        return '!' . IsType::getTypeKey($this->type);
     }
 
     #[Override]
@@ -44,6 +48,7 @@ final class IsNotType extends Assertion
 
     /**
      * @return static
+     * @psalm-pure
      */
     #[Override]
     public function setAtomicType(Atomic $type): self
@@ -54,6 +59,7 @@ final class IsNotType extends Assertion
     #[Override]
     public function isNegationOf(Assertion $assertion): bool
     {
-        return $assertion instanceof IsType && $this->type->getId() === $assertion->type->getId();
+        return $assertion instanceof IsType
+            && IsType::getTypeKey($this->type) === IsType::getTypeKey($assertion->type);
     }
 }

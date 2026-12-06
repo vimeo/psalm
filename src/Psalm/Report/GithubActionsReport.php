@@ -11,8 +11,15 @@ use Psalm\Report;
 use function sprintf;
 use function strtr;
 
+/**
+ * @psalm-external-mutation-free
+ * @api
+ */
 final class GithubActionsReport extends Report
 {
+    /**
+     * @psalm-mutation-free
+     */
     #[Override]
     public function create(): string
     {
@@ -21,7 +28,7 @@ final class GithubActionsReport extends Report
             $issue_reference = $issue_data->link ? ' (see ' . $issue_data->link . ')' : '';
             $properties = sprintf(
                 'file=%1$s,line=%2$d,col=%3$d,title=%4$s',
-                $this->escapeProperty($issue_data->file_name),
+                $this->escapeProperty($this->escapeControlCharacters($issue_data->file_name)),
                 $this->escapeProperty($issue_data->line_from),
                 $this->escapeProperty($issue_data->column_from),
                 $this->escapeProperty($issue_data->type),
@@ -29,11 +36,11 @@ final class GithubActionsReport extends Report
 
             $data = $this->escapeData(sprintf(
                 '%1$s:%2$d:%3$d: %4$s: %5$s',
-                $issue_data->file_name,
+                $this->escapeControlCharacters($issue_data->file_name),
                 $issue_data->line_from,
                 $issue_data->column_from,
                 $issue_data->type,
-                $issue_data->message . $issue_reference,
+                $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)) . $issue_reference,
             ));
 
             $output .= sprintf(
@@ -47,6 +54,9 @@ final class GithubActionsReport extends Report
         return $output;
     }
 
+    /**
+     * @psalm-pure
+     */
     private function escapeData(string $data): string
     {
         return strtr(
@@ -59,6 +69,9 @@ final class GithubActionsReport extends Report
         );
     }
 
+    /**
+     * @psalm-pure
+     */
     private function escapeProperty(mixed $value): string
     {
         return strtr(

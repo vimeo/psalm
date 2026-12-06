@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use Psalm\Context;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -16,10 +17,92 @@ final class ScopeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testPsalmScopeThisWithoutAClassInAFileThatIsOnlyScanned(): void
+    {
+        $this->addFile('scanned.php', '<?php
+            /** @psalm-scope-this */
+            echo 1;');
+        $this->addFile('somefile.php', '<?php
+            echo 1;');
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->addToAssertionCount(1);
+    }
+
+    public function testPsalmScopeThisWithAnEmptyClassNameInAFileThatIsOnlyScanned(): void
+    {
+        $this->addFile('scanned.php', '<?php
+            /** @psalm-scope-this \ */
+            echo 1;');
+        $this->addFile('somefile.php', '<?php
+            echo 1;');
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableUnsetInABranchThatDoesNotReachTheCodeAfterIsDefined' => [
+                'code' => '<?php
+                    function reassigned(bool $c): int {
+                        $x = 1;
+
+                        if ($c) {
+                            unset($x);
+                            $x = 2;
+                        }
+
+                        return $x;
+                    }
+
+                    function returns(bool $c): int {
+                        $x = 1;
+
+                        if ($c) {
+                            unset($x);
+
+                            return 0;
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variableUnsetInABranchCanBeTestedWithIssetAndCoalesceAfterIt' => [
+                'code' => '<?php
+                    function viaIsset(bool $c): int {
+                        $x = 1;
+
+                        if ($c) {
+                            unset($x);
+                        }
+
+                        return isset($x) ? $x : 0;
+                    }
+
+                    function viaCoalesce(bool $c): int {
+                        $x = 1;
+
+                        if ($c) {
+                            unset($x);
+                        }
+
+                        return $x ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'newVarInIf' => [
                 'code' => '<?php
                     if (rand(0,100) === 10) {
@@ -93,6 +176,156 @@ final class ScopeTest extends TestCase
                         global $foo;
 
                         return $foo;
+                    }',
+            ],
+            'globalNonEmptyMixedKeepsUnboundPathTypeAfterCall' => [
+                'code' => '<?php
+                    function bind_x(): void { global $x; }
+                    /** @global non-empty-mixed $x */
+                    function run(bool $c): int {
+                        global $x;
+                        if ($c) {
+                            unset($x);
+                            $x = 0;
+                        }
+                        bind_x();
+                        if (!$x) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+            ],
+            'globalDeclaredTypeAfterMethodCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    class Q {
+                        /** @global Db $db */
+                        public function run(): string {
+                            global $db;
+                            $this->parse();
+                            return $db->prepare("x");
+                        }
+                        /** @global Db $db */
+                        private function parse(): void {
+                            global $db;
+                            $db->prepare("y");
+                        }
+                    }',
+            ],
+            'globalDeclaredTypeAfterFunctionCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function bind_db(): void { global $db; }
+                    /** @global Db $db */
+                    function run(): string {
+                        global $db;
+                        bind_db();
+                        return $db->prepare("x");
+                    }',
+            ],
+            'globalDeclaredTypeAfterStaticMethodCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    class Binder { public static function bind(): void { global $db; } }
+                    /** @global Db $db */
+                    function run(): string {
+                        global $db;
+                        Binder::bind();
+                        return $db->prepare("x");
+                    }',
+            ],
+            'globalDeclaredTypeAfterTransitiveCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function bind_db(): void { global $db; }
+                    function outer(): void { bind_db(); }
+                    /** @global Db $db */
+                    function run(): string {
+                        global $db;
+                        outer();
+                        return $db->prepare("x");
+                    }',
+            ],
+            'globalInlineVarTypeAfterCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function bind_db(): void { global $db; }
+                    function run(): string {
+                        /** @var Db $db */
+                        global $db;
+                        bind_db();
+                        return $db->prepare("x");
+                    }',
+            ],
+            'localVariableKeepsTypeAfterCallBindingSameNameGlobal' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function bind_db(): void { global $db; }
+                    function run(): string {
+                        $db = new Db();
+                        bind_db();
+                        return $db->prepare("x");
+                    }',
+            ],
+            'byRefParamKeepsTypeAfterCallBindingSameNameGlobal' => [
+                'code' => '<?php
+                    function bind_state(): void { global $install_state; }
+                    /** @param array{a: int} $install_state */
+                    function run(array &$install_state): int {
+                        bind_state();
+                        return $install_state["a"];
+                    }',
+            ],
+            'globalDeclaredTypeWinsOverWriteInCallee' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function write_db(): void { global $db; $db = 5; }
+                    /** @global Db $db */
+                    function run(): string {
+                        global $db;
+                        write_db();
+                        return $db->prepare("x");
+                    }',
+            ],
+            'globalUnsetThenReassignedKeepsTypeAfterCall' => [
+                'code' => '<?php
+                    class Db {}
+                    class Other { public function name(): string { return "o"; } }
+                    function bind_db(): void { global $db; }
+                    /** @global Db $db */
+                    function run(): string {
+                        global $db;
+                        unset($db);
+                        $db = new Other();
+                        bind_db();
+                        return $db->name();
+                    }',
+            ],
+            'globalRebindToStaticKeepsTypeAfterCall' => [
+                'code' => '<?php
+                    class Db {}
+                    class Other { public function name(): string { return "o"; } }
+                    function bind_db(): void { global $db; }
+                    /** @global Db $db */
+                    function run(): string {
+                        global $db;
+                        static $db;
+                        $db = new Other();
+                        bind_db();
+                        return $db->name();
+                    }',
+            ],
+            'globalRebindByReferenceKeepsTypeAfterCall' => [
+                'code' => '<?php
+                    class Db {}
+                    class Other { public function name(): string { return "o"; } }
+                    function bind_db(): void { global $db; }
+                    /** @global Db $db */
+                    function run(Other $other): string {
+                        global $db;
+                        $db = &$other;
+                        bind_db();
+                        return $db->name();
                     }',
             ],
             'negateAssertionAndOther' => [
@@ -198,6 +431,12 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?= $this->getMessage() ?></h1>',
             ],
+            'psalmScopeThisInTemplateIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @psalm-scope-this Psalm\Tests\LanguageServer\MockProtocolStream */
+                ?>
+                <h1><?php $this->write(new Psalm\Internal\LanguageServer\Message(new AdvancedJsonRpc\Notification("a"))); ?></h1>',
+            ],
             'psalmScopeThisInTemplateFQCN' => [
                 'code' => '<?php
                     $e = new Exception(); // necessary to trick Psalm’s scanner for test
@@ -234,13 +473,144 @@ final class ScopeTest extends TestCase
                     }
                     PHP,
             ],
+            'globalStatementInOtherFunctionKeepsLocalType' => [
+                'code' => '<?php
+                    function function1(): void {
+                        global $a;
+                    }
+
+                    /** @param "a" $s */
+                    function takesA(string $s): void {}
+
+                    function method1(): void {
+                        $a = "a";
+                        function1();
+                        takesA($a);
+                    }',
+            ],
+            'propertyUnsetInABranchKeepsItsDeclaredType' => [
+                'code' => '<?php
+                    final class A {
+                        public int $q = 1;
+
+                        /** @var array<string, int> */
+                        public array $arr = ["a" => 1];
+
+                        public function t2(bool $c): int {
+                            $this->q = 1;
+                            if ($c) {
+                                unset($this->q);
+                            }
+
+                            return $this->q;
+                        }
+
+                        public function t4(bool $c): int {
+                            $this->arr = ["a" => 1];
+                            if ($c) {
+                                unset($this->arr);
+                            }
+
+                            return count($this->arr);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerInvalidCodeParse(): iterable
+    public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unknownAnnotationOnAStatementIsReported' => [
+                'code' => '<?php
+                    /** @psalm-not-an-annotation */
+                    $a = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'unknownAnnotationNextToPsalmScopeThisIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-scope-this Exception
+                     * @psalm-not-an-annotation
+                     */
+                ?>
+                <h1><?= $this->getMessage() ?></h1>',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'variableUnsetInACaseThatFallsThroughIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        $x = 1;
+
+                        switch ($i) {
+                            case 1:
+                                unset($x);
+                            case 2:
+                                echo 1;
+                                break;
+                        }
+
+                        return $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableUnsetInTheIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(): void {
+                        $x = 1;
+                        if (random_int(0, 1)) {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableUnsetInTheElseIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(): void {
+                        $x = 1;
+                        if (random_int(0, 1)) {
+                            echo 1;
+                        } else {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableUnsetInTheElseifIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(): void {
+                        $x = 1;
+                        if (random_int(0, 1)) {
+                            echo 1;
+                        } elseif (random_int(0, 1)) {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableUnsetInASwitchCaseIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(): void {
+                        $x = 1;
+                        switch (random_int(0, 1)) {
+                            case 1:
+                                unset($x);
+                                break;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'possiblyUndefinedVarInIf' => [
                 'code' => '<?php
                     if (rand(0,100) === 10) {
@@ -268,6 +638,109 @@ final class ScopeTest extends TestCase
                     global $a;',
                 'error_message' => 'InvalidGlobal',
             ],
+            'globalUndeclaredNarrowedStaysMixedAfterCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function bind_db(): void { global $db; }
+                    function run(): string {
+                        global $db;
+                        if (!$db instanceof Db) { return ""; }
+                        bind_db();
+                        return $db->prepare("x");
+                    }',
+                'error_message' => 'MixedMethodCall',
+            ],
+            'globalForeachByRefUnbindsAfterCall' => [
+                'code' => '<?php
+                    class Db {}
+                    class Other { public function name(): string { return "o"; } }
+                    function bind_db(): void { global $db; }
+                    /**
+                     * @global Db $db
+                     * @param list<Other> $others
+                     */
+                    function run(array $others): string {
+                        global $db;
+                        foreach ($others as &$db) {}
+                        bind_db();
+                        return $db->name();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod',
+            ],
+            'globalUnsetInBranchKeepsOtherPathTypeAfterCall' => [
+                'code' => '<?php
+                    class Db {}
+                    class Other { public function name(): string { return "o"; } }
+                    function bind_db(): void { global $db; }
+                    /** @global Db $db */
+                    function run(bool $c): string {
+                        global $db;
+                        if ($c) {
+                            unset($db);
+                            $db = new Other();
+                        }
+                        bind_db();
+                        return $db->name();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod',
+            ],
+            'globalNarrowedStaysNullableAfterCallThatMayWriteNull' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function write_db_null(): void { global $db; $db = null; }
+                    /** @global Db|null $db */
+                    function run(): string {
+                        global $db;
+                        if (!$db) { return ""; }
+                        write_db_null();
+                        return $db->prepare("x");
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'globalNullableForeachByRefMayNotRunKeepsBothTypesAfterCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function bind_db(): void { global $db; }
+                    /**
+                     * @global Db|null $db
+                     * @param list<Db> $others
+                     */
+                    function run(array $others): string {
+                        global $db;
+                        if (!$db) { return ""; }
+                        foreach ($others as &$db) {}
+                        bind_db();
+                        return $db->prepare("x");
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'globalBoundThroughClosureUseByRefKeepsDeclaredTypeAfterCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function write_db_null(): void { global $db; $db = null; }
+                    /** @global Db|null $db */
+                    function run(): Closure {
+                        global $db;
+                        return function () use (&$db): string {
+                            if (!$db) { return ""; }
+                            write_db_null();
+                            return $db->prepare("x");
+                        };
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'globalBoundByReferenceToGlobalsElementIsReadAfterCall' => [
+                'code' => '<?php
+                    class Db { public function prepare(string $q): string { return $q; } }
+                    function write_db_null(): void { global $db; $db = null; }
+                    function run(): string {
+                        $db = &$GLOBALS["db"];
+                        if (!$db instanceof Db) { return ""; }
+                        write_db_null();
+                        return $db->prepare("x");
+                    }',
+                'error_message' => 'MixedMethodCall',
+            ],
             'thisInStatic' => [
                 'code' => '<?php
                     class A {
@@ -282,7 +755,13 @@ final class ScopeTest extends TestCase
                     function a(): string {
                         static $foo = "foo";
 
-                        return $foo;
+                        if (rand(0, 1)) {
+                            return $foo;
+                        }
+
+                        $foo = 1;
+
+                        return "bar";
                     }',
                 'error_message' => 'MixedReturnStatement',
             ],

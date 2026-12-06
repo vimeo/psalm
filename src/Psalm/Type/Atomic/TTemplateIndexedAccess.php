@@ -10,6 +10,7 @@ use Psalm\Type\Atomic;
 
 /**
  * @psalm-immutable
+ * @api
  */
 final class TTemplateIndexedAccess extends Atomic
 {
@@ -29,8 +30,15 @@ final class TTemplateIndexedAccess extends Atomic
         return $this->array_param_name . '[' . $this->offset_param_name . ']';
     }
 
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return $this->array_param_name . '[' . $this->offset_param_name . ']';
+    }
+
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -42,6 +50,9 @@ final class TTemplateIndexedAccess extends Atomic
         return null;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {

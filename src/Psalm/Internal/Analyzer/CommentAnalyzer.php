@@ -8,12 +8,17 @@ use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
+use Psalm\Internal\Analyzer\FunctionAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
@@ -21,12 +26,16 @@ use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
+use RuntimeException;
 use UnexpectedValueException;
 
+use function array_pop;
 use function count;
 use function is_string;
 use function preg_match;
@@ -34,6 +43,7 @@ use function preg_replace;
 use function preg_split;
 use function rtrim;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function substr;
@@ -54,6 +64,7 @@ final class CommentAnalyzer
      * @return list<VarDocblockComment>
      */
     public static function getTypeFromComment(
+        Codebase $codebase,
         PhpParser\Comment\Doc $comment,
         FileSource $source,
         Aliases $aliases,
@@ -63,6 +74,7 @@ final class CommentAnalyzer
         $parsed_docblock = DocComment::parsePreservingLength($comment);
 
         return self::arrayToDocblocks(
+            $codebase,
             $comment,
             $parsed_docblock,
             $source,
@@ -73,21 +85,91 @@ final class CommentAnalyzer
     }
 
     /**
+     * @param list<array{0: string, 1: int, 2?: string}> $tokens
+     * @psalm-pure
+     */
+    private static function isFollowedByIs(array $tokens, int $offset): bool
+    {
+        for ($i = $offset + 1, $count = count($tokens); $i < $count; ++$i) {
+            if (trim($tokens[$i][0]) !== '') {
+                return $tokens[$i][0] === 'is';
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The tokens with a reference to a param of the function the comment is in (`$f` in `($f is null ? T : int)`)
+     * replaced with the template its conditional return type made of the param, as in the `@return` of the function
+     *
+     * @param list<array{0: string, 1: int, 2?: string}> $tokens
+     * @return list<array{0: string, 1: int, 2?: string}>
+     */
+    private static function replaceParamReferences(array $tokens, FileSource $source): array
+    {
+        while ($source instanceof StatementsAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        try {
+            if ($source instanceof MethodAnalyzer) {
+                $storage = $source->getFunctionLikeStorage();
+            } elseif ($source instanceof FunctionAnalyzer) {
+                $storage = $source->getCodebase()->functions->getStorage(
+                    null,
+                    $source->getFunctionId(),
+                    $source->getRootFilePath(),
+                    $source->getFilePath(),
+                );
+            } else {
+                return $tokens;
+            }
+        } catch (UnexpectedValueException) {
+            return $tokens;
+        }
+
+        $param_templates = [];
+
+        foreach ($storage->params as $param) {
+            $param_type = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+
+            if ($param_type instanceof TTemplateParam
+                && str_starts_with($param_type->param_name, 'TGeneratedFromParam')
+            ) {
+                $param_templates['$' . $param->name] = $param_type->param_name;
+            }
+        }
+
+        foreach ($tokens as $offset => $token) {
+            foreach ($param_templates as $param_reference => $template_name) {
+                // only the subject of a conditional (`$f is ...`), not a `$f` that names a param of a callable
+                if ($token[0] === $param_reference && self::isFollowedByIs($tokens, $offset)) {
+                    $tokens[$offset][0] = $template_name;
+                }
+            }
+        }
+
+        return $tokens;
+    }
+
+    /**
      * @param  array<string, array<string, Union>>|null   $template_type_map
      * @param  array<string, TypeAlias> $type_aliases
+     * @param  bool $last_only only the last type counts, as for a property or constant
      * @return list<VarDocblockComment>
      * @throws DocblockParseException if there was a problem parsing the docblock
      */
     public static function arrayToDocblocks(
+        Codebase $codebase,
         PhpParser\Comment\Doc $comment,
         ParsedDocblock $parsed_docblock,
         FileSource $source,
         Aliases $aliases,
         ?array $template_type_map = null,
         ?array $type_aliases = null,
+        bool $last_only = false,
     ): array {
-        $var_id = null;
-
         $var_type_tokens = null;
         $original_type = null;
 
@@ -105,6 +187,7 @@ final class CommentAnalyzer
                     continue;
                 }
 
+                $var_id = null;
                 $type_start = null;
                 $type_end = null;
 
@@ -126,17 +209,20 @@ final class CommentAnalyzer
 
                     if ($line_parts[0] === ''
                         || ($line_parts[0][0] === '$'
-                            && !preg_match('/^\$this(\||$)/', $line_parts[0]))
+                            && !preg_match('/^\$this *(\||$)/', $line_parts[0]))
                     ) {
                         throw new IncorrectDocblockException('Misplaced variable');
                     }
 
                     try {
-                        $var_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                            $line_parts[0],
-                            $aliases,
-                            $template_type_map,
-                            $type_aliases,
+                        $var_type_tokens = self::replaceParamReferences(
+                            TypeTokenizer::getFullyQualifiedTokens(
+                                $line_parts[0],
+                                $aliases,
+                                $template_type_map,
+                                $type_aliases,
+                            ),
+                            $source,
                         );
                     } catch (TypeParseTreeException) {
                         throw new DocblockParseException($line_parts[0] . ' is not a valid type');
@@ -149,9 +235,9 @@ final class CommentAnalyzer
                     if (count($line_parts) > 1) {
                         if ($line_parts[1][0] === '$') {
                             $var_id = $line_parts[1];
-                            $description = trim(substr($var_line, strlen($line_parts[0]) + strlen($line_parts[1]) + 2));
+                            $description = trim(substr($var_line, $type_end - $type_start + strlen($var_id) + 2));
                         } else {
-                            $description = trim(substr($var_line, strlen($line_parts[0]) + 1));
+                            $description = trim(substr($var_line, $type_end - $type_start + 1));
                         }
                         $description = (string) preg_replace('/\\n \\*\\s+/um', ' ', $description);
                     }
@@ -187,9 +273,10 @@ final class CommentAnalyzer
                 $var_comment->line_number = $var_line_number;
                 $var_comment->type_start = $type_start;
                 $var_comment->type_end = $type_end;
+                $var_comment->from_phpstan = isset($parsed_docblock->tags['phpstan-var'][$offset]);
                 $var_comment->description = $description;
 
-                self::decorateVarDocblockComment($var_comment, $parsed_docblock);
+                self::decorateVarDocblockComment($codebase, $var_comment, $parsed_docblock);
 
                 $var_comments[] = $var_comment;
             }
@@ -209,15 +296,20 @@ final class CommentAnalyzer
         ) {
             $var_comment = new VarDocblockComment();
 
-            self::decorateVarDocblockComment($var_comment, $parsed_docblock);
+            self::decorateVarDocblockComment($codebase, $var_comment, $parsed_docblock);
 
             $var_comments[] = $var_comment;
+        }
+
+        if ($last_only && $var_comments) {
+            return [array_pop($var_comments)];
         }
 
         return $var_comments;
     }
 
     private static function decorateVarDocblockComment(
+        Codebase $codebase,
         VarDocblockComment $var_comment,
         ParsedDocblock $parsed_docblock,
     ): void {
@@ -238,7 +330,19 @@ final class CommentAnalyzer
         if (isset($parsed_docblock->tags['psalm-taint-escape'])) {
             foreach ($parsed_docblock->tags['psalm-taint-escape'] as $param) {
                 $param = trim($param);
-                $var_comment->removed_taints[] = $param;
+                if ($param === '') {
+                    throw new DocblockParseException('@psalm-taint-escape expects the kind of taint it escapes');
+                }
+                if ($param[0] === '(') {
+                    continue;
+                }
+                try {
+                    $var_comment->removed_taints |= TaintFlowGraph::withSecretKeys(
+                        $codebase->getOrRegisterTaint($param),
+                    );
+                } catch (RuntimeException $e) {
+                    throw new DocblockParseException($e->getMessage(), 0, $e);
+                }
             }
         }
 
@@ -265,6 +369,53 @@ final class CommentAnalyzer
         $docblock_type = (string) preg_replace('/[ \t]+/', ' ', $docblock_type);
 
         return trim(str_replace("\n", '', $docblock_type));
+    }
+
+    /**
+     * Parses a `<type> $name` docblock line (`@param`, `@property`, `@global`…).
+     *
+     * `name` loses its `&` markers and trailing `,`/`;` but keeps a leading `...`, which is only
+     * accepted when $allow_variadic is set. `type_length` is the length of the type as written.
+     *
+     * @return array{type: string, name: string, type_length: int, has_description: bool}|false|null
+     *     false when the line is a single word other than `$name`; null when it is a lone `$name`
+     *     or isn't in the `<type> $name` shape
+     * @throws DocblockParseException if an invalid string is found
+     * @throws IncorrectDocblockException when the type is missing or is a variable
+     * @psalm-pure
+     */
+    public static function parseVariableDocLine(string $line, bool $allow_variadic): array|false|null
+    {
+        $line_parts = self::splitDocLine($line);
+
+        if (!isset($line_parts[1])) {
+            return isset($line_parts[0][0]) && $line_parts[0][0] === '$' ? null : false;
+        }
+
+        $name_pattern = $allow_variadic
+            ? '/^&?(\.\.\.)?&?\$[A-Za-z0-9_\x80-\xff]+[,;]?$/'
+            : '/^&?\$[A-Za-z0-9_\x80-\xff]+[,;]?$/';
+
+        if (!preg_match($name_pattern, $line_parts[1])
+            || ($line_parts[0] !== '' && $line_parts[0][0] === '{')
+        ) {
+            return null;
+        }
+
+        $type = self::sanitizeDocblockType($line_parts[0]);
+
+        if ($type === ''
+            || ($type[0] === '$' && !preg_match('/^\$this *(\||$)/', $type))
+        ) {
+            throw new IncorrectDocblockException('Misplaced variable');
+        }
+
+        return [
+            'type' => $type,
+            'name' => trim((string) preg_replace('/[,;]$/', '', str_replace('&', '', $line_parts[1]), 1)),
+            'type_length' => strlen($line_parts[0]),
+            'has_description' => isset($line_parts[2]),
+        ];
     }
 
     /**
@@ -359,6 +510,16 @@ final class CommentAnalyzer
                 ) {
                     throw new DocblockParseException('Invalid string ' . $return_block);
                 }
+            } elseif (($char === ' ' || $char === "\n")
+                && !$brackets
+                && ($whitespace = self::getWhitespaceNextToTypeOperator($return_block, $i)) !== ''
+            ) {
+                // the whitespace before and after a union or intersection operator is part of the type, kept as
+                // it is, so that the type is the text it spans and splits into itself again: `A |null`
+                $type .= $whitespace;
+                $i += strlen($whitespace) - 1;
+
+                continue;
             } elseif ($char === ' ') {
                 if ($brackets) {
                     $expects_callable_return = false;
@@ -366,22 +527,7 @@ final class CommentAnalyzer
                     continue;
                 }
 
-                if ($next_char === '{') {
-                    $type .= ' ';
-                    continue;
-                }
-
-                if ($next_char === '|' || $next_char === '&') {
-                    $nexter_char = $i < $l - 2 ? $return_block[$i + 2] : null;
-
-                    if ($nexter_char === ' ') {
-                        ++$i;
-                        $type .= $next_char . ' ';
-                        continue;
-                    }
-                }
-
-                if ($last_char === '|' || $last_char === '&') {
+                if ($next_char === '{' && !self::isHashNotation($return_block, $i + 1)) {
                     $type .= ' ';
                     continue;
                 }
@@ -402,6 +548,9 @@ final class CommentAnalyzer
                 $remaining = trim((string) preg_replace('@^[ \t]*\* *@m', ' ', substr($return_block, $i + 1)));
 
                 if ($remaining) {
+                    // the by-reference marker that the type stopped at stays with its parameter: `A & $x`
+                    $remaining = (string) preg_replace('/^&\s+/', '&', $remaining);
+
                     return [rtrim($type), ...preg_split('/\s+/', $remaining) ?: []];
                 }
 
@@ -414,6 +563,117 @@ final class CommentAnalyzer
         }
 
         return [$type];
+    }
+
+    /**
+     * The whitespace at $offset if a union or intersection operator is next to it, or ''
+     *
+     * @psalm-pure
+     */
+    private static function getWhitespaceNextToTypeOperator(string $doc_line, int $offset): string
+    {
+        $whitespace = self::getWhitespace($doc_line, $offset);
+
+        return self::isTypeOperator($doc_line, $offset - 1)
+            || self::isTypeOperator($doc_line, $offset + strlen($whitespace))
+            ? $whitespace
+            : '';
+    }
+
+    /**
+     * The whitespace at $offset: spaces, and line breaks with the `*` margin of the next docblock line
+     * (`A\n *     |null`)
+     *
+     * @psalm-pure
+     */
+    private static function getWhitespace(string $doc_line, int $offset): string
+    {
+        preg_match('/(?: |\n *\*?)*/A', $doc_line, $matches, 0, $offset);
+
+        return $matches[0] ?? '';
+    }
+
+    /**
+     * Whether the character at $offset is a union `|` or an intersection `&`, rather than the by-reference
+     * marker of the parameter whose name follows it (`A &$x`, `A & ...$x`)
+     *
+     * @psalm-pure
+     */
+    private static function isTypeOperator(string $doc_line, int $offset): bool
+    {
+        $char = $offset >= 0 ? $doc_line[$offset] ?? '' : '';
+
+        if ($char === '&') {
+            $operand = $doc_line[$offset + 1 + strlen(self::getWhitespace($doc_line, $offset + 1))] ?? '';
+
+            return $operand !== '$' && $operand !== '.';
+        }
+
+        return $char === '|';
+    }
+
+    /**
+     * Whether the braces opening at $offset hold a description in the WordPress hash notation
+     * (`@return array {` followed by `@type` entries) rather than an array shape: the entries of the
+     * hash are tags of their own lines, so its braces hold a tag at the start of a line or are left
+     * unclosed, while an array shape is closed and holds no tag (quoted keys and comments of a shape
+     * may hold anything).
+     *
+     * @psalm-pure
+     */
+    private static function isHashNotation(string $docblock, int $offset): bool
+    {
+        $depth = 0;
+        $line_start = false;
+
+        for ($i = $offset, $l = strlen($docblock); $i < $l; ++$i) {
+            $char = $docblock[$i];
+
+            if ($char === "\n") {
+                $line_start = true;
+
+                continue;
+            }
+
+            if ($line_start && ($char === ' ' || $char === "\t" || $char === '*')) {
+                continue;
+            }
+
+            if ($line_start && $char === '@') {
+                return true;
+            }
+
+            $line_start = false;
+
+            if ($char === '"' || $char === "'") {
+                for (++$i; $i < $l && $docblock[$i] !== $char; ++$i) {
+                    if ($docblock[$i] === '\\') {
+                        ++$i;
+                    }
+                }
+
+                continue;
+            }
+
+            if ($char === '/' && ($docblock[$i + 1] ?? '') === '/') {
+                $newline = strpos($docblock, "\n", $i);
+                if ($newline === false) {
+                    break;
+                }
+
+                $i = $newline - 1;
+
+                continue;
+            }
+
+            if ($char === '{') {
+                ++$depth;
+            } elseif ($char === '}' && --$depth === 0) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return list<VarDocblockComment> */
@@ -432,13 +692,14 @@ final class CommentAnalyzer
         $var_comments = [];
 
         try {
-            $file_path = $statements_analyzer->getRootFilePath();
+            $file_path = $statements_analyzer->getFilePath();
             $file_storage_provider = $codebase->file_storage_provider;
             $file_storage = $file_storage_provider->get($file_path);
 
             $var_comments = $codebase->config->disable_var_parsing
                 ? []
                 : self::arrayToDocblocks(
+                    $codebase,
                     $doc_comment,
                     $parsed_docblock,
                     $statements_analyzer->getSource(),
@@ -452,6 +713,7 @@ final class CommentAnalyzer
                     $e->getMessage(),
                     new CodeLocation($statements_analyzer, $var),
                 ),
+                $statements_analyzer->getSuppressedIssues(),
             );
         } catch (DocblockParseException $e) {
             IssueBuffer::maybeAdd(
@@ -459,6 +721,7 @@ final class CommentAnalyzer
                     $e->getMessage(),
                     new CodeLocation($statements_analyzer->getSource(), $var),
                 ),
+                $statements_analyzer->getSuppressedIssues(),
             );
         }
 
@@ -487,6 +750,14 @@ final class CommentAnalyzer
             }
 
             try {
+                TypeChecker::checkDeferredIntersections(
+                    $var_comment->type,
+                    $statements_analyzer,
+                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    $statements_analyzer->getSuppressedIssues(),
+                    $context,
+                );
+
                 $var_comment_type = TypeExpander::expandUnion(
                     $codebase,
                     $var_comment->type,
@@ -495,7 +766,8 @@ final class CommentAnalyzer
                     $statements_analyzer->getParentFQCLN(),
                 );
 
-                $var_comment_type = $var_comment_type->setFromDocblock();
+                $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)
+                    ->setFromDocblock();
 
                 /** @psalm-suppress UnusedMethodCall */
                 $var_comment_type->check(
@@ -537,6 +809,7 @@ final class CommentAnalyzer
                         $e->getMessage(),
                         new CodeLocation($statements_analyzer, $var),
                     ),
+                    $statements_analyzer->getSuppressedIssues(),
                 );
             }
         }

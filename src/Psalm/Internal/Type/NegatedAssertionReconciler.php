@@ -11,34 +11,51 @@ use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\DoesNotHaveArrayValue;
+use Psalm\Storage\Assertion\FailsCtype;
 use Psalm\Storage\Assertion\IsClassNotEqual;
 use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTraitString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
-use function array_merge;
-use function array_values;
+use function array_filter;
 use function count;
+use function is_nan;
 use function strtolower;
+
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 
 /**
  * @internal
@@ -61,10 +78,26 @@ final class NegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation,
         bool $inside_loop,
     ): Union {
+        if ($assertion instanceof FailsCtype) {
+            return $existing_var_type;
+        }
+
         $existing_var_type = ClosedInheritanceToUnion::map(
             $existing_var_type,
             $statements_analyzer->getCodebase(),
         );
+
+        if ($assertion instanceof DoesNotHaveArrayValue) {
+            return ArrayValueAssertionReconciler::reconcileDoesNotHaveArrayValue(
+                $assertion,
+                $existing_var_type,
+                $statements_analyzer,
+                $inside_loop,
+                $failed_reconciliation,
+            );
+        }
+
+        $original_var_type = $existing_var_type;
 
         $is_equality = $assertion->hasEquality();
 
@@ -78,6 +111,13 @@ final class NegatedAssertionReconciler extends Reconciler
                 || $assertion_type instanceof TEnumCase)
         ) {
             if ($existing_var_type->hasMixed()) {
+                return $existing_var_type;
+            }
+
+            // not identical to one of the values an operand may have, the value may still be any of them
+            if (($assertion instanceof IsNotIdentical || $assertion instanceof IsNotLooselyEqual)
+                && $assertion->comparand !== null
+            ) {
                 return $existing_var_type;
             }
 
@@ -118,15 +158,12 @@ final class NegatedAssertionReconciler extends Reconciler
 
         if (($assertion instanceof IsNotType
                 && $assertion_type instanceof TIterable
-                && $assertion_type->type_params[1]->isMixed())
+                && $assertion_type->type_params[1]->isMixed()
+                // an array is not an instance of the intersected types
+                && !$assertion_type->extra_types)
             || $assertion instanceof IsNotCountable
         ) {
             $existing_var_type->removeType('array');
-        }
-
-        if ($assertion instanceof IsNotType && $assertion_type instanceof TClassString) {
-            $existing_var_type->removeType(TClassString::class);
-            $existing_var_type->addType(new TString);
         }
 
         if (!$is_equality
@@ -164,16 +201,17 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         if (!$is_equality && $assertion_type instanceof TNamedObject) {
-            foreach ($existing_var_type->getAtomicTypes() as $key => $type) {
+            foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $type) {
                 if ($type instanceof TEnumCase && $type->value === $assertion_type->value) {
-                    $existing_var_type->removeType($key);
+                    $existing_var_type->removeType($atomic_key);
                 }
             }
         }
 
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($assertion_type instanceof TNamedObject
+        if (!$is_equality
+            && $assertion_type instanceof TNamedObject
             && strtolower($assertion_type->value) === 'traversable'
             && isset($existing_var_atomic_types['iterable'])
         ) {
@@ -203,37 +241,98 @@ final class NegatedAssertionReconciler extends Reconciler
         ) {
             // do nothing
         } elseif ($assertion instanceof IsClassNotEqual) {
-            // do nothing
-        } elseif ($assertion_type instanceof TClassString && $assertion_type->is_loaded) {
-            // do nothing
-        } elseif ($existing_var_type->isSingle()
-            && $existing_var_type->hasNamedObjectType()
-            && $assertion_type instanceof TNamedObject
-            && isset($existing_var_type->getAtomicTypes()[$assertion_type->getKey()])
+            // an object of a final class is of exactly that class: one whose class isn't that one is not of it
+            $codebase = $statements_analyzer->getCodebase();
+
+            if (!$existing_var_type->isSingleAtomic()
+                && $codebase->classlike_storage_provider->has($assertion->type)
+                && $codebase->classlike_storage_provider->get($assertion->type)->final
+            ) {
+                foreach ($existing_var_type->getAtomicTypes() as $key_type => $existing_atomic_type) {
+                    if ($existing_atomic_type instanceof TNamedObject
+                        && strtolower($existing_atomic_type->value) === strtolower($assertion->type)
+                    ) {
+                        $existing_var_type->removeType($key_type);
+                    }
+                }
+            }
+        } elseif (($assertion_type instanceof TClassString
+                && !$assertion_type instanceof TTemplateParamClass
+                && $assertion_type->as === 'object')
+            || $assertion_type instanceof TTraitString
         ) {
-            // checking if two types share a common parent is not enough to guarantee children are instanceof each other
-            // fall through
+            // `class_exists()` is false for the names of interfaces, enums and traits, and any `*_exists()` is false
+            // for a name that isn't loaded or doesn't autoload: a class-like name stays one
         } elseif ($existing_var_type->isArray()
-            && ($assertion->getAtomicType() instanceof TArray
-                || $assertion->getAtomicType() instanceof TKeyedArray)
+            && ($assertion_type instanceof TArray || $assertion_type instanceof TKeyedArray)
         ) {
-            //if both types are arrays, try to combine them
-            $combined_type = TypeCombiner::combine(
-                array_merge(array_values($existing_var_type->getAtomicTypes()), [$assertion->getAtomicType()]),
-                $codebase,
-            );
-            $existing_var_type->removeType('array');
-            if ($combined_type->isSingle()) {
-                $existing_var_type->addType($combined_type->getSingleAtomic());
+            // an array that isn't of the asserted array type is of the existing one, but not of a part the asserted
+            // type holds whole (`!array_is_list()` of a list)
+            if (!$is_equality) {
+                foreach ($existing_var_type->getAtomicTypes() as $part_key => $existing_array_part) {
+                    if (AtomicTypeComparator::isContainedBy($codebase, $existing_array_part, $assertion_type)) {
+                        $existing_var_type->removeType($part_key);
+                    }
+                }
             }
         } elseif (!$is_equality) {
             $assertion_type = $assertion->getAtomicType();
 
-            // if there wasn't a direct hit, go deeper, eliminating subtypes
-            if ($assertion_type && !$existing_var_type->removeType($assertion_type->getKey())) {
-                if ($assertion_type instanceof TNamedObject) {
+            // a wider type of the same key is no direct hit: `string` stays where `lowercase-string` is negated
+            $same_key_type = $assertion_type
+                ? $existing_var_type->getAtomicTypes()[$assertion_type->getKey()] ?? null
+                : null;
+
+            // `static` is the class called, maybe a child: only an object of that same late static class is one
+            $late_static_assertion = $assertion_type instanceof TNamedObject && $assertion_type->is_static;
+
+            $is_direct_hit = $assertion_type
+                && (!$same_key_type
+                    // the key of an iterable leaves out its intersected types
+                    || ($same_key_type::class === $assertion_type::class
+                        && !($assertion_type instanceof TIterable && $assertion_type->extra_types))
+                    || AtomicTypeComparator::isContainedBy($codebase, $same_key_type, $assertion_type))
+                && (!$late_static_assertion || self::isLateStatic($same_key_type))
+                && $existing_var_type->removeType($assertion_type->getKey());
+
+            // go deeper than the direct hit, eliminating subtypes
+            if ($assertion_type) {
+                // an object that is Traversable is iterable, with the same key and value types
+                $object_assertion_type = $assertion_type instanceof TIterable
+                    ? (new TGenericObject('Traversable', $assertion_type->type_params))
+                        ->setIntersectionTypes($assertion_type->extra_types)
+                    : $assertion_type;
+
+                if ($object_assertion_type instanceof TNamedObject) {
                     foreach ($existing_var_type->getAtomicTypes() as $part_name => $existing_var_type_part) {
-                        if (!$existing_var_type_part->isObjectType()) {
+                        if ($existing_var_type_part instanceof TTemplateParam) {
+                            // the objects the assertion excludes can't be what the template is bound to either
+                            $remaining_as_types = array_filter(
+                                $existing_var_type_part->as->getAtomicTypes(),
+                                static fn(Atomic $as_part): bool => !($as_part instanceof TNamedObject
+                                    && AtomicTypeComparator::isContainedBy(
+                                        $codebase,
+                                        $as_part,
+                                        $object_assertion_type,
+                                    )),
+                            );
+
+                            if (count($remaining_as_types) !== count($existing_var_type_part->as->getAtomicTypes())) {
+                                $existing_var_type->removeType($part_name);
+
+                                if ($remaining_as_types) {
+                                    $existing_var_type->addType(
+                                        $existing_var_type_part->replaceAs(new Union($remaining_as_types)),
+                                    );
+                                }
+
+                                continue;
+                            }
+                        }
+
+                        if (!$existing_var_type_part->isObjectType()
+                            || ($late_static_assertion && !self::isLateStatic($existing_var_type_part))
+                        ) {
                             continue;
                         }
 
@@ -248,7 +347,7 @@ final class NegatedAssertionReconciler extends Reconciler
                             && AtomicTypeComparator::isContainedBy(
                                 $codebase,
                                 $existing_var_type_part,
-                                $assertion_type,
+                                $object_assertion_type,
                                 false,
                                 false,
                                 $forward_comparison_result,
@@ -258,14 +357,16 @@ final class NegatedAssertionReconciler extends Reconciler
                             ) {
                                 $existing_var_type->removeType($part_name);
                             }
-                        } elseif (AtomicTypeComparator::isContainedBy(
-                            $codebase,
-                            $assertion_type,
-                            $existing_var_type_part,
-                            false,
-                            false,
-                            $reverse_comparison_result,
-                        )) {
+                        } elseif (!$is_direct_hit
+                            && AtomicTypeComparator::isContainedBy(
+                                $codebase,
+                                $object_assertion_type,
+                                $existing_var_type_part,
+                                false,
+                                false,
+                                $reverse_comparison_result,
+                            )
+                        ) {
                             if (!$reverse_comparison_result->type_variable_lower_bounds
                                 && !$reverse_comparison_result->type_variable_upper_bounds
                             ) {
@@ -307,21 +408,24 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         if ($existing_var_type->isUnionEmpty()) {
-            if ($key !== '$this'
-                || !($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
-            ) {
-                if ($key && $code_location && !$is_equality) {
-                    self::triggerIssueForImpossible(
-                        $existing_var_type,
-                        $old_var_type_string,
-                        $key,
-                        $assertion,
-                        false,
-                        $negated,
-                        $code_location,
-                        $suppressed_issues,
-                    );
-                }
+            // code analysed for another class than its own (a trait, a constructor inherited by the analysed class)
+            // can have branches that only that class never reaches
+            if ($key === '$this' && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)) {
+                return $original_var_type;
+            }
+
+            if ($key && $code_location && !$is_equality) {
+                // the type before the negation removed its atoms tells where they come from
+                self::triggerIssueForImpossible(
+                    $original_var_type,
+                    $old_var_type_string,
+                    $key,
+                    $assertion,
+                    false,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
             }
 
             $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
@@ -372,16 +476,18 @@ final class NegatedAssertionReconciler extends Reconciler
                         if ($literal_type->contains($assertion_type->value)) {
                             $redundant = false;
                             $existing_var_type->removeType($int_key);
-                            if ($literal_type->min_bound === null
-                                || $literal_type->min_bound <= $assertion_type->value - 1
+                            if ($assertion_type->value > PHP_INT_MIN
+                                && ($literal_type->min_bound === null
+                                    || $literal_type->min_bound <= $assertion_type->value - 1)
                             ) {
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $literal_type->min_bound,
                                     $assertion_type->value - 1,
                                 ));
                             }
-                            if ($literal_type->max_bound === null
-                                || $literal_type->max_bound >= $assertion_type->value + 1
+                            if ($assertion_type->value < PHP_INT_MAX
+                                && ($literal_type->max_bound === null
+                                    || $literal_type->max_bound >= $assertion_type->value + 1)
                             ) {
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $assertion_type->value + 1,
@@ -410,11 +516,48 @@ final class NegatedAssertionReconciler extends Reconciler
                 if ($existing_var_type->getLiteralStrings()) {
                     $did_match_literal_type = true;
 
-                    if ($existing_var_type->removeType($assertion_type->getKey())) {
+                    // PHP compares two numeric strings by their numbers: `"1" == "01"`
+                    $php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
+
+                    if ($assertion instanceof IsNotLooselyEqual
+                        && AssertionReconciler::isNumericString($assertion_type->value, $php_version_id)
+                    ) {
+                        foreach ($existing_var_type->getLiteralStrings() as $literal_key => $literal_string) {
+                            if (AssertionReconciler::isNumericString($literal_string->value, $php_version_id)
+                                && $literal_string->value == $assertion_type->value
+                            ) {
+                                $existing_var_type->removeType($literal_key);
+                                $redundant = false;
+                            }
+                        }
+                    }
+
+                    if ($existing_var_type->removeType($assertion_type->getKey())
+                        || UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $statements_analyzer->getCodebase(),
+                            $existing_var_type->freeze(),
+                            new Union([$assertion_type]),
+                        )
+                    ) {
                         $redundant = false;
                     }
-                } elseif ($assertion_type->value === "") {
-                    $existing_var_type->addType(new TNonEmptyString());
+                } elseif ($assertion_type->value === ""&& $existing_var_type->hasType('string')) {
+                    $string_type = $existing_var_type->getAtomicTypes()['string'];
+                    if ($string_type::class === TString::class) {
+                        $existing_var_type->addType(new TNonEmptyString());
+                    } elseif ($string_type::class === TLowercaseString::class) {
+                        $existing_var_type->addType(new TNonEmptyLowercaseString());
+                    } elseif ($string_type::class === TNonspecificLiteralString::class) {
+                        $existing_var_type->addType(new TNonEmptyNonspecificLiteralString());
+                    }
+                } elseif ($assertion_type->value === "0") {
+                    // a non-empty string that is not "0" is not falsy
+                    foreach ($existing_var_type->getAtomicTypes() as $existing_key => $existing_atomic) {
+                        if ($existing_atomic::class === TNonEmptyString::class) {
+                            $existing_var_type->removeType($existing_key);
+                            $existing_var_type->addType(new TNonFalsyString());
+                        }
+                    }
                 }
             } elseif ($assertion_type::class === TLiteralString::class) {
                 $scalar_var_type = $assertion_type;
@@ -424,7 +567,10 @@ final class NegatedAssertionReconciler extends Reconciler
                 if ($existing_var_type->getLiteralFloats()) {
                     $did_match_literal_type = true;
 
-                    if ($existing_var_type->removeType($assertion_type->getKey())) {
+                    // `NAN` is equal to no value, itself included
+                    if (!is_nan($assertion_type->value)
+                        && $existing_var_type->removeType($assertion_type->getKey())
+                    ) {
                         $redundant = false;
                     }
                 }
@@ -469,11 +615,67 @@ final class NegatedAssertionReconciler extends Reconciler
             }
         }
 
+        $removed_bool_or_null = false;
+
+        if ($assertion instanceof IsNotLooselyEqual && !$assertion_type instanceof TEnumCase) {
+            foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $atomic_type) {
+                if (!$atomic_type instanceof TBool && !$atomic_type instanceof TNull) {
+                    continue;
+                }
+
+                $loosely_equal = AssertionReconciler::getLooselyEqualBoolsAndNull($assertion_type, [$atomic_type]);
+
+                if ($loosely_equal === []) {
+                    continue;
+                }
+
+                $existing_var_type->removeType($atomic_key);
+                $redundant = false;
+                $removed_bool_or_null = true;
+
+                if ($atomic_type::class === TBool::class) {
+                    $existing_var_type->addType($loosely_equal[0] instanceof TTrue ? new TFalse() : new TTrue());
+                }
+            }
+        }
+
+        if ($assertion instanceof IsNotLooselyEqual
+            && ($assertion_type instanceof TLiteralInt
+                || $assertion_type instanceof TLiteralString
+                || $assertion_type instanceof TLiteralFloat)
+        ) {
+            // `7 == '7'`: a scalar of another kind, or an object with `__toString()`, can be loosely equal
+            foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
+                if (($atomic_type instanceof Atomic\Scalar
+                        && !$atomic_type instanceof TBool
+                        && !($assertion_type instanceof TLiteralInt && $atomic_type instanceof TInt)
+                        && !($assertion_type instanceof TLiteralString && $atomic_type instanceof TString)
+                        && !($assertion_type instanceof TLiteralFloat && $atomic_type instanceof TFloat)
+                        && (!($atomic_type instanceof TLiteralInt
+                                || $atomic_type instanceof TLiteralString
+                                || $atomic_type instanceof TLiteralFloat)
+                            || $statements_analyzer->getCodebase()->analysis_php_version_id < 80_000
+                            || $atomic_type->value == $assertion_type->value))
+                    || ($assertion_type instanceof TLiteralString
+                        && SimpleAssertionReconciler::canBeStringableObject(
+                            $statements_analyzer->getCodebase(),
+                            $atomic_type,
+                        ))
+                ) {
+                    $redundant = false;
+                    break;
+                }
+            }
+        }
+
         $existing_var_type = $existing_var_type->freeze();
 
+        $always_equal = $removed_bool_or_null && $existing_var_type->isUnionEmpty();
+
         if ($key && $code_location) {
-            if ($did_match_literal_type
-                && ($redundant || count($existing_var_atomic_types) === 1)
+            if (($did_match_literal_type
+                    && ($redundant || count($existing_var_atomic_types) === 1))
+                || $always_equal
             ) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
@@ -509,6 +711,35 @@ final class NegatedAssertionReconciler extends Reconciler
             }
         }
 
-        return $existing_var_type;
+        return $always_equal ? Type::getNever() : $existing_var_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isLateStatic(?Atomic $type): bool
+    {
+        return $type instanceof TNamedObject && $type->is_static;
+    }
+
+    private static function isAnalysedForAnotherClass(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+    ): bool {
+        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer) {
+            return true;
+        }
+
+        $code_class = $statements_analyzer->getFQCLN();
+
+        foreach ($this_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && ($code_class === null || strtolower($atomic_type->value) !== strtolower($code_class))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

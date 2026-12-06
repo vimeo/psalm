@@ -57,7 +57,7 @@ final class MethodVisibilityAnalyzer
                 if (IssueBuffer::accepts(
                     new InaccessibleMethod(
                         'Cannot access method ' . $codebase_methods->getCasedMethodId($method_id) .
-                            ' from context ' . $context->self,
+                            ($context->self !== null ? ' from context ' . $context->self : ''),
                         $code_location,
                     ),
                     $suppressed_issues,
@@ -126,7 +126,11 @@ final class MethodVisibilityAnalyzer
         $overridden_method_ids = $codebase_methods->getOverriddenMethodIds($method_id);
         // Remove traits and interfaces
         while (($oldest_declaring_method_id = end($overridden_method_ids))
-            && !$codebase_classlikes->hasFullyQualifiedClassName($oldest_declaring_method_id->fq_class_name)
+            && !$codebase_classlikes->hasFullyQualifiedClassName(
+                $oldest_declaring_method_id->fq_class_name,
+                null,
+                $context,
+            )
         ) {
             array_pop($overridden_method_ids);
         }
@@ -148,7 +152,7 @@ final class MethodVisibilityAnalyzer
                     if (IssueBuffer::accepts(
                         new InaccessibleMethod(
                             'Cannot access private method ' . $codebase_methods->getCasedMethodId($method_id) .
-                                ' from context ' . $context->self,
+                                ($context->self !== null ? ' from context ' . $context->self : ''),
                             $code_location,
                         ),
                         $suppressed_issues,

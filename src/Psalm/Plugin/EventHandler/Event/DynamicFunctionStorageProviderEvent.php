@@ -12,10 +12,14 @@ use Psalm\Plugin\ArgTypeInferer;
 use Psalm\Plugin\DynamicTemplateProvider;
 use Psalm\StatementsSource;
 
+/**
+ * @api
+ */
 final class DynamicFunctionStorageProviderEvent
 {
     /**
      * @internal
+     * @psalm-mutation-free
      */
     public function __construct(
         private readonly ArgTypeInferer $arg_type_inferer,
@@ -54,11 +58,14 @@ final class DynamicFunctionStorageProviderEvent
     }
 
     /**
+     * The arguments of an invocation; empty for a first-class callable, which calls nothing
+     *
      * @return list<PhpParser\Node\Arg>
+     * @psalm-mutation-free
      */
     public function getArgs(): array
     {
-        return $this->func_call->getArgs();
+        return $this->func_call->isFirstClassCallable() ? [] : $this->func_call->getArgs();
     }
 
     public function getContext(): Context

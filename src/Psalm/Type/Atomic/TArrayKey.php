@@ -10,9 +10,13 @@ use Override;
  * Denotes the `array-key` type, used for something that could be the offset of an `array`.
  *
  * @psalm-immutable
+ * @api
  */
 class TArrayKey extends Scalar
 {
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -20,7 +24,17 @@ class TArrayKey extends Scalar
     }
 
     /**
-     * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return 'array-key';
+    }
+
+    /**
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -29,17 +43,21 @@ class TArrayKey extends Scalar
         ?string $this_class,
         int $analysis_php_version_id,
     ): ?string {
-        return null;
+        return $analysis_php_version_id >= 8_00_00 ? 'int|string' : null;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
-        return false;
+        return $analysis_php_version_id >= 8_00_00;
     }
 
     /**
      * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toNamespacedString(

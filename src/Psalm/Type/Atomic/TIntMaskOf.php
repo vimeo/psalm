@@ -12,6 +12,7 @@ use Override;
  * `int-mask-of<MyClass::CLASS_CONSTANT_*>` will corresponds to `0|1|2|3|4|5|6|7` if there are three constant 1, 2 and 4
  *
  * @psalm-immutable
+ * @api
  */
 final class TIntMaskOf extends TInt
 {
@@ -24,6 +25,16 @@ final class TIntMaskOf extends TInt
     public function getKey(bool $include_extra = true): string
     {
         return 'int-mask-of<' . $this->value->getKey() . '>';
+    }
+
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        $value = $this->value instanceof TClassConstant
+            ? 'class-constant(' . $this->value->fq_classlike_name . '::' . $this->value->const_name . ')'
+            : $this->value->getId();
+
+        return 'int-mask-of<' . $value . '>';
     }
 
     /**
@@ -45,12 +56,18 @@ final class TIntMaskOf extends TInt
             . '>';
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     protected function getChildNodeKeys(): array
     {
         return ['value'];
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {

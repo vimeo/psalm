@@ -8,9 +8,13 @@ use Psalm\Context;
 
 /**
  * @internal
+ * @psalm-immutable
  */
 final class ClassLikeNameOptions
 {
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(
         public bool $inferred = false,
         public bool $allow_trait = false,
@@ -23,6 +27,11 @@ final class ClassLikeNameOptions
          * Codebase::getGuardedPhpVersionId()) can make a newer native class available.
          */
         public ?Context $context = null,
+        /**
+         * Whether running the code needs the class, as `new`, a static call or fetch, `extends` and `implements` do,
+         * unlike `::class`, `instanceof`, `catch` and type declarations
+         */
+        public bool $required_at_runtime = false,
     ) {
     }
 }

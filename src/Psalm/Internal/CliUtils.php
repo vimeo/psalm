@@ -13,7 +13,22 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\Psalm;
+use Psalm\Internal\Cli\Psalter;
+use Psalm\Internal\Cli\Refactor;
+use Psalm\Internal\Fork\PsalmRestarter;
+use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
+use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
+use Psalm\Internal\Provider\Providers;
+use Psalm\Progress\DebugProgress;
+use Psalm\Progress\DefaultProgress;
+use Psalm\Progress\LongProgress;
+use Psalm\Progress\Progress;
+use Psalm\Progress\VoidProgress;
 use Psalm\Report;
+use Psalm\Report\ReportOptions;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -22,14 +37,16 @@ use function array_key_exists;
 use function array_slice;
 use function assert;
 use function count;
+use function ctype_digit;
 use function define;
 use function dirname;
+use function explode;
 use function extension_loaded;
-use function fgets;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function fwrite;
+use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
@@ -40,10 +57,14 @@ use function is_scalar;
 use function is_string;
 use function json_decode;
 use function preg_last_error_msg;
+use function preg_match;
 use function preg_replace;
 use function preg_split;
 use function realpath;
+use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
+use function stream_get_contents;
 use function stream_get_meta_data;
 use function stream_isatty;
 use function stream_set_blocking;
@@ -61,22 +82,27 @@ use const PHP_VERSION;
 use const PHP_VERSION_ID;
 use const STDERR;
 use const STDIN;
+use const STDOUT;
 
 /**
  * @internal
  */
 final class CliUtils
 {
+    private static ?string $stdin_contents = null;
+
+    /** @return list<ClassLoader> */
     public static function requireAutoloaders(
         string $current_dir,
         bool $has_explicit_root,
         string $vendor_dir,
-    ): ?ClassLoader {
+        bool $project_autoloader_required = true,
+    ): array {
         $autoload_roots = [$current_dir];
 
         $psalm_dir = dirname(__DIR__, 3);
 
-        $in_phar = Phar::running() || strpos(__NAMESPACE__, 'HumbugBox');
+        $in_phar = (extension_loaded('phar') && Phar::running()) || strpos(__NAMESPACE__, 'HumbugBox');
 
         if ($in_phar) {
             require_once __DIR__ . '/../../../vendor/autoload.php';
@@ -123,7 +149,7 @@ final class CliUtils
             }
 
             $composer_json_file = Composer::getJsonFilePath($autoload_root);
-            if (!$has_autoloader && file_exists($composer_json_file)) {
+            if ($project_autoloader_required && !$has_autoloader && file_exists($composer_json_file)) {
                 $error_message = 'Could not find any composer autoloaders in ' . $autoload_root;
 
                 if (!$has_explicit_root) {
@@ -136,8 +162,7 @@ final class CliUtils
             }
         }
 
-        $first_autoloader = null;
-
+        $autoloaders = [];
         foreach ($autoload_files as $file) {
             /**
              * @psalm-suppress UnresolvableInclude
@@ -145,14 +170,13 @@ final class CliUtils
              */
             $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
 
-            if (!$first_autoloader
-                && $autoloader instanceof ClassLoader
+            if ($autoloader instanceof ClassLoader
             ) {
-                $first_autoloader = $autoloader;
+                $autoloaders []= $autoloader;
             }
         }
 
-        if ($first_autoloader === null && !$in_phar) {
+        if (!$autoloaders && !$in_phar) {
             if (!$autoload_files) {
                 fwrite(STDERR, 'Failed to find a valid Composer autoloader' . "\n");
             } else {
@@ -172,7 +196,113 @@ final class CliUtils
         define('PSALM_VERSION', VersionUtils::getPsalmVersion());
         define('PHP_PARSER_VERSION', VersionUtils::getPhpParserVersion());
 
-        return $first_autoloader;
+        return $autoloaders;
+    }
+
+    /**
+     * The message of a -r/--root path that doesn't exist: a relative path is shown as it is resolved from the
+     * current directory, an absolute one as it was given
+     *
+     * @psalm-pure
+     */
+    public static function getRootDirectoryNotFoundMessage(string $current_dir, string $root): string
+    {
+        // runs before the autoloader is required, so symfony's Path isn't available
+        $is_absolute = str_starts_with($root, '/')
+            || str_starts_with($root, DIRECTORY_SEPARATOR)
+            || preg_match('/^[A-Za-z]:[\\\\\/]/', $root) === 1;
+
+        return 'Could not locate root directory ' . ($is_absolute ? $root : $current_dir . DIRECTORY_SEPARATOR . $root);
+    }
+
+    /**
+     * The project root: `-r`/`--root` if given, the current working directory otherwise
+     */
+    public static function getCurrentDir(array $options): string
+    {
+        $cwd = getcwd();
+        if (false === $cwd) {
+            fwrite(STDERR, 'Cannot get current working directory' . PHP_EOL);
+            exit(1);
+        }
+
+        $current_dir = $cwd;
+
+        if (isset($options['r']) && is_string($options['r'])) {
+            $root_path = realpath($options['r']);
+
+            if ($root_path === false) {
+                fwrite(
+                    STDERR,
+                    self::getRootDirectoryNotFoundMessage($current_dir, $options['r']) . PHP_EOL,
+                );
+                exit(1);
+            }
+
+            $current_dir = $root_path;
+        }
+
+        return $current_dir;
+    }
+
+    /**
+     * Copies each given long option onto its short alias
+     *
+     * @param array<string, false|list<false|string>|string> $options
+     * @param-out array<string, false|list<false|string>|string> $options
+     * @param array<string, string> $long_to_short
+     * @psalm-capabilities write-refs
+     */
+    public static function syncShortOptions(array &$options, array $long_to_short): void
+    {
+        foreach ($long_to_short as $long => $short) {
+            if (array_key_exists($long, $options)) {
+                $options[$short] = $options[$long];
+            }
+        }
+    }
+
+    /**
+     * @return list<ClassLoader>
+     */
+    public static function loadAutoloaders(
+        IncludeCollector $include_collector,
+        string $current_dir,
+        bool $has_explicit_root,
+        string $vendor_dir,
+        bool $project_autoloader_required = true,
+    ): array {
+        return $include_collector->runAndCollect(
+            /** @return list<ClassLoader> */
+            static fn(): array => self::requireAutoloaders(
+                $current_dir,
+                $has_explicit_root,
+                $vendor_dir,
+                $project_autoloader_required,
+            ),
+        );
+    }
+
+    /**
+     * A restarter that also drops the extensions that break forked workers or slow Psalm down
+     */
+    public static function createRestarter(string $prefix, bool $disable_grpc = true): PsalmRestarter
+    {
+        $ini_handler = new PsalmRestarter($prefix);
+        if ($disable_grpc) {
+            $ini_handler->disableExtension('grpc');
+        }
+
+        $ini_handler->disableExtensions([
+            'uopz',
+            // extensions that are incompatible with JIT (they also usually make Psalm slow)
+            'pcov',
+            'blackfire',
+            // Issues w/ parallel forking
+            'uv',
+        ]);
+
+        return $ini_handler;
     }
 
     /**
@@ -197,7 +327,7 @@ final class CliUtils
             exit(1);
         }
 
-        if (!$composer_json) {
+        if (!is_array($composer_json)) {
             fwrite(
                 STDERR,
                 'Invalid composer.json at ' . $composer_json_path . "\n",
@@ -205,8 +335,7 @@ final class CliUtils
             exit(1);
         }
 
-        if (is_array($composer_json)
-            && isset($composer_json['config'])
+        if (isset($composer_json['config'])
             && is_array($composer_json['config'])
             && isset($composer_json['config']['vendor-dir'])
             && is_string($composer_json['config']['vendor-dir'])
@@ -228,10 +357,232 @@ final class CliUtils
             return [];
         }
 
-        return array_slice($argv, 1);
+        return self::chosenByOperator(array_slice($argv, 1));
     }
 
     /**
+     * Like getopt(), but an option may come after a path, as in GNU getopt: getopt() stops at the
+     * first path and silently drops every option after it. Everything after "--" is a path.
+     *
+     * @param list<string> $args the arguments, without the script name
+     * @param list<string> $short_options in the format of getopt(), one option per item, e.g. "c:"
+     * @param list<string> $long_options in the format of getopt()
+     * @return array<string, false|list<false|string>|string> options that aren't in $short_options and
+     *      $long_options are left out: see rejectUnrecognisedOptions()
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getOptions(array $args, array $short_options, array $long_options): array
+    {
+        return self::chosenByOperator(self::parseOptions($args, $short_options, $long_options)[0]);
+    }
+
+    /**
+     * Exits with code 1 when $args hold an option that isn't in $short_options or $long_options, or a long
+     * option that requires a value but was given an empty one, like "--threads="
+     *
+     * @param list<string> $args the arguments, without the script name
+     * @param list<string> $short_options
+     * @param list<string> $long_options
+     * @param list<string> $ignored_options options of the psalm command that forwarded the call, like "--alter",
+     *      and those the command validates itself
+     */
+    public static function rejectUnrecognisedOptions(
+        array $args,
+        array $short_options,
+        array $long_options,
+        array $ignored_options = [],
+    ): void {
+        [, $unrecognised, $empty] = self::parseOptions($args, $short_options, $long_options);
+
+        foreach ($unrecognised as $option) {
+            if (in_array($option, $ignored_options, true)) {
+                continue;
+            }
+
+            fwrite(
+                STDERR,
+                'Unrecognised argument "' . $option . '"' . PHP_EOL
+                . 'Type --help to see a list of supported arguments' . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        foreach ($empty as $option) {
+            if (in_array($option, $ignored_options, true)) {
+                continue;
+            }
+
+            fwrite(
+                STDERR,
+                'Argument "' . $option . '" requires a value' . PHP_EOL
+                . 'Type --help to see a list of supported arguments' . PHP_EOL,
+            );
+            exit(1);
+        }
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $short_options
+     * @param list<string> $long_options
+     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>} the options like
+     *      getopt() returns them, the options that aren't in $short_options and $long_options, like "-z", and
+     *      the options that require a value but were given an empty one or none, like "--threads=" or a
+     *      trailing "--threads"
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function parseOptions(array $args, array $short_options, array $long_options): array
+    {
+        $options = [];
+        $unrecognised = [];
+        $empty = [];
+
+        for ($i = 0, $count = count($args); $i < $count; ++$i) {
+            $arg = $args[$i];
+
+            if ($arg === '--') {
+                break;
+            }
+
+            if ($arg === '' || $arg === '-' || $arg[0] !== '-') {
+                continue;
+            }
+
+            if ($arg[1] === '-') {
+                $name = substr($arg, 2);
+                $value = null;
+                $equals_position = strpos($name, '=');
+
+                if ($equals_position !== false) {
+                    $value = substr($name, $equals_position + 1);
+                    $name = substr($name, 0, $equals_position);
+                }
+
+                $arity = self::getOptionArity($name, $long_options);
+
+                if ($arity === null) {
+                    $unrecognised[] = '--' . $name;
+                } elseif ($value === '') {
+                    // getopt() drops an option given as --name=
+                    if ($arity === ':') {
+                        $empty[] = '--' . $name;
+                    }
+
+                    continue;
+                } elseif ($arity === '') {
+                    self::addOption($options, $name, false);
+                } elseif ($arity === '::') {
+                    self::addOption($options, $name, $value ?? false);
+                } elseif ($value !== null) {
+                    self::addOption($options, $name, $value);
+                } elseif (isset($args[$i + 1])) {
+                    self::addOption($options, $name, $args[++$i]);
+                } else {
+                    $empty[] = '--' . $name;
+                }
+
+                continue;
+            }
+
+            // a group of short options, like -mh, where only the last one may take a value
+            for ($j = 1, $length = strlen($arg); $j < $length; ++$j) {
+                $name = $arg[$j];
+                $arity = self::getOptionArity($name, $short_options);
+
+                if ($arity === null) {
+                    $unrecognised[] = '-' . $name;
+                    continue;
+                }
+
+                if ($arity === '') {
+                    self::addOption($options, $name, false);
+                    continue;
+                }
+
+                $value = substr($arg, $j + 1);
+
+                if ($value !== '') {
+                    self::addOption($options, $name, $value[0] === '=' ? substr($value, 1) : $value);
+                } elseif ($arity === ':' && isset($args[$i + 1])) {
+                    self::addOption($options, $name, $args[++$i]);
+                } elseif ($arity === ':') {
+                    $empty[] = '-' . $name;
+                }
+
+                break;
+            }
+        }
+
+        return [$options, $unrecognised, $empty];
+    }
+
+    /**
+     * @param list<string> $definitions options in the format of getopt()
+     * @return ''|':'|'::'|null whether the option takes no value, one, or an optional one; null if it isn't known
+     * @psalm-pure
+     */
+    private static function getOptionArity(string $name, array $definitions): ?string
+    {
+        if (in_array($name, $definitions, true)) {
+            return '';
+        }
+
+        if (in_array($name . ':', $definitions, true)) {
+            return ':';
+        }
+
+        return in_array($name . '::', $definitions, true) ? '::' : null;
+    }
+
+    /**
+     * @param array<string, false|list<false|string>|string> $options
+     * @param-out array<string, false|list<false|string>|string> $options
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addOption(array &$options, string $name, string|false $value): void
+    {
+        if (!array_key_exists($name, $options)) {
+            $options[$name] = $value;
+            return;
+        }
+
+        $previous = $options[$name];
+        $options[$name] = is_array($previous) ? [...$previous, $value] : [$previous, $value];
+    }
+
+    /**
+     * Marks the command-line arguments or options Psalm was run with, or an environment variable it reads, as chosen by
+     * the person running it.
+     *
+     * They name the files and directories Psalm reads and writes, the code it scans and reflects on,
+     * the config, plugins and autoloaders it loads, the Shepherd and language client addresses it
+     * connects to, and the symbols psalm-refactor moves; Psalm prints them back to that person. Psalm
+     * is meant to act on them: they aren't input from a third party, like the paths read from STDIN
+     * (see getPathsToCheckFromStdin()). The other kinds of taint stay, so that an argument still has
+     * to be escaped for a shell, for example.
+     *
+     * @template T of array|string|false
+     * @param T $arguments
+     * @return T
+     * @psalm-pure
+     * @psalm-taint-escape file
+     * @psalm-taint-escape ssrf
+     * @psalm-taint-escape include
+     * @psalm-taint-escape callable
+     * @psalm-taint-escape html
+     * @psalm-taint-escape has_quotes
+     * @psalm-taint-escape url_component
+     * @psalm-taint-escape url_path
+     */
+    public static function chosenByOperator(array|string|false $arguments): array|string|false
+    {
+        return $arguments;
+    }
+
+    /**
+     * The value of --move, --into, --rename or --to is kept even when realpath() accepts it,
+     * because a symbol name can also match an existing path, such as a directory named src.
+     *
      * @return list<string>
      */
     public static function getArguments(): array
@@ -241,19 +592,20 @@ final class CliUtils
 
         for ($i = 0, $iMax = count($argv); $i < $iMax; ++$i) {
             $input_path = $argv[$i];
+            $is_refactor_value = $i > 0 && in_array($argv[$i - 1], ['--move', '--into', '--rename', '--to'], true);
 
-            if (realpath($input_path) !== false) {
+            if (!$is_refactor_value && realpath($input_path) !== false) {
                 continue;
             }
 
-            if ($input_path[0] === '-' && strlen($input_path) === 2) {
+            if (strlen($input_path) === 2 && $input_path[0] === '-') {
                 if ($input_path[1] === 'c' || $input_path[1] === 'f' || $input_path[1] === 'r') {
                     ++$i;
                 }
                 continue;
             }
 
-            if ($input_path[0] === '-' && $input_path[2] === '=') {
+            if (strlen($input_path) > 2 && $input_path[0] === '-' && $input_path[2] === '=') {
                 continue;
             }
 
@@ -264,35 +616,66 @@ final class CliUtils
     }
 
     /**
+     * @param bool $read_stdin whether `-` reads the paths from STDIN, which consumes it
      * @return list<string>|null
      */
-    public static function getPathsToCheck(string|array|false|null $f_paths): ?array
+    public static function getPathsToCheck(string|array|false|null $f_paths, bool $read_stdin = true): ?array
     {
         $paths_to_check = [];
 
-        if ($f_paths) {
+        // '0' and '' are paths too: ignoring them would widen the selection to the whole project
+        if ($f_paths !== null && $f_paths !== false && $f_paths !== []) {
             $input_paths = is_array($f_paths) ? $f_paths : [$f_paths];
+            $input_is_f_paths = true;
         } else {
             $input_paths = self::getRawCliArguments();
             if (!$input_paths) {
                 return null;
             }
+            $input_is_f_paths = false;
         }
 
         $filtered_input_paths = [];
+        $terminated_paths = [];
 
         for ($i = 0, $iMax = count($input_paths); $i < $iMax; ++$i) {
             /** @var string */
             $input_path = $input_paths[$i];
 
-            if ($input_path[0] === '-' && strlen($input_path) === 2) {
+            if ($input_is_f_paths) {
+                // the value of -f is a path, whatever it looks like: dropping it would widen the selection
+                $filtered_input_paths[] = $input_path;
+                continue;
+            }
+
+            if ($input_path === '--') {
+                // everything after the terminator is a path, even when it starts with "-"
+                for ($j = $i + 1; $j < $iMax; ++$j) {
+                    /** @var string */
+                    $terminated_path = $input_paths[$j];
+                    $terminated_paths[] = $terminated_path;
+                }
+
+                break;
+            }
+
+            if (str_starts_with($input_path, '-') && strlen($input_path) === 2) {
                 if ($input_path[1] === 'c' || $input_path[1] === 'f' || $input_path[1] === 'r') {
                     ++$i;
                 }
                 continue;
             }
 
-            if ($input_path[0] === '-' && $input_path[2] === '=') {
+            if (strlen($input_path) > 2 && $input_path[0] === '-' && $input_path[2] === '=') {
+                continue;
+            }
+
+            if (strlen($input_path) > 2 && $input_path[0] === '-' && $input_path[1] !== '-') {
+                // a group of short options like -mh, or -cpsalm.xml with the value attached;
+                // the value of the option that ends a group follows it, as in `-mc psalm.xml`
+                if (strcspn($input_path, 'cfr', 1) + 1 === strlen($input_path) - 1) {
+                    ++$i;
+                }
                 continue;
             }
 
@@ -300,6 +683,14 @@ final class CliUtils
                 // ignore --config psalm.xml
                 // ignore common phpunit args that accept a class instead of a path, as this can cause issues on Windows
                 $ignored_arguments = ['config', 'printer', 'root'];
+
+                // the value of an option that requires one follows it, as in `--threads 4`
+                $long_options = [...Psalm::LONG_OPTIONS, ...Psalter::LONG_OPTIONS, ...Refactor::LONG_OPTIONS];
+                foreach ($long_options as $long_option) {
+                    if (str_ends_with($long_option, ':') && !str_ends_with($long_option, '::')) {
+                        $ignored_arguments[] = substr($long_option, 0, -1);
+                    }
+                }
 
                 if (in_array(substr($input_path, 2), $ignored_arguments, true)) {
                     ++$i;
@@ -311,20 +702,18 @@ final class CliUtils
         }
 
         if ($filtered_input_paths === ['-']) {
-            $meta = stream_get_meta_data(STDIN);
-            stream_set_blocking(STDIN, false);
-            if ($stdin = fgets(STDIN)) {
-                $filtered_input_paths = preg_split('/\s+/', trim($stdin));
-                if ($filtered_input_paths === false) {
-                    throw new RuntimeException('Invalid paths: ' . preg_last_error_msg());
-                }
+            // the Config must not consume STDIN: it loads before Psalm decides to restart, and again after it
+            $stdin_paths = $read_stdin ? self::getPathsToCheckFromStdin() : [];
+
+            if ($stdin_paths !== null) {
+                $filtered_input_paths = $stdin_paths;
             }
-            $blocked = $meta['blocked'];
-            stream_set_blocking(STDIN, $blocked);
         }
 
+        $filtered_input_paths = [...$filtered_input_paths, ...$terminated_paths];
+
         foreach ($filtered_input_paths as $path_to_check) {
-            if ($path_to_check[0] === '-') {
+            if (str_starts_with($path_to_check, '-') && !in_array($path_to_check, $terminated_paths, true)) {
                 fwrite(STDERR, 'Invalid usage, expecting psalm [options] [file...]' . PHP_EOL);
                 exit(1);
             }
@@ -351,14 +740,56 @@ final class CliUtils
         return $paths_to_check;
     }
 
+    /**
+     * Reads a whitespace-separated list of paths to analyse from STDIN (used with `psalm -`).
+     *
+     * `-` is an explicit request to read STDIN, so this waits for it to end. STDIN can be read only once, so the
+     * result is kept for the later calls of this process. Only the process that analyses reads it: the one that
+     * Psalm restarts into inherits STDIN, so the one that restarts must leave it unread.
+     *
+     * The paths are supplied by the (trusted) user invoking the CLI, so the input taint that
+     * the STDIN stream carries is escaped here.
+     *
+     * @return non-empty-list<string>|null
+     * @psalm-taint-escape input
+     */
+    private static function getPathsToCheckFromStdin(): ?array
+    {
+        if (self::$stdin_contents === null) {
+            $meta = stream_get_meta_data(STDIN);
+            stream_set_blocking(STDIN, true);
 
+            try {
+                self::$stdin_contents = trim((string) stream_get_contents(STDIN));
+            } finally {
+                stream_set_blocking(STDIN, $meta['blocked'] ?? true);
+            }
+        }
+
+        if (self::$stdin_contents === '') {
+            return null;
+        }
+
+        $paths = preg_split('/\s+/', self::$stdin_contents);
+
+        if ($paths === false) {
+            throw new RuntimeException('Invalid paths: ' . preg_last_error_msg());
+        }
+
+        return $paths;
+    }
+
+
+    /** @param list<ClassLoader> $autoloaders */
     public static function initializeConfig(
         ?string $path_to_config,
         string $current_dir,
         string $output_format,
-        ?ClassLoader $first_autoloader,
+        array $autoloaders,
         bool $create_if_non_existent = false,
     ): Config {
+        Config::setAddCommandLinePaths(true);
+
         try {
             if ($path_to_config) {
                 $config = Config::loadFromXMLFile($path_to_config, $current_dir);
@@ -367,7 +798,10 @@ final class CliUtils
                     $config = Config::getConfigForPath($current_dir, $current_dir);
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])) {
+                        // compact is also the default format under an AI agent, which needs the hint as much
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                            || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
+                        ) {
                             fwrite(
                                 STDERR,
                                 'Could not locate a config XML file in path ' . $current_dir
@@ -392,9 +826,11 @@ final class CliUtils
                 $e->getMessage() . PHP_EOL,
             );
             exit(1);
+        } finally {
+            Config::setAddCommandLinePaths(false);
         }
 
-        $config->setComposerClassLoader($first_autoloader);
+        $config->setComposerClassLoader($autoloaders);
 
         return $config;
     }
@@ -412,7 +848,7 @@ final class CliUtils
         }
 
         if (!$config_file) {
-            fwrite(STDERR, "Don't forget to set errorBaseline=\"{$baseline_path}\" to your config.");
+            fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
 
             return;
         }
@@ -430,7 +866,7 @@ final class CliUtils
             $end_psalm_open_tag = strpos($config_file_contents, '>', (int)strpos($config_file_contents, '<psalm'));
 
             if (!$end_psalm_open_tag) {
-                fwrite(STDERR, " Don't forget to set errorBaseline=\"{$baseline_path}\" in your config.");
+                fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
                 return;
             }
 
@@ -489,22 +925,25 @@ final class CliUtils
         }
     }
 
+    /**
+     * Sets the PHP version that the cache hash is computed with: call it before the cache providers are built
+     */
+    public static function initCachePhpVersion(array $options, Config $config): void
+    {
+        $version = self::getPhpVersion($options, $config)[0] ?? null;
+
+        if ($version !== null) {
+            $parts = explode('.', $version);
+
+            if (isset($parts[1]) && ctype_digit($parts[0]) && ctype_digit($parts[1])) {
+                $config->analysis_php_version = (int) $parts[0] . '.' . (int) $parts[1];
+            }
+        }
+    }
+
     public static function initPhpVersion(array $options, Config $config, ProjectAnalyzer $project_analyzer): void
     {
-        $source = null;
-
-        if (isset($options['php-version'])) {
-            if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
-            }
-            $version = $options['php-version'];
-            $source = 'cli';
-        } elseif ($version = $config->getPhpVersionFromConfig()) {
-            $source = 'config';
-        } elseif ($version = $config->getPHPVersionFromComposerJson()) {
-            $source = 'composer';
-        }
+        [$version, $source] = self::getPhpVersion($options, $config) ?? [null, null];
 
         if ($version !== null && $source !== null) {
             try {
@@ -517,6 +956,124 @@ final class CliUtils
                 exit(1);
             }
         }
+    }
+
+    /**
+     * The PHP version of the `--php-version` option, else of the config file, else of composer.json
+     *
+     * @return array{string, 'cli'|'config'|'composer'}|null
+     */
+    private static function getPhpVersion(array $options, Config $config): ?array
+    {
+        if (isset($options['php-version'])) {
+            if (!is_string($options['php-version'])) {
+                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
+                exit(1);
+            }
+
+            return [$options['php-version'], 'cli'];
+        }
+
+        if ($version = $config->getPhpVersionFromConfig()) {
+            return [$version, 'config'];
+        }
+
+        if ($version = $config->getPHPVersionFromComposerJson()) {
+            return [$version, 'composer'];
+        }
+
+        return null;
+    }
+
+    /**
+     * The project analyzer of the commands that alter code: psalter and psalm-refactor. Add the plugins of
+     * `--plugin` to the config before calling it, the caches are keyed on them
+     */
+    public static function createAlterProjectAnalyzer(
+        Config $config,
+        array $options,
+        string $current_dir,
+        bool $in_ci,
+    ): ProjectAnalyzer {
+        self::initCachePhpVersion($options, $config);
+
+        if ($config->cache_directory === null) {
+            $providers = new Providers(
+                new FileProvider(),
+            );
+        } else {
+            $providers = new Providers(
+                new FileProvider(),
+                null,
+                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                null,
+                new ProjectCacheProvider(),
+            );
+        }
+
+        $report_options = new ReportOptions();
+        $report_options->use_color = self::useColor($options, true);
+        $report_options->in_ci = $in_ci;
+
+        $project_analyzer = new ProjectAnalyzer(
+            $config,
+            $providers,
+            $report_options,
+            [],
+            Psalm::getThreads($options, $config, false),
+            Psalm::getThreads($options, $config, true),
+            self::getAlterProgress($options, $in_ci),
+        );
+
+        if (array_key_exists('debug-by-line', $options)) {
+            $project_analyzer->debug_lines = true;
+        }
+
+        if (array_key_exists('debug-emitted-issues', $options)) {
+            $config->debug_emitted_issues = true;
+        }
+
+        self::initPhpVersion($options, $config, $project_analyzer);
+
+        return $project_analyzer;
+    }
+
+    /**
+     * The progress of the commands that alter code: psalter and psalm-refactor
+     */
+    public static function getAlterProgress(array $options, bool $in_ci): Progress
+    {
+        if (array_key_exists('debug', $options) || array_key_exists('debug-by-line', $options)) {
+            return new DebugProgress();
+        }
+
+        if (self::progressIsSuppressed($options)) {
+            return new VoidProgress();
+        }
+
+        if ($in_ci || !self::streamIsInteractive(STDERR)) {
+            // Same rationale as in Psalm.php: a `\r`-based progress bar on a
+            // piped stderr just floods the log with every intermediate update.
+            return new LongProgress(true, false, true);
+        }
+
+        return new DefaultProgress();
+    }
+
+    /**
+     * Whether the progress indicator is replaced by silence: `--no-progress`, or an AI agent
+     * driving the shell unless `--long-progress` asks for the breadcrumbs.
+     *
+     * An agent marker wins over CI: some harnesses (Cursor, others) set `CI` for the commands
+     * an agent runs, and an agent has no use for a log of phase transitions.
+     *
+     * @param array<array-key, mixed> $options parsed command line options
+     */
+    public static function progressIsSuppressed(array $options): bool
+    {
+        return isset($options['no-progress'])
+            || (!isset($options['long-progress']) && self::runningUnderAiAgent());
     }
 
     public static function runningInCI(): bool
@@ -543,6 +1100,8 @@ final class CliUtils
      * variable on its own is too generic to trust (it collides with shell
      * rc files and unrelated tooling), so we only match it when paired
      * with a known agent name.
+     *
+     * @psalm-capabilities read-globals|io
      */
     public static function runningUnderAiAgent(): bool
     {
@@ -589,6 +1148,9 @@ final class CliUtils
         return false;
     }
 
+    /**
+     * @psalm-capabilities read-globals
+     */
     private static function envVarLooksTruthy(string $name): bool
     {
         $value = getenv($name);
@@ -602,6 +1164,7 @@ final class CliUtils
      * Returns whether the given stream is attached to an interactive terminal.
      *
      * @param resource $stream
+     * @psalm-capabilities io
      */
     public static function streamIsInteractive($stream): bool
     {
@@ -609,12 +1172,39 @@ final class CliUtils
     }
 
     /**
-     * Respects the https://no-color.org/ convention: ANSI colors are disabled
-     * when NO_COLOR is set to a non-empty value (any non-empty string counts).
+     * Decides whether CLI output should be colored.
+     *
+     * Precedence: an explicit `-m` wins, then FORCE_COLOR (https://force-color.org/),
+     * then NO_COLOR (https://no-color.org/), an AI agent or TERM=dumb, and finally,
+     * when $require_interactive_stdout is set, a non-TTY stdout.
+     *
+     * Plain `psalm` does not require a TTY so that CI logs keep their colors.
+     *
+     * @param array<array-key, mixed> $options parsed command line options
      */
-    public static function noColorRequested(): bool
+    public static function useColor(array $options, bool $require_interactive_stdout): bool
     {
-        $value = getenv('NO_COLOR');
+        if (array_key_exists('m', $options)) {
+            return false;
+        }
+
+        if (self::envVarIsNonEmpty('FORCE_COLOR')) {
+            return true;
+        }
+
+        if (self::envVarIsNonEmpty('NO_COLOR')
+            || self::runningUnderAiAgent()
+            || getenv('TERM') === 'dumb'
+        ) {
+            return false;
+        }
+
+        return !$require_interactive_stdout || self::streamIsInteractive(STDOUT);
+    }
+
+    private static function envVarIsNonEmpty(string $name): bool
+    {
+        $value = getenv($name);
         return is_string($value) && $value !== '';
     }
 
@@ -640,11 +1230,11 @@ final class CliUtils
 
         $major_minor = PHP_VERSION_ID - (PHP_VERSION_ID % 100);
         foreach ([
-            8_01_31 => '8.1.31',
             8_02_27 => '8.2.27',
             8_03_16 => '8.3.16',
             8_04_03 => '8.4.3',
             8_05_00 => '8.5.0',
+            8_06_00 => '8.6.0',
         ] as $version => $txt) {
             $version_m = $version - ($version % 100);
             if ($version_m === $major_minor) {

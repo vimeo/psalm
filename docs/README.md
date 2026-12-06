@@ -19,6 +19,9 @@ It has a few features that go further than other similar tools:
 - **Language Server**<br />
   Psalm has a Language Server that’s [compatible with a range of different IDEs](https://psalm.dev/docs/running_psalm/language_server/).
 
+- **AI agents**<br />
+  Psalm has an MCP server, an agent skill, and plugins for [Claude Code, OpenCode and other agents](https://psalm.dev/docs/running_psalm/ai_agents/).
+
 - **Automatic fixes**<br />
   Psalm can [fix many of the issues it finds automatically](https://psalm.dev/docs/manipulating_code/fixing/).
   
@@ -57,16 +60,26 @@ There are two main inspirations for Psalm:
         - [Authoring plugins](running_psalm/plugins/authoring_plugins.md)
         - [How Psalm represents types](running_psalm/plugins/plugins_type_system.md)
     - [Command line usage](running_psalm/command_line_usage.md)
+    - [Finding out why Psalm is slow](running_psalm/performance.md)
     - [IDE support](running_psalm/language_server.md)
+    - [AI agents](running_psalm/ai_agents.md)
     - Handling errors:
         - [Dealing with code issues](running_psalm/dealing_with_code_issues.md)
         - [Issue Types](running_psalm/issues.md)
     - [Checking non-PHP files](running_psalm/checking_non_php_files.md)
+- Security analysis:
+    - [Tutorial](security_analysis/index.md)
+    - [Custom Taint Sources](security_analysis/custom_taint_sources.md)
+    - [Custom Taint Sinks](security_analysis/custom_taint_sinks.md)
+    - [Security analysis annotations](security_analysis/annotations.md)
+    - [Taint Flow](security_analysis/taint_flow.md)
 - Annotating code:
     - [Typing in Psalm](annotating_code/typing_in_psalm.md)
     - [Supported Annotations](annotating_code/supported_annotations.md)
     - [Template Annotations](annotating_code/templated_annotations.md)
     - [Type Variables](annotating_code/type_variables.md)
+    - [The Purity Model](annotating_code/purity_model.md)
+    - [Helping Psalm understand your library](annotating_code/library_authors.md)
 - Manipulating code:
     - [Fixing code](manipulating_code/fixing.md)
     - [Refactoring code](manipulating_code/refactoring.md)

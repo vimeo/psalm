@@ -11,8 +11,15 @@ use Psalm\Report;
 
 use function sprintf;
 
+/**
+ * @psalm-external-mutation-free
+ * @api
+ */
 final class PylintReport extends Report
 {
+    /**
+     * @psalm-mutation-free
+     */
     #[Override]
     public function create(): string
     {
@@ -24,12 +31,15 @@ final class PylintReport extends Report
         return $output;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
     private function format(IssueData $issue_data): string
     {
         $message = sprintf(
             '%s: %s',
             $issue_data->type,
-            $issue_data->message,
+            $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)),
         );
 
         if ($issue_data->severity === Config::REPORT_ERROR) {
@@ -44,7 +54,7 @@ final class PylintReport extends Report
         $message = sprintf('%s (column %d)', $message, $issue_data->column_from);
         return sprintf(
             '%s:%d: [%s] %s',
-            $issue_data->file_name,
+            $this->escapeControlCharacters($issue_data->file_name),
             $issue_data->line_from,
             $code,
             $message,

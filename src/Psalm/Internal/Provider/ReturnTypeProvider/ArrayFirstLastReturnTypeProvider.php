@@ -39,6 +39,7 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
 {
     /**
      * @return array<lowercase-string>
+     * @psalm-pure
      */
     #[Override]
     public static function getFunctionIds(): array
@@ -164,6 +165,9 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
         return $value_type;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function getLastListElementType(TKeyedArray $list): Union
     {
         $last_type = $list->fallback_params[1] ?? Type::getNever();

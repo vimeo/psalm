@@ -12,8 +12,11 @@ final class ExceptionCodeTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
-    public function providerValidCodeParse(): iterable
+    public static function providerValidCodeParse(): iterable
     {
         yield 'RuntimeException' => [
             'code' => '<?php

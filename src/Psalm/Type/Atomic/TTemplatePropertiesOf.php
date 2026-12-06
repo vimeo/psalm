@@ -16,6 +16,7 @@ use Psalm\Type\Union;
  * Represents the type used when using TPropertiesOf when the type of the array is a template
  *
  * @psalm-immutable
+ * @api
  */
 final class TTemplatePropertiesOf extends Atomic
 {
@@ -40,10 +41,10 @@ final class TTemplatePropertiesOf extends Atomic
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         if (!$exact) {
-            return $this->getKey();
+            return TPropertiesOf::tokenNameForFilter($this->visibility_filter) . '<' . $this->param_name . '>';
         }
 
         return TPropertiesOf::tokenNameForFilter($this->visibility_filter) . '<' . $this->as->getId($exact) . '>';
@@ -51,6 +52,7 @@ final class TTemplatePropertiesOf extends Atomic
 
     /**
      * @param  array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
      */
     #[Override]
     public function toPhpString(
@@ -59,9 +61,12 @@ final class TTemplatePropertiesOf extends Atomic
         ?string $this_class,
         int $analysis_php_version_id,
     ): string {
-        return $this->getKey();
+        return 'array';
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
@@ -94,5 +99,20 @@ final class TTemplatePropertiesOf extends Atomic
             $param,
             $this->visibility_filter,
         );
+    }
+
+    /**
+     * Written with its template, not the bound of the template
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        return TPropertiesOf::tokenNameForFilter($this->visibility_filter) . '<' . $this->param_name . '>';
     }
 }

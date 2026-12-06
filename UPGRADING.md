@@ -1,3 +1,146 @@
+# Upgrading from Psalm 6 to Psalm 7
+
+## Changed
+
+- [BC] Readers of `dictionaries/CallMap_*.php` must use `$entry[0] ?? $entry[-1]` for the analysis return type: index `0` is omitted when it equals the reflected signature at `-1`. Optional index `-2` is return-signature metadata (`tentative` or `none`), not a parameter type. Only string keys describe parameters. See [the callmap format](docs/contributing/editing_callmaps.md#full-callmap-format).
+- [BC] The `self-accessing-callable`, `self-accessing-Closure`, `self-mutating-callable` and `self-mutating-Closure` types were removed: use `Closure[read-props](...)` and `Closure[read-props|write-this-props|write-refs](...)` (or any other capability set). `pure`, `impure`, `read-props`, `write-this-props`, `write-props`, `read-globals`, `write-globals`, `write-refs`, `io` and `time` are now reserved type names.
+- [BC] Capability sets are printed without the `mutation-free` and `external-mutation-free` aliases (`read-props`, `read-props|write-this-props|write-refs`), and `MissingPureAnnotation`, `MissingImmutableAnnotation`, `MissingAbstractPureAnnotation`, `MissingInterfaceImmutableAnnotation` and their `--alter` fixes use `@psalm-capabilities` instead of `@psalm-mutation-free` and `@psalm-external-mutation-free` (`@psalm-pure`, `@psalm-impure`, `@psalm-immutable` and `@psalm-mutable` are still suggested). `@psalm-mutation-free` and `@psalm-external-mutation-free` are still accepted but no longer documented; `mutation-free` and `external-mutation-free` are not capability names (use `read-props` and `read-props|write-this-props|write-refs` in `@psalm-capabilities`, closure types and purity template arguments). `@psalm-capabilities` on a class needing at most `read-props` now specializes taints like `@psalm-pure` and `@psalm-mutation-free` do.
+- [BC] Each capability name denotes that capability alone: `write-this-props` and `write-props` no longer include `read-props`, `write-props` no longer includes `write-this-props` (it only allows writing objects other than `$this`), and `write-globals` no longer includes `read-globals`. Write the capabilities out (`read-props|write-this-props`, `read-globals|write-globals`); capability sets are printed the same way, one name per capability. Writes are charged only their write capability: assigning a static property, a superglobal or a `global` variable needs `write-globals` alone (compound assignments and increments also read, and `static` variables need both), and using `$this` needs `read-props` or `write-this-props`, so a setter returning `$this` may be `write-this-props`.
+- [BC] Calling a method that writes the properties of its `$this` costs the caller `write-this-props` when the receiver is the caller's `$this`, `write-props` when it is any other object, and nothing when it is an object the caller created from a class needing at most `read-props|write-this-props|write-refs`. The same holds for the `write-this-props` a class purity template of the receiver is bound to (`Doer[write-this-props]`), except that it is not waived for a fresh receiver; a receiver reached from global state also costs `write-globals`. Previously any receiver of the caller's own class, and `$this` in a `@psalm-mutation-free` method, were free, and other receivers only cost `write-this-props`.
+- [BC] `@psalm-purity-from $param` was removed: declare a purity template (`@psalm-purity-template P`), type the parameter as `Closure[P](...)` and use `@psalm-purity-from-template P`. `@psalm-purity-from-template` works for functions, static methods and constructors too.
+- [BC] `@psalm-external-mutation-free` no longer allows reading or writing static properties, nor `static` variables: use `@psalm-capabilities write-globals` (or `read-globals`).
+- [BC] Creating a closure is no longer an effect of the enclosing function: a pure function may build and return an impure closure. Calling or passing it still requires its capabilities.
+- [BC] A method override may never require more capabilities than the overridden method, at every level (previously only impure overrides of external-mutation-free methods were reported).
+- [BC] `clone` (`__clone`), string interpolation and `(string)` casts (`__toString`), `$object()` (`__invoke`), `ArrayAccess` and `__get` calls (`isset()` and `unset()` on an `ArrayAccess` object call `offsetExists`/`offsetUnset`), `throw new`, `new $className` (an unknown class counts as impure), parameter default values, literal callable strings and `call_user_func` are now checked for purity; unknown callable strings and arrays count as impure. `Exception::__construct` and `Error::__construct` need `read-props|write-this-props|write-refs`.
+- [BC] Builtin functions with side effects now require specific capabilities: `io` for I/O and the CSPRNG (`file_put_contents`, `random_int`, …), `time` for reading the clock (`time`, `microtime`, `date` without a timestamp, …), `write-globals` for those touching process-wide state (`mt_rand`, `rand`, `ini_set`, `spl_autoload_register`, …), `write-props` for `hash_update`; `call_user_func`, `class_exists`, `unserialize` and the iterator helpers stay impure. First-class callables of builtin functions (`mt_rand(...)`) carry those capabilities.
+- [BC] Values reached from global state (static properties, superglobals, `global` variables, the results of callees that may read globals, and anything fetched from those, tracked by `Psalm\Type\Union#$from_global_state`) can only have their properties written, their mutating methods called, or be passed to a callee that may write properties, with `write-globals`.
+- [BC] A closure capturing a variable by reference (`use (&$x)`) needs `read-props` to read it and `write-this-props` to write it, instead of being impure; its enclosing scope may call it freely, and needs `write-refs`/`write-globals` only when the captured variable is a by-reference parameter or a global (`Psalm\Context#$captured_by_ref`). Writing a by-reference parameter, or any reference into another scope, needs `write-refs` only, and a function with `write-refs` may return `void`.
+- [BC] Calling a function-like that may write its by-reference parameters (`write-refs`, including builtins such as `sort`) costs what the arguments passed by reference are, not `write-refs` itself: nothing for a local, `write-refs` for a by-reference parameter, `write-props`/`write-this-props` for a property, `write-globals` for global state. So `@psalm-capabilities write-props` code may call `@psalm-external-mutation-free` methods.
+- [BC] Binding a `global $x` needs `read-globals` only; writing `$x` afterwards needs `write-globals`. The extra "Cannot use a global variable in a mutation-free context" message is gone.
+- `reset()`, `end()`, `next()` and `prev()` are pure: moving an array's internal pointer is not an effect, even though they take the array by reference.
+- A plain `isset($object[$key])` on an `ArrayAccess` object now calls only `offsetExists`; `??` still calls `offsetExists` then `offsetGet`.
+- [BC] An override of a method with `@psalm-purity-from-template` may not need more capabilities unconditionally than the overridden method does.
+- [BC] `Traversable`, `Iterator`, `IteratorAggregate`, `OuterIterator`, `RecursiveIterator`, `SeekableIterator` and `Generator` have a new purity template, `TPurity` (default `impure`), what iterating over the object may do; the `Iterator` and `IteratorAggregate` methods need `read-props` plus `TPurity` and the `Generator` methods only `TPurity` (a generator's position is not an effect), and `Generator` now implements `Iterator`. A generator function-like with a purity annotation binds `TPurity` in its return type to its own capabilities and purity templates; a class implementing `Iterator`/`IteratorAggregate` binds it in `@implements` or gets it from its iteration methods, a method writing the iterator's own properties counting as `write-this-props|write-props` (the override check of those methods then uses the binding). `foreach` over an object costs the `Iterator` methods it calls (or `getIterator()` and the iterator it returns, treated as fresh) instead of always being impure; iterating a value known only as `Traversable`/`Iterator`/`IteratorAggregate`/`Generator` costs its `TPurity` alone, and iterating a value of an iterator class costs its methods like any method call (writing the iterator is free when it is freshly created, by `new` or a call of a generator function-like, and costs `write-this-props` when it is `$this` and `write-props` otherwise). Inherited iterator types show the template (`Traversable[impure]<int, Foo>`). Trailing purity templates with a default may be left out of `@extends`/`@implements` and of docblock types, and a left-out one counts as its default in comparisons.
+- [BC] The arguments of purity templates are written in square brackets before the type arguments, as in Hack: `Traversable[pure]<int, string>`, `Doer[io]`, `Closure[io](int): void`, `callable[P]`, instead of `Traversable<int, string, pure>`, `Doer<io>`, `Closure<io>(int): void`. Passing a purity argument in angle brackets is an `InvalidDocblock`, and an empty capability set is written `pure` (`Foo[]` is always an array). The purity templates of a class come after its type templates, whatever the order of the `@template` and `@psalm-purity-template` tags.
+- [BC] `iterable` has a purity, what iterating over it may do (`iterable[pure]<int, string>`, default `impure`): arrays are `iterable[pure]`, a `Traversable[P]` is an `iterable[P]`, and `foreach` over an `iterable` costs its purity rather than always being impure. A generator function-like with a purity annotation binds the purity of an `iterable` return type like that of a `Generator`.
+- [BC] Destroying an object calls its `__destruct`: a function-like that keeps, in a local variable, an object it created with `new` and never lets escape, that `unset()`s a variable holding an object, or that discards a `new` expression, now needs the destructor's capabilities (what the destructor does to the destroyed object itself is free). Unsetting a property or array element, and overwriting a variable, property or array element (not appending), likewise charge the declared destructors of the known classes the old value may hold (`mixed`, `object` and template values are not charged).
+- [BC] Parameter default values of a function-like with a purity annotation are evaluated with no capabilities, or with `read-globals|write-globals` when the function-like has `write-globals`, like in Hack; previously they were evaluated with the function-like's own capabilities. Function-likes without a purity annotation are not affected. `Psalm\Context#$inside_param_default` tells apart such analysis.
+- [BC] `ArrayObject` and `ArrayIterator` have the class contract `@psalm-capabilities read-props|write-this-props`, and a purity template, `TStorage` (default `write-props`), for what their mutators cost besides writing the object itself: their constructor binds it to `pure` when given an array and to `write-props` when given an object, so a pure function may mutate an `ArrayObject` it created from an array. `exchangeArray()` always needs `write-props`. A class extending them must now declare `@psalm-capabilities read-props|write-this-props` (or fewer) itself, otherwise Psalm reports `ImmutableDependency`, and its methods may not do more (no `io`, `write-props`, …). An override calling a parent mutator can declare `@psalm-purity-template TStorage(write-props) <= write-props`, extend `ArrayObject[TStorage]<TKey, TValue>` and use `@psalm-purity-from-template TStorage`.
+- With `rememberPropertyAssignmentsAfterCall="false"`, property refinements now survive `new` and static calls of callees that cannot write properties, and static property refinements survive callees that cannot write globals (previously every `new`/static call, and only callees writing properties, forgot them).
+- `@psalm-purity-template` accepts bounds written as a chain, `lower <= Name(default) <= upper`: an upper bound (`P <= write-props`) and, on classes, a lower bound (`write-this-props <= C`, which the methods depending on `C` may use unconditionally) and a default (`C(pure) <= write-props`); `Closure[_](...)` in a parameter's type declares an implicit purity template; `@psalm-capabilities` accepts type aliases (`@psalm-type`, `@psalm-import-type`). An unknown capability name is now reported as `InvalidDocblock` rather than `MissingDocblockType`.
+- [BC] A `@psalm-capabilities` or `@psalm-impure` tag now wins over `@pure`, `@phpstan-pure` and `#[JetBrains\PhpStorm\Pure]` on the same function-like, and a class's `@psalm-` purity tag over `#[JetBrains\PhpStorm\Immutable]`; previously the generic tag or attribute made it `pure` (the class at most `read-props`) whatever the `@psalm-` tag said.
+- PHP 8.6 partial function application is supported. Plugins see `f(2, ?)` as a `Psalm\Node\Expr\PartialApplication` node holding `f(...)` (`$call`) and the arguments as written (`$args`), never as a call with a `?` placeholder, so provider events only meet its first-class callable. `getCallArgs()` of `FunctionReturnTypeProviderEvent`, `MethodReturnTypeProviderEvent` and `MethodCapabilitiesProviderEvent`, and `getArgs()` of `DynamicFunctionStorageProviderEvent`, return `[]` for a first-class callable `f(...)`.
+- Psalm requires `psalm/plugin-phpunit` `^0.21 || ^0.22 || ^1.0` (0.21 is the first release built on `psalm/psalm-plugin-api` 0.4): a project requiring an older version (`^0.19`, `^0.20`) must raise it.
+- [BC] The refined return types of `count`, `sizeof`, `fgetcsv`, `get_called_class`, `get_parent_class`, `hrtime` and `mb_strtolower` now come from built-in return type providers, which, like those of other builtins, take precedence over plugin return type providers and over the return type of a stub declaring the function. A plugin or stub redefining the return type of one of these few functions is no longer used when Psalm infers one; Psalm's own types for them are usually more precise.
+- `Psalm\Context#$collect_mutations` is deprecated and has no effect: setting it no longer makes Psalm follow every method called on `$this`. Psalm itself has not set it since 3.1. It will be removed in a future version.
+- `Psalm\Type\Union#isSingle()` and `Psalm\Type\MutableUnion#isSingle()` are deprecated: they group the literals of a kind, so `1|2` and `A::class|B::class` are single and `getSingleAtomic()` returns only their first literal. Use `isSingleAtomic()` before `getSingleAtomic()`, and `allIntLiterals()`, `allStringLiterals()` or `allFloatLiterals()` for a union of literals. They will be removed in Psalm 8.
+- `Psalm\Type\Union#getKey()` and `Psalm\Type\MutableUnion#getKey()` are deprecated: use `getId()` to identify a type, and `Psalm\Type\Atomic#getKey()` for the slot of an atomic type in a union. They will be removed in Psalm 8.
+- [BC] `Psalm\Type\Atomic#getId()` no longer defaults to `getKey()`: a type extending `Atomic` directly must override `getId()`, or it throws a `LogicException`. A type extending one of Psalm's atomic types (`TString`, `TInt`, …) and overriding only `getKey()` now has the id of that type: override `getId()` along with `getKey()`.
+- [BC] `Psalm\Plugin\EventHandler\Event\AfterAnalysisEvent#getBuildInfo()` holds the keys of one CI service, the first one Psalm recognises, instead of a merge of every matching one. Values that are not known are left out instead of being `null`, `''` or, for a Travis CI build without a pull request, `'false'`: read its keys with `??`.
+- [BC] `Psalm\Type\Union#isBool()` and `Psalm\Type\MutableUnion#isBool()` return `true` when every member of the union is a `TBool`, like `isInt()` and `isString()`: `true` and `false` alone are now `bool` (previously only the `bool` type was). Psalm now reports `RedundantCast` for `(bool)` applied to `true` or `false`.
+
+- Backwards compatibility for the plugin API is now covered by a separate metapackage, [psalm/psalm-plugin-api](https://packagist.org/packages/psalm/psalm-plugin-api).  
+
+  This is a separate, empty metapackage: its major version will be bumped every time a breaking change occurs within Psalm's plugin API; minors will also be bumped when adding new features to Psalm's plugin API.  
+
+  Plugins, starting from the first stable release of v7, need to explicitly require a caret range (i.e. ^1, NOT 1.0.0) that package in order to avoid breaking changes during Psalm upgrades.  
+
+  Plugins that support v7 betas can already require `0.x` versions of the package.  
+
+  **All further breaking changes will only be listed in the readme of [psalm/psalm-plugin-api](https://packagist.org/packages/psalm/psalm-plugin-api)**. 
+
+- [BC] The signature of `Psalm\Codebase#methodExists` changed.
+- [BC] The parameters $calling_fq_class_name and $calling_method_id of Psalm\Codebase#classOrInterfaceExists() were removed and replaced with a single Psalm\Context|null parameter
+- [BC] The parameters $calling_fq_class_name and $calling_method_id of Psalm\Codebase#classOrInterfaceOrEnumExists() were removed and replaced with a single Psalm\Context|null parameter
+- [BC] The parameters $calling_fq_class_name and $calling_method_id of Psalm\Codebase#classExists() were removed and replaced with a single Psalm\Context|null parameter
+- [BC] The parameters $calling_fq_class_name and $calling_method_id of Psalm\Codebase#interfaceExists() were removed and replaced with a single Psalm\Context|null parameter
+- [BC] Property Psalm\Type\Atomic\TCallable#$is_pure was removed and replaced with an `$allowed_mutations` property
+- [BC] Property Psalm\Type\Atomic\TClosure#$is_pure was removed and replaced with an `$allowed_mutations` property
+- [BC] Property Psalm\Type\Atomic\CallableTrait#$is_pure was removed and replaced with an `$allowed_mutations` property
+- [BC] Method Psalm\Type\Atomic\TCallable#setIsPure() was removed and replaced with a `setAllowedMutations` method 
+- [BC] Method Psalm\Type\Atomic\TClosure#setIsPure() was removed and replaced with a `setAllowedMutations` method 
+- [BC] Method Psalm\Type\Atomic\CallableTrait#setIsPure() was removed and replaced with a `setAllowedMutations` method 
+- [BC] Property Psalm\Type\Atomic\TCallable#$value changed default value from NULL to 'callable'
+- [BC] The $value parameter of Psalm\Type\Atomic\TCallable#__construct() was removed
+- [BC] The $value parameter of Psalm\Type\Atomic\TClosure#__construct() was removed
+- [BC] Property $pure of `Psalm\Context`, `Psalm\Storage\FunctionLikeStorage` was removed and replaced with an `isPure()` method, reading from the new `$allowed_mutations` property.
+- [BC] Property $mutation_free of `Psalm\Context`, `Psalm\Storage\FunctionLikeStorage`, `Psalm\Storage\ClassLikeStorage` was removed and replaced with an `isMutationFree()` method, reading from the new `$allowed_mutations` property.
+- [BC] Property $external_mutation_free of of `Psalm\Context`, `Psalm\Storage\FunctionLikeStorage`, `Psalm\Storage\ClassLikeStorage` was removed and replaced with an `isExternalMutationFree()` method, reading from the new `$allowed_mutations` property.
+- [BC] Method signalMutationOnlyInferred() was added to interface Psalm\StatementsSource
+- [BC] Method signalMutation() was added to interface Psalm\StatementsSource
+
+- [BC] Taints are now *internally* represented by a bitmap (an integer), instead of an array of strings. Users can still use the usual string taint identifiers (including custom ones, which will be automatically registered by Psalm), but internally, the type of `Psalm\Type\TaintKind` taint types is now an integer.
+
+- [BC] The maximum number of usable taint *types* (including both native taints and custom taints) is now equal to 32 on 32-bit systems and 64 on 64-bit systems: this should be enough for the vast majority of usecases, if more taint types are needed, consider merging some taint types or using some native taint types.  
+
+- [BC] `Psalm\Plugin\EventHandler\AddTaintsInterface::addTaints` and `Psalm\Plugin\EventHandler\RemoveTaintsInterface::removeTaints` now must return an integer taint instead of an array of strings (see the new [taint documentation](https://psalm.dev/docs/security_analysis/custom_taint_sources/) for more info).  
+
+- [BC] The type of the `$taints` parameter of `Psalm\Codebase::addTaintSource` and  `Psalm\Codebase::addTaintSink` was changed to an integer
+
+- [BC] The `$code_location` parameter of `Psalm\Codebase::addTaintSource` and `Psalm\Codebase::addTaintSink` is now mandatory and was moved before the `$taints` parameter: the new signatures are `addTaintSource(Union $expr_type, string $taint_id, CodeLocation $code_location, int $taints = TaintKind::ALL_INPUT)` and `addTaintSink(string $taint_id, CodeLocation $code_location, int $taints = TaintKind::ALL_INPUT)`.
+
+- [BC] Method `Psalm\Internal\DataFlow\DataFlowNode::make` is now private: use one of the `getFor*` factory methods instead.
+
+- [BC] The signatures of `Psalm\Internal\DataFlow\DataFlowNode::getForMethodArgument` and `Psalm\Internal\DataFlow\DataFlowNode::getForMethodReturn` changed: the `$method_id` parameter was removed (the ID is now derived from the cased method ID), and the code location parameters were replaced with a mandatory `Psalm\Storage\FunctionLikeStorage $storage` parameter, from which the parameter/return type location is derived. For callables without a storage (builtin functions and language constructs, dynamic function calls and instantiations, callable objects, inherited or magic methods), use the new `getForCallableArg`/`getForCallableReturn` methods, which take a `$kind` and an explicit `?CodeLocation $location`.
+
+- The `Psalm\Internal\DataFlow\DataFlowNode::getForTaint`, `Psalm\Internal\DataFlow\DataFlowNode::getForPropertyFetch`, `Psalm\Internal\DataFlow\DataFlowNode::getForCallableArg` and `Psalm\Internal\DataFlow\DataFlowNode::getForCallableReturn` factory methods were added.
+
+- [BC] Type of property `Psalm\Storage\FunctionLikeParameter::$sinks` changed from `array|null` to `int`
+
+- [BC] Type of property `Psalm\Storage\FunctionLikeStorage::$taint_source_types` changed from `array` to `int`
+
+- [BC] Type of property `Psalm\Storage\FunctionLikeStorage::$added_taints` changed from `array` to `int`
+
+- [BC] Type of property `Psalm\Storage\FunctionLikeStorage::$removed_taints` changed from `array` to `int`
+
+- [BC] The `startScanningFiles`, `startAnalyzingFiles`, `startAlteringFiles` of `Psalm\Progress\Progress` and subclasses were removed and replaced with a new `startPhase` method, taking a `Psalm\Progress\Phase` enum case.
+
+- [BC] The `start` method was removed, use `expand`, instead; the progress is reset to 0 when changing the current phase.  
+
+- [BC] Method `doesTerminalSupportUtf8` of class `Psalm\Progress\Progress` became final
+
+- [BC] Method debug() of class Psalm\Progress\Progress changed from concrete to abstract
+
+- [BC] Method alterFileDone() of class Psalm\Progress\Progress changed from concrete to abstract
+
+- [BC] Method expand() of class Psalm\Progress\Progress changed from concrete to abstract
+
+- [BC] Method taskDone() of class Psalm\Progress\Progress changed from concrete to abstract
+
+- [BC] Method finish() of class Psalm\Progress\Progress changed from concrete to abstract
+
+- [BC] `Psalm\Config::loadFromXMLFile()` throws a `Psalm\Exception\ConfigException` instead of an `InvalidArgumentException` when the file can't be read or is empty, so the CLI reports it as a config error rather than a crash.
+- [BC] The return type of Psalm\Type::getListAtomic() changed from Psalm\Type\Atomic\TKeyedArray to the non-covariant Psalm\Type\Atomic\TKeyedArray|Psalm\Type\Atomic\TArray
+
+- [BC] The return type of Psalm\Type::getListAtomic() changed from Psalm\Type\Atomic\TKeyedArray to Psalm\Type\Atomic\TKeyedArray|Psalm\Type\Atomic\TArray
+
+- [BC] The return type of Psalm\Type::getNonEmptyListAtomic() changed from Psalm\Type\Atomic\TKeyedArray to the non-covariant Psalm\Type\Atomic\TKeyedArray|Psalm\Type\Atomic\TArray
+
+- [BC] The return type of Psalm\Type::getNonEmptyListAtomic() changed from Psalm\Type\Atomic\TKeyedArray to Psalm\Type\Atomic\TKeyedArray|Psalm\Type\Atomic\TArray
+
+- [BC] Class Psalm\Type\Atomic\TKeyedArray became final
+
+- [BC] The keys of `Psalm\Storage\ClassLikeStorage::$template_type_extends_count` and of the internal `$template_extended_offsets` are the lowercase name of the parent class, interface or trait, as the keys of `$template_type_implements_count` and `$template_type_uses_count` already were, instead of its name as written in the `@extends`, `@implements` or `@use` tag.
+- [BC] Class Psalm\Type\Atomic\TKeyedArray can only be created using the new `make` or `makeCallable` factory methods, the constructor was rendered private.  
+
+- [BC] `new Psalm\Type\Atomic\TNamedObject($name, true)` is the late static type of the analysed code (`$this`, `static::class`), bound already (`$is_static_resolved`): a method call no longer binds it to the object the method is called on. Build the `X&static` of a method signature with `(new TNamedObject($name))->setIsStatic(true, false)`.
+
+- [BC] Class Psalm\Type\Atomic\TCallableKeyedArray has been deleted, and replaced with a new `is_callable` flag in Psalm\Type\Atomic\TKeyedArray
+
+- [BC] Class Psalm\Type\Atomic\TCallableInterface has been deleted, use `\Psalm\Type\Atomic::isCallableType()` instead
+
+- `MissingPureAnnotation`, `MissingImmutableAnnotation`, `MissingAbstractPureAnnotation` and `MissingInterfaceImmutableAnnotation` are suggestions that are off by default: they are only reported with the new config attribute `suggestPurityAnnotations="true"` (`Psalm\Config#$suggest_purity_annotations`), and their `ERROR_LEVEL` is now `-2` (feature-specific errors). Capability checks are unchanged (they use declared annotations only), and taint analysis still uses the purity it infers for unannotated code. `psalm --alter --issues=MissingPureAnnotation` and `--issues=MissingImmutableAnnotation` work without the attribute. If your baseline contains these issues, either set the attribute, or run `--update-baseline` to drop their entries (`UnusedBaselineEntry` reports them otherwise). A `@psalm-suppress` of one of them, or a nested `<errorLevel>` handler for it, is reported as unused while the attribute is off (`UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression`).
+
+## Removed
+
+- Psalm no longer requires `psalm/plugin-sabre-event` nor enables it for projects requiring `sabre/event`: sabre/event 5.1.1 and later declare the same generic types. A config listing `Psalm\SabreEventPlugin\Plugin` needs the plugin installed (`composer require --dev psalm/plugin-sabre-event`), or the entry removed.
+
+- [BC] Constant Psalm\Type\Atomic\TKeyedArray::NAME_ARRAY was removed
+
+- [BC] Constant Psalm\Type\Atomic\TKeyedArray::NAME_LIST was removed
+
+- [BC] Psalm\Type\Atomic\TKeyedArray#__construct() was made private
+
 # Upgrading from Psalm 5 to Psalm 6
 ## Changed
 

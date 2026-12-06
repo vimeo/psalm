@@ -6,24 +6,23 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Context;
-use Psalm\Exception\DocblockParseException;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
-use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\UnnecessaryVarAnnotation;
+use Psalm\Issue\DeprecatedSyntax;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Union;
 
 use function array_values;
 
@@ -37,91 +36,43 @@ final class YieldAnalyzer
         PhpParser\Node\Expr\Yield_ $stmt,
         Context $context,
     ): bool {
+        self::checkGeneratorConstructorOrDestructor($statements_analyzer, $stmt);
+
         $doc_comment = $stmt->getDocComment();
 
-        $var_comments = [];
         $var_comment_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
 
         if ($doc_comment) {
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $doc_comment,
-                    $statements_analyzer,
-                    $statements_analyzer->getAliases(),
-                );
-            } catch (DocblockParseException $e) {
-                IssueBuffer::maybeAdd(
-                    new InvalidDocblock(
-                        $e->getMessage(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                );
-            }
+            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
 
             foreach ($var_comments as $var_comment) {
                 if (!$var_comment->type) {
                     continue;
                 }
 
-                $comment_type = TypeExpander::expandUnion(
-                    $codebase,
+                [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
+                    $statements_analyzer,
+                    $var_comment,
                     $var_comment->type,
-                    $context->self,
-                    $context->self ? new TNamedObject($context->self) : null,
-                    $statements_analyzer->getParentFQCLN(),
+                    $context,
                 );
-
-                $type_location = null;
-
-                if ($var_comment->type_start
-                    && $var_comment->type_end
-                    && $var_comment->line_number
-                ) {
-                    $type_location = new DocblockTypeLocation(
-                        $statements_analyzer,
-                        $var_comment->type_start,
-                        $var_comment->type_end,
-                        $var_comment->line_number,
-                    );
-                }
 
                 if (!$var_comment->var_id) {
                     $var_comment_type = $comment_type;
                     continue;
                 }
 
-                if ($codebase->find_unused_variables
-                    && $type_location
-                    && isset($context->vars_in_scope[$var_comment->var_id])
-                    && $context->vars_in_scope[$var_comment->var_id]->getId() === $comment_type->getId()
-                ) {
-                    $project_analyzer = $statements_analyzer->getProjectAnalyzer();
-
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['UnnecessaryVarAnnotation'])
-                    ) {
-                        FileManipulationBuffer::addVarAnnotationToRemove($type_location);
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            new UnnecessaryVarAnnotation(
-                                'The @var annotation for ' . $var_comment->var_id . ' is unnecessary',
-                                $type_location,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                            true,
-                        );
-                    }
-                }
-
-                if (isset($context->vars_in_scope[$var_comment->var_id])) {
-                    $comment_type = $comment_type->setParentNodes(
-                        $context->vars_in_scope[$var_comment->var_id]->parent_nodes,
-                    );
-                }
-
-                $context->vars_in_scope[$var_comment->var_id] = $comment_type;
+                AssignmentAnalyzer::setVarTypeFromDocblock(
+                    $statements_analyzer,
+                    $var_comment,
+                    $var_comment->var_id,
+                    $comment_type,
+                    $type_location,
+                    $context,
+                    true,
+                );
             }
         }
 
@@ -131,6 +82,13 @@ final class YieldAnalyzer
                 return false;
             }
             $context->inside_call = false;
+
+            self::taintGenerator(
+                $statements_analyzer,
+                $context,
+                $statements_analyzer->node_data->getType($stmt->key),
+                'arraykey-assignment',
+            );
         }
 
         if ($stmt->value) {
@@ -139,6 +97,13 @@ final class YieldAnalyzer
                 return false;
             }
             $context->inside_call = false;
+
+            self::taintGenerator(
+                $statements_analyzer,
+                $context,
+                $statements_analyzer->node_data->getType($stmt->value),
+                'arrayvalue-assignment',
+            );
 
             if ($var_comment_type) {
                 $expression_type = $var_comment_type;
@@ -157,7 +122,7 @@ final class YieldAnalyzer
             if (!$expression_atomic_type instanceof TNamedObject) {
                 continue;
             }
-            if (!$codebase->classlikes->classOrInterfaceExists($expression_atomic_type->value)) {
+            if (!$codebase->classlikes->classOrInterfaceExists($expression_atomic_type->value, null, $context)) {
                 continue;
             }
 
@@ -209,6 +174,7 @@ final class YieldAnalyzer
                     $expression_atomic_type,
                     $classlike_storage,
                     $declaring_classlike_storage,
+                    false,
                 );
             }
 
@@ -217,6 +183,17 @@ final class YieldAnalyzer
                 $yield_candidate_type,
                 $codebase,
             );
+        }
+
+        foreach ([$stmt->key, $stmt->value] as $yielded_expr) {
+            if ($yielded_expr !== null) {
+                ObjectHandOffAnalyzer::forgetFreshness(
+                    $statements_analyzer,
+                    $context,
+                    $yielded_expr,
+                    $statements_analyzer->node_data->getType($yielded_expr),
+                );
+            }
         }
 
         if ($yield_type) {
@@ -260,6 +237,147 @@ final class YieldAnalyzer
             }
         }
 
+        self::taintYieldResult($statements_analyzer, $context, $stmt);
+
         return true;
+    }
+
+    /**
+     * The value of a yield expression is what is sent to the generator (see TaintFlowGraph::linkGeneratorSends())
+     */
+    private static function taintYieldResult(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Yield_ $stmt,
+    ): void {
+        $sent_node = self::getSentNode($statements_analyzer, $context);
+        $yield_type = $statements_analyzer->node_data->getType($stmt);
+
+        if (!$sent_node || !$yield_type || !$statements_analyzer->taint_flow_graph) {
+            return;
+        }
+
+        $yield_node = DataFlowNode::getForAssignment('yield', new CodeLocation($statements_analyzer, $stmt));
+
+        $statements_analyzer->taint_flow_graph->addNode($yield_node);
+        $statements_analyzer->taint_flow_graph->addPath($sent_node, $yield_node, '=');
+
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $yield_type->addParentNodes([$yield_node->id => $yield_node]),
+        );
+    }
+
+    /**
+     * What is sent to a generator delegating to another (`yield from`) is sent to the latter
+     */
+    public static function taintDelegatedSends(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Union $delegate_type,
+    ): void {
+        $sent_node = self::getSentNode($statements_analyzer, $context);
+
+        if (!$sent_node || !$delegate_type->parent_nodes || !$statements_analyzer->taint_flow_graph) {
+            return;
+        }
+
+        $statements_analyzer->taint_flow_graph->addGeneratorSend($sent_node, $delegate_type->parent_nodes);
+    }
+
+    /**
+     * The node of what is sent to the generators of the function-like analyzed, recorded in the taint graph
+     */
+    private static function getSentNode(StatementsAnalyzer $statements_analyzer, Context $context): ?DataFlowNode
+    {
+        $graph = $statements_analyzer->taint_flow_graph;
+        $source = $statements_analyzer->getSource();
+
+        if (!$graph || !$source instanceof FunctionLikeAnalyzer) {
+            return null;
+        }
+
+        $storage = $source->getFunctionLikeStorage($statements_analyzer);
+
+        if (!$storage->location) {
+            return null;
+        }
+
+        $cased_method_id = self::getCasedGeneratorId($source, $context);
+
+        $sent_node = DataFlowNode::getForGeneratorSend($cased_method_id, $storage);
+
+        $graph->addNode($sent_node);
+        $graph->addGenerator(DataFlowNode::getForMethodReturn($cased_method_id, $storage), $sent_node);
+
+        return $sent_node;
+    }
+
+    /**
+     * What a generator yields flows into what it returns, which a foreach iterates over (see ForeachAnalyzer)
+     *
+     * @param 'arraykey-assignment'|'arrayvalue-assignment'|'yield-from' $path_type
+     */
+    public static function taintGenerator(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ?Union $yielded_type,
+        string $path_type,
+    ): void {
+        $source = $statements_analyzer->getSource();
+
+        if (!$statements_analyzer->data_flow_graph
+            || !$yielded_type
+            || !$yielded_type->parent_nodes
+            || !$source instanceof FunctionLikeAnalyzer
+        ) {
+            return;
+        }
+
+        $storage = $source->getFunctionLikeStorage($statements_analyzer);
+
+        if (!$storage->location) {
+            return;
+        }
+
+        $generator_node = DataFlowNode::getForMethodReturn(self::getCasedGeneratorId($source, $context), $storage);
+
+        $statements_analyzer->data_flow_graph->addNode($generator_node);
+
+        foreach ($yielded_type->parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph->addPath($parent_node, $generator_node, $path_type);
+        }
+    }
+
+    /**
+     * The id of the function-like a generator is returned by: the body of a method of a trait is analyzed as one
+     * of each class using it (see FunctionLikeAnalyzer::getBodyMethodId())
+     */
+    private static function getCasedGeneratorId(FunctionLikeAnalyzer $source, Context $context): string
+    {
+        return $source->getSource() instanceof TraitAnalyzer
+            ? $source->getCorrectlyCasedMethodId($context->self)
+            : $source->getCorrectlyCasedMethodId();
+    }
+
+    public static function checkGeneratorConstructorOrDestructor(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Yield_|PhpParser\Node\Expr\YieldFrom $stmt,
+    ): void {
+        $method_name = MethodAnalyzer::getConstructorOrDestructorName($statements_analyzer);
+
+        if ($method_name !== null) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedSyntax(
+                    PhpDeprecations::getDeprecatedSinceMessage(
+                        'Making ' . $method_name . '() a generator',
+                        8_06_00,
+                        null,
+                    ),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 }

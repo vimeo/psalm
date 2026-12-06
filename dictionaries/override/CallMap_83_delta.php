@@ -28,14 +28,14 @@ return array (
         'timezone' => 'DateTimeZone|IntlTimeZone|null|string',
       ),
     ),
-    'dateinterval::createfromdatestring' =>
+    'dateinterval::createfromdatestring' => 
     array (
-      'old' =>
+      'old' => 
       array (
         0 => 'DateInterval|false',
         'datetime' => 'string',
       ),
-      'new' =>
+      'new' => 
       array (
         0 => 'DateInterval',
         'datetime' => 'string',
@@ -275,7 +275,7 @@ return array (
         0 => 'bool|null',
         'start' => 'int|string',
         'end' => 'int|string',
-        'callback' => 'callable(int, int, int):void',
+        'callback' => 'callable[impure](int, int, int):void',
         'type=' => 'int',
       ),
       'new' => 
@@ -283,7 +283,7 @@ return array (
         0 => 'bool',
         'start' => 'int|string',
         'end' => 'int|string',
-        'callback' => 'callable(int, int, int):void',
+        'callback' => 'callable[impure](int, int, int):void',
         'type=' => 'int',
       ),
     ),
@@ -365,6 +365,21 @@ return array (
       array (
         0 => 'true',
         '&array' => 'array<array-key, mixed>',
+      ),
+    ),
+    'odbc_autocommit' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool|int',
+        'odbc' => 'resource',
+        'enable=' => 'bool',
+      ),
+      'new' => 
+      array (
+        0 => 'bool|int',
+        'odbc' => 'resource',
+        'enable=' => 'bool|null',
       ),
     ),
     'pg_close' => 
@@ -465,28 +480,41 @@ return array (
       'old' => 
       array (
         0 => 'bool',
-        'open' => 'callable(string, string):bool',
-        'close=' => 'callable():bool',
-        'read=' => 'callable(string):string',
-        'write=' => 'callable(string, string):bool',
-        'destroy=' => 'callable(string):bool',
-        'gc=' => 'callable(string):bool',
-        'create_sid=' => 'callable():string',
-        'validate_sid=' => 'callable(string):bool',
-        'update_timestamp=' => 'callable(string):bool',
+        'open' => 'callable[impure](string, string):bool',
+        'close=' => 'callable[impure]():bool',
+        'read=' => 'callable[impure](string):string',
+        'write=' => 'callable[impure](string, string):bool',
+        'destroy=' => 'callable[impure](string):bool',
+        'gc=' => 'callable[impure](string):bool',
+        'create_sid=' => 'callable[impure]():string',
+        'validate_sid=' => 'callable[impure](string):bool',
+        'update_timestamp=' => 'callable[impure](string):bool',
       ),
       'new' => 
       array (
         0 => 'bool',
-        'open' => 'callable(string, string):bool',
-        'close=' => 'callable():bool',
-        'read=' => 'callable(string):string',
-        'write=' => 'callable(string, string):bool',
-        'destroy=' => 'callable(string):bool',
-        'gc=' => 'callable(string):bool',
-        'create_sid=' => 'callable():string|null',
-        'validate_sid=' => 'callable(string):bool|null',
-        'update_timestamp=' => 'callable(string):bool|null',
+        'open' => 'callable[impure](string, string):bool',
+        'close=' => 'callable[impure]():bool',
+        'read=' => 'callable[impure](string):string',
+        'write=' => 'callable[impure](string, string):bool',
+        'destroy=' => 'callable[impure](string):bool',
+        'gc=' => 'callable[impure](string):bool',
+        'create_sid=' => 'callable[impure]():string|null',
+        'validate_sid=' => 'callable[impure](string):bool|null',
+        'update_timestamp=' => 'callable[impure](string):bool|null',
+      ),
+    ),
+    'snmp_set_quick_print' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'enable' => 'bool',
+      ),
+      'new' => 
+      array (
+        0 => 'true',
+        'enable' => 'bool',
       ),
     ),
     'srand' => 

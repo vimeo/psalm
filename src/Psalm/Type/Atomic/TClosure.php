@@ -8,7 +8,9 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
@@ -16,30 +18,59 @@ use Psalm\Type\Union;
  * Represents a closure where we know the return type and params
  *
  * @psalm-immutable
+ * @api
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class TClosure extends TNamedObject
 {
     use CallableTrait;
 
     /**
+     * @psalm-pure
+     */
+    #[Override]
+    public function isCallableType(): bool
+    {
+        return true;
+    }
+    
+    /**
      * @param list<FunctionLikeParameter> $params
      * @param array<string, bool> $byref_uses
+     * @param CapabilitySet|Union $purity A capability set or a purity type (see {@see CallableTrait::$purity})
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
+     * @param ?non-empty-lowercase-string $callable_id The id of the underlying function/method, when
+     *                                        known (e.g. for a first-class callable `foo(...)`). It doesn't
+     *                                        change how the type reads, but it keeps closures made from
+     *                                        different functions apart. It is used to re-dispatch taint
+     *                                        sinks/sources on invocation, and to infer the templates of a
+     *                                        generic function or method there.
+     * @param array<string, non-empty-list<string>> $byref_use_scopes For a name of $byref_uses, the scopes whose
+     *                                  variable it is (see
+     *                                  {@see \Psalm\Internal\Analyzer\ClosureAnalyzer::getByRefUseScopes()}); a
+     *                                  name without scopes is taken to be a variable of any scope
+     * @param array<string, Union> $byref_use_types For a name of $byref_uses, what the closure may leave in the
+     *                                  variable when it returns
+     * @param array<string, Union> $byref_use_creation_types For a name of $byref_uses, the type of the variable once
+     *                                  the closure is created
      */
     public function __construct(
-        string $value = 'callable',
         ?array $params = null,
         ?Union $return_type = null,
-        ?bool $is_pure = null,
+        int|Union $purity = Capabilities::ALL,
         public array $byref_uses = [],
         array $extra_types = [],
         bool $from_docblock = false,
+        public ?string $callable_id = null,
+        public array $byref_use_scopes = [],
+        public array $byref_use_types = [],
+        public array $byref_use_creation_types = [],
     ) {
         $this->params = $params;
         $this->return_type = $return_type;
-        $this->is_pure = $is_pure;
+        $this->purity = self::purityFrom($purity);
         parent::__construct(
-            $value,
+            'Closure',
             false,
             false,
             $extra_types,
@@ -47,11 +78,53 @@ final class TClosure extends TNamedObject
         );
     }
 
+    /**
+     * Closures made from different functions or methods are kept apart, though their types read the same
+     */
+    #[Override]
+    public function getKey(bool $include_extra = true): string
+    {
+        $key = $this->getPurityString() . $this->getParamString() . $this->getReturnTypeString();
+
+        return $this->callable_id === null ? $key : $key . '#' . $this->callable_id;
+    }
+
+    #[Override]
+    public function equals(Atomic $other_type, bool $ensure_source_equality): bool
+    {
+        return $other_type instanceof self
+            && $this->callable_id === $other_type->callable_id
+            && parent::equals($other_type, $ensure_source_equality);
+    }
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toPhpString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        int $analysis_php_version_id,
+    ): string {
+        return $this->addNativeIntersectionTypes(
+            Type::getStringFromFQCLN($this->value, $namespace, $aliased_classes, $this_class, true),
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $analysis_php_version_id,
+        );
+    }
+
     #[Override]
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
         // it can, if it's just 'Closure'
-        return $this->params === null && $this->return_type === null && $this->is_pure === null;
+        return $this->params === null
+            && $this->return_type === null
+            && $this->hasFixedPurity()
+            && $this->getCapabilities() === Capabilities::ALL
+            && $this->canExpressIntersectionTypesInPhp($analysis_php_version_id);
     }
 
     /**
@@ -68,12 +141,16 @@ final class TClosure extends TNamedObject
             return $this;
         }
         return new static(
-            $this->value,
             $replaced[0] ?? $this->params,
             $replaced[1] ?? $this->return_type,
-            $this->is_pure,
+            $replaced[2] ?? $this->purity,
             $this->byref_uses,
             $intersection ?? $this->extra_types,
+            $this->from_docblock,
+            $this->callable_id,
+            $this->byref_use_scopes,
+            $this->byref_use_types,
+            $this->byref_use_creation_types,
         );
     }
 
@@ -121,12 +198,16 @@ final class TClosure extends TNamedObject
             return $this;
         }
         return new static(
-            $this->value,
             $replaced[0] ?? $this->params,
             $replaced[1] ?? $this->return_type,
-            $this->is_pure,
+            $replaced[2] ?? $this->purity,
             $this->byref_uses,
             $intersection ?? $this->extra_types,
+            $this->from_docblock,
+            $this->callable_id,
+            $this->byref_use_scopes,
+            $this->byref_use_types,
+            $this->byref_use_creation_types,
         );
     }
 

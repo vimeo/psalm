@@ -3,52 +3,34 @@ name: Run unit tests on Windows
 on:
   push:
   pull_request:
-  # dispatched by the build-stubs workflow after it pushes the files composer build regenerates, which doesn't
-  # trigger pushes
+  # dispatched by bin/ci/apply-queued-changes.php after merging, which doesn't trigger pushes
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request or a branch cancels its previous run: the newest commit's run tests the older ones too.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  chunk-matrix:
-    permissions:
-      contents: none
-    name: Generate Chunk Matrix
-
-    runs-on: ubuntu-latest
-    env:
-      CHUNK_COUNT: 8
-
-    outputs:
-      count: ${{ steps.chunk-matrix.outputs.count }}
-      chunks: ${{ steps.chunk-matrix.outputs.chunks }}
-
-    steps:
-      - id: chunk-matrix
-        name: Generates the Chunk Matrix
-        run: |
-          echo "count=$(php -r 'echo json_encode([ ${{ env.CHUNK_COUNT }} ]);')" >> $GITHUB_OUTPUT
-          echo "chunks=$(php -r 'echo json_encode(range(1, ${{ env.CHUNK_COUNT }} ));')" >> $GITHUB_OUTPUT
-        shell: bash
-
   tests:
     name: "Unit Tests - ${{ matrix.chunk }}"
 
     runs-on: windows-latest
-    needs:
-      - chunk-matrix
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
       matrix:
-        count: ${{ fromJson(needs.chunk-matrix.outputs.count) }}
-        chunk: ${{ fromJson(needs.chunk-matrix.outputs.chunks) }}
+        # more runners than on Linux (8): the tests take about a quarter longer on Windows
+        count: [12]
+        chunk: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
     env:
       CHUNK_COUNT: "${{ matrix.count }}"
       CHUNK_NUMBER: "${{ matrix.chunk }}"
-      PARALLEL_PROCESSES: 4
 
     steps:
       - name: Set git to use LF
@@ -57,11 +39,12 @@ jobs:
           git config --global core.eol lf
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@7c071dfe9dc99bdf297fa79cb49ea005b9fcadbc # v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
-          php-version: '8.5'
+          php-version: '8.6'
           #ini-values: zend.assertions=1, assert.exception=1, opcache.enable_cli=1, opcache.jit=function, opcache.jit_buffer_size=512M
-          ini-values: zend.assertions=1, assert.exception=1, opcache.enable_cli=1, opcache.jit=off
+          # Windows workers share OPcache; cached final classes bypass BypassFinals' source rewriting.
+          ini-values: zend.assertions=1, assert.exception=1, opcache.enable_cli=0, opcache.jit=off
           tools: composer:v2
           coverage: none
           #extensions: none, curl, dom, filter, intl, json, libxml, mbstring, openssl, opcache, pcre, phar, reflection, simplexml, spl, tokenizer, xml, xmlwriter
@@ -107,5 +90,6 @@ jobs:
       - name: Generate test suits
         run: php bin/ci/generate_testsuites.php $env:CHUNK_COUNT
 
+      # --order-by=default: see bin/ci/tests-github-actions.sh
       - name: Run unit tests
-        run: vendor/bin/paratest --processes=$env:PARALLEL_PROCESSES --testsuite=chunk_$env:CHUNK_NUMBER --log-junit build/phpunit/phpunit.xml
+        run: vendor/bin/paratest --max-batch-size=1 --processes=$env:NUMBER_OF_PROCESSORS --order-by=default --testsuite=chunk_$env:CHUNK_NUMBER --log-junit build/phpunit/phpunit.xml

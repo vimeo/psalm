@@ -357,7 +357,7 @@ return array (
   array (
     0 => 'mixed',
     'key' => 'string',
-    'callback' => 'callable(string):mixed',
+    'callback' => 'callable[impure](string):mixed',
     'ttl=' => 'int',
   ),
   'apcu_exists' => 
@@ -694,7 +694,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(array-key, array-key):int|callable(int, int):int|callable(string, string):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](array-key, array-key):int|callable[impure](int, int):int|callable[impure](string, string):int',
   ),
   'array_diff_uassoc\'1' => 
   array (
@@ -702,14 +702,14 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_diff_ukey' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(array-key, array-key):int|callable(int, int):int|callable(string, string):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](array-key, array-key):int|callable[impure](int, int):int|callable[impure](string, string):int',
   ),
   'array_diff_ukey\'1' => 
   array (
@@ -717,8 +717,8 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_fill' => 
   array (
@@ -737,14 +737,14 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    'callback=' => 'callable(mixed, array-key=):mixed|null',
+    'callback=' => 'callable[impure](mixed, array-key=):mixed|null',
     'mode=' => 'int',
   ),
   'array_find_key' => 
   array (
     0 => 'array-key|null',
     'array' => 'array<array-key, mixed>',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'array_flip' => 
   array (
@@ -773,7 +773,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(array-key, array-key):int|callable(int, int):int|callable(string, string):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](array-key, array-key):int|callable[impure](int, int):int|callable[impure](string, string):int',
   ),
   'array_intersect_uassoc\'1' => 
   array (
@@ -781,14 +781,14 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_intersect_ukey' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(array-key, array-key):int|callable(int, int):int|callable(string, string):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](array-key, array-key):int|callable[impure](int, int):int|callable[impure](string, string):int',
   ),
   'array_intersect_ukey\'1' => 
   array (
@@ -796,8 +796,8 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_key_exists' => 
   array (
@@ -825,7 +825,7 @@ return array (
   'array_map' => 
   array (
     0 => 'array<array-key, mixed>',
-    'callback' => 'callable|null',
+    'callback' => 'callable[impure]|null',
     'array' => 'array<array-key, mixed>',
     '...arrays=' => 'array<array-key, mixed>',
   ),
@@ -883,7 +883,7 @@ return array (
   array (
     0 => 'mixed',
     'array' => 'array<array-key, mixed>',
-    'callback' => 'callable(mixed, mixed):mixed',
+    'callback' => 'callable[impure](mixed, mixed):mixed',
     'initial=' => 'mixed',
   ),
   'array_replace' => 
@@ -941,7 +941,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_udiff\'1' => 
   array (
@@ -949,14 +949,14 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_udiff_assoc' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_udiff_assoc\'1' => 
   array (
@@ -964,16 +964,16 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_udiff_uassoc' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
     'arr2' => 'array<array-key, mixed>',
-    'value_compare_func' => 'callable(mixed, mixed):int',
-    'key_compare_func' => 'callable(array-key, array-key):int|callable(int, int):int|callable(string, string):int',
+    'value_compare_func' => 'callable[impure](mixed, mixed):int',
+    'key_compare_func' => 'callable[impure](array-key, array-key):int|callable[impure](int, int):int|callable[impure](string, string):int',
   ),
   'array_udiff_uassoc\'1' => 
   array (
@@ -981,15 +981,15 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    'arg5' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    'arg5' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_uintersect' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_uintersect\'1' => 
   array (
@@ -997,14 +997,14 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_uintersect_assoc' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
-    '...rest' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    '...rest' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_uintersect_assoc\'1' => 
   array (
@@ -1012,16 +1012,16 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure]',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_uintersect_uassoc' => 
   array (
     0 => 'array<array-key, mixed>',
     'array' => 'array<array-key, mixed>',
     'arr2' => 'array<array-key, mixed>',
-    'value_compare_func' => 'callable(mixed, mixed):int',
-    'key_compare_func' => 'callable(array-key, array-key):int|callable(int, int):int|callable(string, string):int',
+    'value_compare_func' => 'callable[impure](mixed, mixed):int',
+    'key_compare_func' => 'callable[impure](array-key, array-key):int|callable[impure](int, int):int|callable[impure](string, string):int',
   ),
   'array_uintersect_uassoc\'1' => 
   array (
@@ -1029,9 +1029,9 @@ return array (
     'array' => 'array<array-key, mixed>',
     'rest' => 'array<array-key, mixed>',
     'arr3' => 'array<array-key, mixed>',
-    'arg4' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    'arg5' => 'array<array-key, mixed>|callable(mixed, mixed):int',
-    '...rest=' => 'array<array-key, mixed>|callable(mixed, mixed):int',
+    'arg4' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    'arg5' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
+    '...rest=' => 'array<array-key, mixed>|callable[impure](mixed, mixed):int',
   ),
   'array_unique' => 
   array (
@@ -1054,28 +1054,28 @@ return array (
   array (
     0 => 'true',
     '&array' => 'array<array-key, mixed>',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'array_walk\'1' => 
   array (
     0 => 'bool',
     '&rw array' => 'object',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'array_walk_recursive' => 
   array (
     0 => 'true',
     '&array' => 'array<array-key, mixed>',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'array_walk_recursive\'1' => 
   array (
     0 => 'bool',
     '&rw array' => 'object',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'arrayaccess::offsetexists' => 
@@ -1190,12 +1190,12 @@ return array (
   'arrayiterator::uasort' => 
   array (
     0 => 'true',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'arrayiterator::uksort' => 
   array (
     0 => 'true',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'arrayiterator::unserialize' => 
   array (
@@ -1299,12 +1299,12 @@ return array (
   'arrayobject::uasort' => 
   array (
     0 => 'true',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'arrayobject::uksort' => 
   array (
     0 => 'true',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'arrayobject::unserialize' => 
   array (
@@ -1336,7 +1336,7 @@ return array (
   'assert' => 
   array (
     0 => 'bool',
-    'assertion' => 'bool|int|string',
+    'assertion' => 'mixed',
     'description=' => 'Throwable|null|string',
   ),
   'assert_options' => 
@@ -1704,7 +1704,7 @@ return array (
   array (
     0 => 'string',
     'domain' => 'string',
-    'codeset' => 'null|string',
+    'codeset=' => 'null|string',
   ),
   'bindec' => 
   array (
@@ -1715,7 +1715,7 @@ return array (
   array (
     0 => 'string',
     'domain' => 'string',
-    'directory' => 'null|string',
+    'directory=' => 'null|string',
   ),
   'birdstep_autocommit' => 
   array (
@@ -1974,13 +1974,13 @@ return array (
   'call_user_func' => 
   array (
     0 => 'false|mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     '...args=' => 'mixed',
   ),
   'call_user_func_array' => 
   array (
     0 => 'false|mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'args' => 'list<mixed>',
   ),
   'call_user_method' => 
@@ -2002,7 +2002,7 @@ return array (
   array (
     0 => 'void',
     'iterator' => 'Iterator',
-    'callback' => 'callable(mixed, mixed=, mixed=):bool',
+    'callback' => 'callable[impure](mixed, mixed=, mixed=):bool',
   ),
   'callbackfilteriterator::accept' => 
   array (
@@ -2352,14 +2352,14 @@ return array (
   ),
   'closure::bind' => 
   array (
-    0 => 'Closure|null',
-    'closure' => 'Closure',
+    0 => 'Closure[impure]|null',
+    'closure' => 'Closure[impure]',
     'newThis' => 'null|object',
     'newScope=' => 'null|object|string',
   ),
   'closure::bindto' => 
   array (
-    0 => 'Closure|null',
+    0 => 'Closure[impure]|null',
     'newThis' => 'null|object',
     'newScope=' => 'null|object|string',
   ),
@@ -2371,8 +2371,8 @@ return array (
   ),
   'closure::fromcallable' => 
   array (
-    0 => 'Closure',
-    'callback' => 'callable',
+    0 => 'Closure[impure]',
+    'callback' => 'callable[impure]',
   ),
   'clusterobj::converttostring' => 
   array (
@@ -2635,7 +2635,7 @@ return array (
   array (
     0 => 'mixed',
     'root' => 'CommonMark\\Node',
-    'handler' => 'callable',
+    'handler' => 'callable[impure]',
   ),
   'commonmark\\interfaces\\ivisitable::accept' => 
   array (
@@ -2829,12 +2829,12 @@ return array (
   ),
   'componere\\definition::getclosure' => 
   array (
-    0 => 'Closure',
+    0 => 'Closure[impure]',
     'name' => 'string',
   ),
   'componere\\definition::getclosures' => 
   array (
-    0 => 'array<array-key, Closure>',
+    0 => 'array<array-key, Closure[impure]>',
   ),
   'componere\\definition::isregistered' => 
   array (
@@ -2871,12 +2871,12 @@ return array (
   ),
   'componere\\patch::getclosure' => 
   array (
-    0 => 'Closure',
+    0 => 'Closure[impure]',
     'name' => 'string',
   ),
   'componere\\patch::getclosures' => 
   array (
-    0 => 'array<array-key, Closure>',
+    0 => 'array<array-key, Closure[impure]>',
   ),
   'componere\\patch::isapplied' => 
   array (
@@ -5047,6 +5047,11 @@ return array (
     'multi_handle' => 'CurlMultiHandle',
     '&w still_running' => 'int',
   ),
+  'curl_multi_get_handles' => 
+  array (
+    0 => 'list<CurlHandle>',
+    'multi_handle' => 'CurlMultiHandle',
+  ),
   'curl_multi_getcontent' => 
   array (
     0 => 'null|string',
@@ -5102,7 +5107,7 @@ return array (
     0 => 'bool',
     'handle' => 'CurlHandle',
     'option' => 'int',
-    'value' => 'callable|mixed',
+    'value' => 'callable[impure]|mixed',
   ),
   'curl_setopt_array' => 
   array (
@@ -5301,7 +5306,7 @@ return array (
   ),
   'date_interval_create_from_date_string' => 
   array (
-    0 => 'DateInterval',
+    0 => 'DateInterval|false',
     'datetime' => 'string',
   ),
   'date_interval_format' => 
@@ -5519,7 +5524,7 @@ return array (
   ),
   'dateinterval::__set_state' => 
   array (
-    0 => 'DateInterval',
+    0 => 'static',
     'array' => 'array<array-key, mixed>',
   ),
   'dateinterval::__wakeup' => 
@@ -5694,19 +5699,10 @@ return array (
   array (
     0 => 'array{error_count: int, errors: array<int, string>, warning_count: int, warnings: array<int, string>}|false',
   ),
-  'datetimeinterface::__serialize' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'datetimeinterface::__unserialize' => 
-  array (
-    0 => 'void',
-    'data' => 'array<array-key, mixed>',
-  ),
   'datetimeinterface::diff' => 
   array (
     0 => 'DateInterval',
-    'datetime2' => 'DateTimeInterface',
+    'targetObject' => 'DateTimeInterface',
     'absolute=' => 'bool',
   ),
   'datetimeinterface::format' => 
@@ -5733,7 +5729,7 @@ return array (
   ),
   'datetimezone::__set_state' => 
   array (
-    0 => 'DateTimeZone',
+    0 => 'static',
     'array' => 'array<array-key, mixed>',
   ),
   'datetimezone::__wakeup' => 
@@ -6094,26 +6090,26 @@ return array (
   'dba_close' => 
   array (
     0 => 'void',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_delete' => 
   array (
     0 => 'bool',
     'key' => 'array<array-key, mixed>|string',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_exists' => 
   array (
     0 => 'bool',
     'key' => 'array<array-key, mixed>|string',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_fetch' => 
   array (
     0 => 'false|string',
     'key' => 'array<array-key, mixed>|string',
-    'skip' => 'int',
     'dba' => 'resource',
+    'skip=' => 'int',
   ),
   'dba_fetch\'1' => 
   array (
@@ -6124,7 +6120,7 @@ return array (
   'dba_firstkey' => 
   array (
     0 => 'string',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_handlers' => 
   array (
@@ -6136,7 +6132,7 @@ return array (
     0 => 'bool',
     'key' => 'array<array-key, mixed>|string',
     'value' => 'string',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_key_split' => 
   array (
@@ -6150,11 +6146,11 @@ return array (
   'dba_nextkey' => 
   array (
     0 => 'string',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_open' => 
   array (
-    0 => 'resource',
+    0 => 'Dba\\Connection|false',
     'path' => 'string',
     'mode' => 'string',
     'handler=' => 'null|string',
@@ -6165,11 +6161,11 @@ return array (
   'dba_optimize' => 
   array (
     0 => 'bool',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_popen' => 
   array (
-    0 => 'resource',
+    0 => 'Dba\\Connection|false',
     'path' => 'string',
     'mode' => 'string',
     'handler=' => 'null|string',
@@ -6182,12 +6178,12 @@ return array (
     0 => 'bool',
     'key' => 'array<array-key, mixed>|string',
     'value' => 'string',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dba_sync' => 
   array (
     0 => 'bool',
-    'dba' => 'resource',
+    'dba' => 'Dba\\Connection',
   ),
   'dbase_add_record' => 
   array (
@@ -6654,7 +6650,7 @@ return array (
   array (
     0 => 'bool',
     'constant_name' => 'string',
-    'value' => 'array<array-key, mixed>|null|scalar',
+    'value' => 'mixed',
     'case_insensitive=' => 'false',
   ),
   'define_syslog_variables' => 
@@ -6882,7 +6878,7 @@ return array (
   ),
   'directoryiterator::key' => 
   array (
-    0 => 'string',
+    0 => 'int|string',
   ),
   'directoryiterator::next' => 
   array (
@@ -7808,7 +7804,7 @@ return array (
   'ds\\hashable::equals' => 
   array (
     0 => 'bool',
-    'object' => 'mixed',
+    'obj' => 'mixed',
   ),
   'ds\\hashable::hash' => 
   array (
@@ -7822,7 +7818,7 @@ return array (
   'ds\\map::apply' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'ds\\map::clear' => 
   array (
@@ -7835,7 +7831,7 @@ return array (
   'ds\\map::ksort' => 
   array (
     0 => 'void',
-    'comparator=' => 'callable|null',
+    'comparator=' => 'callable[impure]|null',
   ),
   'ds\\map::put' => 
   array (
@@ -7855,7 +7851,7 @@ return array (
   'ds\\map::sort' => 
   array (
     0 => 'void',
-    'comparator=' => 'callable|null',
+    'comparator=' => 'callable[impure]|null',
   ),
   'ds\\map::sum' => 
   array (
@@ -7886,7 +7882,7 @@ return array (
   'ds\\sequence::apply' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'ds\\sequence::capacity' => 
   array (
@@ -7900,7 +7896,7 @@ return array (
   'ds\\sequence::filter' => 
   array (
     0 => 'Ds\\Sequence',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
   ),
   'ds\\sequence::find' => 
   array (
@@ -7934,7 +7930,7 @@ return array (
   'ds\\sequence::map' => 
   array (
     0 => 'Ds\\Sequence',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'ds\\sequence::merge' => 
   array (
@@ -7953,7 +7949,7 @@ return array (
   'ds\\sequence::reduce' => 
   array (
     0 => 'mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'initial=' => 'mixed',
   ),
   'ds\\sequence::remove' => 
@@ -7993,12 +7989,12 @@ return array (
   'ds\\sequence::sort' => 
   array (
     0 => 'void',
-    'comparator=' => 'callable',
+    'comparator=' => 'callable[impure]',
   ),
   'ds\\sequence::sorted' => 
   array (
     0 => 'Ds\\Sequence',
-    'comparator=' => 'callable',
+    'comparator=' => 'callable[impure]',
   ),
   'ds\\sequence::sum' => 
   array (
@@ -8044,7 +8040,7 @@ return array (
   'ds\\set::sort' => 
   array (
     0 => 'void',
-    'comparator=' => 'callable|null',
+    'comparator=' => 'callable[impure]|null',
   ),
   'ds\\set::sum' => 
   array (
@@ -8073,7 +8069,7 @@ return array (
     0 => 'resource',
     'delay' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_cancel' => 
@@ -8087,7 +8083,7 @@ return array (
     'path' => 'string',
     'mode' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_chown' => 
@@ -8097,7 +8093,7 @@ return array (
     'uid' => 'int',
     'gid=' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_close' => 
@@ -8105,15 +8101,15 @@ return array (
     0 => 'resource',
     'fd' => 'mixed',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_custom' => 
   array (
     0 => 'resource',
-    'execute' => 'callable',
+    'execute' => 'callable[impure]',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_dup2' => 
@@ -8122,7 +8118,7 @@ return array (
     'fd' => 'mixed',
     'fd2' => 'mixed',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_event_loop' => 
@@ -8137,7 +8133,7 @@ return array (
     'offset' => 'int',
     'length' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_fchmod' => 
@@ -8146,7 +8142,7 @@ return array (
     'fd' => 'mixed',
     'mode' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_fchown' => 
@@ -8156,7 +8152,7 @@ return array (
     'uid' => 'int',
     'gid=' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_fdatasync' => 
@@ -8164,7 +8160,7 @@ return array (
     0 => 'resource',
     'fd' => 'mixed',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_fstat' => 
@@ -8172,7 +8168,7 @@ return array (
     0 => 'resource',
     'fd' => 'mixed',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_fstatvfs' => 
@@ -8180,7 +8176,7 @@ return array (
     0 => 'resource',
     'fd' => 'mixed',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_fsync' => 
@@ -8188,7 +8184,7 @@ return array (
     0 => 'resource',
     'fd' => 'mixed',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_ftruncate' => 
@@ -8197,7 +8193,7 @@ return array (
     'fd' => 'mixed',
     'offset=' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_futime' => 
@@ -8207,7 +8203,7 @@ return array (
     'atime' => 'float',
     'mtime' => 'float',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_get_event_stream' => 
@@ -8222,7 +8218,7 @@ return array (
   'eio_grp' => 
   array (
     0 => 'resource',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'string',
   ),
   'eio_grp_add' => 
@@ -8252,7 +8248,7 @@ return array (
     'path' => 'string',
     'new_path' => 'string',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_lstat' => 
@@ -8260,7 +8256,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_mkdir' => 
@@ -8269,7 +8265,7 @@ return array (
     'path' => 'string',
     'mode' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_mknod' => 
@@ -8279,14 +8275,14 @@ return array (
     'mode' => 'int',
     'dev' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_nop' => 
   array (
     0 => 'resource',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_npending' => 
@@ -8312,7 +8308,7 @@ return array (
     'flags' => 'int',
     'mode' => 'int',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_poll' => 
@@ -8326,7 +8322,7 @@ return array (
     'length' => 'int',
     'offset' => 'int',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_readahead' => 
@@ -8336,7 +8332,7 @@ return array (
     'offset' => 'int',
     'length' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_readdir' => 
@@ -8345,7 +8341,7 @@ return array (
     'path' => 'string',
     'flags' => 'int',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'string',
   ),
   'eio_readlink' => 
@@ -8353,7 +8349,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'string',
   ),
   'eio_realpath' => 
@@ -8361,7 +8357,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'string',
   ),
   'eio_rename' => 
@@ -8370,7 +8366,7 @@ return array (
     'path' => 'string',
     'new_path' => 'string',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_rmdir' => 
@@ -8378,7 +8374,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_seek' => 
@@ -8388,7 +8384,7 @@ return array (
     'offset' => 'int',
     'whence' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_sendfile' => 
@@ -8399,7 +8395,7 @@ return array (
     'offset' => 'int',
     'length' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'string',
   ),
   'eio_set_max_idle' => 
@@ -8432,7 +8428,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_statvfs' => 
@@ -8440,7 +8436,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_symlink' => 
@@ -8449,14 +8445,14 @@ return array (
     'path' => 'string',
     'new_path' => 'string',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_sync' => 
   array (
     0 => 'resource',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_sync_file_range' => 
@@ -8467,7 +8463,7 @@ return array (
     'nbytes' => 'int',
     'flags' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_syncfs' => 
@@ -8475,7 +8471,7 @@ return array (
     0 => 'resource',
     'fd' => 'mixed',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_truncate' => 
@@ -8484,7 +8480,7 @@ return array (
     'path' => 'string',
     'offset=' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_unlink' => 
@@ -8492,7 +8488,7 @@ return array (
     0 => 'resource',
     'path' => 'string',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_utime' => 
@@ -8502,7 +8498,7 @@ return array (
     'atime' => 'float',
     'mtime' => 'float',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eio_write' => 
@@ -8513,13 +8509,8 @@ return array (
     'length=' => 'int',
     'offset=' => 'int',
     'pri=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'data=' => 'mixed',
-  ),
-  'empty' => 
-  array (
-    0 => 'bool',
-    'value' => 'mixed',
   ),
   'emptyiterator::current' => 
   array (
@@ -8860,15 +8851,10 @@ return array (
   array (
     0 => 'void',
   ),
-  'eval' => 
-  array (
-    0 => 'mixed',
-    'code_str' => 'string',
-  ),
   'evcheck::__construct' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -8879,7 +8865,7 @@ return array (
   'evcheck::createstopped' => 
   array (
     0 => 'EvCheck',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -8905,7 +8891,7 @@ return array (
   'evcheck::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evcheck::start' => 
   array (
@@ -8920,7 +8906,7 @@ return array (
     0 => 'void',
     'pid' => 'int',
     'trace' => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -8933,7 +8919,7 @@ return array (
     0 => 'EvChild',
     'pid' => 'int',
     'trace' => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -8965,7 +8951,7 @@ return array (
   'evchild::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evchild::start' => 
   array (
@@ -8979,7 +8965,7 @@ return array (
   array (
     0 => 'void',
     'other' => 'EvLoop',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -8991,7 +8977,7 @@ return array (
   array (
     0 => 'EvEmbed',
     'other' => 'EvLoop',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -9022,7 +9008,7 @@ return array (
   'evembed::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evembed::start' => 
   array (
@@ -9042,7 +9028,7 @@ return array (
     'base' => 'EventBase',
     'fd' => 'mixed',
     'what' => 'int',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'event::add' => 
@@ -9091,7 +9077,7 @@ return array (
     'base' => 'EventBase',
     'fd' => 'mixed',
     'what=' => 'int',
-    'cb=' => 'callable|null',
+    'cb=' => 'callable[impure]|null',
     'arg=' => 'mixed',
   ),
   'event::setpriority' => 
@@ -9103,7 +9089,7 @@ return array (
   array (
     0 => 'bool',
     'base' => 'EventBase',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'event::signal' => 
@@ -9111,14 +9097,14 @@ return array (
     0 => 'Event',
     'base' => 'EventBase',
     'signum' => 'int',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'event::timer' => 
   array (
     0 => 'Event',
     'base' => 'EventBase',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'event_add' => 
@@ -9203,9 +9189,9 @@ return array (
   array (
     0 => 'false|resource',
     'stream' => 'resource',
-    'readcb' => 'callable|null',
-    'writecb' => 'callable|null',
-    'errorcb' => 'callable',
+    'readcb' => 'callable[impure]|null',
+    'writecb' => 'callable[impure]|null',
+    'errorcb' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'event_buffer_priority_set' => 
@@ -9277,7 +9263,7 @@ return array (
     'event' => 'resource',
     'fd' => 'int|resource',
     'events' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'event_timer_add' => 
@@ -9305,7 +9291,7 @@ return array (
   array (
     0 => 'bool',
     'event' => 'resource',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'eventbase::__construct' => 
@@ -9482,9 +9468,9 @@ return array (
     'base' => 'EventBase',
     'socket=' => 'mixed',
     'options=' => 'int',
-    'readcb=' => 'callable|null',
-    'writecb=' => 'callable|null',
-    'eventcb=' => 'callable|null',
+    'readcb=' => 'callable[impure]|null',
+    'writecb=' => 'callable[impure]|null',
+    'eventcb=' => 'callable[impure]|null',
     'arg=' => 'mixed',
   ),
   'eventbufferevent::close' => 
@@ -9553,9 +9539,9 @@ return array (
   'eventbufferevent::setcallbacks' => 
   array (
     0 => 'void',
-    'readcb' => 'callable|null',
-    'writecb' => 'callable|null',
-    'eventcb' => 'callable|null',
+    'readcb' => 'callable[impure]|null',
+    'writecb' => 'callable[impure]|null',
+    'eventcb' => 'callable[impure]|null',
     'arg=' => 'string',
   ),
   'eventbufferevent::setpriority' => 
@@ -9712,13 +9698,13 @@ return array (
   array (
     0 => 'bool',
     'path' => 'string',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'string',
   ),
   'eventhttp::setdefaultcallback' => 
   array (
     0 => 'void',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'string',
   ),
   'eventhttp::setmaxbodysize' => 
@@ -9765,7 +9751,7 @@ return array (
   'eventhttpconnection::setclosecallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eventhttpconnection::setlocaladdress' => 
@@ -9801,7 +9787,7 @@ return array (
   'eventhttprequest::__construct' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
   ),
   'eventhttprequest::addheader' => 
@@ -9847,7 +9833,7 @@ return array (
   ),
   'eventhttprequest::gethost' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::getinputbuffer' => 
   array (
@@ -9871,7 +9857,7 @@ return array (
   ),
   'eventhttprequest::geturi' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::removeheader' => 
   array (
@@ -9911,7 +9897,7 @@ return array (
   array (
     0 => 'void',
     'base' => 'EventBase',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'data' => 'mixed',
     'flags' => 'int',
     'backlog' => 'int',
@@ -9938,13 +9924,13 @@ return array (
   'eventlistener::setcallback' => 
   array (
     0 => 'void',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
     'arg=' => 'mixed',
   ),
   'eventlistener::seterrorcallback' => 
   array (
     0 => 'void',
-    'cb' => 'callable',
+    'cb' => 'callable[impure]',
   ),
   'eventsslcontext::__construct' => 
   array (
@@ -9990,7 +9976,7 @@ return array (
   array (
     0 => 'void',
     'loop' => 'EvLoop',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10002,7 +9988,7 @@ return array (
   array (
     0 => 'EvFork',
     'loop' => 'EvLoop',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'string',
     'priority=' => 'int',
   ),
@@ -10028,7 +10014,7 @@ return array (
   'evfork::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evfork::start' => 
   array (
@@ -10041,7 +10027,7 @@ return array (
   'evidle::__construct' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10052,7 +10038,7 @@ return array (
   'evidle::createstopped' => 
   array (
     0 => 'EvIdle',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10078,7 +10064,7 @@ return array (
   'evidle::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evidle::start' => 
   array (
@@ -10093,7 +10079,7 @@ return array (
     0 => 'void',
     'fd' => 'mixed',
     'events' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10106,7 +10092,7 @@ return array (
     0 => 'EvIo',
     'fd' => 'resource',
     'events' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10138,7 +10124,7 @@ return array (
   'evio::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evio::start' => 
   array (
@@ -10165,7 +10151,7 @@ return array (
     0 => 'EvChild',
     'pid' => 'int',
     'trace' => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10180,21 +10166,21 @@ return array (
   'evloop::embed' => 
   array (
     0 => 'EvEmbed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
   'evloop::fork' => 
   array (
     0 => 'EvFork',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
   'evloop::idle' => 
   array (
     0 => 'EvIdle',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10207,7 +10193,7 @@ return array (
     0 => 'EvIo',
     'fd' => 'resource',
     'events' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10228,15 +10214,15 @@ return array (
     0 => 'EvPeriodic',
     'offset' => 'float',
     'interval' => 'float',
-    'reschedule_cb' => 'callable',
-    'callback' => 'callable',
+    'reschedule_cb' => 'callable[impure]',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
   'evloop::prepare' => 
   array (
     0 => 'EvPrepare',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10253,7 +10239,7 @@ return array (
   array (
     0 => 'EvSignal',
     'signum' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10262,7 +10248,7 @@ return array (
     0 => 'EvStat',
     'path' => 'string',
     'interval' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10280,7 +10266,7 @@ return array (
     0 => 'EvTimer',
     'after' => 'float',
     'repeat' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10293,8 +10279,8 @@ return array (
     0 => 'void',
     'offset' => 'float',
     'interval' => 'float',
-    'reschedule_cb' => 'callable',
-    'callback' => 'callable',
+    'reschedule_cb' => 'callable[impure]',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10315,8 +10301,8 @@ return array (
     0 => 'EvPeriodic',
     'offset' => 'float',
     'interval' => 'float',
-    'reschedule_cb' => 'callable',
-    'callback' => 'callable',
+    'reschedule_cb' => 'callable[impure]',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10349,7 +10335,7 @@ return array (
   'evperiodic::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evperiodic::start' => 
   array (
@@ -10373,7 +10359,7 @@ return array (
   'evprepare::createstopped' => 
   array (
     0 => 'EvPrepare',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10399,7 +10385,7 @@ return array (
   'evprepare::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evprepare::start' => 
   array (
@@ -10413,7 +10399,7 @@ return array (
   array (
     0 => 'void',
     'signum' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10425,7 +10411,7 @@ return array (
   array (
     0 => 'EvSignal',
     'signum' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10456,7 +10442,7 @@ return array (
   'evsignal::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evsignal::start' => 
   array (
@@ -10471,7 +10457,7 @@ return array (
     0 => 'void',
     'path' => 'string',
     'interval' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10488,7 +10474,7 @@ return array (
     0 => 'EvStat',
     'path' => 'string',
     'interval' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10524,7 +10510,7 @@ return array (
   'evstat::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evstat::start' => 
   array (
@@ -10543,7 +10529,7 @@ return array (
     0 => 'void',
     'after' => 'float',
     'repeat' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10560,7 +10546,7 @@ return array (
     0 => 'EvTimer',
     'after' => 'float',
     'repeat' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'data=' => 'mixed',
     'priority=' => 'int',
   ),
@@ -10592,7 +10578,7 @@ return array (
   'evtimer::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evtimer::start' => 
   array (
@@ -10628,7 +10614,7 @@ return array (
   'evwatcher::setcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'evwatcher::start' => 
   array (
@@ -10903,7 +10889,7 @@ return array (
     'num_data' => 'int',
     'num_input' => 'int',
     'num_output' => 'int',
-    'user_function' => 'callable',
+    'user_function' => 'callable[impure]',
   ),
   'fann_descale_input' => 
   array (
@@ -11367,7 +11353,7 @@ return array (
   array (
     0 => 'bool',
     'ann' => 'resource',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'fann_set_cascade_activation_functions' => 
   array (
@@ -12061,7 +12047,7 @@ return array (
   array (
     0 => 'bool',
     'fdf_document' => 'resource',
-    'function' => 'callable',
+    'function' => 'callable[impure]',
     'userdata=' => 'mixed',
   ),
   'fdf_errno' => 
@@ -12779,7 +12765,7 @@ return array (
   ),
   'filter_var_array' => 
   array (
-    0 => 'array<array-key, mixed>|false|null',
+    0 => 'array<array-key, mixed>|false',
     'array' => 'array<array-key, mixed>',
     'options=' => 'array<array-key, mixed>|int',
     'add_empty=' => 'bool',
@@ -12901,13 +12887,13 @@ return array (
   'forward_static_call' => 
   array (
     0 => 'false|mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     '...args=' => 'mixed',
   ),
   'forward_static_call_array' => 
   array (
     0 => 'false|mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'args' => 'list<mixed>',
   ),
   'fpassthru' => 
@@ -12968,7 +12954,7 @@ return array (
     0 => 'list<mixed>|null',
     'stream' => 'resource',
     'format' => 'string',
-    '&...vars=' => 'mixed',
+    '&...w vars=' => 'mixed',
   ),
   'fscanf\'1' => 
   array (
@@ -14056,12 +14042,12 @@ return array (
   'gearmanclient::setclientcallback' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::setcompletecallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::setcontext' => 
   array (
@@ -14081,17 +14067,17 @@ return array (
   'gearmanclient::setdatacallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::setexceptioncallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::setfailcallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::setoptions' => 
   array (
@@ -14101,7 +14087,7 @@ return array (
   'gearmanclient::setstatuscallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::settimeout' => 
   array (
@@ -14111,12 +14097,12 @@ return array (
   'gearmanclient::setwarningcallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::setworkloadcallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'gearmanclient::timeout' => 
   array (
@@ -14298,7 +14284,7 @@ return array (
   array (
     0 => 'bool',
     'function_name' => 'string',
-    'function' => 'callable',
+    'function' => 'callable[impure]',
     'context=' => 'mixed',
     'timeout=' => 'int',
   ),
@@ -18335,8 +18321,8 @@ return array (
   ),
   'header_register_callback' => 
   array (
-    0 => 'bool',
-    'callback' => 'callable():void',
+    0 => 'true',
+    'callback' => 'callable[impure]():void',
   ),
   'header_remove' => 
   array (
@@ -18617,7 +18603,7 @@ return array (
   'http\\client::setdebug' => 
   array (
     0 => 'http\\Client',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'http\\client::setoptions' => 
   array (
@@ -18637,7 +18623,7 @@ return array (
   'http\\client\\curl\\user::init' => 
   array (
     0 => 'mixed',
-    'run' => 'callable',
+    'run' => 'callable[impure]',
   ),
   'http\\client\\curl\\user::once' => 
   array (
@@ -18886,7 +18872,7 @@ return array (
   'http\\client\\request::tocallback' => 
   array (
     0 => 'http\\Message',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'http\\client\\request::tostream' => 
   array (
@@ -19091,7 +19077,7 @@ return array (
   'http\\client\\response::tocallback' => 
   array (
     0 => 'http\\Message',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'http\\client\\response::tostream' => 
   array (
@@ -19672,7 +19658,7 @@ return array (
   'http\\env\\request::tocallback' => 
   array (
     0 => 'http\\Message',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'http\\env\\request::tostream' => 
   array (
@@ -19933,7 +19919,7 @@ return array (
   'http\\env\\response::tocallback' => 
   array (
     0 => 'http\\Message',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'http\\env\\response::tostream' => 
   array (
@@ -20196,7 +20182,7 @@ return array (
   'http\\message::tocallback' => 
   array (
     0 => 'http\\Message',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'http\\message::tostream' => 
   array (
@@ -20266,7 +20252,7 @@ return array (
   'http\\message\\body::tocallback' => 
   array (
     0 => 'http\\Message\\Body',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'offset=' => 'mixed',
     'maxlen=' => 'mixed',
   ),
@@ -22862,14 +22848,14 @@ return array (
   array (
     0 => 'resource',
     'link_identifier' => 'mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'event=' => 'string',
     '...args=' => 'mixed',
   ),
   'ibase_set_event_handler\'1' => 
   array (
     0 => 'resource',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'event' => 'string',
     '...args' => 'mixed',
   ),
@@ -24531,11 +24517,6 @@ return array (
     0 => 'array<array-key, mixed>|false',
     'imap' => 'IMAP\\Connection',
   ),
-  'imap_is_open' => 
-  array (
-    0 => 'bool',
-    'imap' => 'IMAP\\Connection',
-  ),
   'imap_last_error' => 
   array (
     0 => 'false|string',
@@ -25256,7 +25237,7 @@ return array (
   'intlbreakiterator::getpartsiterator' => 
   array (
     0 => 'IntlPartsIterator',
-    'type=' => 'string',
+    'type=' => 'int',
   ),
   'intlbreakiterator::gettext' => 
   array (
@@ -25834,13 +25815,13 @@ return array (
     0 => 'bool',
     'start' => 'int|string',
     'end' => 'int|string',
-    'callback' => 'callable(int, int, int):void',
+    'callback' => 'callable[impure](int, int, int):void',
     'type=' => 'int',
   ),
   'intlchar::enumchartypes' => 
   array (
     0 => 'void',
-    'callback' => 'callable(int, int, int):void',
+    'callback' => 'callable[impure](int, int, int):void',
   ),
   'intlchar::foldcase' => 
   array (
@@ -26151,7 +26132,7 @@ return array (
   'intlcodepointbreakiterator::getpartsiterator' => 
   array (
     0 => 'IntlPartsIterator',
-    'type=' => 'string',
+    'type=' => 'int',
   ),
   'intlcodepointbreakiterator::gettext' => 
   array (
@@ -26703,7 +26684,7 @@ return array (
   'intlrulebasedbreakiterator::getpartsiterator' => 
   array (
     0 => 'IntlPartsIterator',
-    'type=' => 'string',
+    'type=' => 'int',
   ),
   'intlrulebasedbreakiterator::getrules' => 
   array (
@@ -26892,7 +26873,7 @@ return array (
   array (
     0 => 'false|string',
     'timezoneId' => 'string',
-    '&isSystemId=' => 'bool',
+    '&w isSystemId=' => 'bool',
   ),
   'intltz_get_display_name' => 
   array (
@@ -26934,8 +26915,8 @@ return array (
     'timezone' => 'IntlTimeZone',
     'timestamp' => 'float',
     'local' => 'bool',
-    '&rawOffset' => 'int',
-    '&dstOffset' => 'int',
+    '&w rawOffset' => 'int',
+    '&w dstOffset' => 'int',
   ),
   'intltz_get_raw_offset' => 
   array (
@@ -27052,7 +27033,7 @@ return array (
   'is_callable' => 
   array (
     0 => 'bool',
-    'value' => 'callable|mixed',
+    'value' => 'callable[impure]|mixed',
     'syntax_only=' => 'bool',
     '&w callable_name=' => 'string',
   ),
@@ -27193,20 +27174,6 @@ return array (
     0 => 'bool',
     'filename' => 'string',
   ),
-  'isset' => 
-  array (
-    0 => 'bool',
-    'value' => 'mixed',
-    '...rest=' => 'mixed',
-  ),
-  'iterator::current' => 
-  array (
-    0 => 'mixed',
-  ),
-  'iterator::key' => 
-  array (
-    0 => 'mixed',
-  ),
   'iterator::next' => 
   array (
     0 => 'void',
@@ -27223,7 +27190,7 @@ return array (
   array (
     0 => 'int<0, max>',
     'iterator' => 'Traversable',
-    'callback' => 'callable(mixed):bool',
+    'callback' => 'callable[impure](mixed):bool',
     'args=' => 'array<array-key, mixed>|null',
   ),
   'iterator_count' => 
@@ -27454,10 +27421,6 @@ return array (
     'filename' => 'mixed',
   ),
   'jsonincrementalparser::reset' => 
-  array (
-    0 => 'mixed',
-  ),
-  'jsonserializable::jsonserialize' => 
   array (
     0 => 'mixed',
   ),
@@ -28238,9 +28201,6 @@ return array (
     0 => 'LDAP\\Connection|false',
     'uri=' => 'null|string',
     'port=' => 'int',
-    'wallet=' => 'string',
-    'password=' => 'string',
-    'auth_mode=' => 'int',
   ),
   'ldap_count_entries' => 
   array (
@@ -28346,7 +28306,7 @@ return array (
   ),
   'ldap_free_result' => 
   array (
-    0 => 'bool',
+    0 => 'true',
     'result' => 'LDAP\\Result',
   ),
   'ldap_get_attributes' => 
@@ -28370,7 +28330,7 @@ return array (
   'ldap_get_option' => 
   array (
     0 => 'bool',
-    'ldap' => 'LDAP\\Connection',
+    'ldap' => 'LDAP\\Connection|null',
     'option' => 'int',
     '&w value=' => 'array<array-key, mixed>|int|string',
   ),
@@ -28578,7 +28538,7 @@ return array (
   array (
     0 => 'bool',
     'ldap' => 'LDAP\\Connection',
-    'callback' => 'callable|null',
+    'callback' => 'callable[impure]|null',
   ),
   'ldap_start_tls' => 
   array (
@@ -28867,7 +28827,7 @@ return array (
   ),
   'libxml_get_external_entity_loader' => 
   array (
-    0 => 'callable(string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
+    0 => 'callable[impure](string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
   ),
   'libxml_get_last_error' => 
   array (
@@ -28876,7 +28836,7 @@ return array (
   'libxml_set_external_entity_loader' => 
   array (
     0 => 'true',
-    'resolver_function' => 'callable(string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
+    'resolver_function' => 'callable[impure](string, string, array{directory: null|string, extSubSystem: null|string, extSubURI: null|string, intSubName: null|string}):(null|resource|string)|null',
   ),
   'libxml_set_streams_context' => 
   array (
@@ -29260,7 +29220,7 @@ return array (
   'lua::__call' => 
   array (
     0 => 'mixed',
-    'lua_func' => 'callable',
+    'lua_func' => 'callable[impure]',
     'args=' => 'array<array-key, mixed>',
     'use_self=' => 'int',
   ),
@@ -29278,7 +29238,7 @@ return array (
   'lua::call' => 
   array (
     0 => 'mixed',
-    'lua_func' => 'callable',
+    'lua_func' => 'callable[impure]',
     'args=' => 'array<array-key, mixed>',
     'use_self=' => 'int',
   ),
@@ -29300,7 +29260,7 @@ return array (
   array (
     0 => 'Lua|false|null',
     'name' => 'string',
-    'function' => 'callable',
+    'function' => 'callable[impure]',
   ),
   'luaclosure::__invoke' => 
   array (
@@ -29350,21 +29310,21 @@ return array (
     0 => 'void',
     'mimemail' => 'resource',
     'msgbody' => 'string',
-    'callbackfunc=' => 'callable',
+    'callbackfunc=' => 'callable[impure]',
   ),
   'mailparse_msg_extract_part_file' => 
   array (
     0 => 'string',
     'mimemail' => 'resource',
     'filename' => 'mixed',
-    'callbackfunc=' => 'callable',
+    'callbackfunc=' => 'callable[impure]',
   ),
   'mailparse_msg_extract_whole_part_file' => 
   array (
     0 => 'string',
     'mimemail' => 'resource',
     'filename' => 'string',
-    'callbackfunc=' => 'callable',
+    'callbackfunc=' => 'callable[impure]',
   ),
   'mailparse_msg_free' => 
   array (
@@ -29909,7 +29869,7 @@ return array (
   array (
     0 => 'false|null|string',
     'pattern' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'string' => 'string',
     'options=' => 'null|string',
   ),
@@ -30439,7 +30399,7 @@ return array (
     'timeout=' => 'int',
     'retry_interval=' => 'int',
     'status=' => 'bool',
-    'failure_callback=' => 'callable',
+    'failure_callback=' => 'callable[impure]',
     'timeoutms=' => 'int',
   ),
   'memcache::append' => 
@@ -30569,7 +30529,7 @@ return array (
     'timeout=' => 'int',
     'retry_interval=' => 'int',
     'status=' => 'bool',
-    'failure_callback=' => 'callable',
+    'failure_callback=' => 'callable[impure]',
   ),
   'memcache_add' => 
   array (
@@ -30591,7 +30551,7 @@ return array (
     'timeout=' => 'int',
     'retry_interval=' => 'int',
     'status=' => 'bool',
-    'failure_callback=' => 'callable',
+    'failure_callback=' => 'callable[impure]',
     'timeoutms=' => 'int',
   ),
   'memcache_append' => 
@@ -30740,7 +30700,7 @@ return array (
     'timeout=' => 'int',
     'retry_interval=' => 'int',
     'status=' => 'bool',
-    'failure_callback=' => 'callable',
+    'failure_callback=' => 'callable[impure]',
   ),
   'memcachepool::add' => 
   array (
@@ -30760,7 +30720,7 @@ return array (
     'timeout=' => 'int',
     'retry_interval=' => 'int',
     'status=' => 'bool',
-    'failure_callback=' => 'callable|null',
+    'failure_callback=' => 'callable[impure]|null',
     'timeoutms=' => 'int',
   ),
   'memcachepool::append' => 
@@ -30876,7 +30836,7 @@ return array (
     'timeout=' => 'int',
     'retry_interval=' => 'int',
     'status=' => 'bool',
-    'failure_callback=' => 'callable|null',
+    'failure_callback=' => 'callable[impure]|null',
   ),
   'memory_get_peak_usage' => 
   array (
@@ -32293,7 +32253,7 @@ return array (
   ),
   'mongodb\\driver\\cursorinterface::getid' => 
   array (
-    0 => 'MongoDB\\Driver\\CursorId',
+    0 => 'MongoDB\\BSON\\Int64',
   ),
   'mongodb\\driver\\cursorinterface::getserver' => 
   array (
@@ -33429,7 +33389,7 @@ return array (
   ),
   'mongolog::getcallback' => 
   array (
-    0 => 'callable',
+    0 => 'callable[impure]',
   ),
   'mongolog::getlevel' => 
   array (
@@ -33442,7 +33402,7 @@ return array (
   'mongolog::setcallback' => 
   array (
     0 => 'void',
-    'log_function' => 'callable',
+    'log_function' => 'callable[impure]',
   ),
   'mongolog::setlevel' => 
   array (
@@ -35139,7 +35099,7 @@ return array (
   ),
   'mysqli::get_charset' => 
   array (
-    0 => 'object',
+    0 => 'null|object',
   ),
   'mysqli::get_client_info' => 
   array (
@@ -35151,7 +35111,7 @@ return array (
   ),
   'mysqli::get_warnings' => 
   array (
-    0 => 'mysqli_warning',
+    0 => 'false|mysqli_warning',
   ),
   'mysqli::init' => 
   array (
@@ -35480,12 +35440,6 @@ return array (
     0 => 'array<string, float|int|null|string>|false|null',
     'result' => 'mysqli_result',
   ),
-  'mysqli_fetch_column' => 
-  array (
-    0 => 'false|float|int|null|string',
-    'result' => 'mysqli_result',
-    'column=' => 'int',
-  ),
   'mysqli_fetch_field' => 
   array (
     0 => 'false|object{name:string, orgname:string, table:string, orgtable:string, max_length:0, length:int, charsetnr:int, flags:int, type:int, decimals:int, db:string, def:\'\', catalog:\'def\'}',
@@ -35593,7 +35547,7 @@ return array (
   ),
   'mysqli_get_warnings' => 
   array (
-    0 => 'mysqli_warning',
+    0 => 'false|mysqli_warning',
     'mysql' => 'mysqli',
   ),
   'mysqli_info' => 
@@ -35729,14 +35683,8 @@ return array (
   ),
   'mysqli_report' => 
   array (
-    0 => 'bool',
+    0 => 'true',
     'flags' => 'int',
-  ),
-  'mysqli_result::__construct' => 
-  array (
-    0 => 'void',
-    'mysql' => 'mysqli',
-    'result_mode=' => 'int',
   ),
   'mysqli_result::close' => 
   array (
@@ -35780,11 +35728,6 @@ return array (
   'mysqli_result::fetch_assoc' => 
   array (
     0 => 'array<string, float|int|null|string>|false|null',
-  ),
-  'mysqli_result::fetch_column' => 
-  array (
-    0 => 'false|float|int|null|string',
-    'column=' => 'int',
   ),
   'mysqli_result::fetch_field' => 
   array (
@@ -35882,7 +35825,7 @@ return array (
   array (
     0 => 'bool',
     'link' => 'mysqli',
-    'read_func' => 'callable',
+    'read_func' => 'callable[impure]',
   ),
   'mysqli_set_opt' => 
   array (
@@ -35917,12 +35860,6 @@ return array (
     0 => 'false|string',
     'mysql' => 'mysqli',
   ),
-  'mysqli_stmt::__construct' => 
-  array (
-    0 => 'void',
-    'mysql' => 'mysqli',
-    'query=' => 'null|string',
-  ),
   'mysqli_stmt::attr_get' => 
   array (
     0 => 'int',
@@ -35938,7 +35875,6 @@ return array (
   array (
     0 => 'bool',
     'types' => 'string',
-    '&var' => 'mixed',
     '&...vars=' => 'mixed',
   ),
   'mysqli_stmt::bind_result' => 
@@ -35975,7 +35911,7 @@ return array (
   ),
   'mysqli_stmt::get_warnings' => 
   array (
-    0 => 'object',
+    0 => 'false|mysqli_warning',
   ),
   'mysqli_stmt::more_results' => 
   array (
@@ -36035,7 +35971,6 @@ return array (
     0 => 'bool',
     'statement' => 'mysqli_stmt',
     'types' => 'string',
-    '&var' => 'mixed',
     '&...vars=' => 'mixed',
   ),
   'mysqli_stmt_bind_result' => 
@@ -36099,7 +36034,7 @@ return array (
   ),
   'mysqli_stmt_get_warnings' => 
   array (
-    0 => 'object',
+    0 => 'false|mysqli_warning',
     'statement' => 'mysqli_stmt',
   ),
   'mysqli_stmt_init' => 
@@ -36109,7 +36044,7 @@ return array (
   ),
   'mysqli_stmt_insert_id' => 
   array (
-    0 => 'mixed',
+    0 => 'int|string',
     'statement' => 'mysqli_stmt',
   ),
   'mysqli_stmt_more_results' => 
@@ -36185,10 +36120,6 @@ return array (
     0 => 'false|mysqli_result',
     'mysql' => 'mysqli',
   ),
-  'mysqli_warning::__construct' => 
-  array (
-    0 => 'void',
-  ),
   'mysqli_warning::next' => 
   array (
     0 => 'bool',
@@ -36209,7 +36140,7 @@ return array (
     'mysql_connection' => 'mixed',
     'memcache_connection=' => 'Memcached',
     'pattern=' => 'string',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
   ),
   'mysqlnd_ms_dump_servers' => 
   array (
@@ -36836,7 +36767,7 @@ return array (
   'newrelic_record_datastore_segment' => 
   array (
     0 => 'mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'parameters' => 'array{collection?: null|scalar, databaseName?: null|scalar, host?: null|scalar, inputQuery?: null|scalar, inputQueryLabel?: null|scalar, operation?: null|scalar, portPathOrId?: null|scalar, product: string, query?: null|scalar, ...<array-key, mixed>}',
   ),
   'newrelic_set_appname' => 
@@ -36849,7 +36780,7 @@ return array (
   'newrelic_set_error_group_callback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable(array<string, mixed>, array<string, mixed>):string',
+    'callback' => 'callable[impure](array<string, mixed>, array<string, mixed>):string',
   ),
   'newrelic_set_user_attributes' => 
   array (
@@ -37434,7 +37365,7 @@ return array (
   'oauthprovider::consumerhandler' => 
   array (
     0 => 'void',
-    'callback_function' => 'callable',
+    'callback_function' => 'callable[impure]',
   ),
   'oauthprovider::generatetoken' => 
   array (
@@ -37477,12 +37408,12 @@ return array (
   'oauthprovider::timestampnoncehandler' => 
   array (
     0 => 'void',
-    'callback_function' => 'callable',
+    'callback_function' => 'callable[impure]',
   ),
   'oauthprovider::tokenhandler' => 
   array (
     0 => 'void',
-    'callback_function' => 'callable',
+    'callback_function' => 'callable[impure]',
   ),
   'ob_clean' => 
   array (
@@ -37567,7 +37498,7 @@ return array (
   'ob_start' => 
   array (
     0 => 'bool',
-    'callback=' => 'array<array-key, mixed>|callable|null|string',
+    'callback=' => 'array<array-key, mixed>|callable[impure]|null|string',
     'chunk_size=' => 'int',
     'flags=' => 'int',
   ),
@@ -37582,7 +37513,7 @@ return array (
     0 => 'bool',
     'statement' => 'resource',
     'param' => 'string',
-    '&rw var' => 'array<array-key, mixed>',
+    '&var' => 'array<array-key, mixed>',
     'max_array_length' => 'int',
     'max_item_length=' => 'int',
     'type=' => 'int',
@@ -37592,7 +37523,7 @@ return array (
     0 => 'bool',
     'statement' => 'resource',
     'param' => 'string',
-    '&rw var' => 'mixed',
+    '&var' => 'mixed',
     'max_length=' => 'int',
     'type=' => 'int',
   ),
@@ -37607,42 +37538,49 @@ return array (
   ),
   'oci_close' => 
   array (
-    0 => 'bool',
+    0 => 'bool|null',
     'connection' => 'resource',
   ),
   'oci_collection_append' => 
   array (
     0 => 'bool',
-    'collection' => 'string',
+    'collection' => 'OCICollection',
+    'value' => 'string',
   ),
   'oci_collection_assign' => 
   array (
     0 => 'bool',
-    'to' => 'object',
+    'to' => 'OCICollection',
+    'from' => 'OCICollection',
   ),
   'oci_collection_element_assign' => 
   array (
     0 => 'bool',
-    'collection' => 'int',
-    'index' => 'string',
+    'collection' => 'OCICollection',
+    'index' => 'int',
+    'value' => 'string',
   ),
   'oci_collection_element_get' => 
   array (
-    0 => 'string',
-    'collection' => 'int',
+    0 => 'null|string',
+    'collection' => 'OCICollection',
+    'index' => 'int',
   ),
   'oci_collection_max' => 
   array (
     0 => 'int',
+    'collection' => 'OCICollection',
   ),
   'oci_collection_size' => 
   array (
     0 => 'int',
+    'collection' => 'OCICollection',
   ),
   'oci_collection_trim' => 
   array (
     0 => 'bool',
-    'collection' => 'int',
+    'collection' => 'OCICollection',
+    'num' => 'int',
   ),
   'oci_commit' => 
   array (
@@ -37654,7 +37592,7 @@ return array (
     0 => 'false|resource',
     'username' => 'string',
     'password' => 'string',
-    'connection_string=' => 'string',
+    'connection_string=' => 'null|string',
     'encoding=' => 'string',
     'session_mode=' => 'int',
   ),
@@ -37684,7 +37622,7 @@ return array (
   ),
   'oci_fetch_all' => 
   array (
-    0 => 'false|int',
+    0 => 'int',
     'statement' => 'resource',
     '&w output' => 'array<array-key, mixed>',
     'offset=' => 'int',
@@ -37704,8 +37642,9 @@ return array (
   ),
   'oci_fetch_object' => 
   array (
-    0 => 'false|object',
+    0 => 'false|stdClass',
     'statement' => 'resource',
+    'mode=' => 'int',
   ),
   'oci_fetch_row' => 
   array (
@@ -37716,47 +37655,48 @@ return array (
   array (
     0 => 'bool',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_field_name' => 
   array (
     0 => 'false|string',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_field_precision' => 
   array (
     0 => 'false|int',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_field_scale' => 
   array (
     0 => 'false|int',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_field_size' => 
   array (
     0 => 'false|int',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_field_type' => 
   array (
-    0 => 'false|mixed',
+    0 => 'false|int|string',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_field_type_raw' => 
   array (
     0 => 'false|int',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_free_collection' => 
   array (
     0 => 'bool',
+    'collection' => 'OCICollection',
   ),
   'oci_free_cursor' => 
   array (
@@ -37766,6 +37706,7 @@ return array (
   'oci_free_descriptor' => 
   array (
     0 => 'bool',
+    'lob' => 'OCILob',
   ),
   'oci_free_statement' => 
   array (
@@ -37790,7 +37731,8 @@ return array (
   'oci_lob_append' => 
   array (
     0 => 'bool',
-    'to' => 'object',
+    'to' => 'OCILob',
+    'from' => 'OCILob',
   ),
   'oci_lob_close' => 
   array (
@@ -37801,34 +37743,39 @@ return array (
     0 => 'bool',
     'to' => 'OCILob',
     'from' => 'OCILob',
-    'length=' => 'int',
+    'length=' => 'int|null',
   ),
   'oci_lob_eof' => 
   array (
     0 => 'bool',
+    'lob' => 'OCILob',
   ),
   'oci_lob_erase' => 
   array (
     0 => 'int',
-    'lob' => 'int',
-    'offset' => 'int',
+    'lob' => 'OCILob',
+    'offset=' => 'int|null',
+    'length=' => 'int|null',
   ),
   'oci_lob_export' => 
   array (
     0 => 'bool',
-    'lob' => 'string',
-    'filename' => 'int',
-    'offset' => 'int',
+    'lob' => 'OCILob',
+    'filename' => 'string',
+    'offset=' => 'int|null',
+    'length=' => 'int|null',
   ),
   'oci_lob_flush' => 
   array (
     0 => 'bool',
-    'lob' => 'int',
+    'lob' => 'OCILob',
+    'flag=' => 'int',
   ),
   'oci_lob_import' => 
   array (
     0 => 'bool',
-    'lob' => 'string',
+    'lob' => 'OCILob',
+    'filename' => 'string',
   ),
   'oci_lob_is_equal' => 
   array (
@@ -37839,46 +37786,55 @@ return array (
   'oci_lob_load' => 
   array (
     0 => 'string',
+    'lob' => 'OCILob',
   ),
   'oci_lob_read' => 
   array (
     0 => 'string',
-    'lob' => 'int',
+    'lob' => 'OCILob',
+    'length' => 'int',
   ),
   'oci_lob_rewind' => 
   array (
     0 => 'bool',
+    'lob' => 'OCILob',
   ),
   'oci_lob_save' => 
   array (
     0 => 'bool',
-    'lob' => 'string',
-    'data' => 'int',
+    'lob' => 'OCILob',
+    'data' => 'string',
+    'offset=' => 'int',
   ),
   'oci_lob_seek' => 
   array (
     0 => 'bool',
-    'lob' => 'int',
+    'lob' => 'OCILob',
     'offset' => 'int',
+    'whence=' => 'int',
   ),
   'oci_lob_size' => 
   array (
     0 => 'int',
+    'lob' => 'OCILob',
   ),
   'oci_lob_tell' => 
   array (
     0 => 'int',
+    'lob' => 'OCILob',
   ),
   'oci_lob_truncate' => 
   array (
     0 => 'bool',
-    'lob' => 'int',
+    'lob' => 'OCILob',
+    'length=' => 'int',
   ),
   'oci_lob_write' => 
   array (
     0 => 'int',
-    'lob' => 'string',
-    'data' => 'int',
+    'lob' => 'OCILob',
+    'data' => 'string',
+    'length=' => 'int|null',
   ),
   'oci_lob_write_temporary' => 
   array (
@@ -37891,14 +37847,14 @@ return array (
     0 => 'OCICollection|false',
     'connection' => 'resource',
     'type_name' => 'string',
-    'schema=' => 'string',
+    'schema=' => 'null|string',
   ),
   'oci_new_connect' => 
   array (
     0 => 'false|resource',
     'username' => 'string',
     'password' => 'string',
-    'connection_string=' => 'string',
+    'connection_string=' => 'null|string',
     'encoding=' => 'string',
     'session_mode=' => 'int',
   ),
@@ -37909,13 +37865,13 @@ return array (
   ),
   'oci_new_descriptor' => 
   array (
-    0 => 'OCILob|false',
+    0 => 'OCILob|null',
     'connection' => 'resource',
     'type=' => 'int',
   ),
   'oci_num_fields' => 
   array (
-    0 => 'false|int',
+    0 => 'int',
     'statement' => 'resource',
   ),
   'oci_num_rows' => 
@@ -37942,7 +37898,7 @@ return array (
     0 => 'false|resource',
     'username' => 'string',
     'password' => 'string',
-    'connection_string=' => 'string',
+    'connection_string=' => 'null|string',
     'encoding=' => 'string',
     'session_mode=' => 'int',
   ),
@@ -37950,13 +37906,13 @@ return array (
   array (
     0 => 'bool',
     'connection' => 'resource',
-    'callback=' => 'callable',
+    'callback' => 'callable[impure]|null',
   ),
   'oci_result' => 
   array (
     0 => 'false|mixed',
     'statement' => 'resource',
-    'column' => 'mixed',
+    'column' => 'int|string',
   ),
   'oci_rollback' => 
   array (
@@ -38028,18 +37984,18 @@ return array (
   'ocicollection::append' => 
   array (
     0 => 'bool',
-    'value' => 'mixed',
+    'value' => 'string',
   ),
   'ocicollection::assign' => 
   array (
     0 => 'bool',
-    'from' => 'OCI_Collection',
+    'from' => 'OCICollection',
   ),
   'ocicollection::assignelem' => 
   array (
     0 => 'bool',
     'index' => 'int',
-    'value' => 'mixed',
+    'value' => 'string',
   ),
   'ocicollection::free' => 
   array (
@@ -38047,7 +38003,7 @@ return array (
   ),
   'ocicollection::getelem' => 
   array (
-    0 => 'mixed',
+    0 => 'false|float|null|string',
     'index' => 'int',
   ),
   'ocicollection::max' => 
@@ -38065,7 +38021,7 @@ return array (
   ),
   'ocifetchinto' => 
   array (
-    0 => 'bool|int',
+    0 => 'false|int',
     'statement' => 'resource',
     '&w result' => 'array<array-key, mixed>',
     'mode=' => 'int',
@@ -38073,11 +38029,12 @@ return array (
   'ocigetbufferinglob' => 
   array (
     0 => 'bool',
+    'lob' => 'OCILob',
   ),
   'ocilob::append' => 
   array (
     0 => 'bool',
-    'lob_from' => 'OCILob',
+    'from' => 'OCILob',
   ),
   'ocilob::close' => 
   array (
@@ -38090,15 +38047,15 @@ return array (
   'ocilob::erase' => 
   array (
     0 => 'false|int',
-    'offset=' => 'int',
-    'length=' => 'int',
+    'offset=' => 'int|null',
+    'length=' => 'int|null',
   ),
   'ocilob::export' => 
   array (
     0 => 'bool',
     'filename' => 'string',
-    'start=' => 'int',
-    'length=' => 'int',
+    'offset=' => 'int|null',
+    'length=' => 'int|null',
   ),
   'ocilob::flush' => 
   array (
@@ -38140,7 +38097,7 @@ return array (
   'ocilob::savefile' => 
   array (
     0 => 'bool',
-    'filename' => 'mixed',
+    'filename' => 'string',
   ),
   'ocilob::seek' => 
   array (
@@ -38151,7 +38108,7 @@ return array (
   'ocilob::setbuffering' => 
   array (
     0 => 'bool',
-    'on_off' => 'bool',
+    'mode' => 'bool',
   ),
   'ocilob::size' => 
   array (
@@ -38170,25 +38127,26 @@ return array (
   array (
     0 => 'false|int',
     'data' => 'string',
-    'length=' => 'int',
+    'length=' => 'int|null',
   ),
   'ocilob::writetemporary' => 
   array (
     0 => 'bool',
     'data' => 'string',
-    'lob_type=' => 'int',
+    'type=' => 'int',
   ),
   'ocilob::writetofile' => 
   array (
     0 => 'bool',
-    'filename' => 'mixed',
-    'start' => 'mixed',
-    'length' => 'mixed',
+    'filename' => 'string',
+    'offset=' => 'int|null',
+    'length=' => 'int|null',
   ),
   'ocisetbufferinglob' => 
   array (
     0 => 'bool',
-    'lob' => 'bool',
+    'lob' => 'OCILob',
+    'mode' => 'bool',
   ),
   'octdec' => 
   array (
@@ -38198,19 +38156,19 @@ return array (
   'odbc_autocommit' => 
   array (
     0 => 'bool|int',
-    'odbc' => 'resource',
-    'enable=' => 'bool',
+    'odbc' => 'Odbc\\Connection',
+    'enable=' => 'bool|null',
   ),
   'odbc_binmode' => 
   array (
-    0 => 'bool',
-    'statement' => 'resource',
+    0 => 'true',
+    'statement' => 'Odbc\\Result',
     'mode' => 'int',
   ),
   'odbc_close' => 
   array (
     0 => 'void',
-    'odbc' => 'resource',
+    'odbc' => 'Odbc\\Connection',
   ),
   'odbc_close_all' => 
   array (
@@ -38218,8 +38176,8 @@ return array (
   ),
   'odbc_columnprivileges' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog' => 'null|string',
     'schema' => 'string',
     'table' => 'string',
@@ -38227,8 +38185,8 @@ return array (
   ),
   'odbc_columns' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog=' => 'null|string',
     'schema=' => 'null|string',
     'table=' => 'null|string',
@@ -38237,120 +38195,120 @@ return array (
   'odbc_commit' => 
   array (
     0 => 'bool',
-    'odbc' => 'resource',
+    'odbc' => 'Odbc\\Connection',
   ),
   'odbc_connect' => 
   array (
-    0 => 'false|resource',
+    0 => 'Odbc\\Connection|false',
     'dsn' => 'string',
-    'user' => 'string',
-    'password' => 'string',
+    'user=' => 'null|string',
+    'password=' => 'null|string',
     'cursor_option=' => 'int',
   ),
   'odbc_cursor' => 
   array (
     0 => 'string',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
   ),
   'odbc_data_source' => 
   array (
-    0 => 'array<array-key, mixed>|false',
-    'odbc' => 'resource',
+    0 => 'array<array-key, mixed>|false|null',
+    'odbc' => 'Odbc\\Connection',
     'fetch_type' => 'int',
   ),
   'odbc_do' => 
   array (
-    0 => 'resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'query' => 'string',
   ),
   'odbc_error' => 
   array (
     0 => 'string',
-    'odbc=' => 'resource',
+    'odbc=' => 'Odbc\\Connection|null',
   ),
   'odbc_errormsg' => 
   array (
     0 => 'string',
-    'odbc=' => 'resource',
+    'odbc=' => 'Odbc\\Connection|null',
   ),
   'odbc_exec' => 
   array (
-    0 => 'resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'query' => 'string',
   ),
   'odbc_execute' => 
   array (
     0 => 'bool',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'params=' => 'array<array-key, mixed>',
   ),
   'odbc_fetch_array' => 
   array (
     0 => 'array<array-key, mixed>|false',
-    'statement' => 'resource',
-    'row=' => 'int',
+    'statement' => 'Odbc\\Result',
+    'row=' => 'int|null',
   ),
   'odbc_fetch_into' => 
   array (
     0 => 'int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     '&w array' => 'array<array-key, mixed>',
-    'row=' => 'int',
+    'row=' => 'int|null',
   ),
   'odbc_fetch_object' => 
   array (
     0 => 'false|stdClass',
-    'statement' => 'resource',
-    'row=' => 'int',
+    'statement' => 'Odbc\\Result',
+    'row=' => 'int|null',
   ),
   'odbc_fetch_row' => 
   array (
     0 => 'bool',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'row=' => 'int|null',
   ),
   'odbc_field_len' => 
   array (
     0 => 'false|int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'int',
   ),
   'odbc_field_name' => 
   array (
     0 => 'false|string',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'int',
   ),
   'odbc_field_num' => 
   array (
     0 => 'false|int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'string',
   ),
   'odbc_field_precision' => 
   array (
     0 => 'int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'int',
   ),
   'odbc_field_scale' => 
   array (
     0 => 'false|int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'int',
   ),
   'odbc_field_type' => 
   array (
     0 => 'false|string',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'int',
   ),
   'odbc_foreignkeys' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'pk_catalog' => 'null|string',
     'pk_schema' => 'string',
     'pk_table' => 'string',
@@ -38360,62 +38318,62 @@ return array (
   ),
   'odbc_free_result' => 
   array (
-    0 => 'bool',
-    'statement' => 'resource',
+    0 => 'true',
+    'statement' => 'Odbc\\Result',
   ),
   'odbc_gettypeinfo' => 
   array (
-    0 => 'resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'data_type=' => 'int',
   ),
   'odbc_longreadlen' => 
   array (
-    0 => 'bool',
-    'statement' => 'resource',
+    0 => 'true',
+    'statement' => 'Odbc\\Result',
     'length' => 'int',
   ),
   'odbc_next_result' => 
   array (
     0 => 'bool',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
   ),
   'odbc_num_fields' => 
   array (
     0 => 'int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
   ),
   'odbc_num_rows' => 
   array (
     0 => 'int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
   ),
   'odbc_pconnect' => 
   array (
-    0 => 'false|resource',
+    0 => 'Odbc\\Connection|false',
     'dsn' => 'string',
-    'user' => 'string',
-    'password' => 'string',
+    'user=' => 'null|string',
+    'password=' => 'null|string',
     'cursor_option=' => 'int',
   ),
   'odbc_prepare' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'query' => 'string',
   ),
   'odbc_primarykeys' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog' => 'null|string',
     'schema' => 'string',
     'table' => 'string',
   ),
   'odbc_procedurecolumns' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog=' => 'null|string',
     'schema=' => 'null|string',
     'procedure=' => 'null|string',
@@ -38423,8 +38381,8 @@ return array (
   ),
   'odbc_procedures' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog=' => 'null|string',
     'schema=' => 'null|string',
     'procedure=' => 'null|string',
@@ -38432,32 +38390,32 @@ return array (
   'odbc_result' => 
   array (
     0 => 'bool|null|string',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'field' => 'int|string',
   ),
   'odbc_result_all' => 
   array (
     0 => 'false|int',
-    'statement' => 'resource',
+    'statement' => 'Odbc\\Result',
     'format=' => 'string',
   ),
   'odbc_rollback' => 
   array (
     0 => 'bool',
-    'odbc' => 'resource',
+    'odbc' => 'Odbc\\Connection',
   ),
   'odbc_setoption' => 
   array (
     0 => 'bool',
-    'odbc' => 'resource',
+    'odbc' => 'Odbc\\Connection|Odbc\\Result',
     'which' => 'int',
     'option' => 'int',
     'value' => 'int',
   ),
   'odbc_specialcolumns' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'type' => 'int',
     'catalog' => 'null|string',
     'schema' => 'string',
@@ -38467,8 +38425,8 @@ return array (
   ),
   'odbc_statistics' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog' => 'null|string',
     'schema' => 'string',
     'table' => 'string',
@@ -38477,16 +38435,16 @@ return array (
   ),
   'odbc_tableprivileges' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog' => 'null|string',
     'schema' => 'string',
     'table' => 'string',
   ),
   'odbc_tables' => 
   array (
-    0 => 'false|resource',
-    'odbc' => 'resource',
+    0 => 'Odbc\\Result|false',
+    'odbc' => 'Odbc\\Connection',
     'catalog=' => 'null|string',
     'schema=' => 'null|string',
     'table=' => 'null|string',
@@ -38722,7 +38680,7 @@ return array (
     'options=' => 'int',
     'iv=' => 'string',
     'tag=' => 'null|string',
-    'aad=' => 'string',
+    'aad=' => 'null|string',
   ),
   'openssl_dh_compute_key' => 
   array (
@@ -38746,7 +38704,7 @@ return array (
     'options=' => 'int',
     'iv=' => 'string',
     '&w tag=' => 'string',
-    'aad=' => 'string',
+    'aad=' => 'null|string',
     'tag_length=' => 'int',
   ),
   'openssl_error_string' => 
@@ -38974,7 +38932,7 @@ return array (
     '&w encrypted_keys' => 'array<array-key, mixed>',
     'public_key' => 'list<OpenSSLAsymmetricKey>',
     'cipher_algo' => 'string',
-    '&iv=' => 'string',
+    '&w iv=' => 'string',
   ),
   'openssl_sign' => 
   array (
@@ -38984,6 +38942,7 @@ return array (
     'private_key' => 'OpenSSLAsymmetricKey|OpenSSLCertificate|list{OpenSSLAsymmetricKey|OpenSSLCertificate|string, string}|string',
     'algorithm=' => 'int|string',
     'padding=' => 'int',
+    'salt_length=' => 'int',
   ),
   'openssl_spki_export' => 
   array (
@@ -39015,6 +38974,7 @@ return array (
     'public_key' => 'OpenSSLAsymmetricKey|OpenSSLCertificate|list{OpenSSLAsymmetricKey|OpenSSLCertificate|string, string}|string',
     'algorithm=' => 'int|string',
     'padding=' => 'int',
+    'salt_length=' => 'int',
   ),
   'openssl_x509_check_private_key' => 
   array (
@@ -39078,13 +39038,9 @@ return array (
     0 => 'int<0, 255>',
     'character' => 'string',
   ),
-  'outeriterator::current' => 
-  array (
-    0 => 'mixed',
-  ),
   'outeriterator::getinneriterator' => 
   array (
-    0 => 'Iterator',
+    0 => 'Iterator|null',
   ),
   'outeriterator::key' => 
   array (
@@ -39402,7 +39358,7 @@ return array (
   'parallel\\runtime::run' => 
   array (
     0 => 'null|parallel\\Future',
-    'closure' => 'Closure',
+    'closure' => 'Closure[impure]',
     'args=' => 'array<array-key, mixed>',
   ),
   'parentiterator::accept' => 
@@ -39441,7 +39397,7 @@ return array (
   array (
     0 => 'void',
     'id' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'parle\\lexer::consume' => 
   array (
@@ -39563,7 +39519,7 @@ return array (
   array (
     0 => 'void',
     'id' => 'int',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'parle\\rlexer::consume' => 
   array (
@@ -39872,8 +39828,8 @@ return array (
   array (
     0 => 'bool',
     'signal' => 'int',
-    'handler' => 'callable():void|callable(int):void|callable(int, array<array-key, mixed>):void|int',
-    'restart_syscalls=' => 'bool',
+    'handler' => 'callable[impure]():void|callable[impure](int):void|callable[impure](int, array<array-key, mixed>):void|int',
+    'restart_syscalls=' => 'bool|null',
   ),
   'pcntl_signal_dispatch' => 
   array (
@@ -42268,22 +42224,23 @@ return array (
   array (
     0 => 'bool',
     'function_name' => 'string',
-    'step_func' => 'callable',
-    'finalize_func' => 'callable',
+    'step_func' => 'callable[impure]',
+    'finalize_func' => 'callable[impure]',
     'num_args=' => 'int',
   ),
   'pdo::sqlitecreatecollation' => 
   array (
     0 => 'bool',
     'name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'pdo::sqlitecreatefunction' => 
   array (
     0 => 'bool',
     'function_name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'num_args=' => 'int',
+    'flags=' => 'int',
   ),
   'pdo_drivers' => 
   array (
@@ -43364,7 +43321,7 @@ return array (
     'index=' => 'null|string',
     'fileNotFoundScript=' => 'null|string',
     'mimeTypes=' => 'array<array-key, mixed>',
-    'rewrite=' => 'callable|null',
+    'rewrite=' => 'callable[impure]|null',
   ),
   'phardata::__construct' => 
   array (
@@ -43857,7 +43814,7 @@ return array (
   'pht\\thread::addfunctiontask' => 
   array (
     0 => 'void',
-    'func' => 'callable',
+    'func' => 'callable[impure]',
     '...funcArgs=' => 'mixed',
   ),
   'pht\\thread::join' => 
@@ -44007,7 +43964,7 @@ return array (
   'pool::collect' => 
   array (
     0 => 'int',
-    'collector=' => 'callable',
+    'collector=' => 'callable[impure]',
   ),
   'pool::resize' => 
   array (
@@ -44303,7 +44260,7 @@ return array (
   array (
     0 => 'null|string',
     'pattern' => 'array<array-key, mixed>|string',
-    'callback' => 'callable(array<array-key, string>):string',
+    'callback' => 'callable[impure](array<array-key, string>):string',
     'subject' => 'string',
     'limit=' => 'int',
     '&w count=' => 'int',
@@ -44313,7 +44270,7 @@ return array (
   array (
     0 => 'array<array-key, string>|null',
     'pattern' => 'array<array-key, mixed>|string',
-    'callback' => 'callable(array<array-key, string>):string',
+    'callback' => 'callable[impure](array<array-key, string>):string',
     'subject' => 'array<array-key, string>',
     'limit=' => 'int',
     '&w count=' => 'int',
@@ -44322,7 +44279,7 @@ return array (
   'preg_replace_callback_array' => 
   array (
     0 => 'null|string',
-    'pattern' => 'array<string, callable(array<array-key, mixed>):string>',
+    'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
     'subject' => 'string',
     'limit=' => 'int',
     '&w count=' => 'int',
@@ -44331,7 +44288,7 @@ return array (
   'preg_replace_callback_array\'1' => 
   array (
     0 => 'array<array-key, string>|null',
-    'pattern' => 'array<string, callable(array<array-key, mixed>):string>',
+    'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
     'subject' => 'array<array-key, string>',
     'limit=' => 'int',
     '&w count=' => 'int',
@@ -44357,11 +44314,6 @@ return array (
   array (
     0 => 'mixed',
     '&r array' => 'array<array-key, mixed>',
-  ),
-  'print' => 
-  array (
-    0 => 'int',
-    'arg' => 'string',
   ),
   'print_r' => 
   array (
@@ -44401,7 +44353,7 @@ return array (
     0 => 'false|resource',
     'command' => 'array<array-key, mixed>|string',
     'descriptor_spec' => 'array<array-key, mixed>',
-    '&pipes' => 'array<array-key, resource>',
+    '&w pipes' => 'array<array-key, resource>',
     'cwd=' => 'null|string',
     'env_vars=' => 'array<array-key, mixed>|null',
     'options=' => 'array<array-key, mixed>|null',
@@ -45845,7 +45797,7 @@ return array (
     0 => 'RarArchive',
     'filename' => 'string',
     'password=' => 'string',
-    'volume_callback=' => 'callable',
+    'volume_callback=' => 'callable[impure]',
   ),
   'rar_solid_is' => 
   array (
@@ -45890,7 +45842,7 @@ return array (
     0 => 'RarArchive|false',
     'filename' => 'string',
     'password=' => 'string',
-    'volume_callback=' => 'callable',
+    'volume_callback=' => 'callable[impure]',
   ),
   'rararchive::setallowbroken' => 
   array (
@@ -46037,7 +45989,7 @@ return array (
   array (
     0 => 'true',
     'prompt' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'readline_callback_handler_remove' => 
   array (
@@ -46053,8 +46005,8 @@ return array (
   ),
   'readline_completion_function' => 
   array (
-    0 => 'bool',
-    'callback' => 'callable(string):array<array-key, string>',
+    0 => 'true',
+    'callback' => 'callable[impure](string):array<array-key, string>',
   ),
   'readline_info' => 
   array (
@@ -46263,12 +46215,12 @@ return array (
   'recursivearrayiterator::uasort' => 
   array (
     0 => 'true',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'recursivearrayiterator::uksort' => 
   array (
     0 => 'true',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'recursivearrayiterator::unserialize' => 
   array (
@@ -46367,7 +46319,7 @@ return array (
   array (
     0 => 'void',
     'iterator' => 'RecursiveIterator',
-    'callback' => 'callable(mixed, mixed=, mixed=):bool',
+    'callback' => 'callable[impure](mixed, mixed=, mixed=):bool',
   ),
   'recursivecallbackfilteriterator::accept' => 
   array (
@@ -46613,10 +46565,6 @@ return array (
   'recursiveiterator::__construct' => 
   array (
     0 => 'void',
-  ),
-  'recursiveiterator::current' => 
-  array (
-    0 => 'mixed',
   ),
   'recursiveiterator::getchildren' => 
   array (
@@ -47342,7 +47290,7 @@ return array (
   'reflectionfunction::__construct' => 
   array (
     0 => 'void',
-    'function' => 'Closure|callable-string',
+    'function' => 'Closure[impure]|callable-string',
   ),
   'reflectionfunction::__tostring' => 
   array (
@@ -47350,7 +47298,7 @@ return array (
   ),
   'reflectionfunction::getclosure' => 
   array (
-    0 => 'Closure',
+    0 => 'Closure[impure]',
   ),
   'reflectionfunction::getclosurescopeclass' => 
   array (
@@ -47617,7 +47565,7 @@ return array (
   ),
   'reflectionmethod::getclosure' => 
   array (
-    0 => 'Closure',
+    0 => 'Closure[impure]',
     'object=' => 'null|object',
   ),
   'reflectionmethod::getclosurescopeclass' => 
@@ -48253,10 +48201,6 @@ return array (
   array (
     0 => 'string',
   ),
-  'reflector::export' => 
-  array (
-    0 => 'null|string',
-  ),
   'regexiterator::__construct' => 
   array (
     0 => 'void',
@@ -48327,13 +48271,13 @@ return array (
   'register_shutdown_function' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     '...args=' => 'mixed',
   ),
   'register_tick_function' => 
   array (
-    0 => 'bool',
-    'callback' => 'callable():void',
+    0 => 'true',
+    'callback' => 'callable[impure]():void',
     '...args=' => 'mixed',
   ),
   'rename' => 
@@ -48677,7 +48621,7 @@ return array (
   array (
     0 => 'bool',
     'function_name' => 'string',
-    'argument_list_or_closure' => 'Closure|string',
+    'argument_list_or_closure' => 'Closure[impure]|string',
     'code_or_doc_comment=' => 'null|string',
     'return_by_reference=' => 'bool|null',
     'doc_comment=' => 'null|string',
@@ -48694,7 +48638,7 @@ return array (
   array (
     0 => 'bool',
     'function_name' => 'string',
-    'argument_list_or_closure' => 'Closure|string',
+    'argument_list_or_closure' => 'Closure[impure]|string',
     'code_or_doc_comment=' => 'null|string',
     'return_by_reference=' => 'bool|null',
     'doc_comment=' => 'null|string',
@@ -48723,7 +48667,7 @@ return array (
     0 => 'bool',
     'class_name' => 'string',
     'method_name' => 'string',
-    'argument_list_or_closure' => 'Closure|string',
+    'argument_list_or_closure' => 'Closure[impure]|string',
     'code_or_flags=' => 'int|null|string',
     'flags_or_doc_comment=' => 'int|null|string',
     'doc_comment=' => 'null|string',
@@ -48743,7 +48687,7 @@ return array (
     0 => 'bool',
     'class_name' => 'string',
     'method_name' => 'string',
-    'argument_list_or_closure' => 'Closure|string',
+    'argument_list_or_closure' => 'Closure[impure]|string',
     'code_or_flags=' => 'int|null|string',
     'flags_or_doc_comment=' => 'int|null|string',
     'doc_comment=' => 'null|string',
@@ -48812,7 +48756,7 @@ return array (
   array (
     0 => 'bool',
     'funcname' => 'string',
-    'closure' => 'Closure',
+    'closure' => 'Closure[impure]',
     'doccomment=' => 'null|string',
   ),
   'runkit_function_copy' => 
@@ -48833,7 +48777,7 @@ return array (
   array (
     0 => 'bool',
     'funcname' => 'string',
-    'closure' => 'Closure',
+    'closure' => 'Closure[impure]',
     'doccomment=' => 'null|string',
   ),
   'runkit_function_remove' => 
@@ -48878,7 +48822,7 @@ return array (
     0 => 'bool',
     'classname' => 'string',
     'methodname' => 'string',
-    'closure' => 'Closure',
+    'closure' => 'Closure[impure]',
     'flags=' => 'int',
     'doccomment=' => 'null|string',
   ),
@@ -48905,7 +48849,7 @@ return array (
     0 => 'bool',
     'classname' => 'string',
     'methodname' => 'string',
-    'closure' => 'Closure',
+    'closure' => 'Closure[impure]',
     'flags=' => 'int',
     'doccomment=' => 'null|string',
   ),
@@ -50227,10 +50171,6 @@ return array (
   array (
     0 => 'void',
   ),
-  'seekableiterator::current' => 
-  array (
-    0 => 'mixed',
-  ),
   'seekableiterator::key' => 
   array (
     0 => 'int|string',
@@ -50246,7 +50186,7 @@ return array (
   'seekableiterator::seek' => 
   array (
     0 => 'void',
-    'position' => 'int',
+    'offset' => 'int',
   ),
   'seekableiterator::valid' => 
   array (
@@ -50287,7 +50227,7 @@ return array (
   'serializable::unserialize' => 
   array (
     0 => 'void',
-    'serialized' => 'string',
+    'data' => 'string',
   ),
   'serialize' => 
   array (
@@ -50497,15 +50437,15 @@ return array (
   'session_set_save_handler' => 
   array (
     0 => 'bool',
-    'open' => 'callable(string, string):bool',
-    'close=' => 'callable():bool',
-    'read=' => 'callable(string):string',
-    'write=' => 'callable(string, string):bool',
-    'destroy=' => 'callable(string):bool',
-    'gc=' => 'callable(string):bool',
-    'create_sid=' => 'callable():string|null',
-    'validate_sid=' => 'callable(string):bool|null',
-    'update_timestamp=' => 'callable(string):bool|null',
+    'open' => 'callable[impure](string, string):bool',
+    'close=' => 'callable[impure]():bool',
+    'read=' => 'callable[impure](string):string',
+    'write=' => 'callable[impure](string, string):bool',
+    'destroy=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](string):bool',
+    'create_sid=' => 'callable[impure]():string|null',
+    'validate_sid=' => 'callable[impure](string):bool|null',
+    'update_timestamp=' => 'callable[impure](string):bool|null',
   ),
   'session_set_save_handler\'1' => 
   array (
@@ -50629,14 +50569,14 @@ return array (
   ),
   'set_error_handler' => 
   array (
-    0 => 'callable(int, string, string=, int=, array<array-key, mixed>=):bool|null',
-    'callback' => 'callable(int, string, string=, int=, array<array-key, mixed>=):bool|null',
+    0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+    'callback' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
     'error_levels=' => 'int',
   ),
   'set_exception_handler' => 
   array (
-    0 => 'callable(Throwable):void|null',
-    'callback' => 'callable(Throwable):void|null',
+    0 => 'callable[impure](Throwable):void|null',
+    'callback' => 'callable[impure](Throwable):void|null',
   ),
   'set_file_buffer' => 
   array (
@@ -50995,7 +50935,7 @@ return array (
   ),
   'shm_detach' => 
   array (
-    0 => 'bool',
+    0 => 'true',
     'shm' => 'SysvSharedMemory',
   ),
   'shm_get_var' => 
@@ -51450,7 +51390,7 @@ return array (
   ),
   'snmp_set_quick_print' => 
   array (
-    0 => 'bool',
+    0 => 'true',
     'enable' => 'bool',
   ),
   'snmp_set_valueretrieval' => 
@@ -51710,6 +51650,7 @@ return array (
     'host' => 'string',
     'service=' => 'null|string',
     'hints=' => 'array<array-key, mixed>',
+    '&w error_code=' => 'int|null',
   ),
   'socket_bind' => 
   array (
@@ -51730,7 +51671,7 @@ return array (
   ),
   'socket_cmsg_space' => 
   array (
-    0 => 'int|null',
+    0 => 'int',
     'level' => 'int',
     'type' => 'int',
     'num=' => 'int',
@@ -51852,9 +51793,9 @@ return array (
   'socket_select' => 
   array (
     0 => 'false|int',
-    '&rw read' => 'array<array-key, Socket>|null',
-    '&rw write' => 'array<array-key, Socket>|null',
-    '&rw except' => 'array<array-key, Socket>|null',
+    '&read' => 'array<array-key, Socket>|null',
+    '&write' => 'array<array-key, Socket>|null',
+    '&except' => 'array<array-key, Socket>|null',
     'seconds' => 'int|null',
     'microseconds=' => 'int',
   ),
@@ -55946,19 +55887,19 @@ return array (
   ),
   'spl_autoload_functions' => 
   array (
-    0 => 'list<callable(string):void>',
+    0 => 'list<callable[impure](string):void>',
   ),
   'spl_autoload_register' => 
   array (
     0 => 'bool',
-    'callback=' => 'callable(string):void|null',
+    'callback=' => 'callable[impure](string):void|null',
     'throw=' => 'bool',
     'prepend=' => 'bool',
   ),
   'spl_autoload_unregister' => 
   array (
     0 => 'bool',
-    'callback' => 'callable(string):void',
+    'callback' => 'callable[impure](string):void',
   ),
   'spl_classes' => 
   array (
@@ -56264,7 +56205,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>|int|null',
     'format' => 'string',
-    '&...vars=' => 'float|int|string',
+    '&...w vars=' => 'float|int|string',
   ),
   'splfileobject::fseek' => 
   array (
@@ -57017,7 +56958,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>|int|null',
     'format' => 'string',
-    '&...vars=' => 'float|int|string',
+    '&...w vars=' => 'float|int|string',
   ),
   'spltempfileobject::fseek' => 
   array (
@@ -57286,21 +57227,21 @@ return array (
   array (
     0 => 'bool',
     'name' => 'string',
-    'stepCallback' => 'callable',
-    'finalCallback' => 'callable',
+    'stepCallback' => 'callable[impure]',
+    'finalCallback' => 'callable[impure]',
     'argCount=' => 'int',
   ),
   'sqlite3::createcollation' => 
   array (
     0 => 'bool',
     'name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'sqlite3::createfunction' => 
   array (
     0 => 'bool',
     'name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'argCount=' => 'int',
     'flags=' => 'int',
   ),
@@ -57484,8 +57425,8 @@ return array (
     0 => 'void',
     'dbhandle' => 'resource',
     'function_name' => 'string',
-    'step_func' => 'callable',
-    'finalize_func' => 'callable',
+    'step_func' => 'callable[impure]',
+    'finalize_func' => 'callable[impure]',
     'num_args=' => 'int',
   ),
   'sqlite_create_function' => 
@@ -57493,7 +57434,7 @@ return array (
     0 => 'void',
     'dbhandle' => 'resource',
     'function_name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'num_args=' => 'int',
   ),
   'sqlite_current' => 
@@ -57718,15 +57659,15 @@ return array (
   array (
     0 => 'mixed',
     'function_name' => 'string',
-    'step_func' => 'callable',
-    'finalize_func' => 'callable',
+    'step_func' => 'callable[impure]',
+    'finalize_func' => 'callable[impure]',
     'num_args=' => 'int',
   ),
   'sqlitedatabase::createfunction' => 
   array (
     0 => 'mixed',
     'function_name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'num_args=' => 'int',
   ),
   'sqlitedatabase::exec' => 
@@ -58127,7 +58068,7 @@ return array (
     0 => 'int|list<float|int|null|string>|null',
     'string' => 'string',
     'format' => 'string',
-    '&...vars=' => 'float|int|null|string',
+    '&...w vars=' => 'float|int|null|string',
   ),
   'ssdeep_fuzzy_compare' => 
   array (
@@ -58145,11 +58086,255 @@ return array (
     0 => 'string',
     'file_name' => 'string',
   ),
+  'ssh2_auth_agent' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'username' => 'string',
+  ),
+  'ssh2_auth_hostbased_file' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'username' => 'string',
+    'hostname' => 'string',
+    'pubkeyfile' => 'string',
+    'privkeyfile' => 'string',
+    'passphrase=' => 'null|string',
+    'local_username=' => 'null|string',
+  ),
+  'ssh2_auth_none' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'username' => 'string',
+  ),
+  'ssh2_auth_password' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'username' => 'string',
+    'password' => 'string',
+  ),
+  'ssh2_auth_pubkey' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'username' => 'string',
+    'pubkey' => 'string',
+    'privkey' => 'string',
+    'passphrase=' => 'null|string',
+  ),
+  'ssh2_auth_pubkey_file' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'username' => 'string',
+    'pubkeyfile' => 'string',
+    'privkeyfile' => 'string',
+    'passphrase=' => 'null|string',
+  ),
+  'ssh2_connect' => 
+  array (
+    0 => 'false|resource',
+    'host' => 'string',
+    'port=' => 'int',
+    'methods=' => 'array<array-key, mixed>|null',
+    'callbacks=' => 'array<array-key, mixed>|null',
+  ),
+  'ssh2_disconnect' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+  ),
+  'ssh2_exec' => 
+  array (
+    0 => 'false|resource',
+    'session' => 'resource',
+    'command' => 'string',
+    'pty=' => 'null|string',
+    'env=' => 'array<array-key, mixed>|null',
+    'width=' => 'int',
+    'height=' => 'int',
+    'width_height_type=' => 'int',
+  ),
+  'ssh2_fetch_stream' => 
+  array (
+    0 => 'false|resource',
+    'channel' => 'resource',
+    'streamid' => 'int',
+  ),
+  'ssh2_fingerprint' => 
+  array (
+    0 => 'false|string',
+    'session' => 'resource',
+    'flags=' => 'int',
+  ),
+  'ssh2_forward_accept' => 
+  array (
+    0 => 'false|resource',
+    'listener' => 'resource',
+    '&host=' => 'mixed',
+    'port=' => 'mixed',
+  ),
+  'ssh2_forward_listen' => 
+  array (
+    0 => 'false|resource',
+    'session' => 'resource',
+    'port' => 'int',
+    'host=' => 'string',
+    'max_connections=' => 'int',
+  ),
+  'ssh2_methods_negotiated' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'session' => 'resource',
+  ),
   'ssh2_poll' => 
   array (
     0 => 'int',
     '&polldes' => 'array<array-key, mixed>',
     'timeout=' => 'int',
+  ),
+  'ssh2_publickey_add' => 
+  array (
+    0 => 'bool',
+    'pkey' => 'resource',
+    'algoname' => 'string',
+    'blob' => 'string',
+    'overwrite=' => 'bool',
+    'attributes=' => 'array<array-key, mixed>|null',
+  ),
+  'ssh2_publickey_init' => 
+  array (
+    0 => 'false|resource',
+    'session' => 'resource',
+  ),
+  'ssh2_publickey_list' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'pkey' => 'resource',
+  ),
+  'ssh2_publickey_remove' => 
+  array (
+    0 => 'bool',
+    'pkey' => 'resource',
+    'algoname' => 'string',
+    'blob' => 'string',
+  ),
+  'ssh2_scp_recv' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'remote_file' => 'string',
+    'local_file' => 'string',
+  ),
+  'ssh2_scp_send' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'local_file' => 'string',
+    'remote_file' => 'string',
+    'create_mode=' => 'int',
+  ),
+  'ssh2_send_eof' => 
+  array (
+    0 => 'bool',
+    'channel' => 'resource',
+  ),
+  'ssh2_sftp' => 
+  array (
+    0 => 'false|resource',
+    'session' => 'resource',
+  ),
+  'ssh2_sftp_chmod' => 
+  array (
+    0 => 'bool',
+    'sftp' => 'resource',
+    'filename' => 'string',
+    'mode' => 'int',
+  ),
+  'ssh2_sftp_lstat' => 
+  array (
+    0 => 'array{0: int, 10: int, 11: int, 12: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: int, 7: int, 8: int, 9: int, atime: int, blksize: int, blocks: int, ctime: int, dev: int, gid: int, ino: int, mode: int, mtime: int, nlink: int, rdev: int, size: int, uid: int}|false',
+    'sftp' => 'resource',
+    'path' => 'string',
+  ),
+  'ssh2_sftp_mkdir' => 
+  array (
+    0 => 'bool',
+    'sftp' => 'resource',
+    'dirname' => 'string',
+    'mode=' => 'int',
+    'recursive=' => 'bool',
+  ),
+  'ssh2_sftp_readlink' => 
+  array (
+    0 => 'false|non-falsy-string',
+    'sftp' => 'resource',
+    'link' => 'string',
+  ),
+  'ssh2_sftp_realpath' => 
+  array (
+    0 => 'false|non-falsy-string',
+    'sftp' => 'resource',
+    'filename' => 'string',
+  ),
+  'ssh2_sftp_rename' => 
+  array (
+    0 => 'bool',
+    'sftp' => 'resource',
+    'from' => 'string',
+    'to' => 'string',
+  ),
+  'ssh2_sftp_rmdir' => 
+  array (
+    0 => 'bool',
+    'sftp' => 'resource',
+    'dirname' => 'string',
+  ),
+  'ssh2_sftp_stat' => 
+  array (
+    0 => 'array{0: int, 10: int, 11: int, 12: int, 1: int, 2: int, 3: int, 4: int, 5: int, 6: int, 7: int, 8: int, 9: int, atime: int, blksize: int, blocks: int, ctime: int, dev: int, gid: int, ino: int, mode: int, mtime: int, nlink: int, rdev: int, size: int, uid: int}|false',
+    'sftp' => 'resource',
+    'path' => 'string',
+  ),
+  'ssh2_sftp_symlink' => 
+  array (
+    0 => 'bool',
+    'sftp' => 'resource',
+    'target' => 'string',
+    'link' => 'string',
+  ),
+  'ssh2_sftp_unlink' => 
+  array (
+    0 => 'bool',
+    'sftp' => 'resource',
+    'filename' => 'string',
+  ),
+  'ssh2_shell' => 
+  array (
+    0 => 'false|resource',
+    'session' => 'resource',
+    'termtype=' => 'string',
+    'env=' => 'array<array-key, mixed>|null',
+    'width=' => 'int',
+    'height=' => 'int',
+    'width_height_type=' => 'int',
+  ),
+  'ssh2_shell_resize' => 
+  array (
+    0 => 'bool',
+    'session' => 'resource',
+    'width' => 'int',
+    'height' => 'int',
+  ),
+  'ssh2_tunnel' => 
+  array (
+    0 => 'false|resource',
+    'session' => 'resource',
+    'host' => 'string',
+    'port' => 'int',
   ),
   'stat' => 
   array (
@@ -59046,6 +59231,7 @@ return array (
     'to' => 'resource',
     'length=' => 'int|null',
     'offset=' => 'int',
+    'context=' => 'mixed',
   ),
   'stream_encoding' => 
   array (
@@ -59100,7 +59286,7 @@ return array (
   ),
   'stream_get_meta_data' => 
   array (
-    0 => 'array{blocked: bool, crypto?: array{cipher_bits: int, cipher_name: string, cipher_version: string, protocol: string}, eof: bool, mediatype: string, mode: string, seekable: bool, stream_type: string, timed_out: bool, unread_bytes: int, uri: string, wrapper_data: mixed, wrapper_type: string}',
+    0 => 'array{base64?: bool, blocked?: bool, charset?: string, crypto?: array{cipher_bits: int, cipher_name: string, cipher_version: string, protocol: string}, eof?: bool, mediatype?: string, mode: string, seekable: bool, stream_type: string, timed_out?: bool, unread_bytes: int, uri?: string, wrapper_data?: mixed, wrapper_type?: string}',
     'stream' => 'resource',
   ),
   'stream_get_transports' => 
@@ -59115,11 +59301,16 @@ return array (
   array (
     0 => 'bool',
     'stream' => 'resource|string',
+    'context=' => 'mixed',
   ),
   'stream_isatty' => 
   array (
     0 => 'bool',
     'stream' => 'resource',
+  ),
+  'stream_last_errors' => 
+  array (
+    0 => 'list<StreamError>',
   ),
   'stream_notification_callback' => 
   array (
@@ -59151,6 +59342,7 @@ return array (
     '&except' => 'array<array-key, resource>|null',
     'seconds' => 'int|null',
     'microseconds=' => 'int|null',
+    'context=' => 'mixed',
   ),
   'stream_set_blocking' => 
   array (
@@ -59220,6 +59412,7 @@ return array (
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
+    'context=' => 'mixed',
   ),
   'stream_socket_recvfrom' => 
   array (
@@ -61364,13 +61557,13 @@ return array (
   array (
     0 => 'void',
     'hostname' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\async::read' => 
   array (
     0 => 'bool',
     'filename' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'chunk_size=' => 'int',
     'offset=' => 'int',
   ),
@@ -61378,7 +61571,7 @@ return array (
   array (
     0 => 'void',
     'filename' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\async::set' => 
   array (
@@ -61391,14 +61584,14 @@ return array (
     'filename' => 'string',
     'content' => 'string',
     'offset=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
   ),
   'swoole\\async::writefile' => 
   array (
     0 => 'void',
     'filename' => 'string',
     'content' => 'string',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'flags=' => 'string',
   ),
   'swoole\\channel::__destruct' => 
@@ -61421,14 +61614,14 @@ return array (
   'swoole\\coroutine::call_user_func' => 
   array (
     0 => 'mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'parameter=' => 'mixed',
     '...args=' => 'mixed',
   ),
   'swoole\\coroutine::call_user_func_array' => 
   array (
     0 => 'mixed',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'param_array' => 'array<array-key, mixed>',
   ),
   'swoole\\coroutine::cli_wait' => 
@@ -61461,7 +61654,7 @@ return array (
     0 => 'void',
     'path' => 'string',
     'file' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'offset=' => 'int',
   ),
   'swoole\\http\\client::execute' => 
@@ -61474,7 +61667,7 @@ return array (
   array (
     0 => 'void',
     'path' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\http\\client::isconnected' => 
   array (
@@ -61484,14 +61677,14 @@ return array (
   array (
     0 => 'void',
     'event_name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\http\\client::post' => 
   array (
     0 => 'void',
     'path' => 'string',
     'data' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\http\\client::push' => 
   array (
@@ -61555,7 +61748,7 @@ return array (
   array (
     0 => 'void',
     'server_config' => 'array<array-key, mixed>',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\mysql::getbuffer' => 
   array (
@@ -61565,25 +61758,25 @@ return array (
   array (
     0 => 'void',
     'event_name' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole\\mysql::query' => 
   array (
     0 => 'ReturnType',
     'sql' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole_async_dns_lookup' => 
   array (
     0 => 'bool',
     'hostname' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'swoole_async_read' => 
   array (
     0 => 'bool',
     'filename' => 'string',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'chunk_size=' => 'int',
     'offset=' => 'int',
   ),
@@ -61599,14 +61792,14 @@ return array (
     'filename' => 'string',
     'content' => 'string',
     'offset=' => 'int',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
   ),
   'swoole_async_writefile' => 
   array (
     0 => 'bool',
     'filename' => 'string',
     'content' => 'string',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
     'flags=' => 'int',
   ),
   'swoole_load_module' => 
@@ -61819,7 +62012,7 @@ return array (
   'textdomain' => 
   array (
     0 => 'string',
-    'domain' => 'null|string',
+    'domain=' => 'null|string',
   ),
   'thread::__construct' => 
   array (
@@ -61975,7 +62168,7 @@ return array (
   'thread::synchronized' => 
   array (
     0 => 'mixed',
-    'block' => 'Closure',
+    'block' => 'Closure[impure]',
     '_=' => 'mixed',
   ),
   'thread::unlock' => 
@@ -62017,8 +62210,8 @@ return array (
   'threaded::from' => 
   array (
     0 => 'Threaded',
-    'run' => 'Closure',
-    'construct=' => 'Closure',
+    'run' => 'Closure[impure]',
+    'construct=' => 'Closure[impure]',
     'args=' => 'array<array-key, mixed>',
   ),
   'threaded::getrefcount' => 
@@ -62103,7 +62296,7 @@ return array (
   'threaded::synchronized' => 
   array (
     0 => 'mixed',
-    'block' => 'Closure',
+    'block' => 'Closure[impure]',
     '...args=' => 'mixed',
   ),
   'threaded::unlock' => 
@@ -62399,10 +62592,6 @@ return array (
   array (
     0 => 'int',
     'tidy' => 'tidy',
-  ),
-  'tidynode::__construct' => 
-  array (
-    0 => 'void',
   ),
   'tidynode::getparent' => 
   array (
@@ -64120,7 +64309,7 @@ return array (
   array (
     0 => 'true',
     '&array' => 'array<array-key, mixed>',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'ucfirst' => 
   array (
@@ -65165,7 +65354,7 @@ return array (
   array (
     0 => 'true',
     '&array' => 'array<array-key, mixed>',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'umask' => 
   array (
@@ -65277,19 +65466,13 @@ return array (
   'unregister_tick_function' => 
   array (
     0 => 'void',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'unserialize' => 
   array (
     0 => 'mixed',
     'data' => 'string',
     'options=' => 'array{allowed_classes?: array<array-key, class-string>|bool, max_depth?: int}',
-  ),
-  'unset' => 
-  array (
-    0 => 'void',
-    'var=' => 'mixed',
-    '...args=' => 'mixed',
   ),
   'untaint' => 
   array (
@@ -65324,13 +65507,13 @@ return array (
   ),
   'uopz_copy' => 
   array (
-    0 => 'Closure',
+    0 => 'Closure[impure]',
     'class' => 'string',
     'function' => 'string',
   ),
   'uopz_copy\'1' => 
   array (
-    0 => 'Closure',
+    0 => 'Closure[impure]',
     'function' => 'string',
   ),
   'uopz_delete' => 
@@ -65368,14 +65551,14 @@ return array (
     0 => 'void',
     'class' => 'string',
     'function' => 'string',
-    'handler' => 'Closure',
+    'handler' => 'Closure[impure]',
     'modifiers=' => 'int',
   ),
   'uopz_function\'1' => 
   array (
     0 => 'void',
     'function' => 'string',
-    'handler' => 'Closure',
+    'handler' => 'Closure[impure]',
     'modifiers=' => 'int',
   ),
   'uopz_get_exit_status' => 
@@ -65384,13 +65567,13 @@ return array (
   ),
   'uopz_get_hook' => 
   array (
-    0 => 'Closure|null',
+    0 => 'Closure[impure]|null',
     'class' => 'string',
     'function' => 'string',
   ),
   'uopz_get_hook\'1' => 
   array (
-    0 => 'Closure|null',
+    0 => 'Closure[impure]|null',
     'function' => 'string',
   ),
   'uopz_get_mock' => 
@@ -65426,7 +65609,7 @@ return array (
   array (
     0 => 'void',
     'opcode' => 'int',
-    'callable' => 'callable',
+    'callable' => 'callable[impure]',
   ),
   'uopz_redefine' => 
   array (
@@ -65470,13 +65653,13 @@ return array (
     0 => 'bool',
     'class' => 'string',
     'function' => 'string',
-    'hook' => 'Closure',
+    'hook' => 'Closure[impure]',
   ),
   'uopz_set_hook\'1' => 
   array (
     0 => 'bool',
     'function' => 'string',
-    'hook' => 'Closure',
+    'hook' => 'Closure[impure]',
   ),
   'uopz_set_mock' => 
   array (
@@ -65581,7 +65764,7 @@ return array (
   array (
     0 => 'true',
     '&array' => 'array<array-key, mixed>',
-    'callback' => 'callable(mixed, mixed):int',
+    'callback' => 'callable[impure](mixed, mixed):int',
   ),
   'utf8_decode' => 
   array (
@@ -65661,12 +65844,12 @@ return array (
   'v8js::setmoduleloader' => 
   array (
     0 => 'mixed',
-    'loader' => 'callable',
+    'loader' => 'callable[impure]',
   ),
   'v8js::setmodulenormaliser' => 
   array (
     0 => 'mixed',
-    'normaliser' => 'callable',
+    'normaliser' => 'callable[impure]',
   ),
   'v8js::settimelimit' => 
   array (
@@ -66387,7 +66570,7 @@ return array (
   'vtiful\\kernel\\excel::nextcellcallback' => 
   array (
     0 => 'void',
-    'fci' => 'callable(int, int, mixed)',
+    'fci' => 'callable[impure](int, int, mixed)',
     'sheet_name=' => 'null|string',
   ),
   'vtiful\\kernel\\excel::nextrow' => 
@@ -66426,7 +66609,7 @@ return array (
   'vtiful\\kernel\\excel::putcsvcallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable(array<array-key, mixed>):array<array-key, mixed>',
+    'callback' => 'callable[impure](array<array-key, mixed>):array<array-key, mixed>',
     'fp' => 'resource',
     'delimiter_str=' => 'null|string',
     'enclosure_str=' => 'null|string',
@@ -67025,7 +67208,7 @@ return array (
   'worker::collect' => 
   array (
     0 => 'int',
-    'collector=' => 'callable',
+    'collector=' => 'callable[impure]',
   ),
   'worker::count' => 
   array (
@@ -67188,7 +67371,7 @@ return array (
   'worker::synchronized' => 
   array (
     0 => 'mixed',
-    'block' => 'Closure',
+    'block' => 'Closure[impure]',
     '_=' => 'mixed',
   ),
   'worker::unlock' => 
@@ -67844,38 +68027,38 @@ return array (
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_default_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_element_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'start_handler' => 'callable|null',
-    'end_handler' => 'callable|null',
+    'start_handler' => 'callable[impure]|null',
+    'end_handler' => 'callable[impure]|null',
   ),
   'xml_set_end_namespace_decl_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_external_entity_ref_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_notation_decl_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_object' => 
   array (
@@ -67887,19 +68070,19 @@ return array (
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_start_namespace_decl_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xml_set_unparsed_entity_decl_handler' => 
   array (
     0 => 'true',
     'parser' => 'XMLParser',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
   ),
   'xmldiff\\base::__construct' => 
   array (
@@ -68622,7 +68805,7 @@ return array (
     0 => 'bool',
     'namespace' => 'string',
     'name' => 'string',
-    'value' => 'string',
+    'value=' => 'null|string',
   ),
   'xsltprocessor::setparameter\'1' => 
   array (
@@ -68632,7 +68815,7 @@ return array (
   ),
   'xsltprocessor::setprofiling' => 
   array (
-    0 => 'bool',
+    0 => 'true',
     'filename' => 'null|string',
   ),
   'xsltprocessor::setsecurityprefs' => 
@@ -68654,7 +68837,7 @@ return array (
   ),
   'xsltprocessor::transformtoxml' => 
   array (
-    0 => 'false|string',
+    0 => 'false|null|string',
     'document' => 'DOMDocument',
   ),
   'yac::__construct' => 
@@ -68839,7 +69022,7 @@ return array (
   'yaf\\application::execute' => 
   array (
     0 => 'void',
-    'entry' => 'callable',
+    'entry' => 'callable[impure]',
     '_=' => 'string',
   ),
   'yaf\\application::getappdirectory' => 
@@ -69244,7 +69427,7 @@ return array (
   'yaf\\dispatcher::seterrorhandler' => 
   array (
     0 => 'Yaf\\Dispatcher',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'error_types' => 'int',
   ),
   'yaf\\dispatcher::setrequest' => 
@@ -70581,7 +70764,7 @@ return array (
   'yaf_application::execute' => 
   array (
     0 => 'void',
-    'entry' => 'callable',
+    'entry' => 'callable[impure]',
     '...args' => 'string',
   ),
   'yaf_application::getappdirectory' => 
@@ -71010,7 +71193,7 @@ return array (
   'yaf_dispatcher::seterrorhandler' => 
   array (
     0 => 'Yaf_Dispatcher',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
     'error_types' => 'int',
   ),
   'yaf_dispatcher::setrequest' => 
@@ -72350,13 +72533,13 @@ return array (
     'uri' => 'string',
     'method' => 'string',
     'parameters' => 'array<array-key, mixed>',
-    'callback=' => 'callable',
+    'callback=' => 'callable[impure]',
   ),
   'yar_concurrent_client::loop' => 
   array (
     0 => 'bool',
-    'callback=' => 'callable',
-    'error_callback=' => 'callable',
+    'callback=' => 'callable[impure]',
+    'error_callback=' => 'callable[impure]',
   ),
   'yar_concurrent_client::reset' => 
   array (
@@ -73021,7 +73204,7 @@ return array (
   ),
   'zip_entry_close' => 
   array (
-    0 => 'bool',
+    0 => 'true',
     'zip_entry' => 'resource',
   ),
   'zip_entry_compressedsize' => 
@@ -73216,13 +73399,13 @@ return array (
   'ziparchive::registercancelcallback' => 
   array (
     0 => 'bool',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'ziparchive::registerprogresscallback' => 
   array (
     0 => 'bool',
     'rate' => 'float',
-    'callback' => 'callable',
+    'callback' => 'callable[impure]',
   ),
   'ziparchive::renameindex' => 
   array (

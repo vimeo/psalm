@@ -21,6 +21,9 @@ final class ClasslikeReplacer extends MutableTypeVisitor
 {
     private readonly string $old;
 
+    /**
+     * @psalm-mutation-free
+     */
     public function __construct(
         string $old,
         private readonly string $new,
@@ -28,6 +31,9 @@ final class ClasslikeReplacer extends MutableTypeVisitor
         $this->old = strtolower($old);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     protected function enterNode(TypeNode &$type): ?int
     {

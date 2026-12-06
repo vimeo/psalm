@@ -12,6 +12,9 @@ use Psalm\Type\TypeNode;
 use Psalm\Type\TypeVisitor;
 use Psalm\Type\Union;
 
+/**
+ * @api
+ */
 final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 {
     use CustomMetadataTrait;
@@ -21,10 +24,27 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 
     public ?CodeLocation $signature_type_location = null;
 
+    public int $sinks = 0;
+
     /**
-     * @var array<string>|null
+     * The sinks of the values of the array given to the parameter, but not of its keys
+     * (`@psalm-taint-sink <taint-type> $param[*]`)
      */
-    public ?array $sinks = null;
+    public int $value_sinks = 0;
+
+    /**
+     * The sinks of the values under literal keys of the array given to the parameter, by key
+     * (`@psalm-taint-sink <taint-type> $param['key']`): a value under another known key doesn't reach them
+     *
+     * @var array<array-key, int>
+     */
+    public array $key_sinks = [];
+
+    /**
+     * Whether `@psalm-taint-sink` names the parameter, `@psalm-taint-sink none $param` included: its sinks then replace
+     * those of the parameter of the method it implements or overrides
+     */
+    public bool $declares_sinks = false;
 
     public bool $assert_untainted = false;
 
@@ -42,8 +62,8 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public ?string $description = null;
 
     /**
-     * @psalm-external-mutation-free
      * @param string $name parameter name, without the "$" prefix
+     * @psalm-mutation-free
      */
     public function __construct(
         public string $name,
@@ -66,8 +86,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . ($this->is_variadic ? '...' : '')
-            . ($this->is_optional ? '=' : '');
+            . ($this->is_variadic ? '...' : ($this->is_optional ? '=' : ''));
     }
 
     /** @psalm-mutation-free */
@@ -81,9 +100,20 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
         return $cloned;
     }
 
+    /** @psalm-mutation-free */
+    public function setOutType(Union $out_type): self
+    {
+        if ($this->out_type === $out_type) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->out_type = $out_type;
+        return $cloned;
+    }
+
     /**
      * @internal Should only be used by the MutableTypeVisitor.
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     #[Override]
     public function visit(TypeVisitor $visitor): bool

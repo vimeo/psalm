@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
+use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Union;
 
+use function array_intersect_key;
+
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class FunctionCallInfo
 {
@@ -28,25 +33,99 @@ final class FunctionCallInfo
     public array $defined_constants = [];
 
     /**
-     * @var array<string, bool>
-     */
-    public array $global_variables = [];
-
-    /**
      * @var ?array<int, FunctionLikeParameter>
      */
     public ?array $function_params = null;
+
+    public bool $function_params_from_provider = false;
 
     public ?FunctionLikeStorage $function_storage = null;
 
     public ?PhpParser\Node\Name $new_function_name = null;
 
-    public bool $allow_named_args = true;
+    /**
+     * When the call target is a callable value (closure / first-class callable) whose
+     * underlying function id is known, this holds that id so taint sources can be
+     * re-dispatched on invocation. If the target is a union of several distinct
+     * callables (e.g. `rand() ? a(...) : b(...)`), every known id is collected here so
+     * the taint behavior of all of them is re-dispatched, since any of them may run.
+     *
+     * Used as a set (id => true) to deduplicate repeated ids.
+     *
+     * @var array<non-empty-lowercase-string, true>
+     */
+    public array $callable_ids = [];
 
-    public array $byref_uses = [];
+    /**
+     * @param non-empty-lowercase-string $callable_id
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addCallableId(string $callable_id): void
+    {
+        $this->callable_ids[$callable_id] = true;
+    }
+
+    /**
+     * The templates a call of a first-class callable infers, as a call of the function or method it was made from
+     *
+     * @var array<string, non-empty-array<string, Union>>
+     */
+    public array $callable_template_types = [];
+
+    /**
+     * The return type of the function or method a first-class callable was made from, with the templates in
+     * $callable_template_types
+     */
+    public ?Union $callable_return_type = null;
+
+    /**
+     * The variables of the scope the called closure may write, as it captured them by reference
+     *
+     * @var array<string, true>
+     */
+    public array $closure_written_var_ids = [];
+
+    /**
+     * What the callable values the call may run (a closure, a callable string or array) may write: of the caller's
+     * `$this` (write-this-props), other objects (write-props) or global state
+     *
+     * @var CapabilitySet
+     */
+    public int $callable_capabilities = Capabilities::NONE;
+
+    /**
+     * The memoized method results no callable value the call may run can change, null before one is known
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $kept_memoized_results = null;
+
+    /**
+     * The methods the call may call through a callable array (`[$object, 'method']`) or string (`'Foo::method'`), each
+     * with the type of the object or class of the array
+     *
+     * @var list<array{MethodIdentifier, ?Union}>
+     */
+    public array $callable_methods = [];
+
+    /**
+     * A callable value the call may run, what it may write and the memoized method results it cannot change
+     *
+     * @param CapabilitySet $capabilities
+     * @param array<string, true> $kept_memoized_results
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addCallable(int $capabilities, array $kept_memoized_results = []): void
+    {
+        $this->callable_capabilities |= $capabilities;
+        $this->kept_memoized_results = $this->kept_memoized_results === null
+            ? $kept_memoized_results
+            : array_intersect_key($this->kept_memoized_results, $kept_memoized_results);
+    }
 
     /**
      * @mutation-free
+     * @psalm-mutation-free
      */
     public function hasByReferenceParameters(): bool
     {

@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal;
+
+use ReflectionClass;
+use ReflectionProperty;
+
+use function is_array;
+use function is_float;
+
+/**
+ * What UnserializeMemoryUsageSuppressionTrait needs to know about the properties of a class: the keys
+ * __unserialize() can't write as `$this->$key`, and the defaults __serialize() leaves out.
+ *
+ * @internal
+ * @psalm-immutable
+ */
+final class SerializedProperties
+{
+    /**
+     * The class of an object => the special keys of the properties UnserializeMemoryUsageSuppressionTrait reads
+     * (see findSpecialKeys()), most often none
+     *
+     * @var array<string, array<string, string|ReflectionProperty>>
+     */
+    public static array $special_keys = [];
+
+    /**
+     * The class of an object => the default values UnserializeMemoryUsageSuppressionTrait::__serialize() leaves
+     * out (see findDefaults())
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    public static array $defaults = [];
+
+    /**
+     * Key in `(array) $object` => the name of the property when $scope can write it, else the property
+     *
+     * A private or readonly property of a class other than $scope can only be written from that class, or by
+     * reflection.
+     *
+     * @param class-string $class the class of the object
+     * @param class-string $scope the class whose method writes the properties
+     * @return array<string, string|ReflectionProperty>
+     * @psalm-mutation-free
+     */
+    public static function findSpecialKeys(string $class, string $scope): array
+    {
+        $special_keys = [];
+
+        foreach (self::findProperties($class) as $key => $property) {
+            if ($property->getDeclaringClass()->name !== $scope
+                && ($property->isPrivate() || $property->isReadOnly())
+            ) {
+                $special_keys[$key] = $property;
+            } elseif ($key !== $property->name) {
+                $special_keys[$key] = $property->name;
+            }
+        }
+
+        return $special_keys;
+    }
+
+    /**
+     * Key in `(array) $object` => the default value of the property, for the properties that have one
+     *
+     * An unserialized object starts with these values, so a property that still holds its default need not be
+     * serialized. Float defaults are left out: `-0.0 === 0.0`.
+     *
+     * @param class-string $class
+     * @return array<string, mixed>
+     * @psalm-mutation-free
+     */
+    public static function findDefaults(string $class): array
+    {
+        $defaults = [];
+
+        foreach (self::findProperties($class) as $key => $property) {
+            if (!$property->hasDefaultValue()) {
+                continue;
+            }
+
+            /** @psalm-suppress MixedAssignment */
+            $default = $property->getDefaultValue();
+
+            if (!self::holdsFloat($default)) {
+                /** @psalm-suppress MixedAssignment */
+                $defaults[$key] = $default;
+            }
+        }
+
+        return $defaults;
+    }
+
+    /**
+     * Key in `(array) $object` => the non-static property it holds
+     *
+     * The key of a private property holds its class, of a protected one `*`.
+     *
+     * @param class-string $class
+     * @return array<string, ReflectionProperty>
+     * @psalm-mutation-free
+     */
+    private static function findProperties(string $class): array
+    {
+        $properties = [];
+
+        // A class's own declaration of a property comes before its parents' ones
+        for ($reflection = new ReflectionClass($class); $reflection; $reflection = $reflection->getParentClass()) {
+            foreach ($reflection->getProperties() as $property) {
+                $declaring_class = $property->getDeclaringClass()->name;
+
+                if ($property->isStatic() || $declaring_class !== $reflection->name) {
+                    continue;
+                }
+
+                $name = $property->name;
+                $key = match (true) {
+                    $property->isPrivate() => "\0" . $declaring_class . "\0" . $name,
+                    $property->isProtected() => "\0*\0" . $name,
+                    default => $name,
+                };
+
+                $properties[$key] ??= $property;
+            }
+        }
+
+        return $properties;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function holdsFloat(mixed $value): bool
+    {
+        if (is_float($value)) {
+            return true;
+        }
+
+        if (is_array($value)) {
+            /** @psalm-suppress MixedAssignment */
+            foreach ($value as $item) {
+                if (self::holdsFloat($item)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+}
