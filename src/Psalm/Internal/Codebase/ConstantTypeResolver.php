@@ -123,6 +123,7 @@ final class ConstantTypeResolver
         UnresolvedConstantComponent $c,
         ?StatementsAnalyzer $statements_analyzer = null,
         array $visited_constant_ids = [],
+        bool &$from_calculation = false,
     ): Atomic {
         $c_id = spl_object_id($c);
 
@@ -355,6 +356,9 @@ final class ConstantTypeResolver
             );
 
             if ($found_type) {
+                // the atomic loses the flag of a constant that may be a float from an overflow
+                $from_calculation = $found_type->from_calculation;
+
                 return $found_type->getSingleAtomic();
             }
         }
