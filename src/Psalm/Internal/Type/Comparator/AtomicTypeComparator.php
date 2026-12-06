@@ -699,18 +699,6 @@ final class AtomicTypeComparator
                 }
             }
 
-            // a type holding all the template's bound allows can only be a parent type of what the template stands for
-            if ($atomic_comparison_result
-                && !$input_type_part instanceof TMixed
-                && UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $container_type_part->as,
-                    new Union([$input_type_part]),
-                )
-            ) {
-                $atomic_comparison_result->type_coerced = true;
-            }
-
             return false;
         }
 

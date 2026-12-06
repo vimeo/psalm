@@ -5365,7 +5365,7 @@ final class FunctionTemplateTest extends TestCase
                     function keys(iterable $_iterable): array {
                         return [getArrayKey()];
                     }',
-                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
             ],
             'returnedClosureYieldingNullForGeneratorOfAClassTemplate' => [
                 'code' => '<?php
@@ -5976,20 +5976,7 @@ final class FunctionTemplateTest extends TestCase
                     {
                         return $y;
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
-            ],
-            'returningObjectForATemplateBoundedByObjectIsACoercion' => [
-                'code' => '<?php
-                    /**
-                     * @template T of object
-                     * @param T $_x
-                     * @return T
-                     */
-                    function foo($_x, object $y)
-                    {
-                        return $y;
-                    }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'preventPassingArrayKeyToAClassTemplateBoundedByArrayKey' => [
                 'code' => '<?php
@@ -6008,7 +5995,7 @@ final class FunctionTemplateTest extends TestCase
                             $this->add($key);
                         }
                     }',
-                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:40',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:40',
             ],
             'preventReturningString' => [
                 'code' => '<?php
