@@ -1577,7 +1577,7 @@ final class PropertyTypeTest extends TestCase
                     final class Narrow {
                         public ?string $n = null;
                         public ?string $m = null;
-                        public ?bool $x = false;
+                        public bool $x = false;
                     }
 
                     function takesString(string $s): void {}
@@ -1605,6 +1605,67 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [
                     '$r===' => '\'p\'|\'x\'',
                 ],
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOneOfThemTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public int $i = 0;
+
+                        /** @param "a"|"i" $n */
+                        public function set(string $n): void {
+                            $this->$n = 1;
+                        }
+                    }',
+            ],
+            'variablePropertyAssignmentUnderTheKeysOfAShape' => [
+                'code' => '<?php
+                    final class Mapping {
+                        public string $field = "";
+                        public ?int $length = null;
+                        public bool $nullable = false;
+
+                        /** @param array{field: string, length?: int|null, nullable?: bool} $mapping */
+                        public static function fromArray(array $mapping): self {
+                            $m = new self();
+                            foreach ($mapping as $key => $value) {
+                                $m->$key = $value;
+                            }
+                            return $m;
+                        }
+                    }',
+            ],
+            'variablePropertyAssignmentUnderAnIntNameThroughMagicSetter' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param numeric-string $n */
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    function set(S $s, int $i): void {
+                        $s->$i = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesThroughMagicSetterEvaluatesTheValueOnce' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    $s = new S();
+                    $i = 0;
+                    $n = rand(0, 1) ? "a" : "b";
+                    $s->$n = ++$i;',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'variablePropertyAssignmentUnderOtherNamesThanThoseOfDeclaredProperties' => [
                 'code' => '<?php
@@ -9227,19 +9288,6 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - A::$a with declared type \'string\' cannot be assigned type',
-            ],
-            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOneOfThemTakes' => [
-                'code' => '<?php
-                    final class A {
-                        public string $a = "";
-                        public int $i = 0;
-
-                        /** @param "a"|"i" $n */
-                        public function set(string $n): void {
-                            $this->$n = 1;
-                        }
-                    }',
-                'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - A::$a with declared type \'string\' cannot be assigned possibly different type',
             ],
             'variablePropertyAssignmentUnderSeveralLiteralNamesOneReadonly' => [
                 'code' => '<?php
