@@ -12,7 +12,10 @@ use Psalm\Tests\TestCase;
 use function clearstatcache;
 use function dirname;
 use function file_put_contents;
+use function filemtime;
+use function hash_file;
 use function mkdir;
+use function realpath;
 use function symlink;
 use function sys_get_temp_dir;
 use function time;
@@ -20,6 +23,7 @@ use function touch;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const FILE_APPEND;
 
 final class PluginCacheDependenciesTest extends TestCase
 {
@@ -74,10 +78,10 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('App\PsalmPlugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('src/User.php');
+        $this->change('src/User.php');
         $this->assertSame($before, $config->getPluginCacheDependencies());
 
-        $this->touchLater('src/PsalmPlugin.php');
+        $this->change('src/PsalmPlugin.php');
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 
@@ -102,7 +106,7 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('plugin/Hooks/Visitor.php');
+        $this->change('plugin/Hooks/Visitor.php');
 
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
@@ -127,11 +131,70 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('src/User.php');
+        $this->change('src/User.php');
         $this->assertSame($before, $config->getPluginCacheDependencies());
 
-        $this->touchLater('Plugin.php');
+        $this->change('Plugin.php');
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
+    }
+
+    public function testAChangeThatKeepsTheModificationTimeChangesTheDependencies(): void
+    {
+        $this->write('plugin/Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin {}\n");
+        $this->write('plugin_file.php', "<?php\nfinal class FilePlugin {}\n");
+        $config = $this->newConfig(['Acme\\' => 'plugin']);
+        $config->addPluginClass('Acme\Plugin');
+        $config->addPluginPath($this->project_dir . '/plugin_file.php');
+
+        $before = $config->getPluginCacheDependencies();
+        $this->change('plugin/Plugin.php');
+        $after_class = $config->getPluginCacheDependencies();
+        $this->change('plugin_file.php');
+
+        $this->assertNotSame($before, $after_class);
+        $this->assertNotSame($after_class, $config->getPluginCacheDependencies());
+    }
+
+    public function testAChangedHookFileOfAPluginFileChangesTheDependencies(): void
+    {
+        $this->write('tools/Deprecator.php', "<?php\nrequire_once __DIR__ . '/Deprecation.php';\n");
+        $this->write('tools/Deprecation.php', "<?php\nfinal class Deprecation { const DEPRECATED = true; }\n");
+        $config = $this->newConfig([]);
+        $config->addPluginPath($this->project_dir . '/tools/Deprecator.php');
+
+        $before = $config->getPluginCacheDependencies();
+        $this->write('tools/Deprecation.php', "<?php\nfinal class Deprecation { const DEPRECATED = false; }\n");
+
+        $this->assertNotSame($before, $config->getPluginCacheDependencies());
+    }
+
+    public function testAPluginFileOutsideTheProjectDependsOnlyOnItsFile(): void
+    {
+        $outside = self::$root . DIRECTORY_SEPARATOR . uniqid('outside-', true);
+        mkdir($outside);
+        file_put_contents($outside . '/plugin.php', "<?php\nfinal class OutsidePlugin {}\n");
+        file_put_contents($outside . '/other.php', "<?php\nfinal class Other {}\n");
+        $config = $this->newConfig([]);
+        $config->addPluginPath($outside . '/plugin.php');
+
+        $before = $config->getPluginCacheDependencies();
+        file_put_contents($outside . '/other.php', "<?php\nfinal class Other { const A = 1; }\n");
+
+        $this->assertSame($before, $config->getPluginCacheDependencies());
+        $this->assertCount(1, $before);
+    }
+
+    public function testAPluginClassComposerDoesNotMapDependsOnItsFile(): void
+    {
+        $file = dirname(__DIR__) . '/fixtures/UnmappedPlugin/UnmappedPlugin.php';
+        require_once $file;
+        $config = $this->newConfig([]);
+        $config->addPluginClass('UnmappedPlugin');
+
+        $this->assertContains(
+            (string) realpath($file) . "\0" . (string) hash_file('xxh128', $file),
+            $config->getPluginCacheDependencies(),
+        );
     }
 
     /** @param array<string, string> $psr4 namespace prefix => directory relative to the project */
@@ -163,6 +226,16 @@ final class PluginCacheDependenciesTest extends TestCase
         $path = $this->project_dir . DIRECTORY_SEPARATOR . $path;
         @mkdir(dirname($path), 0777, true);
         file_put_contents($path, $contents);
+    }
+
+    /** Other contents than the file had, with the modification time it had */
+    private function change(string $path): void
+    {
+        $path = $this->project_dir . DIRECTORY_SEPARATOR . $path;
+        $mtime = (int) filemtime($path);
+        file_put_contents($path, "// changed\n", FILE_APPEND);
+        touch($path, $mtime);
+        clearstatcache();
     }
 
     /** A later mtime than the file had, whatever the resolution of the file system */
