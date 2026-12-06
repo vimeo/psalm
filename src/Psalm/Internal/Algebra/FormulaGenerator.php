@@ -272,6 +272,23 @@ final class FormulaGenerator
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
+            $compared_bool = self::getComparedBool($conditional, $source);
+
+            if ($compared_bool !== null) {
+                $conditional_call_clauses = self::getConditionalCallFormula(
+                    $conditional_object_id,
+                    $creating_object_id,
+                    $compared_bool[0],
+                    $this_class_name,
+                    $source,
+                    $compared_bool[1],
+                );
+
+                if ($conditional_call_clauses !== null) {
+                    return $conditional_call_clauses;
+                }
+            }
+
             $bool_comparison_clauses = self::getNullsafeMethodCallBoolComparisonClauses(
                 $conditional,
                 $conditional_object_id,
@@ -1339,15 +1356,22 @@ final class FormulaGenerator
 
     /**
      * @psalm-assert-if-true PhpParser\Node\Expr\CallLike $conditional
+     * @psalm-capabilities read-props
      */
     private static function isConditionalCall(PhpParser\Node\Expr $conditional, FileSource $source): bool
     {
-        return ($conditional instanceof PhpParser\Node\Expr\FuncCall
+        if (!($conditional instanceof PhpParser\Node\Expr\FuncCall
                 || $conditional instanceof PhpParser\Node\Expr\MethodCall
                 || $conditional instanceof PhpParser\Node\Expr\StaticCall)
-            && !$conditional->isFirstClassCallable()
-            && $source instanceof StatementsAnalyzer
-            && $source->node_data->getIfFalseAssertions($conditional);
+            || $conditional->isFirstClassCallable()
+            || !$source instanceof StatementsAnalyzer
+        ) {
+            return false;
+        }
+
+        $if_false_assertions = $source->node_data->getIfFalseAssertions($conditional);
+
+        return $if_false_assertions !== null && $if_false_assertions !== [];
     }
 
     /**
@@ -1375,13 +1399,31 @@ final class FormulaGenerator
             return null;
         }
 
-        [$holding, $failing] = $negated ? [$assertions[1], $assertions[0]] : $assertions;
+        [$holding, $failing, , $failing_complete] = $negated
+            ? [$assertions[1], $assertions[0], $assertions[3], $assertions[2]]
+            : $assertions;
 
         $clauses = self::getClausesOfAssertions($holding, $conditional_object_id, $creating_object_id);
-        $failing_clauses = self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id);
+
+        // the other side doesn't fail as a whole where one of its tags asserted nothing
+        $failing_clauses = $failing_complete
+            ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
+            : [];
 
         if (!$failing_clauses) {
-            return $clauses ?: null;
+            if ($clauses) {
+                return $clauses;
+            }
+
+            $conditional_ref = '*' . (int) $conditional->getAttribute('startFilePos')
+                . ':' . (int) $conditional->getAttribute('endFilePos');
+            $assertion = $negated ? new Falsy() : new Truthy();
+
+            return [new Clause(
+                [$conditional_ref => [(string) $assertion => $assertion]],
+                $conditional_object_id,
+                $creating_object_id,
+            )];
         }
 
         $asserted_vars = [];
@@ -1402,6 +1444,7 @@ final class FormulaGenerator
     /**
      * @param list<array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function getClausesOfAssertions(
         array $anded_assertions,

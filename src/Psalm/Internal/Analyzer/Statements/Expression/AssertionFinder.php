@@ -242,17 +242,31 @@ final class AssertionFinder
                 $source,
             );
 
-            $candidate_if_types = $inside_conditional
-                ? self::scrapeAssertions(
-                    $conditional->expr,
-                    $this_class_name,
-                    $source,
-                    $codebase,
-                    $inside_negation,
-                    $cache,
-                    $inside_conditional,
-                )
-                : [];
+            $call_assertions = $inside_conditional
+                && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
+                    || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
+                    || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
+                && !$conditional->expr->isFirstClassCallable()
+                    ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
+                    : null;
+
+            // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
+            // where it is the only one
+            if ($call_assertions !== null && ($call_assertions[0] !== [] || count($call_assertions[1]) !== 1)) {
+                $candidate_if_types = $call_assertions[0];
+            } else {
+                $candidate_if_types = $inside_conditional
+                    ? self::scrapeAssertions(
+                        $conditional->expr,
+                        $this_class_name,
+                        $source,
+                        $codebase,
+                        $inside_negation,
+                        $cache,
+                        $inside_conditional,
+                    )
+                    : [];
+            }
 
             if ($var_name) {
                 if ($candidate_if_types) {
@@ -1572,11 +1586,14 @@ final class AssertionFinder
 
     /**
      * What a call with `@psalm-assert-if-false` assertions says where it returns true and where it returns false, each
-     * as its tags assert it: null for a call without them
+     * as its tags assert it, and for each side whether every tag of it names a variable (a tag about an argument
+     * without an id asserts nothing): null for a call without them
      *
      * @return array{
      *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>,
-     *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>,
+     *     bool,
+     *     bool
      * }|null
      */
     public static function getConditionalCallAssertions(
@@ -1590,18 +1607,20 @@ final class AssertionFinder
 
         $if_false_assertions = $source->node_data->getIfFalseAssertions($expr);
 
-        if (!$if_false_assertions) {
+        if ($if_false_assertions === null || $if_false_assertions === []) {
             return null;
         }
 
+        $if_true_assertions = $source->node_data->getIfTrueAssertions($expr) ?? [];
+
+        $if_true_types = self::getIfTrueTypes($expr, $if_true_assertions, $this_class_name, $source);
+        $if_false_types = self::getIfFalseTypes($expr, $if_false_assertions, $this_class_name, $source, false);
+
         return [
-            self::getIfTrueTypes(
-                $expr,
-                $source->node_data->getIfTrueAssertions($expr) ?? [],
-                $this_class_name,
-                $source,
-            ),
-            self::getIfFalseTypes($expr, $if_false_assertions, $this_class_name, $source, false),
+            $if_true_types,
+            $if_false_types,
+            count($if_true_types) === count($if_true_assertions),
+            count($if_false_types) === count($if_false_assertions),
         ];
     }
 

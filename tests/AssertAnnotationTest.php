@@ -3201,6 +3201,25 @@ final class AssertAnnotationTest extends TestCase
                     '$b' => 'null',
                 ],
             ],
+            'assertIfTrueAndAssertIfFalseOfLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true "A" $value
+                     * @psalm-assert-if-false "B" $value
+                     */
+                    function isA(string $value): bool {
+                        return $value === "A";
+                    }
+
+                    /** @return "A"|"B" */
+                    function f(string $value): string {
+                        if (isA($value)) {
+                            return $value;
+                        } else {
+                            return $value;
+                        }
+                    }',
+            ],
             'severalAssertIfFalse' => [
                 'code' => '<?php
                     /**
@@ -3225,6 +3244,26 @@ final class AssertAnnotationTest extends TestCase
                     '$set===' => 'list{1|null, 1|null}',
                     '$unset===' => 'list{null, null}',
                 ],
+            ],
+            'assertIfTrueAndAssertIfFalseOfACallComparedWithFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-true null $i
+                     * @psalm-assert-if-false null $s
+                     * @psalm-assert-if-false int $i
+                     */
+                    function hasString(?string $s, ?int $i): bool {
+                        return $s !== null;
+                    }
+
+                    function f(?string $s, ?int $i): int {
+                        if (hasString($s, $i) === false) {
+                            return $i;
+                        }
+
+                        return strlen($s);
+                    }',
             ],
             'assertIfTrueAndAssertIfFalseInBooleanOr' => [
                 'code' => '<?php
@@ -6943,6 +6982,63 @@ final class AssertAnnotationTest extends TestCase
                     function f(?int $a, ?int $b): int {
                         if (anySet($a, $b)) {
                             return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfFalseDoNotAllFailWhereTheCallIsIdenticalToTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $a, ?int $b): int {
+                        if (anySet($a, $b) !== false) {
+                            return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfFalseDoNotAllFailWhereTheAssignedCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $a, ?int $b): int {
+                        if ($r = anySet($a, $b)) {
+                            return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $b): int {
+                        if (anySet(rand(0, 1) ? 1 : null, $b)) {
+                            return $b;
                         }
 
                         return 0;
