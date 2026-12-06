@@ -8,6 +8,7 @@ use Override;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use ValueError;
 
 use function array_slice;
 use function count;
@@ -68,6 +69,13 @@ final class RoundReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             }
         }
 
-        return new Type\Union([new Type\Atomic\TLiteralFloat(round($num_type->value, $precision_val, $mode_val))]);
+        try {
+            return new Type\Union([
+                new Type\Atomic\TLiteralFloat(round($num_type->value, $precision_val, $mode_val)),
+            ]);
+        } catch (ValueError) {
+            // PHP 8.4+ rejects a mode that is not a PHP_ROUND_* constant
+            return $float;
+        }
     }
 }
