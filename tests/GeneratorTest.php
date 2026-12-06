@@ -22,6 +22,96 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'voidTReturnReadThroughATemplateOrAFirstClassCallableIsNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, void> */
+                    function gv(): Generator { yield "a"; }
+
+                    /** @return Generator<int, string, mixed, int> */
+                    function gi(): Generator { yield "a"; return 1; }
+
+                    /**
+                     * @template T
+                     * @param Generator<int, string, mixed, T> $g
+                     * @return T
+                     */
+                    function tpl(Generator $g) { return $g->getReturn(); }
+
+                    $t = tpl(gv());
+                    $i = tpl(gi());
+
+                    $c = gv()->getReturn(...);
+                    $r = $c();',
+                'assertions' => [
+                    '$t===' => 'null',
+                    '$i===' => 'int',
+                    '$c===' => 'Closure[pure]():null',
+                    '$r===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'generatorWhoseEndIsUnreachableNeverReturns' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, never> */
+                    function forever(): Generator {
+                        while (true) {
+                            yield 1;
+                        }
+                    }
+
+                    $a = function () {
+                        while (true) {
+                            yield 1;
+                        }
+                    };
+
+                    $c = function (bool $x) {
+                        if ($x) {
+                            return 1;
+                        }
+
+                        yield 2;
+                    };',
+                'assertions' => [
+                    '$a===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                    '$c===' => 'Closure[pure](bool):Generator[pure]<int, 2, mixed, 1|null>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorInAnInfiniteDoWhileOrForNeverReturns' => [
+                'code' => '<?php
+                    $a = function () {
+                        do {
+                            yield 1;
+                        } while (true);
+                    };
+
+                    $b = function () {
+                        for (;;) {
+                            yield 1;
+                        }
+                    };',
+                'assertions' => [
+                    '$a===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                    '$b===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorWhoseExhaustiveIfElseIfBranchesAllReturnDoesNotReturnNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, int> */
+                    function g(bool $b): Generator {
+                        yield 0;
+                        if ($b === true) {
+                            return 10;
+                        } elseif ($b === false) {
+                            return 20;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'writingAnObjectAClosureOnlyRead' => [
                 'code' => '<?php
                     final class Counter {
@@ -342,6 +432,19 @@ final class GeneratorTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'varAnnotationOfAYieldDropsKnownElementsOfPreviousType' => [
+                'code' => '<?php
+                    /** @return Generator<int, mixed, mixed, void> */
+                    function gen(): Generator {
+                        $a = [];
+                        $a["i"] = [1, 2];
+                        /** @psalm-suppress MixedAssignment */
+                        $x = /** @var array{i: list<string>} $a */ yield 1;
+                        $b = $a["i"];
+                        /** @psalm-check-type-exact $b = list<string> */;
+                        echo (int) $x;
+                    }',
             ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneSentNull' => [
                 'code' => '<?php
@@ -1911,6 +2014,36 @@ final class GeneratorTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'writingAnObjectASecondCallOfAFunctionHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function suspend(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function relay(Counter $counter): int {
+                        return suspend($counter);
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $first = new Counter();
+                        relay($first);
+                        $second = new Counter();
+                        relay($second);
+                        $second->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'writingAnObjectAFirstClassCallableOfSuspendHandedOver' => [
                 'code' => '<?php
                     final class Counter {
@@ -2080,6 +2213,41 @@ final class GeneratorTest extends TestCase
                             $this->uses++;
                             return 1;
                         }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $task = new Task();
+                        $task->run();
+                        return 1;
+                    }',
+                'error_message' => 'method Task::run requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callingAgainAMethodThatWritesTheObjectItHandsOverThroughAFunction' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function suspend(object $object): int {
+                        Fiber::suspend($object);
+                        return 1;
+                    }
+
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function run(): int {
+                            suspend($this);
+                            $this->uses++;
+                            return 1;
+                        }
+                    }
+
+                    function warmUp(): int {
+                        return (new Task())->run();
                     }
 
                     /**

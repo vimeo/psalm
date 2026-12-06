@@ -587,11 +587,20 @@ final class TypeChecker extends TypeVisitor
 
     public function checkScalarClassConstant(TClassConstant $atomic): void
     {
-        $fq_classlike_name = $atomic->fq_classlike_name === 'self'
-            ? $this->source->getClassName()
+        $is_relative = $atomic->fq_classlike_name === 'self' || $atomic->fq_classlike_name === 'static';
+        // in a trait, the context's self is the class using it
+        $fq_classlike_name = $is_relative
+            ? ($this->context?->self ?? $this->source->getFQCLN())
             : $atomic->fq_classlike_name;
 
         if (!$fq_classlike_name) {
+            return;
+        }
+
+        // the constants of a trait are the ones of the class using it, which the trait does not know
+        if ($is_relative
+            && $this->source->getCodebase()->classlike_storage_provider->get($fq_classlike_name)->is_trait
+        ) {
             return;
         }
 
@@ -845,7 +854,7 @@ final class TypeChecker extends TypeVisitor
     public function checkIntersection(TIntersection $atomic): void
     {
         $codebase = $this->source->getCodebase();
-        $self_class = $this->source->getFQCLN();
+        $self_class = $this->context?->self ?? $this->source->getFQCLN();
 
         $types = [];
 

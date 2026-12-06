@@ -41,6 +41,7 @@ use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -51,6 +52,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -196,6 +198,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public bool $signalling_by_ref_capture = false;
 
+    /** Whether the regular analysis skipped the body because the signature fails its check */
+    public bool $body_skipped = false;
+
     /**
      * The mutations performed by this function-like itself, excluding those of
      * the unannotated callees in $deferred_callees.
@@ -305,6 +310,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         protected FunctionLikeStorage $storage,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->suppressed_issues = $source->getSuppressedIssues();
         $this->codebase = $source->getCodebase();
     }
@@ -594,6 +601,26 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        // as for the type of a parameter, but the body is analysed anyway: an assertion doesn't change how it is
+        foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
+            foreach ($assertions as $assertion) {
+                foreach ($assertion->rule as $rule) {
+                    $atomic_type = $rule->getAtomicType();
+
+                    if ($atomic_type !== null && $storage->location) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                        (new Union([$atomic_type]))->setFromDocblock()->check(
+                            $this->source,
+                            $storage->location,
+                            $storage->suppressed_issues + $this->suppressed_issues,
+                            [],
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+
         $this->taintPromotedProperties($statements_analyzer, $context);
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
@@ -625,6 +652,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $var,
                 $function_stmts,
             );
+            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, true);
 
             $statements_analyzer->analyze(
                 [$virtual_while],
@@ -781,6 +809,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a signature that fails the check skips the body, but what the body initialises still counts:
         // its regular analysis reports the signature
         if (!$check_stmts && !$context->collect_initializations) {
+            $this->body_skipped = true;
+
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer
@@ -2928,6 +2958,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 false,
             );
 
+            (new GeneratedParamNamer($storage->params))->traverse($replace_type);
+
             $codebase->classlikes->handleDocblockTypeInMigration(
                 $codebase,
                 $this,
@@ -2951,6 +2983,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getParentFQCLN(),
                     false,
                 );
+
+                (new GeneratedParamNamer($storage->params))->traverse($replace_type);
 
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,

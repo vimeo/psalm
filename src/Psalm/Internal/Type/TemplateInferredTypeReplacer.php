@@ -117,7 +117,13 @@ final class TemplateInferredTypeReplacer
                 $atomic_type = self::expandStaticOfCall($codebase, $atomic_type, $template_result);
             }
 
-            $atomic_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+            $atomic_type = $codebase
+                && $atomic_type instanceof TGenericObject
+                && $replaced_type instanceof TGenericObject
+                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
+                : $replaced_type;
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(
@@ -241,20 +247,20 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        if ($is_mixed) {
-            if (!$new_types) {
-                throw new UnexpectedValueException('This array should be full');
-            }
+        return self::combineReplacedTypes($union, $is_mixed ? $new_types : [...$types, ...$new_types], $codebase);
+    }
 
-            return $union->getBuilder()->setTypes(
-                TypeCombiner::combine(
-                    $new_types,
-                    $codebase,
-                )->getAtomicTypes(),
-            )->freeze();
+    /**
+     * @param list<Atomic> $atomic_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
+    {
+        // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
+        if ($atomic_types === array_values($union->getAtomicTypes())) {
+            return $union;
         }
 
-        $atomic_types = [...$types, ...$new_types];
         if (!$atomic_types) {
             throw new UnexpectedValueException('This array should be full');
         }
@@ -330,7 +336,7 @@ final class TemplateInferredTypeReplacer
 
                     $class_template_types[] = new TTemplateParamClass(
                         $template_type_part->param_name,
-                        $template_type_part->as->getId(),
+                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
                         $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
                         $template_type_part->defining_class,
                     );

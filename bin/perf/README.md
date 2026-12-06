@@ -20,6 +20,8 @@ An issue removed and added at the same file, line and column is listed under **C
 
 The report has a collapsed **Hot files** block, only when some project has a file whose analysis CPU grew by at least 0.2 s and 20 % from base to head: up to 10 such files per project, with the CPU of the scan stages, analysis.files and taint, taken from the first run of each side. It is informational and never changes the verdict. A line below it lists the projects without data and why (an old merge-base or a 6.x PR without `--debug-performance[=PATH]`, a missing or invalid profile).
 
+A collapsed **Caps** block follows when the profiles have `caps`: for each threshold that cuts an analysis short (docs/running_psalm/performance.md), how many times each project reached it, base → head. Each one is a place where Psalm knows less. The title counts the caps whose count changed from base, and they come first. It is informational too.
+
 The profiles of both sides are in the `perf-report` artifact (`profiles/<project>.base.json` and `.head.json`); open them at https://psalm.dev/profile/.
 
 Base and head run side by side (`--threads=1` each), so both see the same runner load and a job takes one analysis per round, not two. Their memory adds up on the runner: drupal, the largest, needs about 12 GB for both sides. If the kernel kills either side out of memory, both run again one after the other, and those runs are judged.

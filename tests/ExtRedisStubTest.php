@@ -74,6 +74,89 @@ final class ExtRedisStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'Redis subclass with the phpredis 6 parameter names' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                    final class RedisProxy extends Redis {
+                        public function blPop(string|array $key_or_keys, string|float|int $timeout_or_key, mixed ...$extra_args): Redis|array|null|false {
+                            return parent::blPop($key_or_keys, $timeout_or_key, ...$extra_args);
+                        }
+
+                        public function flushAll(?bool $sync = null): Redis|bool {
+                            return parent::flushAll($sync);
+                        }
+
+                        public function hDel(string $key, string $field, string ...$other_fields): Redis|int|false {
+                            return parent::hDel($key, $field, ...$other_fields);
+                        }
+
+                        public function ping(?string $message = null): Redis|string|bool {
+                            return parent::ping($message);
+                        }
+
+                        public function xrevrange(string $key, string $end, string $start, int $count = -1): Redis|array|bool {
+                            return parent::xrevrange($key, $end, $start, $count);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'Redis subclass with the phpredis 6 parameter lists' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                    final class RedisProxy extends Redis {
+                        public function unsubscribe(array $channels): Redis|array|bool {
+                            return parent::unsubscribe($channels);
+                        }
+
+                        public function zdiffstore(string $dst, array $keys): Redis|int|false {
+                            return parent::zdiffstore($dst, $keys);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'Redis writes accept any value' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Redis $redis): void {
+                        $redis->set('k', null);
+                        $redis->set('k', 1, ['nx', 'ex' => 10]);
+                        $redis->hSet('h', 'f', 1, 'g', 2.5);
+                        $redis->sAdd('s', 1, [2]);
+                        $redis->lPushx('l', false);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'lPop and rPop return a list when given a count' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Redis $redis): void {
+                        $one = $redis->lPop('l');
+                        /** @psalm-check-type-exact $one = Redis|false|string */
+                        $many = $redis->rPop('l', 2);
+                        /** @psalm-check-type-exact $many = Redis|false|list<string> */
+                    }
+                    PHP,
+            ],
+            'incrByFloat returns a float' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Redis $redis): void {
+                        $value = $redis->incrByFloat('k', 0.5);
+                        /** @psalm-check-type-exact $value = Redis|false|float */
+                    }
+                    PHP,
+            ],
             'RedisException and RedisClusterException are RuntimeExceptions' => [
                 'code' => <<<'PHP'
                     <?php
