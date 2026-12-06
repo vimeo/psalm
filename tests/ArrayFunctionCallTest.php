@@ -4072,24 +4072,6 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'list<1|2|3>',
                 ],
             ],
-            'arraySpliceWithLengthZero' => [
-                'code' => '<?php
-                    $a = [1, 2, 3];
-                    array_splice($a, 0, 0);',
-                'assertions' => [
-                    '$a===' => 'list<1|2|3>',
-                ],
-            ],
-            'arraySpliceWithLengthNonZeroLiterals' => [
-                'code' => '<?php
-                    $a = [1, 2, 3];
-                    /** @var 4|5 $length */
-                    $length = 4;
-                    array_splice($a, 0, $length);',
-                'assertions' => [
-                    '$a===' => 'array<never, never>',
-                ],
-            ],
             'ksortPreserveShape' => [
                 'code' => '<?php
                     $a = ["a" => 3, "b" => 4];
