@@ -1350,16 +1350,15 @@ final class CastAnalyzer
         $file_manipulation = null;
         $cast_start = (int) $stmt->getAttribute('startFilePos');
         $cast_end = $cast_start;
-        if ($codebase->alter_code
-            && preg_match(
+        if ($codebase->alter_code) {
+            preg_match(
                 '/\G\(\s*\w+\s*\)\s*/',
                 $codebase->getFileContents($statements_analyzer->getFilePath()),
                 $cast_token,
                 0,
                 $cast_start,
-            )
-        ) {
-            $cast_end += strlen($cast_token[0]);
+            );
+            $cast_end += strlen($cast_token[0] ?? '');
         }
 
         if ($maybe_type->from_docblock) {
