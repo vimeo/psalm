@@ -42,7 +42,6 @@ use function fgets;
 use function file_get_contents;
 use function fopen;
 use function function_exists;
-use function glob;
 use function intdiv;
 use function interface_exists;
 use function is_int;
@@ -52,6 +51,7 @@ use function max;
 use function min;
 use function preg_match;
 use function rtrim;
+use function scandir;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -393,9 +393,16 @@ final class InternalCallMapHandler
             $finder = new NodeFinder();
             $parser = (new ParserFactory())->createForHostVersion();
 
-            $stub_paths = glob(dirname(__DIR__, 4) . '/stubs/Php[0-9][0-9].phpstub');
+            // scandir() rather than glob(), which doesn't list the files of a phar
+            $stubs_dir = dirname(__DIR__, 4) . '/stubs';
+            $stub_files = scandir($stubs_dir);
 
-            foreach ($stub_paths === false ? [] : $stub_paths as $stub_path) {
+            foreach ($stub_files === false ? [] : $stub_files as $stub_file) {
+                if (!preg_match('/^Php\d\d\.phpstub$/', $stub_file)) {
+                    continue;
+                }
+
+                $stub_path = $stubs_dir . '/' . $stub_file;
                 $stmts = (new NodeTraverser(new NameResolver()))->traverse(
                     $parser->parse((string) file_get_contents($stub_path)) ?? [],
                 );

@@ -129,6 +129,7 @@ final class MethodCallTest extends TestCase
 
         $this->project_analyzer->setPhpVersion('8.2', 'tests');
         $this->project_analyzer->getConfig()->setCustomErrorLevel('MixedReturnStatement', Config::REPORT_SUPPRESS);
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('MixedAssignment', Config::REPORT_SUPPRESS);
 
         $this->addFile(
             'somefile.php',
@@ -142,7 +143,10 @@ final class MethodCallTest extends TestCase
                     $r = new ReflectionClass($class);
 
                     if (PHP_VERSION_ID >= 80400) {
-                        return $r->newLazyGhost(function (object $o): void {});
+                        $ghost = $r->newLazyGhost(function (object $o): void {});
+                        /** @psalm-check-type-exact $ghost = mixed */;
+
+                        return $ghost;
                     }
 
                     return $r->newInstance();
