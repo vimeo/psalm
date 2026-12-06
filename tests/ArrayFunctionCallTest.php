@@ -4087,6 +4087,22 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d' => 'list<string>',
                 ],
             ],
+            'arraySliceNamedPreserveKeys' => [
+                'code' => '<?php
+                    $a = [1 => "a", 4 => "b", 3 => "c"];
+                    $b = array_slice($a, 1, preserve_keys: true);
+                    $c = array_slice($a, 1, preserve_keys: false);
+                    $d = array_slice(offset: 1, array: $a, preserve_keys: true);
+                    $e = array_slice($a, 1, length: 2);',
+                'assertions' => [
+                    '$b' => 'array<int, string>',
+                    '$c' => 'list<string>',
+                    '$d' => 'array<int, string>',
+                    '$e' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
                     /** @param string[] $arr */
