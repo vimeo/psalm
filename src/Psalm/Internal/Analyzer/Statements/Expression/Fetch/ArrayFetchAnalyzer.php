@@ -3210,6 +3210,12 @@ final class ArrayFetchAnalyzer
 
                     $call_array_access_type =
                         $statements_analyzer->node_data->getType($fake_get_method_call) ?? Type::getMixed();
+
+                    // a nested write (`$a[$k][] = $v`) writes into what offsetGet() returns, which is not stored
+                    // back into the object: what the method returns doesn't flow into the value written
+                    if ($in_assignment) {
+                        $call_array_access_type = $call_array_access_type->setParentNodes([]);
+                    }
                 }
             } else {
                 $call_array_access_type = Type::getVoid();
