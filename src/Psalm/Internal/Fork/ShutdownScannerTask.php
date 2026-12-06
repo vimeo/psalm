@@ -53,6 +53,10 @@ final class ShutdownScannerTask implements Task
                 'unresolved_constants',
                 $codebase->getAllUnresolvedGlobalConstants(),
             ),
+            'deprecated_global_constants' => InitScannerTask::withoutInherited(
+                'deprecated_constants',
+                $codebase->getAllDeprecatedGlobalConstants(),
+            ),
             'global_functions' => InitScannerTask::withoutInherited(
                 'functions',
                 $codebase->functions->getAllStubbedFunctions(),

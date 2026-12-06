@@ -13,16 +13,28 @@ use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Progress\VoidProgress;
 use Psalm\Tests\TestConfig;
 use Revolt\EventLoop;
+use Revolt\EventLoop\Driver\StreamSelectDriver;
 use RuntimeException;
 
+use function Amp\async;
+use function Amp\delay;
+use function array_fill;
 use function extension_loaded;
+use function fread;
+use function fwrite;
 use function gc_collect_cycles;
 use function getmypid;
 use function posix_kill;
 use function sort;
+use function stream_set_blocking;
+use function stream_socket_pair;
+use function strlen;
 use function substr_count;
 
 use const PHP_EOL;
+use const STREAM_IPPROTO_IP;
+use const STREAM_PF_UNIX;
+use const STREAM_SOCK_STREAM;
 
 final class PoolTest extends TestCase
 {
@@ -71,6 +83,42 @@ final class PoolTest extends TestCase
 
         sort($done);
         $this->assertSame(['a', 'b', 'c', 'd', 'e', 'f'], $done);
+    }
+
+    #[RunInSeparateProcess]
+    public function testTheWorkersDoNotReadTheInputOfTheParent(): void
+    {
+        EventLoop::setDriver(new StreamSelectDriver());
+
+        $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $this->assertIsArray($sockets);
+        [$input, $output] = $sockets;
+        stream_set_blocking($input, false);
+        $received = '';
+
+        // like the language server, which forks while its event loop reads its input
+        async(static function () use ($input, $output, &$received): void {
+            $reader = EventLoop::onReadable($input, static function () use ($input, &$received): void {
+                $received .= (string) fread($input, 8192);
+            });
+
+            $pool = new Pool(2, 1000.0, new VoidProgress());
+            $pool->run(
+                array_fill(0, 200, 'a'),
+                ThrowOnBoomTask::class,
+                static function () use ($output): void {
+                    fwrite($output, 'x');
+                },
+            );
+            foreach ($pool->runAllThenKill(new ReportPidTask()) as $_) {
+                // reads it all
+            }
+
+            delay(0.1);
+            EventLoop::cancel($reader);
+        })->await();
+
+        $this->assertSame(200, strlen($received));
     }
 
     public function testATaskThatFailsIsReportedOnce(): void

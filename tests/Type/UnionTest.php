@@ -19,6 +19,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
@@ -219,6 +220,19 @@ final class UnionTest extends TestCase
 
         self::assertSame('list{0?: int, ...<string>}', $list->getId());
         self::assertEquality(false, $list, Type::getList(Type::getString()));
+    }
+
+    public function testDocblockListOfMixedHoldsADocblockMixedNotSetByALoop(): void
+    {
+        foreach ([Type::getList(null, true), Type::getNonEmptyList(null, true)] as $list) {
+            $array = $list->getSingleAtomic();
+            self::assertInstanceOf(TKeyedArray::class, $array);
+            self::assertNotNull($array->fallback_params);
+            $mixed = $array->fallback_params[1]->getSingleAtomic();
+            self::assertInstanceOf(TMixed::class, $mixed);
+            self::assertFalse($mixed->from_loop_isset);
+            self::assertTrue($mixed->from_docblock);
+        }
     }
 
     /**

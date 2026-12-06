@@ -6,6 +6,7 @@ namespace Psalm\Internal;
 
 use Override;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsClassEqual;
 use Psalm\Storage\Assertion\IsEqualIsset;
@@ -335,6 +336,7 @@ final class Clause implements Stringable
                     if (!$assertion instanceof IsIsset
                         && !$assertion instanceof IsEqualIsset
                         && !$assertion instanceof NonEmpty
+                        && !$assertion instanceof ArrayKeyExists
                     ) {
                         return new self([], $cond_object_id, $cond_object_id, true);
                     }
@@ -360,6 +362,31 @@ final class Clause implements Stringable
             $this->wedge,
             $this->reconcilable,
             true,
+            $this->redefined_vars,
+        );
+    }
+
+    /**
+     * The clause with the ids of conditional $from_conditional_id replaced by $to_conditional_id, for a formula
+     * reused for another conditional
+     */
+    public function withConditionalId(int $from_conditional_id, int $to_conditional_id): self
+    {
+        if ($this->creating_conditional_id !== $from_conditional_id
+            && $this->creating_object_id !== $from_conditional_id
+        ) {
+            return $this;
+        }
+
+        return new self(
+            $this->possibilities,
+            $this->creating_conditional_id === $from_conditional_id
+                ? $to_conditional_id
+                : $this->creating_conditional_id,
+            $this->creating_object_id === $from_conditional_id ? $to_conditional_id : $this->creating_object_id,
+            $this->wedge,
+            $this->reconcilable,
+            $this->generated,
             $this->redefined_vars,
         );
     }

@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -229,7 +230,6 @@ final class IfConditionalAnalyzer
                 ...$if_conditional_context->parent_remove_vars,
             ];
 
-            /** @var array<string, bool> */
             $more_cond_referenced_var_ids = $if_conditional_context->cond_referenced_var_ids;
             $if_conditional_context->cond_referenced_var_ids = array_merge(
                 $more_cond_referenced_var_ids,
@@ -241,7 +241,6 @@ final class IfConditionalAnalyzer
                 $more_cond_referenced_var_ids,
             );
 
-            /** @var array<string, int> */
             $more_cond_assigned_var_ids = $if_conditional_context->assigned_var_ids;
             $if_conditional_context->assigned_var_ids = array_merge(
                 $more_cond_assigned_var_ids,
@@ -468,9 +467,7 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            Algebra::simplifyCNF(
-                [...$context->clauses, ...$if_scope->negated_clauses],
-            ),
+            $if_scope->addNegatedClauses($context->clauses),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -512,7 +509,9 @@ final class IfConditionalAnalyzer
             $codebase,
         );
 
-        if (count($cond_clauses) > 200) {
+        if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+            Perf\Collector::cap('if.too_many_clauses');
+
             $cond_clauses = [];
         }
 
