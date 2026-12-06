@@ -16,8 +16,10 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Cli\ProjectBootstrap;
 use Psalm\Internal\CliUtils;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
+use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -36,6 +38,7 @@ use Throwable;
 
 use function array_keys;
 use function array_slice;
+use function array_values;
 use function clearstatcache;
 use function count;
 use function explode;
@@ -59,6 +62,7 @@ use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function time;
 use function trim;
 use function usort;
 
@@ -82,6 +86,8 @@ final class Session
     private readonly Config $config;
 
     private bool $ready = false;
+
+    private int $threads;
 
     private readonly FileStates $file_states;
 
@@ -123,6 +129,7 @@ final class Session
     ) {
         $this->codebase = $project_analyzer->getCodebase();
         $this->config = $this->codebase->config;
+        $this->threads = $project_analyzer->threads;
         $this->file_states = new FileStates();
         $this->setup_states = new FileStates();
 
@@ -163,6 +170,8 @@ final class Session
 
         $codebase = new Codebase($config, $providers, $progress);
         $codebase->language_server = true;
+        // psalm_trace runs the taint analysis whatever the config says
+        $codebase->record_string_starts = true;
         $codebase->collectLocations();
 
         if ($config->find_unused_variables) {
@@ -200,6 +209,54 @@ final class Session
         }
 
         return new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, $started_at);
+    }
+
+    /**
+     * The session of a language server, whose project analyzer scans the project itself: call this before it does, and
+     * setReady() after it. Its answers are found in a Snapshot, since they change what the language server has in
+     * memory.
+     *
+     * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
+     * @param list<string> $setup_files
+     */
+    public static function createShared(
+        ProjectAnalyzer $project_analyzer,
+        array $issue_baseline,
+        array $setup_files,
+        string $base_dir,
+    ): self {
+        $session = new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, time());
+        // the language server itself analyses the few files that are open, in one thread
+        $session->threads = $project_analyzer->scanThreads;
+
+        foreach ($session->getProjectFiles() as $file_path) {
+            $session->file_states->record($file_path);
+        }
+
+        return $session;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function setReady(): void
+    {
+        $this->ready = true;
+    }
+
+    /**
+     * In a copy of the language server, which must not write to the editor: replaces the text that the editor has for
+     * its open files by the one on disk, which is what the agent works with
+     */
+    public function detachFromEditor(): void
+    {
+        if ($this->project_analyzer->progress instanceof LanguageServerProgress) {
+            $this->project_analyzer->progress->setServer(null);
+        }
+
+        $replaced = $this->codebase->file_provider->useDiskContents();
+
+        if ($replaced !== []) {
+            $this->codebase->reloadFiles($this->project_analyzer, $replaced);
+        }
     }
 
     /**
@@ -274,25 +331,146 @@ final class Session
         $issues = [];
 
         foreach (IssueBuffer::clear() as $file_path => $file_issues) {
-            if (!isset($files[$file_path])) {
-                continue;
+            if (isset($files[$file_path])) {
+                $issues = [...$issues, ...self::removeBaselined($this->config, $issue_baseline, $file_issues)];
             }
+        }
 
-            foreach ($file_issues as $issue_data) {
-                if (BaselineMatcher::consume(
-                    $this->config,
-                    $issue_baseline,
-                    $issue_data->file_name,
-                    $issue_data->type,
-                    $issue_data->selected_text,
-                )) {
-                    continue;
-                }
+        return $this->report($issues, count($files), $show_info, $types, $report_path, self::PATHS_NOTE);
+    }
 
+    /**
+     * The issues Psalm reports in the whole project, as `psalm` reports them: with unused code, unused suppressions,
+     * and taint paths between files if the config runs the taint analysis
+     *
+     * @param list<string> $types only these issue types, all of them if empty
+     * @param string $report_path where to write all the issues to if they are too many to return
+     */
+    public function checkProject(bool $show_info, array $types, string $report_path): string
+    {
+        [$issues, $file_count] = $this->analyzeEverything($this->config->run_taint_analysis);
+
+        return $this->report($issues, $file_count, $show_info, $types, $report_path, '');
+    }
+
+    /**
+     * The steps of the taint issues of the project, which a check of its files alone does not find
+     *
+     * @param list<string> $types only these issue types, all of them if empty
+     */
+    public function trace(?string $file, ?int $line, array $types): string
+    {
+        $file_path = $file === null ? null : $this->resolveFile($file);
+        [$issues] = $this->analyzeEverything(true);
+
+        $report_options = new ReportOptions();
+        $report_options->show_info = true;
+
+        return TaintReport::create((new JsonReport($issues, [], $report_options))->create(), $file_path, $line, $types);
+    }
+
+    /**
+     * Analyses every project file again, as a full run of `psalm` does
+     *
+     * @return array{list<IssueData>, int} the issues that the baseline leaves, and the number of files
+     */
+    private function analyzeEverything(bool $taint): array
+    {
+        $this->sync();
+
+        $files = [];
+        foreach ($this->file_states->getFiles() as $file_path) {
+            $files[$file_path] = $file_path;
+        }
+
+        $codebase = $this->codebase;
+        $track_unused_suppressions = $this->config->find_unused_psalm_suppress;
+
+        // every method is analysed again, also the unchanged ones whose issues a server keeps: the taint graph and
+        // the unused code detection need what their analysis adds
+        $codebase->file_reference_provider->setAnalyzedMethods([]);
+        $codebase->taint_flow_graph = $taint ? new TaintFlowGraph() : null;
+        $codebase->track_unused_suppressions = $track_unused_suppressions;
+
+        // the suppressions that the last run used
+        IssueBuffer::clearCache();
+        $this->config->clearIssueHandlerSuppressions();
+
+        try {
+            $codebase->reloadFiles($this->project_analyzer, array_keys($files));
+            $codebase->analyzer->addFilesToAnalyze($files);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, $this->threads, false, true);
+        } finally {
+            // it holds the data flow of the whole project
+            $codebase->taint_flow_graph = null;
+            $codebase->track_unused_suppressions = false;
+        }
+
+        foreach ($files as $file_path) {
+            $this->analyzed_in[$file_path] = $this->generation;
+        }
+
+        foreach ($this->config->config_issues as $issue) {
+            IssueBuffer::maybeAdd($issue);
+        }
+
+        $issue_baseline = $this->issue_baseline;
+        $issues = [];
+
+        foreach (IssueBuffer::clear() as $file_issues) {
+            $issues = [...$issues, ...self::removeBaselined($this->config, $issue_baseline, $file_issues)];
+        }
+
+        if ($this->config->find_unused_baseline_entry) {
+            foreach (IssueBuffer::getUnusedBaselineEntries($issue_baseline) as $file_issues) {
+                $issues = [...$issues, ...$file_issues];
+            }
+        }
+
+        if ($this->config->find_unused_issue_handler_suppression) {
+            $issues = [...$issues, ...IssueBuffer::getUnusedIssueHandlerSuppressions($this->config)];
+        }
+
+        return [$issues, count($files)];
+    }
+
+    /**
+     * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline
+     * @param list<IssueData> $file_issues
+     * @return list<IssueData> the issues that are not in the baseline
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function removeBaselined(Config $config, array &$issue_baseline, array $file_issues): array
+    {
+        $issues = [];
+
+        foreach ($file_issues as $issue_data) {
+            if (!BaselineMatcher::consume(
+                $config,
+                $issue_baseline,
+                $issue_data->file_name,
+                $issue_data->type,
+                $issue_data->selected_text,
+            )) {
                 $issues[] = $issue_data;
             }
         }
 
+        return $issues;
+    }
+
+    /**
+     * @param list<IssueData> $issues
+     * @param list<string> $types
+     */
+    private function report(
+        array $issues,
+        int $file_count,
+        bool $show_info,
+        array $types,
+        string $report_path,
+        string $note,
+    ): string {
         $report_options = new ReportOptions();
         $report_options->use_color = false;
         $report_options->show_info = $show_info;
@@ -300,20 +478,26 @@ final class Session
         $report = (new ConsoleReport($issues, [], $report_options))->create();
 
         $count = 0;
+        $info_count = 0;
         foreach ($issues as $issue_data) {
+            if ($issue_data->severity === IssueData::SEVERITY_INFO) {
+                $info_count++;
+            }
             if ($show_info || $issue_data->severity !== IssueData::SEVERITY_INFO) {
                 $count++;
             }
         }
 
-        $summary = $count === 0
-            ? 'No issues found in ' . self::countFiles(count($files)) . '.'
-            : $count . ' issue' . ($count === 1 ? '' : 's') . ' found in ' . self::countFiles(count($files)) . '.';
+        $level_note = ErrorLevelNote::create($this->config->level, $show_info ? $info_count : 0);
 
-        $output = rtrim($report) . ($report === '' ? '' : "\n\n") . $summary . self::PATHS_NOTE;
+        $summary = $count === 0
+            ? 'No issues found in ' . self::countFiles($file_count) . '.'
+            : $count . ' issue' . ($count === 1 ? '' : 's') . ' found in ' . self::countFiles($file_count) . '.';
+
+        $output = rtrim($report) . ($report === '' ? '' : "\n\n") . $summary . $note;
 
         if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
-            return $output;
+            return $output . $level_note;
         }
 
         $json = (new JsonReport($issues, [], $report_options))->create();
@@ -321,7 +505,7 @@ final class Session
         file_put_contents($report_path, $json);
 
         return CheckReport::create($output, $json, $types, $report_path) . "\n\n"
-            . ($types === [] ? '' : 'Of all types: ') . $summary . self::PATHS_NOTE;
+            . ($types === [] ? '' : 'Of all types: ') . $summary . $note . $level_note;
     }
 
     /**
@@ -441,6 +625,107 @@ final class Session
         return $count . ' reference' . ($count === 1 ? '' : 's') . ' to ' . $symbol . ':' . "\n"
             . implode("\n", $output)
             . ($count > self::MAX_REFERENCES ? "\n(" . ($count - self::MAX_REFERENCES) . ' more not shown)' : '');
+    }
+
+    /**
+     * The classes, functions and members whose name has the query in it
+     */
+    public function symbols(string $query): string
+    {
+        $this->sync();
+
+        return (new SymbolIndex($this->codebase))->search($query);
+    }
+
+    /**
+     * The methods, properties and constants of a type, or of the type of the code at a position
+     */
+    public function members(
+        ?string $type,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+        ?string $name,
+    ): string {
+        $this->sync();
+        $type ??= $file === null || $line === null
+            ? throw new ToolError('Give either `type` or `file` and `line` (with `column` or `text`).')
+            : $this->getTypeAt($file, $line, $column, $text);
+
+        return (new SymbolIndex($this->codebase))->members($type, $name);
+    }
+
+    /**
+     * What extends, implements or uses a class, or overrides a method
+     */
+    public function implementations(
+        ?string $symbol,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+    ): string {
+        $this->sync();
+        $symbol ??= $file === null || $line === null
+            ? throw new ToolError('Give either `symbol` or `file` and `line` (with `column` or `text`).')
+            : $this->getSymbolAt($file, $line, $column, $text);
+
+        return (new SymbolIndex($this->codebase))->implementations($symbol);
+    }
+
+    /**
+     * The project files in the paths, which can have other files too
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public function resolveProjectPaths(array $paths): array
+    {
+        $files = [];
+
+        foreach ($paths as $path) {
+            foreach ($this->resolveProjectFiles($path) as $file_path) {
+                $files[$file_path] = $file_path;
+            }
+        }
+
+        return array_values($files);
+    }
+
+    /**
+     * The type of the innermost expression at the position, or the class that is named there
+     */
+    private function getTypeAt(string $file, int $line, ?int $column, ?string $text): string
+    {
+        $file_path = $this->resolveFile($file);
+        $this->analyzeForQuery($file_path);
+
+        [$line_start, $line_end] = $this->getLineBounds($file_path, $line);
+        [$from, $to] = $this->getSpan($file_path, $line, $line_start, $line_end, $column, $text);
+
+        if ($from === null) {
+            throw new ToolError('Point at an expression with `column` or `text`.');
+        }
+
+        [$reference_map, $type_map] = $this->codebase->analyzer->getMapsForFile($file_path);
+        $reference_map += $this->getDeclarationMap($file_path);
+        $type = null;
+
+        foreach ($this->getEntries($type_map, $reference_map, $from, $to, $line_start, $line_end) as $entry) {
+            [, , $value, $is_type] = $entry;
+
+            if ($is_type) {
+                $type = $value;
+            } elseif (self::isExpressionSymbol($value)) {
+                $type = (string) preg_replace('/^[^:]*:/', '', $value);
+            } elseif ($this->codebase->classlike_storage_provider->has($value)) {
+                $type = $value;
+            }
+        }
+
+        return $type ?? throw new ToolError('Psalm has no type at ' . $this->config->shortenFileName($file_path) . ':'
+            . $line . '.');
     }
 
     private function getSymbolAt(string $file, int $line, ?int $column, ?string $text): string
@@ -721,7 +1006,7 @@ final class Session
     {
         $this->codebase->reloadFiles($this->project_analyzer, array_keys($files));
         $this->codebase->analyzer->addFilesToAnalyze($files);
-        $this->codebase->analyzer->analyzeFiles($this->project_analyzer, $this->project_analyzer->threads, false);
+        $this->codebase->analyzer->analyzeFiles($this->project_analyzer, $this->threads, false);
 
         foreach ($files as $file_path) {
             $this->analyzed_in[$file_path] = $this->generation;

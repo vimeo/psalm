@@ -14,12 +14,42 @@ use function str_repeat;
 use function strlen;
 use function strpos;
 use function substr_count;
+use function sys_get_temp_dir;
 
 use const JSON_THROW_ON_ERROR;
 
 final class CheckReportTest extends TestCase
 {
     private const PATH = '/tmp/report.json';
+
+    public function testOnlyThePathsOfReportsAreReportPaths(): void
+    {
+        $dir = sys_get_temp_dir();
+
+        $this->assertTrue(CheckReport::isReportPath($dir . '/psalm-mcp-0123456789abcdef/check-1.json'));
+        foreach ([
+            '/psalm-mcp-0123456789abcdef/check-1.php',
+            '/psalm-mcp-0123456789abcdef/../check-1.json',
+            '/psalm-mcp-0123456789abcdef/sub/check-1.json',
+            '/other/check-1.json',
+            "/psalm-mcp-0123456789abcdef/check-1.json\n",
+        ] as $path) {
+            $this->assertFalse(CheckReport::isReportPath($dir . $path), $path);
+        }
+        $this->assertFalse(CheckReport::isReportPath('/etc/psalm-mcp-0123456789abcdef/check-1.json'));
+    }
+
+    public function testTheInfoIssuesAreCounted(): void
+    {
+        $json = json_encode([
+            ['severity' => 'info', 'type' => 'A'],
+            ['severity' => 'error', 'type' => 'B'],
+            ['severity' => 'info', 'type' => 'C'],
+        ], JSON_THROW_ON_ERROR);
+
+        $this->assertSame(2, CheckReport::countInfo($json));
+        $this->assertSame(0, CheckReport::countInfo('not json'));
+    }
 
     public function testAShortOutputIsReturnedAsItIs(): void
     {

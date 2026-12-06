@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
@@ -207,6 +208,8 @@ final class TypeChecker extends TypeVisitor
 
                 return self::DONT_TRAVERSE_CHILDREN;
             }
+        } elseif ($type instanceof TTemplateParamClass) {
+            $this->checkTemplateParam($type);
         } elseif ($type instanceof TResource) {
             $this->checkResource($type);
         } elseif ($type instanceof TIntersection) {
@@ -306,10 +309,9 @@ final class TypeChecker extends TypeVisitor
 
     private function markChecked(Atomic|Union|MutableUnion $type): void
     {
-        // in server mode, the types outlive the analysis of the file, and each analysis records their references
-        $codebase = $this->source->getCodebase();
-
-        if ($codebase->server_mode && $codebase->collect_locations) {
+        // in server mode, the types outlive the analysis of the file: the classes in them can be deleted, and each
+        // analysis records their references
+        if ($this->source->getCodebase()->server_mode) {
             return;
         }
 
@@ -585,8 +587,9 @@ final class TypeChecker extends TypeVisitor
 
     public function checkScalarClassConstant(TClassConstant $atomic): void
     {
-        $fq_classlike_name = $atomic->fq_classlike_name === 'self'
-            ? $this->source->getClassName()
+        // in a trait, the context's self is the class using it
+        $fq_classlike_name = $atomic->fq_classlike_name === 'self' || $atomic->fq_classlike_name === 'static'
+            ? ($this->context?->self ?? $this->source->getFQCLN())
             : $atomic->fq_classlike_name;
 
         if (!$fq_classlike_name) {
@@ -742,7 +745,7 @@ final class TypeChecker extends TypeVisitor
         );
     }
 
-    public function checkTemplateParam(TTemplateParam $atomic): void
+    public function checkTemplateParam(TTemplateParam|TTemplateParamClass $atomic): void
     {
         if (str_starts_with($atomic->defining_class, 'fn-')
             || $atomic->defining_class === 'class-string-map'
@@ -843,7 +846,7 @@ final class TypeChecker extends TypeVisitor
     public function checkIntersection(TIntersection $atomic): void
     {
         $codebase = $this->source->getCodebase();
-        $self_class = $this->source->getFQCLN();
+        $self_class = $this->context?->self ?? $this->source->getFQCLN();
 
         $types = [];
 

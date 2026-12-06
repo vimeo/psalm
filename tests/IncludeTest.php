@@ -279,6 +279,23 @@ final class IncludeTest extends TestCase
                 ],
                 'hoist_constants' => false,
             ],
+            'hoistedConstantUsedBeforeItsDeclaration' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        class B {
+                            const C = A;
+                        }
+
+                        echo A;
+                        new B;
+
+                        const A = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => true,
+            ],
             'includedCodeCheckingThisDoesNotChangeIt' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
@@ -640,6 +657,23 @@ final class IncludeTest extends TestCase
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
+                ],
+                'hoist_constants' => true,
+            ],
+            'hoistedNamespacedConstantDoesNotShadowTheGlobalConstant' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        namespace Lib {
+                            const PHP_INT_SIZE = 2;
+                        }
+
+                        namespace Other {
+                            /** @psalm-check-type-exact $size = int<1, max> */
+                            $size = PHP_INT_SIZE;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                 ],
                 'hoist_constants' => true,
             ],
@@ -1239,6 +1273,25 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                 ],
                 'error_message' => 'EmptyArrayAccess',
+            ],
+            'includedFileUnsetsAPropertyTheConstructorAssignedFirst' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        final class A {
+                            private int $p;
+
+                            public function __construct() {
+                                $this->p = 1;
+                                require __DIR__ . "/file2.php";
+                            }
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        unset($this->p);',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'error_message' => 'PropertyNotSetInConstructor',
             ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [

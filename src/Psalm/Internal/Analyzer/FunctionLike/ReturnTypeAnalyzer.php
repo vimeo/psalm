@@ -175,6 +175,8 @@ final class ReturnTypeAnalyzer
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param PhpParser\Node\Stmt[] $function_stmts
      * @param string[]            $compatible_method_ids
+     * @param ?Union             $localized_return_type $return_type in the terms of the analysed class only, when
+     *                                                  $return_type also names the templates of a trait
      * @return  false|null
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
@@ -191,6 +193,7 @@ final class ReturnTypeAnalyzer
         array $compatible_method_ids = [],
         bool $did_explicitly_return = false,
         bool $closure_inside_call = false,
+        ?Union $localized_return_type = null,
     ): ?bool {
         $suppressed_issues = $function_like_analyzer->getSuppressedIssues();
         $codebase = $source->getCodebase();
@@ -578,6 +581,21 @@ final class ReturnTypeAnalyzer
                 || ($classlike_storage && $classlike_storage->final),
         );
 
+        // a template of the trait in the declared type would turn the nullable check off
+        $nullable_declared_return_type = $localized_return_type === null
+            ? $declared_return_type
+            : TypeExpander::expandUnion(
+                $codebase,
+                $localized_return_type,
+                $self_fq_class_name,
+                $static_fq_class_name,
+                $parent_class,
+                true,
+                true,
+                ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
+                    || ($classlike_storage && $classlike_storage->final),
+            );
+
         if ((!$inferred_return_type_parts
                 || ($inferred_return_type->isVoid()
                     && $function_returns_implicitly
@@ -913,9 +931,9 @@ final class ReturnTypeAnalyzer
 
             if (!$inferred_return_type->ignore_nullable_issues
                 && $inferred_return_type->isNullable()
-                && !$declared_return_type->isNullable()
-                && !$declared_return_type->hasTemplate()
-                && !$declared_return_type->isVoid()
+                && !$nullable_declared_return_type->isNullable()
+                && !$nullable_declared_return_type->hasTemplate()
+                && !$nullable_declared_return_type->isVoid()
             ) {
                 if ($codebase->alter_code
                     && isset($project_analyzer->getIssuesToFix()['InvalidNullableReturnType'])
@@ -938,8 +956,9 @@ final class ReturnTypeAnalyzer
 
                 if (IssueBuffer::accepts(
                     new InvalidNullableReturnType(
-                        'The declared return type \'' . $declared_return_type->getId() . '\' for ' . $cased_method_id .
-                            ' is not nullable, but \'' . $inferred_return_type->getId() . '\' contains null',
+                        'The declared return type \'' . $nullable_declared_return_type->getId() . '\' for '
+                            . $cased_method_id . ' is not nullable, but \'' . $inferred_return_type->getId()
+                            . '\' contains null',
                         $return_type_location,
                     ),
                     $suppressed_issues,
@@ -1081,6 +1100,9 @@ final class ReturnTypeAnalyzer
             $classlike_storage->name ?? null,
             $classlike_storage->name ?? null,
             $parent_class,
+            true,
+            false,
+            $classlike_storage->final ?? false,
         );
 
         if ($fleshed_out_signature_type->check(
@@ -1229,6 +1251,9 @@ final class ReturnTypeAnalyzer
             $classlike_storage->name ?? null,
             $classlike_storage->name ?? null,
             $parent_class,
+            true,
+            false,
+            $classlike_storage->final ?? false,
         );
 
         try {

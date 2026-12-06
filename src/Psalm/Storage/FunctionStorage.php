@@ -14,6 +14,14 @@ final class FunctionStorage extends FunctionLikeStorage
     public array $byref_uses = [];
 
     /**
+     * Of a closure: the variables of the enclosing scope it captures, by `use` or as an arrow function
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $captured_vars = [];
+
+    /**
      * How what the function returns starts, for the names of the keyed stores (see StringStartScanner)
      *
      * @internal

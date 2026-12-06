@@ -22,10 +22,12 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -416,12 +418,7 @@ final class FunctionCallReturnTypeFetcher
                     $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
                 }
 
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                 ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($return_node && $proxy_call['return']) {
                     $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
@@ -467,6 +464,9 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getReturnTypeFromCallMap(
         Codebase $codebase,
         string $function_id,
@@ -677,6 +677,15 @@ final class FunctionCallReturnTypeFetcher
         );
 
         ConditionalTaintSinks::taintCall($statements_analyzer, $graph, $storage, $args, $target_id, $node_location);
+        $stmt_type = ConditionalTaintSources::taintCall(
+            $statements_analyzer,
+            $graph,
+            $storage,
+            $args,
+            $target_id,
+            $node_location,
+            $stmt_type,
+        );
 
         self::taintCallableByRefParams(
             $statements_analyzer,
@@ -1695,7 +1704,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints. What those
+     * computing hashes return must be compared with hash_equals(): see HashTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1704,6 +1714,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type);
+
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
         $stmt_type = FuncGetArgsTaints::taintResult(
             $statements_analyzer,
@@ -1712,6 +1724,9 @@ final class FunctionCallReturnTypeFetcher
             $context,
             $stmt_type,
         );
+
+        $stmt_type = MemoryStreamTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
+        $stmt_type = RekeyedArrayTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
 
         self::taintTerminalCallback($statements_analyzer, $stmt, $function_id, $context);
 
@@ -1810,6 +1825,20 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($callable_return_nodes as [$callable_return_node, $path_type]) {
             $graph->addPath($callable_return_node, $return_node, $path_type, 0, $removed_taints);
+        }
+
+        // the properties of the object, under their names
+        $properties_node = $function_id === 'get_object_vars' && isset($args[0]) && !$args[0]->unpack
+            ? ReceiverPropertyTaints::readAsArray(
+                $statements_analyzer,
+                $statements_analyzer->node_data->getType($args[0]->value) ?? Type::getMixed(),
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                true,
+            )
+            : null;
+
+        if ($properties_node !== null) {
+            $graph->addPath($properties_node, $return_node, '=');
         }
 
         $stmt_type = $stmt_type->addParentNodes([$return_node->id => $return_node]);
@@ -2069,7 +2098,7 @@ final class FunctionCallReturnTypeFetcher
                 foreach ($expanded_type->getLiteralStrings() as $literal_string) {
                     $taint = $codebase->getOrRegisterTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
-                        $conditionally_removed_taints |= $taint;
+                        $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
                 }
             }
@@ -2356,6 +2385,16 @@ final class FunctionCallReturnTypeFetcher
                 $stmt->getArgs(),
                 $cased_function_id,
                 $node_location,
+            );
+
+            $stmt_type = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $function_storage,
+                $stmt->getArgs(),
+                $cased_function_id,
+                $node_location,
+                $stmt_type,
             );
         }
 
@@ -2898,6 +2937,11 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
+        if (DecodingCalls::isHarmlessEncoder($function_id)) {
+            $added_taints |= TaintKind::ENCODED_INPUT;
+            $path_removed_taints |= $input_taints | TaintShadows::of($input_taints);
+        }
+
         $graph->addNode($function_param_sink);
 
         $graph->addPath(
@@ -2918,7 +2962,8 @@ final class FunctionCallReturnTypeFetcher
      * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
      * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
      * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
-     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value.
+     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value,
+     * and str_replace() when it replaces whitespace (see isStartKeepingReplacement()).
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -2932,6 +2977,7 @@ final class FunctionCallReturnTypeFetcher
                 && count($args) === 1
                 && !reset($args)->unpack)
             || ($function_id === 'filter_var' && self::isStartKeepingFilter(array_values($args)))
+            || ($function_id === 'str_replace' && self::isStartKeepingReplacement(array_values($args)))
         ) {
             return 0;
         }
@@ -2956,6 +3002,51 @@ final class FunctionCallReturnTypeFetcher
                 && ($filter->name === null || $filter->name->name === 'filter')
                 && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
                 && isset(self::START_KEEPING_FILTERS[$filter->value->name->name]));
+    }
+
+    /**
+     * Whether str_replace() only replaces whitespace, which the scheme and the host of a URL start have none of, with
+     * text that can't choose a server: none that is empty, which would join what is around the whitespace (`/ /`), nor
+     * a slash, nor what browsers skip
+     *
+     * @param list<PhpParser\Node\Arg> $args the arguments given to str_replace()
+     * @psalm-mutation-free
+     */
+    private static function isStartKeepingReplacement(array $args): bool
+    {
+        if (count($args) < 3) {
+            return false;
+        }
+
+        foreach ($args as $arg) {
+            if ($arg->unpack || $arg->name !== null) {
+                return false;
+            }
+        }
+
+        return self::areLiteralStrings($args[0]->value, '/\A\s+\z/')
+            && $args[1]->value instanceof PhpParser\Node\Scalar\String_
+            && preg_match('/\A[A-Za-z0-9%+_-]+\z/', $args[1]->value->value) === 1;
+    }
+
+    /**
+     * Whether an expression is a string, or an array of strings, written in the code that match a pattern
+     *
+     * @param non-empty-string $pattern
+     * @psalm-mutation-free
+     */
+    private static function areLiteralStrings(PhpParser\Node\Expr $expr, string $pattern): bool
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return preg_match($pattern, $expr->value) === 1;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Array_ && array_all(
+            $expr->items,
+            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                && $item->value instanceof PhpParser\Node\Scalar\String_
+                && preg_match($pattern, $item->value->value) === 1,
+        );
     }
 
     /**
@@ -3061,12 +3152,13 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
     ): void {
-        // Docblock-defined taints should override inherited
+        // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
+        // flows into the return
         $added_taints = 0;
         if ($function_storage->taint_source_types !== 0) {
             $added_taints = $function_storage->taint_source_types;
-        } elseif ($function_storage->added_taints !== 0) {
-            $added_taints = $function_storage->added_taints;
+        } elseif ($function_storage->returned_taints !== 0) {
+            $added_taints = $function_storage->returned_taints;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query

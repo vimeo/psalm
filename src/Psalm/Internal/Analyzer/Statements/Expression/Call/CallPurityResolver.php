@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\Capabilities;
@@ -28,6 +29,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_key_last;
 use function in_array;
 
 /**
@@ -246,6 +248,7 @@ final class CallPurityResolver
         }
 
         $capabilities = $storage->unconditional_capabilities;
+        $template_result = self::getBoundTemplates($storage, $template_result);
 
         foreach ($storage->conditional_capabilities as $conditional) {
             $capabilities |= Capabilities::fromType(
@@ -254,6 +257,51 @@ final class CallPurityResolver
         }
 
         return $capabilities & $storage->capabilities;
+    }
+
+    /**
+     * The templates of $storage the arguments of the call bind: a condition on one they don't bind is not decided, but
+     * holds for every argument of a variadic parameter that takes none
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getBoundTemplates(
+        FunctionLikeStorage $storage,
+        TemplateResult $template_result,
+    ): TemplateResult {
+        $template_result = clone $template_result;
+        $last_param_offset = array_key_last($storage->params);
+        $last_param = $last_param_offset !== null ? $storage->params[$last_param_offset] : null;
+        $variadic_param_type = $last_param?->is_variadic === true ? $last_param->type : null;
+
+        foreach ($storage->template_types ?? [] as $template_name => $defining_types) {
+            foreach ($defining_types as $defining_class => $_) {
+                $is_bound = false;
+
+                foreach ($template_result->lower_bounds[$template_name][$defining_class] ?? [] as $bound) {
+                    // the return type of a function call is `never` where it has a template no argument binds
+                    $is_bound = $is_bound || $bound->arg_offset !== null || !$bound->type->isNever();
+                }
+
+                if ($is_bound) {
+                    continue;
+                }
+
+                unset($template_result->lower_bounds[$template_name][$defining_class]);
+
+                foreach ($variadic_param_type?->getTemplateTypes() ?? [] as $template_type) {
+                    if ($template_type->param_name === $template_name
+                        && $template_type->defining_class === $defining_class
+                    ) {
+                        $template_result->lower_bounds[$template_name][$defining_class] = [
+                            new TemplateBound(Type::getNever()),
+                        ];
+                    }
+                }
+            }
+        }
+
+        return $template_result;
     }
 
     /**

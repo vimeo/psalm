@@ -395,6 +395,12 @@ final class Psalm
             self::clearCache($config);
         }
 
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
+
         if (isset($options['consolidate-cache'])) {
             self::consolidateCache($config, $current_dir);
         }
@@ -428,7 +434,6 @@ final class Psalm
             $threads,
             $scanThreads,
             $progress,
-            $plugins,
             $find_references_to,
             $run_taint_analysis,
         );
@@ -715,7 +720,7 @@ final class Psalm
             }
 
             echo 'Created psalm.xml with errorLevel ' . $init_level . ' (1 is the strictest, 8 the most lenient)'
-                . PHP_EOL . 'Run Psalm again to analyze the project' . PHP_EOL;
+                . PHP_EOL . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
             exit(0);
         }
     }
@@ -958,8 +963,27 @@ final class Psalm
         echo 'Created psalm.xml with errorLevel ' . $init_level
             . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
+            . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";
         exit(0);
+    }
+
+    /**
+     * A level above 1 is where a project starts, not where it stays: it only downgrades the issues of the stricter
+     * levels, which are bugs too
+     *
+     * @psalm-pure
+     */
+    public static function getInitLevelNote(int $level): string
+    {
+        if ($level <= 1) {
+            return '';
+        }
+
+        return 'errorLevel ' . $level . ' is where the project starts, not where it should stay: the issues of the'
+            . ' stricter levels are only reported as info (--show-info=true) or not at all, though they are bugs and'
+            . ' possible vulnerabilities too. Fix them, and lower errorLevel by one each time the project passes, until'
+            . ' it is 1.' . PHP_EOL;
     }
 
     private static function initStdoutReportOptions(
