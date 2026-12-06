@@ -1062,7 +1062,7 @@ final class FormulaGenerator
      *
      * @psalm-pure
      */
-    private static function namesVarInAnOffsetOrProperty(string $var, string $var_id): bool
+    public static function namesVarInAnOffsetOrProperty(string $var, string $var_id): bool
     {
         return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-}]/', $var) === 1;
     }

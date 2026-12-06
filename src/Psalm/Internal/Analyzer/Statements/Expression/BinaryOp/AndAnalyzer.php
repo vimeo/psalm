@@ -21,6 +21,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -30,8 +31,6 @@ use function array_merge;
 use function array_values;
 use function count;
 use function in_array;
-use function preg_match;
-use function preg_quote;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
@@ -135,10 +134,12 @@ final class AndAnalyzer
         $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
 
         // the left side always runs, so what its assignments made stale is stale after it too
+        $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
+
         self::forgetWhatAssignmentsMadeStale(
             $context,
             $left_context->vars_in_scope,
-            [...$left_assigned_var_ids, ...$left_context->parent_remove_vars],
+            [...$left_assigned_var_ids, ...$left_removed_vars],
         );
 
         $context_clauses = array_merge($left_context->clauses, $left_clauses);
@@ -302,8 +303,8 @@ final class AndAnalyzer
                 [
                     ...$left_assigned_var_ids,
                     ...$right_assigned_var_ids,
-                    ...$left_context->parent_remove_vars,
-                    ...$right_context->parent_remove_vars,
+                    ...$left_removed_vars,
+                    ...array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars),
                 ],
             );
             $if_body_context->vars_in_scope = [
@@ -479,7 +480,7 @@ final class AndAnalyzer
         foreach ($assigned_var_ids as $assigned_var_id => $_) {
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])
-                    && preg_match('/' . preg_quote($assigned_var_id, '/') . '[\]\[\-}]/', $var_id)
+                    && FormulaGenerator::namesVarInAnOffsetOrProperty($var_id, $assigned_var_id)
                 ) {
                     $context->remove($var_id, false);
                 }

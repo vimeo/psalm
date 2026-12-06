@@ -8,12 +8,14 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function explode;
@@ -216,6 +218,39 @@ final class ArrayAccessTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testPropertyOfAMixedVariableAssignedEarlierIsKeptInTheBodyOfAnAndCondition(): void
+    {
+        Config::getInstance()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function get_post_m() { return null; }
+                function can(mixed ...$args): bool { return $args !== []; }
+
+                function f(string $base): void {
+                    $post = get_post_m();
+                    $pto = $base ? new stdClass() : null;
+
+                    if (\'post\' === $base && $pto && can($post->ID) && $pto->public) {
+                        echo (string) $post->ID;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['MixedAssignment 7', 'MixedPropertyFetch 10'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     public function testDontEnsureArrayOffsetsExist(): void
