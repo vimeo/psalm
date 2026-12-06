@@ -119,7 +119,7 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
                         Type::getIntRange(
                             $first_arg_type->getSingleIntLiteral()->value,
                             $first_arg_type->getSingleIntLiteral()->value
-                                + $second_arg_type->getSingleIntLiteral()->value - 1,
+                                + ($second_arg_type->getSingleIntLiteral()->value - 1),
                         ),
                         $value_type_from_third_arg,
                     ]),
