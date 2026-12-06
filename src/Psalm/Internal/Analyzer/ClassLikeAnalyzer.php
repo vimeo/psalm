@@ -25,8 +25,11 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Issue\DeprecatedClass;
+use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
+use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
@@ -115,6 +118,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         protected string $fq_class_name,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
@@ -342,6 +347,63 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             '/(^|\\\)(int|float|bool|string|void|null|false|true|object|mixed)$/i',
             $fq_class_name,
         ) || strtolower($fq_class_name) === 'resource';
+    }
+
+    /**
+     * Reports a reference to a class deprecated or internal to other code, from outside that class
+     *
+     * @param bool $uses_class false when the reference only names the class (`Foo::class`), which, like a type,
+     *                         does not use code internal to another namespace
+     * @return bool whether the class is deprecated and referenced from outside it
+     */
+    public static function checkClassReferenceProhibitions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        CodeLocation $code_location,
+        bool $uses_class = true,
+    ): bool {
+        if (strtolower($fq_class_name) === strtolower($context->self ?? '')) {
+            return false;
+        }
+
+        if ($storage->deprecated) {
+            IssueBuffer::maybeAdd(
+                $storage->is_interface
+                    ? new DeprecatedInterface(
+                        'Interface ' . $fq_class_name . ' is marked as deprecated',
+                        $code_location,
+                        $fq_class_name,
+                    )
+                    : new DeprecatedClass(
+                        'Class ' . $fq_class_name . ' is marked as deprecated',
+                        $code_location,
+                        $fq_class_name,
+                    ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+        // the initializations pass analyzes the code again
+        if ($uses_class
+            && !$context->collect_initializations
+            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InternalClass(
+                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
+                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                    $code_location,
+                    $fq_class_name,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $storage->deprecated;
     }
 
     /**
@@ -643,7 +705,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        // a name with the casing of a `use` statement of the file is reported there
+        if (!$options->inferred && !in_array($fq_class_name, $statements_source->getAliases()->uses, true)) {
             if (($class_exists && !$codebase->classHasCorrectCasing($fq_class_name))
                 || ($interface_exists && !$codebase->interfaceHasCorrectCasing($fq_class_name))
                 || ($enum_exists && !$codebase->classlikes->enumHasCorrectCasing($fq_class_name))
@@ -1274,6 +1337,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             $extended_type,
                             null,
                             null,
+                        );
+
+                        // `static` in the bound is the class extending it: exactly that class, when it is final
+                        $template_type_copy = TypeExpander::expandUnion(
+                            $codebase,
+                            $template_type_copy,
+                            $parent_storage->name,
+                            $storage->name,
+                            $parent_storage->parent_class,
+                            true,
+                            false,
+                            $storage->final,
                         );
 
                         $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;

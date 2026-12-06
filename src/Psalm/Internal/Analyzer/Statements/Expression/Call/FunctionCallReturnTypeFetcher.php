@@ -418,12 +418,7 @@ final class FunctionCallReturnTypeFetcher
                     $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
                 }
 
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                 ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($return_node && $proxy_call['return']) {
                     $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
@@ -3157,12 +3152,13 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
     ): void {
-        // Docblock-defined taints should override inherited
+        // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
+        // flows into the return
         $added_taints = 0;
         if ($function_storage->taint_source_types !== 0) {
             $added_taints = $function_storage->taint_source_types;
-        } elseif ($function_storage->added_taints !== 0) {
-            $added_taints = $function_storage->added_taints;
+        } elseif ($function_storage->returned_taints !== 0) {
+            $added_taints = $function_storage->returned_taints;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query

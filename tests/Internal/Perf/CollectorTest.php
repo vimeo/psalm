@@ -8,13 +8,17 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use PhpParser\Node\Stmt\Nop;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Perf\Collector;
+use Psalm\Internal\Type\IntMask;
 use Psalm\StatementsSource;
 
 use function array_column;
 use function array_map;
 use function getenv;
 use function putenv;
+use function range;
+use function strval;
 
 /**
  * @psalm-import-type WorkerPerf from Collector
@@ -172,6 +176,85 @@ final class CollectorTest extends TestCase
         );
     }
 
+    public function testCapsAreCountedByTheFileTheyAreHitInAndMergedFromTheWorkers(): void
+    {
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        Collector::start(null, []);
+        Collector::cap('taint.filters');
+
+        $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        $scan = Collector::fileStart('/proj/src/Lazy.php', 'src/Lazy.php');
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        Collector::scanEnd('/proj/src/Lazy.php', 'src/Lazy.php', $scan, false);
+        // back in the analysis of the file that the scan happened in
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+        Collector::cap('taint.filters');
+
+        $worker_places = ['src/B.php' => 5, 'src/C.php' => 3, 'src/D.php' => 1, 'src/E.php' => 1, 'src/F.php' => 1];
+        Collector::addWorkerData(self::workerPerf(101, [], caps: [
+            'algebra.simplify_cnf.too_many_clauses' => $worker_places,
+            'taint.filters' => ['' => 4],
+        ]));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [
+                [
+                    'name' => 'algebra.simplify_cnf.too_many_clauses',
+                    'count' => 14,
+                    // the files where it was hit most, then by path
+                    'places' => [
+                        ['path' => 'src/B.php', 'count' => 5],
+                        ['path' => 'src/C.php', 'count' => 3],
+                        ['path' => 'src/A.php', 'count' => 2],
+                        ['path' => 'src/D.php', 'count' => 1],
+                        ['path' => 'src/E.php', 'count' => 1],
+                    ],
+                ],
+                // hit outside of any file
+                ['name' => 'taint.filters', 'count' => 6, 'places' => []],
+            ],
+            $result['caps'],
+        );
+    }
+
+    public function testAWorkerReportsOnlyTheCapsItHit(): void
+    {
+        Collector::start(null, []);
+        Collector::cap('taint.filters');
+        Collector::workerStart('analysis');
+
+        $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
+        Collector::cap('if.too_many_clauses');
+        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+
+        $this->assertSame(['if.too_many_clauses' => ['src/A.php' => 1]], Collector::workerData()['caps'] ?? null);
+    }
+
+    public function testAThresholdCountsOnlyWhenItCutsTheAnalysisShort(): void
+    {
+        Collector::start(null, []);
+
+        $this->assertNotSame('int', IntMask::getType(0b1_1111_1111)->getId());
+        $this->assertSame('int', IntMask::getType(0b11_1111_1111)->getId());
+        $this->assertSame(['ac', 'ad', 'bc', 'bd'], ConcatAnalyzer::concatLiterals(['a', 'b'], ['c', 'd']));
+        $this->assertNull(
+            ConcatAnalyzer::concatLiterals(array_map(strval(...), range(1, 9)), array_map(strval(...), range(1, 8))),
+        );
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            ['concat.literal_combinations' => 1, 'int_mask.literal_bits' => 1],
+            array_column($result['caps'], 'count', 'name'),
+        );
+    }
+
     public function testDisabledCollectorRecordsNothing(): void
     {
         $this->assertFalse(Collector::$enabled);
@@ -263,16 +346,22 @@ final class CollectorTest extends TestCase
      * @param list<FileRecord> $files
      * @param list<StatementRecord> $statements
      * @param list<FunctionRecord> $functions
+     * @param array<string, array<string, int>> $caps
      * @return WorkerPerf
      * @psalm-pure
      */
-    private static function workerPerf(int $pid, array $files, array $statements = [], array $functions = []): array
-    {
+    private static function workerPerf(
+        int $pid,
+        array $files,
+        array $statements = [],
+        array $functions = [],
+        array $caps = [],
+    ): array {
         return [
             'pid' => $pid, 'role' => 'analysis', 'start_us' => 10, 'end_us' => 10_000, 'cpu_us' => 5_000,
             'cpu_sys_us' => 100, 'php_start_bytes' => 1_000, 'peak_growth_bytes' => 2_000, 'max_rss_bytes' => 3_000,
             'files' => $files, 'statements' => $statements, 'functions' => $functions, 'hooks' => [],
-            'parser' => ['parses' => 2, 'cache_hits' => 3],
+            'parser' => ['parses' => 2, 'cache_hits' => 3], 'caps' => $caps,
         ];
     }
 }

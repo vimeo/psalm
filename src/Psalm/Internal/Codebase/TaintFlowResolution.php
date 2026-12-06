@@ -1616,14 +1616,17 @@ final class TaintFlowResolution
      */
     private static function capMadeOpenAssignments(array &$made, array &$closed, int $family): void
     {
-        self::capOpenAssignments(
-            $made,
-            $closed,
-            $family,
-            $closed[$family] === self::NO_CALL
-                ? self::MAX_OPEN_ASSIGNMENT_DEPTH
-                : self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH,
-        );
+        $depth = $closed[$family] === self::NO_CALL
+            ? self::MAX_OPEN_ASSIGNMENT_DEPTH
+            : self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH;
+
+        if (count($made[$family]) > $depth) {
+            Perf\Collector::cap(
+                $closed[$family] === self::NO_CALL ? 'taint.open_assignment_depth' : 'taint.call_open_assignment_depth',
+            );
+        }
+
+        self::capOpenAssignments($made, $closed, $family, $depth);
     }
 
     /**
@@ -2954,6 +2957,8 @@ final class TaintFlowResolution
 
         if (!isset($this->convergence_open_assignments[$id][$open_assignments])) {
             if (count($this->convergence_open_assignments[$id] ?? []) >= self::MAX_CONVERGENCE_KEYS) {
+                Perf\Collector::cap('taint.convergence_keys');
+
                 return self::CALL_OPEN_ASSIGNMENTS;
             }
 
@@ -3147,9 +3152,17 @@ final class TaintFlowResolution
      */
     private function tracksClasses(int $entry): bool
     {
-        return $this->entry_bases[$entry] === $entry
-            || (count($this->entry_facts[$entry]) <= self::MAX_TRACKING_FILTER_FACTS
-                && ($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) < self::MAX_FILTERS);
+        if ($this->entry_bases[$entry] === $entry) {
+            return true;
+        }
+
+        if (count($this->entry_facts[$entry]) > self::MAX_TRACKING_FILTER_FACTS) {
+            Perf\Collector::cap('taint.tracking_filter_facts');
+
+            return false;
+        }
+
+        return ($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) < self::MAX_FILTERS;
     }
 
     /**
@@ -3375,6 +3388,8 @@ final class TaintFlowResolution
         }
 
         if (($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS) {
+            Perf\Collector::cap('taint.filters');
+
             return $entry;
         }
 
@@ -3547,6 +3562,8 @@ final class TaintFlowResolution
         }
 
         if (($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS) {
+            Perf\Collector::cap('taint.filters');
+
             return $entry;
         }
 
@@ -3615,6 +3632,8 @@ final class TaintFlowResolution
         }
 
         if (($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS) {
+            Perf\Collector::cap('taint.filters');
+
             return $entry;
         }
 
@@ -3701,6 +3720,8 @@ final class TaintFlowResolution
         $is_convergence = $this->entry_kinds[$context] !== self::ENTRY_CALL;
 
         if ($is_convergence && $levels === 0) {
+            Perf\Collector::cap('taint.convergence_levels');
+
             // see getAssignmentClass()
             return true;
         }
@@ -3792,6 +3813,8 @@ final class TaintFlowResolution
         $is_convergence = $this->entry_kinds[$context] !== self::ENTRY_CALL;
 
         if ($is_convergence && $levels === 0) {
+            Perf\Collector::cap('taint.convergence_levels');
+
             // Made before the flows entering a convergence reached the convergence they are in themselves, and
             // so on through CONVERGENCE_LEVELS convergences. Telling apart the flows entering each of them by
             // the class of their open assignment there, in filters of it, would multiply the walks for every
@@ -4040,6 +4063,8 @@ final class TaintFlowResolution
         if (!isset($this->entry_class_filters[$entry][$position][$class])
             && ($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS
         ) {
+            Perf\Collector::cap('taint.filters');
+
             // past MAX_FILTERS, the calls of a class with no filter yet go on in the filter of the class of none,
             // which every fetch takes (see tracksClasses()): one walk for each class of the arrays a function is
             // called with made most of the states on large code bases

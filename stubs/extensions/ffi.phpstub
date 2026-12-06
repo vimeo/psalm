@@ -31,7 +31,7 @@ namespace {
         }
 
         /**
-         * @param \FFI\CType $type
+         * @param \FFI\CType|string $type
          * @param \FFI\CData|int|float|bool|null $ptr
          */
         public static function cast($type, &$ptr): ?\FFI\CData

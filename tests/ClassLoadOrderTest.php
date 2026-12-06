@@ -234,6 +234,57 @@ final class ClassLoadOrderTest extends TestCase
 
                     const PHP_EOL = "x";',
             ],
+            'constantDefinedFurtherDownALoopBody' => [
+                'code' => '<?php
+                    /** @var list<string> $argv */
+                    foreach ($argv as $k => $arg) {
+                        if ($k > 0) {
+                            echo FIRST_ARG;
+                        }
+                        if (!defined("FIRST_ARG")) {
+                            define("FIRST_ARG", "x");
+                        }
+                    }',
+            ],
+            'constantDefinedFurtherDownADoWhileBody' => [
+                'code' => '<?php
+                    do {
+                        if (rand(0, 1)) {
+                            echo A;
+                        }
+                        define("A", "x");
+                    } while (rand(0, 1));',
+            ],
+            'constantDefinedFurtherDownALoopReadInItsCondition' => [
+                'code' => '<?php
+                    while (rand(0, 1) && A) {
+                        define("A", true);
+                    }',
+            ],
+            'constantDefinedFurtherDownALoopReadInAnInnerLoop' => [
+                'code' => '<?php
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                echo A;
+                            }
+                        }
+                        define("A", 1);
+                    }',
+            ],
+            'constantDefinedFurtherDownALoopNeededByAClass' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+                    }
+
+                    while (rand(0, 1)) {
+                        if (rand(0, 1)) {
+                            new B;
+                        }
+                        define("A", 1);
+                    }',
+            ],
             'deferredReferenceDefinedWithDefine' => [
                 'code' => '<?php
                     class B {
@@ -479,6 +530,56 @@ final class ClassLoadOrderTest extends TestCase
 
                     const A = 5;',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Const A is used before its declaration',
+            ],
+            'invalidReferenceInLoopToConstantDeclaredAfterIt' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $_) {
+                        echo A;
+                    }
+
+                    define("A", 1);',
+                'error_message' => 'Const A is used before its declaration',
+            ],
+            'invalidReferenceBeforeTheLoopThatDefinesTheConstant' => [
+                'code' => '<?php
+                    echo A;
+
+                    foreach ([1, 2] as $_) {
+                        define("A", 1);
+                    }',
+                'error_message' => 'Const A is used before its declaration',
+            ],
+            'invalidReferenceInTheIteratedExpressionOfTheLoopThatDefinesTheConstant' => [
+                'code' => '<?php
+                    foreach ([A] as $_) {
+                        define("A", 1);
+                    }',
+                'error_message' => 'Const A is used before its declaration',
+            ],
+            'invalidReferenceAfterALoopInAFunctionDefiningTheConstant' => [
+                'code' => '<?php
+                    function f(): void {
+                        foreach ([1, 2] as $_) {
+                            define("A", 1);
+                        }
+                    }
+
+                    echo A;
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration',
+            ],
+            'invalidReferenceInLoopToConstantDefinedOnlyInAClosureOfTheLoop' => [
+                'code' => '<?php
+                    while (rand(0, 1)) {
+                        echo A;
+                        $f = function (): void {
+                            define("A", 1);
+                        };
+                    }
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration',
             ],
             'invalidDeferredReferenceCheckedWithDefinedInOtherBranch' => [
                 'code' => '<?php
