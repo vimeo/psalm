@@ -2070,6 +2070,32 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
             ],
+            'finalMethodOfNonFinalClassOverridingMethodReturningTemplatedStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    class Base {
+                        /** @return Box<static> */
+                        public function box(): Box { throw new RuntimeException(); }
+                    }
+
+                    class FinalMethod extends Base {
+                        /** @return Box<static> */
+                        final public function box(): Box { throw new RuntimeException(); }
+                    }',
+            ],
+            'finalClassInheritingStaticReturnDocblock' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @return static */
+                        abstract public function instance();
+                    }
+
+                    final class Leaf extends Base {
+                        public function instance() { return new self(); }
+                    }',
+            ],
             'selfInTraitAbstractIsFine' => [
                 'code' => '<?php
                     trait SomeTrait {
