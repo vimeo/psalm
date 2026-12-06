@@ -7,6 +7,7 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ObjectShapeIntersection;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -153,7 +154,9 @@ class TNamedObject extends Atomic
             return 'static';
         }
 
-        $intersection_types = $this->getNamespacedIntersectionTypes(
+        // an object shape has no phpdoc counterpart: `Foo&object{a: int}` is written `Foo`
+        $type = $use_phpdoc_format ? ObjectShapeIntersection::withoutShape($this) : $this;
+        $intersection_types = $type->getNamespacedIntersectionTypes(
             $namespace,
             $aliased_classes,
             $this_class,

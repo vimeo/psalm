@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\ObjectShapeIntersection;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
@@ -2241,17 +2242,23 @@ class Reconciler
                         $existing_key_type_part = array_shift($atomic_types);
 
                         if ($existing_key_type_part instanceof TTemplateParam) {
-                            $atomic_types = array_merge($atomic_types, $existing_key_type_part->as->getAtomicTypes());
+                            $atomic_types = [
+                                ...$atomic_types,
+                                ...ObjectShapeIntersection::getBoundTypes($existing_key_type_part),
+                            ];
                             continue;
                         }
 
+                        $shape = ObjectShapeIntersection::getShape($existing_key_type_part);
                         $part_keeps_value = false;
 
                         if ($existing_key_type_part instanceof TNull) {
                             $class_property_type = Type::getNull();
-                        } elseif ($existing_key_type_part instanceof TObjectWithProperties) {
-                            $class_property_type =
-                                $existing_key_type_part->properties[$property_name] ?? Type::getMixed();
+                        } elseif ($existing_key_type_part instanceof TObjectWithProperties
+                            // `Foo&object{a: int}` has the property of its shape
+                            || isset($shape->properties[$property_name])
+                        ) {
+                            $class_property_type = $shape->properties[$property_name] ?? Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TMixed
                             || $existing_key_type_part instanceof TObject
                             || ($existing_key_type_part instanceof TNamedObject
@@ -3777,8 +3784,7 @@ class Reconciler
 
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             $has_shape = $has_shape
-                || ($base_atomic_type instanceof TObjectWithProperties
-                    && isset($base_atomic_type->properties[$property_name]));
+                || isset(ObjectShapeIntersection::getShape($base_atomic_type)?->properties[$property_name]);
         }
 
         if (!$has_shape) {
@@ -3795,9 +3801,9 @@ class Reconciler
                 continue;
             }
 
-            if (!$base_atomic_type instanceof TObjectWithProperties
-                || !isset($base_atomic_type->properties[$property_name])
-            ) {
+            $shape = ObjectShapeIntersection::getShape($base_atomic_type);
+
+            if (!isset($shape->properties[$property_name])) {
                 $new_atomic_types[] = $base_atomic_type;
 
                 continue;
@@ -3806,7 +3812,7 @@ class Reconciler
             $narrowed_type = $result_type;
 
             // where the property can't hold null, the null it was narrowed to is that of a null object
-            if ($result_type->isNullable() && !self::mayHoldNull($base_atomic_type->properties[$property_name])) {
+            if ($result_type->isNullable() && !self::mayHoldNull($shape->properties[$property_name])) {
                 $non_null_types = self::withoutNull($result_type);
 
                 if (!$non_null_types) {
@@ -3818,12 +3824,10 @@ class Reconciler
                 $narrowed_type = $result_type->setTypes($non_null_types);
             }
 
-            if (!$base_atomic_type->properties[$property_name]->equals($narrowed_type)) {
-                $properties = $base_atomic_type->properties;
-                $narrowed_from = $base_atomic_type->narrowed_from;
-                $narrowed_from[$property_name] ??= $properties[$property_name];
-                $properties[$property_name] = $narrowed_type;
-                $base_atomic_type = $base_atomic_type->setProperties($properties)->setNarrowedFrom($narrowed_from);
+            $narrowed_shape = self::narrowShapeProperty($shape, $property_name, $narrowed_type);
+
+            if ($narrowed_shape !== $shape) {
+                $base_atomic_type = ObjectShapeIntersection::replaceShape($base_atomic_type, $narrowed_shape);
                 $changed = true;
             }
 
@@ -3839,6 +3843,26 @@ class Reconciler
         $changed_var_ids[$base_key . '->' . $property_name] = true;
 
         self::adjustTObjectWithPropertiesType($key_parts, $existing_types, $changed_var_ids, $new_base_type);
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function narrowShapeProperty(
+        TObjectWithProperties $shape,
+        string $property_name,
+        Union $narrowed_type,
+    ): TObjectWithProperties {
+        if (!isset($shape->properties[$property_name]) || $shape->properties[$property_name]->equals($narrowed_type)) {
+            return $shape;
+        }
+
+        $properties = $shape->properties;
+        $narrowed_from = $shape->narrowed_from;
+        $narrowed_from[$property_name] ??= $properties[$property_name];
+        $properties[$property_name] = $narrowed_type;
+
+        return $shape->setProperties($properties)->setNarrowedFrom($narrowed_from);
     }
 
     /**

@@ -15,6 +15,7 @@ use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
+use Psalm\Internal\Type\ObjectShapeIntersection;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
@@ -1756,7 +1757,13 @@ abstract class Type
             unset($final_intersection[$wider_type_clone->getKey()]);
         }
 
-        return $intersection_atomic->setIntersectionTypes($final_intersection);
+        $intersection = $intersection_atomic->setIntersectionTypes($final_intersection);
+
+        // a class or template leads the intersection of an object shape, which knows nothing of it
+        return ObjectShapeIntersection::intersect([
+            $intersection->setIntersectionTypes([]),
+            ...array_values($intersection->getIntersectionTypes()),
+        ]);
     }
 
     /**

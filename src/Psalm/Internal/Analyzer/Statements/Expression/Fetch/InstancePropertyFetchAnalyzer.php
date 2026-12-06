@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
+use Psalm\Internal\Type\ObjectShapeIntersection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpurePropertyAssignment;
@@ -41,7 +42,6 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_merge;
 use function array_shift;
 use function array_values;
 use function count;
@@ -302,7 +302,10 @@ final class InstancePropertyFetchAnalyzer
 
             while ($lhs_type_part = array_shift($var_atomic_types)) {
                 if ($lhs_type_part instanceof TTemplateParam) {
-                    $var_atomic_types = array_merge($var_atomic_types, $lhs_type_part->as->getAtomicTypes());
+                    $var_atomic_types = [
+                        ...$var_atomic_types,
+                        ...ObjectShapeIntersection::getBoundTypes($lhs_type_part),
+                    ];
                     continue;
                 }
 

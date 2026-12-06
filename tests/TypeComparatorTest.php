@@ -416,8 +416,8 @@ final class TypeComparatorTest extends TestCase
     {
         return [
             'objectShapeIntersectionAcceptsItsIntersection' => [
-                'object{a: int}&Countable',
-                'object{a: int}&Countable',
+                'object{a: int}&ArrayObject',
+                'object{a: int}&ArrayObject',
             ],
             'iterableUnion' => ['array<string, int>|Traversable<string, int>', 'iterable<string, int>'],
             'mixedIterableUnion' => ['array<array-key, mixed>|Traversable<mixed, mixed>', 'iterable<mixed, mixed>'],

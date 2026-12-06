@@ -34,6 +34,7 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\ObjectShapeIntersection;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -1772,6 +1773,9 @@ final class ForeachAnalyzer
         array &$invalid_iterator_messages = [],
         bool $forwards_send = false,
     ): void {
+        // `Foo&object{a: int}` iterates as `Foo` does
+        $iterator_atomic_type = ObjectShapeIntersection::withoutShape($iterator_atomic_type);
+
         if ($iterator_atomic_type->extra_types) {
             $iterator_atomic_types = [
                 $iterator_atomic_type->setIntersectionTypes([]),
