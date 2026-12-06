@@ -1207,6 +1207,60 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $a
+                     * @param list<non-empty-string> $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string> */
+                            /** @psalm-check-type-exact $b = non-empty-list<non-empty-string> */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, name?: string} $a
+                     * @param array{id: int|string} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{id: int} */
+                            /** @psalm-check-type-exact $b = array{id: int} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithDifferentOptionalKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, name?: string} $a
+                     * @param array{id: int, tags?: list<string>} $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        if ($a === $b) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
+            'identicalListAndShapeWithOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int|string> $a
+                     * @param array{0: int, 1?: int} $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        if ($a === $b) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
             'isIntOnUnaryPlus' => [
                 'code' => '<?php
                     $a = +"5";
@@ -1599,6 +1653,19 @@ final class TypeTest extends TestCase
                         assertStrings($li);
                     }',
                 'error_message' => 'Cannot resolve types for $li - list<int> does not contain list<string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalNonEmptyListAndListOfOtherValuesIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param list<string> $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

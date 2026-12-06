@@ -105,6 +105,7 @@ use function array_search;
 use function array_values;
 use function assert;
 use function count;
+use function is_int;
 use function is_nan;
 use function is_numeric;
 use function is_string;
@@ -1821,7 +1822,9 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * Two arrays of the same keys overlap when every pair of their items does, e.g. list{int, true} and list{0, bool}
+     * Two shapes overlap on the arrays that fit both: a key stays optional when both shapes allow it to be missing,
+     * and a key a sealed shape lacks must be missing from the other,
+     * e.g. list<string> and non-empty-list<non-empty-string>
      */
     private static function intersectKeyedArrays(
         Codebase $codebase,
@@ -1829,39 +1832,87 @@ final class AssertionReconciler extends Reconciler
         TKeyedArray $array_2,
         bool &$any_scalar_type_match_found,
     ): ?Atomic {
-        if ($array_1->fallback_params !== null
-            || $array_2->fallback_params !== null
-            || count($array_1->properties) !== count($array_2->properties)
-            || array_diff_key($array_1->properties, $array_2->properties) !== []
-        ) {
-            return null;
-        }
-
         $properties = [];
 
-        foreach ($array_1->properties as $key => $property_1) {
-            $property_2 = $array_2->properties[$key];
+        foreach ($array_1->properties + $array_2->properties as $key => $_) {
+            $property_1 = self::getKeyedArrayProperty($codebase, $array_1, $key);
+            $property_2 = self::getKeyedArrayProperty($codebase, $array_2, $key);
 
-            if ($property_1->possibly_undefined || $property_2->possibly_undefined) {
-                return null;
+            if ($property_1 === null || $property_2 === null) {
+                if (($property_1 ?? $property_2)?->possibly_undefined === false) {
+                    return null;
+                }
+
+                continue;
             }
 
             $property = self::filterTypeWithAnother($codebase, $property_1, $property_2, $any_scalar_type_match_found);
 
             if ($property === null) {
-                return null;
+                if (!$property_1->possibly_undefined || !$property_2->possibly_undefined) {
+                    return null;
+                }
+
+                continue;
             }
 
-            $properties[$key] = $property;
+            $properties[$key] = $property->setPossiblyUndefined(
+                $property_1->possibly_undefined && $property_2->possibly_undefined,
+            );
+        }
+
+        $fallback_params = null;
+
+        if ($array_1->fallback_params !== null && $array_2->fallback_params !== null) {
+            $fallback_key = self::filterTypeWithAnother(
+                $codebase,
+                $array_1->fallback_params[0],
+                $array_2->fallback_params[0],
+                $any_scalar_type_match_found,
+            );
+            $fallback_value = self::filterTypeWithAnother(
+                $codebase,
+                $array_1->fallback_params[1],
+                $array_2->fallback_params[1],
+                $any_scalar_type_match_found,
+            );
+
+            if ($fallback_key !== null && $fallback_value !== null) {
+                $fallback_params = [$fallback_key, $fallback_value];
+            }
+        }
+
+        if ($properties === [] && $fallback_params === null) {
+            return null;
         }
 
         return TKeyedArray::make(
             $properties,
             $array_1->class_strings,
-            null,
+            $fallback_params,
             $array_1->is_list && $array_2->is_list,
             $array_1->from_docblock && $array_2->from_docblock,
         );
+    }
+
+    /**
+     * The type of a key in a shape (optional when only its fallback provides it), null if no array of it has the key
+     */
+    private static function getKeyedArrayProperty(Codebase $codebase, TKeyedArray $array, int|string $key): ?Union
+    {
+        if (isset($array->properties[$key])) {
+            return $array->properties[$key];
+        }
+
+        if ($array->fallback_params === null) {
+            return null;
+        }
+
+        $key_type = is_int($key) ? Type::getInt(false, $key) : Type::getString($key);
+
+        return UnionTypeComparator::isContainedBy($codebase, $key_type, $array->fallback_params[0])
+            ? $array->fallback_params[1]->setPossiblyUndefined(true)
+            : null;
     }
 
     /**
