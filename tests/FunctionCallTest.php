@@ -3214,6 +3214,23 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'int',
                 ],
             ],
+            'strtotimeLiteral' => [
+                'code' => '<?php
+                    $a = strtotime("-6 month");
+                    $b = strtotime("2020-01-01", 100);
+                    $c = strtotime("not a date at all");
+                    /** @var string $s */
+                    $d = strtotime($s);
+                    /** @var "now"|"garbage xx" $u */
+                    $e = strtotime($u);',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                    '$c===' => 'false|int',
+                    '$d===' => 'false|int',
+                    '$e===' => 'false|int',
+                ],
+            ],
             'hrtime' => [
                 'code' => '<?php
                     $a = hrtime(true);
