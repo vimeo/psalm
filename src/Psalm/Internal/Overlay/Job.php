@@ -12,6 +12,7 @@ use function explode;
 use function fclose;
 use function feof;
 use function fread;
+use function in_array;
 use function is_array;
 use function is_resource;
 use function is_string;
@@ -313,8 +314,11 @@ final class Job
         $answer = $lines ? json_decode($lines[0], true) : null;
 
         if (is_array($answer) && isset($answer['error']) && is_array($answer['error'])) {
+            $kind = $answer['error']['kind'] ?? null;
             $this->fail(new OverlayFailure(
-                OverlayFailure::WORKER_FAILED,
+                is_string($kind) && in_array($kind, OverlayFailure::KINDS, true)
+                    ? $kind
+                    : OverlayFailure::WORKER_FAILED,
                 isset($answer['error']['message']) && is_string($answer['error']['message'])
                     ? $answer['error']['message']
                     : 'The fresh run failed',
