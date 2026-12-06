@@ -8,12 +8,14 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function explode;
@@ -216,6 +218,39 @@ final class ArrayAccessTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testPropertyOfAMixedVariableAssignedEarlierIsKeptInTheBodyOfAnAndCondition(): void
+    {
+        Config::getInstance()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function get_post_m() { return null; }
+                function can(mixed ...$args): bool { return $args !== []; }
+
+                function f(string $base): void {
+                    $post = get_post_m();
+                    $pto = $base ? new stdClass() : null;
+
+                    if (\'post\' === $base && $pto && can($post->ID) && $pto->public) {
+                        echo (string) $post->ID;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['MixedAssignment 7', 'MixedPropertyFetch 10'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     public function testDontEnsureArrayOffsetsExist(): void
@@ -1985,6 +2020,184 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'refinementOfAnOffsetOfAShapeIsKeptWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param array{foo: ?string, bar: int}|array{foo: string|false, bar: float} $u
+                     * @param list{?string, int} $l
+                     * @param "foo"|"bar" $k
+                     * @param 0|1 $i
+                     * @return list<mixed>
+                     */
+                    function f(array $a, array $u, array $l, string $k, int $i): array {
+                        $same_condition = $nested = $else = $union = $list = false;
+
+                        if ($a[$k] !== null && $k === "foo") {
+                            $same_condition = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            if ($k === "foo") {
+                                $nested = $a[$k];
+                            } else {
+                                $else = $a[$k];
+                            }
+                        }
+
+                        if ($u[$k] !== null && $k === "foo") {
+                            $union = $u[$k];
+                        }
+
+                        if ($l[$i] !== null && $i === 0) {
+                            $list = $l[$i];
+                        }
+
+                        /** @psalm-check-type-exact $same_condition = false|string */;
+                        /** @psalm-check-type-exact $nested = false|string */;
+                        /** @psalm-check-type-exact $else = false|int */;
+                        /** @psalm-check-type-exact $union = false|string */;
+                        /** @psalm-check-type-exact $list = false|string */;
+
+                        return [$same_condition, $nested, $else, $union, $list];
+                    }',
+            ],
+            'refinementOfAnOffsetOfAShapeIsDroppedWhenTheIndexOrTheShapeChanges' => [
+                'code' => '<?php
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    /** @param "foo"|"bar" $k */
+                    function changeKey(string &$k): bool {
+                        $k = "foo";
+
+                        return true;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     * @return list<mixed>
+                     */
+                    function f(array $a, string $k): array {
+                        $reassigned = $written = $reassigned_in_another_conjunct = $by_ref_in_another_conjunct = "";
+                        $by_ref_in_a_nested_condition = "";
+
+                        if ($a[$k] !== null && ($k = getKey()) === "foo") {
+                            $reassigned = $a[$k];
+                        }
+
+                        if ($a[$k] !== null && ($k = getKey()) && $k === "foo") {
+                            $reassigned_in_another_conjunct = $a[$k];
+                        }
+
+                        if ($a[$k] !== null && changeKey($k) && $k === "foo") {
+                            $by_ref_in_another_conjunct = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            if (changeKey($k) && $k === "foo") {
+                                $by_ref_in_a_nested_condition = $a[$k];
+                            }
+                        }
+
+                        if ($a[$k] !== null) {
+                            $a["foo"] = null;
+
+                            if ($k === "foo") {
+                                $written = $a[$k];
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $reassigned = null|string */;
+                        /** @psalm-check-type-exact $written = \'\'|null */;
+                        /** @psalm-check-type-exact $reassigned_in_another_conjunct = null|string */;
+                        /** @psalm-check-type-exact $by_ref_in_another_conjunct = null|string */;
+                        /** @psalm-check-type-exact $by_ref_in_a_nested_condition = null|string */;
+
+                        return [
+                            $reassigned,
+                            $written,
+                            $reassigned_in_another_conjunct,
+                            $by_ref_in_another_conjunct,
+                            $by_ref_in_a_nested_condition,
+                        ];
+                    }',
+            ],
+            'checkOfAnOffsetSaysNothingOnceAnOperandAfterItReassignsTheIndex' => [
+                'code' => '<?php
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    /** @param "foo"|"bar" $k */
+                    function changeKey(string &$k): bool {
+                        $k = "foo";
+
+                        return true;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function assigned(array $a, string $k): bool {
+                        return $a[$k] !== null && ($k = getKey()) && $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function byRef(array $a, string $k): bool {
+                        return $a[$k] !== null && changeKey($k) && $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function elseOfAnOr(array $a, string $k): bool {
+                        if ($a[$k] === null || !changeKey($k)) {
+                            return false;
+                        }
+
+                        return $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function laterCase(array $a, string $k): bool {
+                        switch (true) {
+                            case $a[$k] === null:
+                                return false;
+                            case changeKey($k):
+                                return $a[$k] === null;
+                        }
+
+                        return false;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function byRefInAnAssignedCallOfAnEnclosingCondition(array $a, string $k): bool {
+                        if ($a[$k] !== null) {
+                            return ($changed = changeKey($k)) && $a[$k] === null;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'offsetOfAShapeIsRecomputedWhenTheIndexIsNarrowed' => [
