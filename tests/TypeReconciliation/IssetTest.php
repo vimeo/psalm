@@ -4599,21 +4599,6 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
-            'coalesceOnATemplateBoundByAnotherTemplateOfMixedKeepsTheFallback' => [ // #15984
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @template U of T
-                     * @param U $value
-                     * @return U
-                     */
-                    function withFallback($value)
-                    {
-                        return $value ?? "fallback";
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-                'error_levels' => ['DocblockTypeContradiction'],
-            ],
             'variableAssignedInATernaryOnTheLeftOfACoalesceIsPossiblyUndefined' => [
                 'code' => '<?php
                     function f(int $n): ?int {

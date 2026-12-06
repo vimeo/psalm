@@ -2993,9 +2993,10 @@ class Reconciler
     /**
      * A template stands for any type its bound contains, null too where the bound is mixed
      *
+     * @internal
      * @psalm-pure
      */
-    private static function mayHoldNull(Union $type): bool
+    public static function mayHoldNull(Union $type): bool
     {
         if ($type->isNullable() || $type->hasMixed()) {
             return true;

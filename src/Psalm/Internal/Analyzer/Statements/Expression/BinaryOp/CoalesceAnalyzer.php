@@ -17,7 +17,6 @@ use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -42,22 +41,6 @@ final class CoalesceAnalyzer
      * @var array<string, array<int, string>>
      */
     private static array $operand_names = [];
-
-    /**
-     * A template bound by mixed may be instantiated with null, even though its bound has no `null` atomic.
-     */
-    private static function hasMixedTemplate(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TTemplateParam
-                && ($atomic->as->hasMixed() || self::hasMixedTemplate($atomic->as))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /**
      * The code of the operand on one line; the pretty printer has no method for the nodes Psalm makes up (a partial
@@ -222,9 +205,7 @@ final class CoalesceAnalyzer
             && $left_operand_type
             && !$left_operand_type->possibly_undefined
             && !$left_operand_type->possibly_undefined_from_try
-            && !$left_operand_type->isNullable()
-            && !$left_operand_type->hasMixed()
-            && !self::hasMixedTemplate($left_operand_type)
+            && !Reconciler::mayHoldNull($left_operand_type)
         ) {
             $ternary_type = $left_type;
         }
