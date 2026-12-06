@@ -1760,6 +1760,151 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
+                'code' => '<?php
+                    /**
+                     * @template Tk of array-key
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return array<Tk, Tv>
+                     */
+                    function my_to_array(iterable $iterable): array
+                    {
+                        $result = [];
+                        foreach ($iterable as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param array<K, V> $array
+                     * @return array<K, V>
+                     */
+                    function keyOfAnArray(array $array): array
+                    {
+                        $result = [];
+                        foreach ($array as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $k
+                     * @return array<array-key, int>
+                     */
+                    function narrowed(mixed $k): array
+                    {
+                        $result = [];
+                        if (is_string($k) || is_int($k)) {
+                            $result[$k] = 1;
+                        }
+
+                        return $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfTheSameArrayAsAnOffsetOfAnArrayKeyedByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     * @param array<K, V> $a
+                     * @return list<V>
+                     */
+                    function f(array $a): array
+                    {
+                        $values = [];
+
+                        $first = array_key_first($a);
+                        if ($first !== null) {
+                            $values[] = $a[$first];
+                        }
+
+                        foreach (array_keys($a) as $k) {
+                            $values[] = $a[$k];
+                        }
+
+                        $found = array_search(1, $a, true);
+                        if ($found !== false) {
+                            $values[] = $a[$found];
+                        }
+
+                        $match = array_find_key($a, static fn(mixed $v): bool => $v === 1);
+                        if ($match !== null) {
+                            $values[] = $a[$match];
+                        }
+
+                        return $values;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.4',
+            ],
+            'keyOfTheArrayAsAnOffsetItIsWrittenAt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param array<K, int> $a
+                     * @return array<K, int>
+                     */
+                    function f(array $a): array
+                    {
+                        foreach (array_keys($a) as $k) {
+                            echo $a[$k];
+                            $a[$k] = 0;
+                            $a[$k]++;
+                        }
+
+                        return $a;
+                    }
+
+                    /** @template K */
+                    final class Counts
+                    {
+                        /** @var array<K, int> */
+                        private array $counts = [];
+
+                        /** @param K $k */
+                        public function add(mixed $k): void
+                        {
+                            $this->counts[$k] = 1;
+                        }
+
+                        public function reset(): void
+                        {
+                            foreach (array_keys($this->counts) as $k) {
+                                $this->counts[$k] = 0;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'templateWithoutABoundAsAnOffsetOfAKnownArrayIsOnlyACoercion' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @param Tk $k
+                     * @param array<string, int> $known
+                     */
+                    function read(mixed $k, array $known): int
+                    {
+                        return $known[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayTypeCoercion'],
+                'php_version' => '8.0',
+            ],
             'listReadByARangeOnlyPartlyWithinItsKeysGivesItsValues' => [
                 'code' => '<?php
                     /**
@@ -4881,6 +5026,97 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'templateWithoutABoundAsAnArrayOffset' => [ // #11477
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return array<Tk, Tv>
+                     */
+                    function my_to_array(iterable $iterable): array
+                    {
+                        $result = [];
+                        foreach ($iterable as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
+                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-my_to_array as'
+                    . ' mixed, which may be anything',
+            ],
+            'keyOfAnotherArrayKeyedByATemplateAsAnArrayOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param array<K, int> $b
+                     */
+                    function f(array $b): array
+                    {
+                        $r = [];
+                        $first = array_key_first($b);
+                        if ($first !== null) {
+                            $r[$first] = 1;
+                        }
+
+                        return $r;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29'
+                    . ' - Cannot access value on variable $r[$first] using an offset of type K:fn-f as mixed,'
+                    . ' which may be anything',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'keyOfAnotherArrayAsAnOffsetItIsWrittenAt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template L
+                     * @param array<K, int> $a
+                     * @param array<L, int> $b
+                     * @return array<K, int>
+                     */
+                    function f(array $a, array $b): array
+                    {
+                        foreach (array_keys($b) as $k) {
+                            $a[$k] = 0;
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
+                    . ' - Cannot access value on variable $a[$k] using an offset of type L:fn-f as mixed,'
+                    . ' which may be anything',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'templateWithoutABoundAsAnOffsetWrittenInNestedLoops' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @param iterable<iterable<Tk, Tv>> $rows
+                     * @return array<Tk, Tv>
+                     */
+                    function merge(iterable $rows): array
+                    {
+                        $result = [];
+                        foreach ($rows as $row) {
+                            foreach ($row as $k => $v) {
+                                $result[$k] = $v;
+                            }
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33'
+                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-merge as'
+                    . ' mixed, which may be anything',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'writeToAnOffsetOfADomNamedNodeMapIsInvalid' => [
                 'code' => '<?php
                     function a(DOMNamedNodeMap $m, DOMAttr $a): void { $m["x"] = $a; }',
