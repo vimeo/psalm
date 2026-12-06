@@ -4337,6 +4337,19 @@ final class FunctionTemplateTest extends TestCase
                         withCallback($string_or_array, $callback);
                     }',
             ],
+            'callableTakingMixedPassedAsCallableTakingTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class C {
+                        /** @param callable(mixed): void $cb */
+                        public function useCallable(callable $cb): void {
+                            $this->takeCallable($cb);
+                        }
+
+                        /** @param callable(T): void $_cb */
+                        public function takeCallable(callable $_cb): void {}
+                    }',
+            ],
             'omittedNullDefaultOfATemplateNoArgumentBindsIsNull' => [
                 'code' => '<?php
                     /**
@@ -5568,6 +5581,78 @@ final class FunctionTemplateTest extends TestCase
                         takesInt($foo);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Argument 1 of takesInt expects int, but parent type I:fn-bar as mixed provided',
+            ],
+            'genericNarrowedFromTemplateOrGenericReturnedAsGenericOfTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T
+                     * @param T|Box<T> $to_box
+                     * @return Box<T>
+                     */
+                    function inbox($to_box): Box {
+                        if ($to_box instanceof Box) {
+                            return $to_box;
+                        }
+
+                        throw new RuntimeException();
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The type \'Box|(Box<T:fn-inbox as mixed>)\' is more general',
+            ],
+            'genericOfMixedReturnedAsGenericOfTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<mixed> $a
+                     * @return array<T>
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - The type \'array<array-key, mixed>\' is more general',
+            ],
+            'genericOfMixedPassedAsGenericOfTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class C {
+                        /** @param list<mixed> $l */
+                        public function useList(array $l): void {
+                            $this->takeList($l);
+                        }
+
+                        /** @param list<T> $_l */
+                        public function takeList(array $_l): void {}
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:45 - Argument 1 of C::takeList expects list<T:C as mixed>, but parent type list<mixed> provided',
+            ],
+            'genericOfMixedAssignedToPropertyOfGenericOfTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class C {
+                        /** @var list<T> */
+                        public array $l = [];
+
+                        /** @param list<mixed> $l */
+                        public function setList(array $l): void {
+                            $this->l = $l;
+                        }
+                    }',
+                'error_message' => 'MixedPropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40 - $this->l expects \'list<T:C as mixed>\',  parent type `list<mixed>` provided',
+            ],
+            'mixedReturnedAsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @return T
+                     */
+                    function f(mixed $m): mixed {
+                        return $m;
+                    }',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateBoundedByAUnionIsBoundedByItAgainAfterABranchNarrowingIt' => [
                 'code' => '<?php

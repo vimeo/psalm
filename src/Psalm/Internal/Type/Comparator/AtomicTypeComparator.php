@@ -198,12 +198,21 @@ final class AtomicTypeComparator
             }
         }
 
-        if ($container_type_part instanceof TMixed
-            || ($container_type_part instanceof TTemplateParam
-                && $container_type_part->as->isMixed()
-                && !$container_type_part->extra_types
-                && $input_type_part instanceof TMixed)
+        // a mixed value may be anything, not the one type a template stands for, even an unbounded one
+        if ($container_type_part instanceof TTemplateParam
+            && $container_type_part->as->isMixed()
+            && !$container_type_part->extra_types
+            && $input_type_part instanceof TMixed
         ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+                $atomic_comparison_result->type_coerced_from_mixed = true;
+            }
+
+            return false;
+        }
+
+        if ($container_type_part instanceof TMixed) {
             if ($input_type_part::class === TMixed::class
                 && (
                     $container_type_part::class === TEmptyMixed::class
