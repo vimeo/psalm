@@ -2097,6 +2097,129 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticNarrowedInAGenericClassIsNotBoundToLaterReceivers' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection {}
+
+                    /**
+                     * @template T
+                     * @implements Collection<T>
+                     */
+                    class ListCollection implements Collection {
+                        /** @param Collection<int> $collection */
+                        public function test(Collection $collection): void {
+                            if ($collection instanceof static) {
+                                $a = box($collection)->same()->same();
+                                /** @psalm-check-type-exact $a = Box<ListCollection<int>&Collection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T of int */
+                    class IntCollection {
+                        public function test(object $object): void {
+                            if ($object instanceof static) {
+                                $b = box($object)->same()->same();
+                                /** @psalm-check-type-exact $b = Box<IntCollection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Factory {
+                        /** @return static */
+                        abstract public static function make(): self;
+
+                        /** @return static|null */
+                        abstract public static function makeOrNull(): ?self;
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Concrete extends Factory {
+                        public static function make(): self {
+                            return new static();
+                        }
+
+                        public static function makeOrNull(): ?self {
+                            return new static();
+                        }
+                    }
+
+                    class Child extends Concrete {
+                        public function onlyOnChild(): void {}
+                    }
+
+                    $child = Child::make();
+                    $child->onlyOnChild();
+                    $child_or_null = Child::makeOrNull();
+                    if ($child_or_null) {
+                        $child_or_null->onlyOnChild();
+                    }',
+                'assertions' => [
+                    '$child===' => 'Child',
+                    '$child_or_null===' => 'Child|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericStaticOfAnInheritedStaticFactoryIsBoundToTheFinalCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Collection {
+                        /** @return static<T> */
+                        abstract public static function empty(): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T>
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class ListCollection extends Collection {
+                        public static function empty(): static {
+                            return new static();
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends ListCollection<T>
+                     */
+                    final class Leaf extends ListCollection {
+                        public function onlyOnLeaf(): void {}
+                    }
+
+                    $leaf = Leaf::empty();
+                    $leaf->onlyOnLeaf();',
+                'assertions' => [
+                    '$leaf===' => 'Leaf<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowTraversableImplementationAlongWithIteratorAggregate' => [
                 'code' => '<?php
                     /**

@@ -2405,7 +2405,82 @@ final class AssertionReconciler extends Reconciler
         return $type_2_atomic->setIntersectionTypes($type_1_atomic->extra_types);
     }
 
+    /**
+     * `$this instanceof Child` narrows a late static `$this` to a `Child` that is still late static
+     */
     private static function filterAtomicWithAnother(
+        Atomic &$type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+        bool &$any_scalar_type_match_found,
+    ): ?Atomic {
+        $type_1_is_static = $type_1_atomic instanceof TNamedObject && $type_1_atomic->is_static;
+
+        $narrowed = self::narrowAtomicWithAnother(
+            $type_1_atomic,
+            $type_2_atomic,
+            $codebase,
+            $any_scalar_type_match_found,
+        );
+
+        if (!$type_1_is_static) {
+            return $narrowed;
+        }
+
+        if ($narrowed === null && self::isChildOfLateStatic($codebase, $type_1_atomic, $type_2_atomic)) {
+            $narrowed = $type_2_atomic;
+        }
+
+        return $narrowed instanceof TNamedObject ? $narrowed->setIsStatic(true, true) : $narrowed;
+    }
+
+    /**
+     * Whether `$child` is a class extending the class of the late static `$ancestor` that is not contained by it, as
+     * when it fixes the template arguments of the ancestor (`@extends Bag<string>`) of a templated `$this`
+     *
+     * @psalm-assert-if-true TNamedObject $child
+     */
+    private static function isChildOfLateStatic(Codebase $codebase, Atomic $ancestor, Atomic $child): bool
+    {
+        return $ancestor instanceof TNamedObject
+            && $child instanceof TNamedObject
+            && $codebase->classExists($child->value)
+            && $codebase->classlikes->classExtends($child->value, $ancestor->value)
+            && self::childMayHaveTypeArguments($codebase, $child, $ancestor);
+    }
+
+    /**
+     * Whether the type arguments `$child` gives its ancestor (`@extends Bag<string>`) may be those of `$ancestor`
+     */
+    private static function childMayHaveTypeArguments(
+        Codebase $codebase,
+        TNamedObject $child,
+        TNamedObject $ancestor,
+    ): bool {
+        if (!$ancestor instanceof TGenericObject) {
+            return true;
+        }
+
+        $ancestor_storage = $codebase->classlike_storage_provider->get($ancestor->value);
+        $extended_params = $codebase->classlike_storage_provider->get($child->value)
+            ->template_extended_params[$ancestor_storage->name] ?? [];
+
+        foreach (array_keys($ancestor_storage->template_types ?? []) as $offset => $template_name) {
+            if (isset($extended_params[$template_name], $ancestor->type_params[$offset])
+                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $extended_params[$template_name],
+                    $ancestor->type_params[$offset],
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function narrowAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
         Codebase $codebase,

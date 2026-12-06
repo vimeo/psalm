@@ -1180,7 +1180,7 @@ final class TypeExpander
                     0,
                     PurityArguments::countTypeTemplates($container_class_storage),
                     TypeArgumentProjection::Omitted,
-                ));
+                ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
 
                 // we don't want to expand generic types recursively
                 $expand_generic = false;
