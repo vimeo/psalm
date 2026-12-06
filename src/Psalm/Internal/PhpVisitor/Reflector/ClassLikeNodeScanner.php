@@ -1432,7 +1432,7 @@ final class ClassLikeNodeScanner
         }
 
         if ($node_comment = $node->getDocComment()) {
-            $comments = DocComment::parsePreservingLength($node_comment);
+            $comments = DocComment::parsePreservingLength($node_comment, true);
 
             if (isset($comments->combined_tags['use'])) {
                 foreach ($comments->combined_tags['use'] as $template_line) {
@@ -2661,6 +2661,13 @@ final class ClassLikeNodeScanner
         ?array $type_aliases,
         ?string $self_fqcln,
     ): array {
+        $text = $comment->getText();
+
+        // neither an alias nor an unrecognised @psalm- tag to report
+        if (!str_contains($text, '@psalm-') && !str_contains($text, '@phpstan-type')) {
+            return [];
+        }
+
         $parsed_docblock = DocComment::parsePreservingLength($comment);
 
         if (!isset($parsed_docblock->tags['psalm-type']) && !isset($parsed_docblock->tags['phpstan-type'])) {

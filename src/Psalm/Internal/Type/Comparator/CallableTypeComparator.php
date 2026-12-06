@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -25,6 +26,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
@@ -75,7 +77,10 @@ final class CallableTypeComparator
                 return false;
             }
         }
-        if ($input_type_part->isCallableType()
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            // a callable object of known signature is checked like that signature
+            $input_type_part = $input_type_part->callable;
+        } elseif ($input_type_part->isCallableType()
             && !$input_type_part instanceof TCallable // it has stricter checks below
             && !$input_type_part instanceof TClosure // it has stricter checks below
         ) {
@@ -254,6 +259,20 @@ final class CallableTypeComparator
         );
     }
 
+    /**
+     * Whether a generic array could hold the keys 0 and 1 of a callable array
+     *
+     * @psalm-pure
+     */
+    public static function canKeysBeCallableArrayKeys(TArray $array): bool
+    {
+        $key_type = $array->type_params[0];
+
+        return $key_type->hasInt()
+            || $key_type->hasArrayKey()
+            || $key_type->hasMixed()
+            || $key_type->hasTemplate();
+    }
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -282,6 +301,13 @@ final class CallableTypeComparator
             if (!$input_type_part->type_params[1]->hasString()) {
                 return false;
             }
+
+            // a generic array is never a callable array (those are keyed arrays)
+            if ($atomic_comparison_result && self::canKeysBeCallableArrayKeys($input_type_part)) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
         } elseif ($input_type_part instanceof TKeyedArray) {
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 
@@ -487,25 +513,12 @@ final class CallableTypeComparator
             // Resolve method-level templates against the expected callable shape, so
             // `[Id::class, 'id']` with `@template B` matches `callable(int): int` etc.
             if ($method_storage->template_types !== null && $container_type_part !== null) {
-                $template_result = new TemplateResult($method_storage->template_types, []);
-
-                TemplateStandinTypeReplacer::fillTemplateResult(
-                    new Union([$callable]),
-                    $template_result,
+                $callable = self::inferMethodTemplates(
                     $codebase,
-                    null,
-                    new Union([$container_type_part]),
+                    $callable,
+                    $method_storage->template_types,
+                    $container_type_part,
                 );
-
-                $replaced = TemplateInferredTypeReplacer::replace(
-                    new Union([$callable]),
-                    $template_result,
-                    $codebase,
-                )->getSingleAtomic();
-
-                if ($replaced instanceof TCallable) {
-                    $callable = $replaced;
-                }
             }
 
             // the templates generated for the parameters are resolved, those of the caller are not the method's
@@ -546,6 +559,70 @@ final class CallableTypeComparator
         } catch (UnexpectedValueException) {
             return null;
         }
+    }
+
+    /**
+     * The templates of a method passed as a callable take the types of the expected callable: those of its return
+     * type, and the types its params are called with for a template only the params name
+     *
+     * @param array<string, non-empty-array<string, Union>> $method_template_types
+     */
+    private static function inferMethodTemplates(
+        Codebase $codebase,
+        TCallable $callable,
+        array $method_template_types,
+        TCallable $container_type_part,
+    ): TCallable {
+        $template_result = new TemplateResult($method_template_types, []);
+
+        TemplateStandinTypeReplacer::fillTemplateResult(
+            new Union([$callable]),
+            $template_result,
+            $codebase,
+            null,
+            new Union([$container_type_part]),
+        );
+
+        // the params bound their templates from above
+        $param_template_result = new TemplateResult($method_template_types, []);
+
+        TemplateStandinTypeReplacer::fillTemplateResult(
+            new Union([$callable]),
+            $param_template_result,
+            $codebase,
+            null,
+            new Union([$container_type_part]),
+            null,
+            null,
+            null,
+            false,
+        );
+
+        foreach ($param_template_result->upper_bounds as $template_name => $upper_bounds) {
+            foreach ($upper_bounds as $defining_id => $upper_bound) {
+                // a type outside the template's bound is not one the method takes
+                if (isset($method_template_types[$template_name][$defining_id])
+                    && !isset($template_result->lower_bounds[$template_name][$defining_id])
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $upper_bound->type,
+                        $method_template_types[$template_name][$defining_id],
+                    )
+                ) {
+                    $template_result->lower_bounds[$template_name][$defining_id] = [
+                        new TemplateBound($upper_bound->type),
+                    ];
+                }
+            }
+        }
+
+        $replaced = TemplateInferredTypeReplacer::replace(
+            new Union([$callable]),
+            $template_result,
+            $codebase,
+        )->getSingleAtomic();
+
+        return $replaced instanceof TCallable ? $replaced : $callable;
     }
 
     /**
@@ -910,6 +987,18 @@ final class CallableTypeComparator
                             $template_result,
                             $codebase,
                         )->getSingleAtomic();
+                    }
+
+                    if ($callable instanceof TCallable
+                        && $method_storage->template_types !== null
+                        && $container_type_part !== null
+                    ) {
+                        $callable = self::inferMethodTemplates(
+                            $codebase,
+                            $callable,
+                            $method_storage->template_types,
+                            $container_type_part,
+                        );
                     }
 
                     // the types the templates were bound to may name `self` or `static`

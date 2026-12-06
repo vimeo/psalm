@@ -117,6 +117,141 @@ final class ComparisonAssertionTest extends TestCase
                     '$kept===' => 'iterable<int, string>|null',
                 ],
             ],
+            'identicalIterableAndArrayOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Reader&Writer>',
+                    '$b===' => 'array<array-key, Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndListOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var list<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<Reader&Writer>',
+                    '$b===' => 'list<Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndArrayOfASubInterfaceKeepsTheSubInterface' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Seeker extends Reader {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Seeker> $seekers */
+                    $seekers = [];
+
+                    if ($readers === $seekers) {
+                        $a = $readers;
+                        $b = $seekers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Seeker>',
+                    '$b===' => 'array<array-key, Seeker>',
+                ],
+            ],
+            'identicalIterableAndGenericClassWithSwappedTemplatesIsNotNarrowedByIndex' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    interface D {}
+
+                    /**
+                     * @template V
+                     * @template K
+                     * @implements IteratorAggregate<K, V>
+                     */
+                    final class Swapped implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    /** @var iterable<A, B> $x */
+                    $x = [];
+                    /** @var Swapped<C, D> $y */
+                    $y = new Swapped();
+
+                    if ($x === $y) {
+                        $a = $x;
+                    }',
+                'assertions' => [
+                    '$a===' => 'Swapped<C, D>',
+                ],
+            ],
+            'identicalIterableAndGenericClassWithAFixedKeyIsNotNarrowedByIndex' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Foo implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    /**
+                     * @param iterable<A> $x
+                     * @param Foo<B, C> $y
+                     * @return Foo<B, C>
+                     */
+                    function f(iterable $x, Foo $y): Foo {
+                        if ($x === $y) {
+                            return $x;
+                        }
+
+                        return $y;
+                    }',
+            ],
+            'identicalTemplatedIterableAndArrayKeepsTheArrayValueType' => [
+                'code' => '<?php
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param iterable<T> $x
+                     * @param array<B> $y
+                     * @return array<B>
+                     */
+                    function f(iterable $x, array $y): array {
+                        if ($x === $y) {
+                            return $x;
+                        }
+
+                        return $y;
+                    }',
+            ],
             'instanceofAnInterfaceOfACallableIsNotAContradiction' => [
                 'code' => '<?php
                     interface ResetInterface {}
@@ -708,13 +843,88 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'getDebugTypeComparedWithAStringThatIsNotATypeName' => [
+            'getDebugTypeClassNamedLikeAPseudoType' => [
+                'code' => '<?php
+                    class numeric {}
+
+                    function f(int|numeric $x): void {
+                        if (get_debug_type($x) === "numeric") {
+                            /** @psalm-check-type-exact $x = numeric */;
+                        }
+                    }
+
+                    function g(mixed $m): void {
+                        if (get_debug_type($m) === "Foo@anonymous") {}
+                        if (get_debug_type($m) !== "App\\Foo") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparedWithSelfParentStaticClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    abstract class Child extends Base {
+                        public function isExactlyStatic(): bool {
+                            return get_debug_type($this) === static::class;
+                        }
+
+                        public function isExactlySelf(object $o): bool {
+                            if (get_debug_type($o) === self::class) {
+                                /** @psalm-check-type-exact $o = Child */
+                                return true;
+                            }
+
+                            return false;
+                        }
+
+                        public function isExactlyParent(object $o): bool {
+                            if (get_debug_type($o) === parent::class) {
+                                /** @psalm-check-type-exact $o = Base */
+                                return true;
+                            }
+
+                            return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparedWithSelfInTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(object $o): string {
+                            if (get_debug_type($o) === self::class) {
+                                return $o->onlyInClass();
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    final class UsesT {
+                        use T;
+
+                        public function onlyInClass(): string {
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeSuppressedUnevaluatedCode' => [
                 'code' => '<?php
                     function f(mixed $m): void {
-                        if (get_debug_type($m) === "1") {}
-                        if (get_debug_type($m) !== "1") {}
-                        if (get_debug_type($m) === "") {}
-                        if (get_debug_type($m) !== "") {}
+                        /** @psalm-suppress UnevaluatedCode */
+                        if (get_debug_type($m) === "object") {}
+                    }
+
+                    function g(mixed $m): void {
+                        /** @psalm-suppress UnevaluatedCode */
+                        if (gettype($m) === "int") {}
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -815,6 +1025,57 @@ final class ComparisonAssertionTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'recursiveCountOfAListSaysNothingOfItsItems' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $x */
+                    function f(array $x): void {
+                        if (count($x, COUNT_RECURSIVE) === 2 && count($x) === 1) {
+                            echo "one list of one int";
+                        }
+                    }',
+            ],
+            'recursiveCountOfAShapeSaysNothingOfItsKeys' => [
+                'code' => '<?php
+                    /** @param array{a?: list{int}, b?: int, c?: int} $x */
+                    function f(array $x): void {
+                        if (count($x, COUNT_RECURSIVE) === 2 && count($x) === 1) {
+                            echo "a list of one int";
+                        }
+                    }',
+            ],
+            'recursiveCountOfAShapeIsAtLeastItsCount' => [
+                'code' => '<?php
+                    /** @return array{a: list<int>} */
+                    function f(): array {
+                        return ["a" => [1]];
+                    }
+
+                    $n = count(f(), COUNT_RECURSIVE);',
+                'assertions' => [
+                    '$n===' => 'int<1, max>',
+                ],
+            ],
+            'recursiveCountSaysWhetherAListIsEmpty' => [
+                'code' => '<?php
+                    /** @return list<list<int>> */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $non_empty = null;
+                    $empty = null;
+                    if (count($x, COUNT_RECURSIVE) > 0) {
+                        $non_empty = $x;
+                    }
+                    if (count($x, COUNT_RECURSIVE) === 0) {
+                        $empty = $x;
+                    }',
+                'assertions' => [
+                    '$non_empty===' => 'non-empty-list<list<int>>|null',
+                    '$empty===' => 'array<never, never>|null',
+                ],
             ],
             'identicalToAUnionOfClassStringsKeepsEachOfThem' => [
                 'code' => '<?php
@@ -1011,6 +1272,51 @@ final class ComparisonAssertionTest extends TestCase
                         if (gettype($m) !== "int") {}
                     }',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'getDebugTypeIdenticalToAPseudoType' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "object") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAReservedNameInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "OBJECT") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAScalarNameInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "INT") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparedWithAStringThatIsNotATypeName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) !== "1") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAnEmptyString' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getClassIdenticalToAnUndefinedClass' => [
                 'code' => '<?php

@@ -247,6 +247,50 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeOfAClosureWithAnOptionalByReferenceVariadicParam' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo() {
+                        return \array_multisort(...);
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[pure](array &$_, array|int &...$_):bool
+                     */
+                    function foo(): \Closure {
+                        return \array_multisort(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfAClosureWithAnOptionalVariadicParam' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo() {
+                        return \array_merge(...);
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[pure](array...):array
+                     */
+                    function foo(): \Closure {
+                        return \array_merge(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingReturnTypeNamesTheParentOfAnAnonymousClassFromAnotherNamespace' => [
                 'input' => '<?php
                     namespace Bar {
@@ -907,7 +951,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @return int[]
                      *
-                     * @psalm-return array{a?: 1, b?: 2}
+                     * @psalm-return array<never, never>|array{a: 1, b: 2}
                      */
                     function foo(): array {
                         if (rand(0, 1)) {

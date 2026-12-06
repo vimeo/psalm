@@ -245,7 +245,10 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 //array_column skips undefined elements so resulting type is necessarily defined
                 $result_element_type = $result_element_type->setPossiblyUndefined(false);
             } elseif (!$value_column_name_is_null) {
-                $result_element_type = Type::getMixed();
+                // a column the shape doesn't list is one of the other items of an unsealed shape, if any
+                $result_element_type = null !== $value_column_name && $row_shape->fallback_params !== null
+                    ? $row_shape->fallback_params[1]
+                    : Type::getMixed();
             }
 
             if ((null !== $key_column_name) && isset($row_shape->properties[$key_column_name])) {
@@ -297,6 +300,11 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
 
+        // a column of a row typed as a generic array is one of its values
+        if ($row_shape instanceof TArray && $second_arg_type && self::isNeverNull($second_arg_type)) {
+            $result_element_type = $row_shape->type_params[1];
+        }
+
         if ($third_arg_type && !$key_column_name_is_null) {
             $type = $have_at_least_one_res ?
                 new TNonEmptyArray([$result_key_type, $result_element_type ?? Type::getMixed()])
@@ -308,6 +316,23 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         return new Union([$type]);
+    }
+
+    /**
+     * A null column returns whole rows, so a column type that may hold null (also mixed or a template) can't be read
+     * as a value column
+     *
+     * @psalm-pure
+     */
+    private static function isNeverNull(Union $column_type): bool
+    {
+        foreach ($column_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TString && !$atomic instanceof TInt && !$atomic instanceof TArrayKey) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

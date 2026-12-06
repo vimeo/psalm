@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
 use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Namespace_;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -510,6 +511,10 @@ final class ProjectAnalyzer
 
         $diff_no_files = false;
 
+        if ($diff_files !== null && count($diff_files) > 200) {
+            Perf\Collector::cap('diff.too_many_files');
+        }
+
         if ($diff_files === null
             || $deleted_files === null
             || count($diff_files) > 200
@@ -589,6 +594,13 @@ final class ProjectAnalyzer
     public function trackTaintedInputs(): void
     {
         $this->codebase->taint_flow_graph = new TaintFlowGraph();
+
+        if (!$this->config->run_taint_analysis) {
+            // keyed on the config, the storage caches hold storages scanned without the string starts of the taint
+            // analysis
+            $this->codebase->file_storage_provider->cache = null;
+            $this->codebase->classlike_storage_provider->cache = null;
+        }
     }
 
     public function trackUnusedSuppressions(): void
@@ -654,6 +666,23 @@ final class ProjectAnalyzer
 
                 $destination_parts = explode('\\', $destination, -1);
                 $destination_ns = implode('\\', $destination_parts);
+
+                if ($destination_ns === '' && $source_class_storage->namespace_name_location) {
+                    $semicolon_namespaces = array_filter(
+                        $this->codebase->getStatementsForFile(
+                            $source_class_storage->namespace_name_location->file_path,
+                        ),
+                        static fn(Stmt $stmt): bool => $stmt instanceof Namespace_
+                            && $stmt->getAttribute('kind') === Namespace_::KIND_SEMICOLON,
+                    );
+
+                    if (count($semicolon_namespaces) > 1) {
+                        throw new RefactorException(
+                            'Cannot rename ' . $source . ' into the global namespace:'
+                            . ' its file declares several namespaces',
+                        );
+                    }
+                }
 
                 $this->codebase->classes_to_move[strtolower($source)] = $destination;
 
@@ -1264,9 +1293,7 @@ final class ProjectAnalyzer
      */
     public function persistCustomTaints(): void
     {
-        if ($this->project_cache_provider) {
-            $this->project_cache_provider->saveCustomTaints($this->codebase->exportCustomTaints());
-        }
+        $this->codebase->persistCustomTaints();
     }
 
     public function getConfig(): Config

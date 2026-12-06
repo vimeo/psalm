@@ -609,20 +609,6 @@ class FileAnalyzer extends SourceAnalyzer
 
     /** @psalm-mutation-free */
     #[Override]
-    public function getFileName(): string
-    {
-        return $this->file_name;
-    }
-
-    /** @psalm-mutation-free */
-    #[Override]
-    public function getFilePath(): string
-    {
-        return $this->file_path;
-    }
-
-    /** @psalm-mutation-free */
-    #[Override]
     public function getRootFileName(): string
     {
         return $this->root_file_name ?: $this->file_name;

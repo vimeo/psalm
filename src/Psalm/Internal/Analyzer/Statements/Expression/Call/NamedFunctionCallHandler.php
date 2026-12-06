@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -22,6 +23,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DeprecatedFunction;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -412,8 +414,13 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'extract') {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
             self::handleExtract($statements_analyzer, $codebase, $stmt, $context);
             return;
+        }
+
+        if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($stmt->getArgs()) < 2) {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
 
         if ($function_id === 'compact') {
@@ -440,14 +447,10 @@ final class NamedFunctionCallHandler
 
             if ($all_args_string_literals) {
                 $arr = new VirtualArray($new_items, $stmt->getAttributes());
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
                 ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
 
                 $arr_type = $statements_analyzer->node_data->getType($arr);
-
-                $statements_analyzer->node_data = $old_node_data;
 
                 if ($arr_type) {
                     $statements_analyzer->node_data->setType($stmt, $arr_type);
@@ -501,7 +504,8 @@ final class NamedFunctionCallHandler
         ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of ' . $function_id,
+                    $codebase->config->forbidden_function_messages[$function_id]
+                        ?? 'You have forbidden the use of ' . $function_id,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -869,7 +873,7 @@ final class NamedFunctionCallHandler
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 false,
                             );
                         }

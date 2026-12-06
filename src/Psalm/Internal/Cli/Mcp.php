@@ -172,8 +172,8 @@ final class Mcp
 
             (new McpServer(new WorkerTools(
                 self::getWorkerCommand($argv),
-                self::getChangeCommand('--alter', ['php-version', 'threads'], $options, $path_to_config, $current_dir),
-                self::getChangeCommand('--refactor', ['threads'], $options, $path_to_config, $current_dir),
+                self::getChangeCommand('--alter', $options, $path_to_config, $current_dir),
+                self::getChangeCommand('--refactor', $options, $path_to_config, $current_dir),
                 $current_dir,
                 $path_to_config !== null,
                 self::getSharedPath($options, $current_dir),
@@ -297,14 +297,12 @@ final class Mcp
      * The `psalm` run that changes files, with the options of this server that apply to it. They are the operator's
      * options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
      *
-     * @param list<string> $supported_options
      * @param array<string,string|false|list<string|false>> $options
      * @return list<string>
      * @psalm-taint-escape shell
      */
     private static function getChangeCommand(
         string $mode,
-        array $supported_options,
         array $options,
         ?string $path_to_config,
         string $current_dir,
@@ -324,7 +322,7 @@ final class Mcp
             $command[] = '--config=' . $path_to_config;
         }
 
-        foreach ($supported_options as $option) {
+        foreach (['php-version', 'threads'] as $option) {
             if (isset($options[$option]) && is_string($options[$option])) {
                 $command[] = '--' . $option . '=' . $options[$option];
             }

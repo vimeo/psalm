@@ -402,39 +402,7 @@ final class FunctionCallReturnTypeFetcher
             $context,
         );
 
-        if ($function_storage->proxy_calls !== null) {
-            foreach ($function_storage->proxy_calls as $proxy_call) {
-                $fake_call_arguments = [];
-                foreach ($proxy_call['params'] as $i) {
-                    $fake_call_arguments[] = $stmt->getArgs()[$i];
-                }
-
-                $fake_call_factory = new BuilderFactory();
-
-                if (str_contains($proxy_call['fqn'], '::')) {
-                    [$fqcn, $method] = explode('::', $proxy_call['fqn']);
-                    $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
-                } else {
-                    $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
-                }
-
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
-                ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
-
-                if ($return_node && $proxy_call['return']) {
-                    $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
-                    if (null !== $fake_call_type) {
-                        foreach ($fake_call_type->parent_nodes as $fake_call_node) {
-                            $statements_analyzer->data_flow_graph->addPath($fake_call_node, $return_node, 'return');
-                        }
-                    }
-                }
-            }
-        }
+        self::analyzeProxyCalls($statements_analyzer, $stmt, $function_storage, $return_node, $context);
 
         // the host of a URL, which a list of hosts can fix, and the canonical path realpath() returns
         return CanonicalPaths::recordRealpath(
@@ -1421,6 +1389,93 @@ final class FunctionCallReturnTypeFetcher
         } catch (UnexpectedValueException) {
             return null;
         }
+    }
+
+    private static function analyzeProxyCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionLikeStorage $function_storage,
+        ?DataFlowNode $return_node,
+        Context $context,
+    ): void {
+        foreach ($function_storage->proxy_calls ?? [] as $proxy_call) {
+            $fake_call_arguments = self::proxyCallArguments(
+                $function_storage->params,
+                $stmt->getArgs(),
+                $proxy_call['params'],
+            );
+
+            if ($fake_call_arguments === null) {
+                continue;
+            }
+
+            $fake_call_factory = new BuilderFactory();
+
+            if (str_contains($proxy_call['fqn'], '::')) {
+                [$fqcn, $method] = explode('::', $proxy_call['fqn']);
+                $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
+            } else {
+                $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
+            }
+
+            ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+
+            $graph = $statements_analyzer->data_flow_graph;
+
+            if ($graph && $return_node && $proxy_call['return']) {
+                $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
+                if (null !== $fake_call_type) {
+                    foreach ($fake_call_type->parent_nodes as $fake_call_node) {
+                        $graph->addPath($fake_call_node, $return_node, 'return');
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The arguments of the call to a `@psalm-flow proxy` target: the one the call gives to each proxied parameter,
+     * without its name. Null if a proxied parameter is omitted while a later one is given, as the target would read
+     * the later argument at the position of the omitted one.
+     *
+     * @param array<int, FunctionLikeParameter> $params
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int> $proxied_offsets
+     * @return list<PhpParser\Node\Arg>|null
+     * @psalm-mutation-free
+     */
+    private static function proxyCallArguments(array $params, array $args, array $proxied_offsets): ?array
+    {
+        $fake_call_arguments = [];
+        $omitted = false;
+
+        foreach ($proxied_offsets as $offset) {
+            $arg_index = null;
+            foreach (self::callableArgIndices($params, $args, $offset) as $candidate) {
+                // an argument given explicitly wins over an unpacked one that might hold it
+                if (!$args[$candidate]->unpack) {
+                    $arg_index = $candidate;
+                    break;
+                }
+
+                $arg_index ??= $candidate;
+            }
+
+            if ($arg_index === null) {
+                $omitted = true;
+                continue;
+            }
+
+            if ($omitted) {
+                return null;
+            }
+
+            $fake_call_argument = clone $args[$arg_index];
+            $fake_call_argument->name = null;
+            $fake_call_arguments[] = $fake_call_argument;
+        }
+
+        return $fake_call_arguments;
     }
 
     /**

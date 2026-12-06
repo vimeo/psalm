@@ -240,11 +240,37 @@ final class ArgumentAnalyzer
                     }
                 }
 
-                if ($param_type && !$param_type->hasMixed()) {
+                $expected_type = null;
+
+                // the class templates are bound by the receiver, the others as bindTemplatesForAnUntypedArgument() says
+                if ($param_type) {
+                    [$expected_type] = self::bindClassTemplates(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $param_type,
+                        Type::getMixed(),
+                        $argument_offset,
+                        $class_generic_params,
+                        $template_result,
+                    );
+
+                    if ($template_result) {
+                        $expected_type = TemplateInferredTypeReplacer::replace(
+                            $expected_type,
+                            self::bindTemplatesForAnUntypedArgument($codebase, $template_result, $param_type),
+                            $codebase,
+                        );
+                    }
+
+                    $expected_type = self::atBounds($codebase, $expected_type);
+                }
+
+                if ($expected_type && !$expected_type->hasMixed()) {
                     IssueBuffer::maybeAdd(
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                                . ' cannot be mixed, expecting ' . $param_type->getId(),
+                                . ' cannot be mixed, expecting ' . $expected_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $arg->value),
                             $cased_method_id,
                         ),
@@ -1088,6 +1114,60 @@ final class ArgumentAnalyzer
         return true;
     }
 
+    /**
+     * What each template stands for in a parameter the argument says nothing about: what the previous arguments bound
+     * it to, unless the argument would widen that (the template is the type of the parameter or in it), or else its
+     * bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function bindTemplatesForAnUntypedArgument(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        Union $param_type,
+    ): TemplateResult {
+        $bindable_templates = [];
+
+        foreach ($param_type->getTemplateTypes() as $template_type) {
+            $bindable_templates[$template_type->param_name][$template_type->defining_class] = true;
+        }
+
+        $types = [];
+
+        foreach ($template_result->getLowerBounds() as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $bounds) {
+                if (!isset($bindable_templates[$template_name][$defining_class])) {
+                    $types[$template_name][$defining_class]
+                        = TemplateStandinTypeReplacer::getReadTypeFromBounds($bounds, $codebase);
+                }
+            }
+        }
+
+        $unbound_templates = [];
+
+        foreach ($template_result->template_types as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $as_type) {
+                if (!isset($types[$template_name][$defining_class])) {
+                    $types[$template_name][$defining_class] = $as_type;
+                    $unbound_templates[] = [$template_name, $defining_class];
+                }
+            }
+        }
+
+        // a bound may name another template, whatever the order they are declared in
+        foreach ($unbound_templates as $_) {
+            foreach ($unbound_templates as [$template_name, $defining_class]) {
+                $types[$template_name][$defining_class] = TemplateInferredTypeReplacer::replace(
+                    $types[$template_name][$defining_class],
+                    new TemplateResult($template_result->template_types, $types),
+                    $codebase,
+                );
+            }
+        }
+
+        return new TemplateResult($template_result->template_types, $types);
+    }
+
     private static function atBounds(Codebase $codebase, Union $type): Union
     {
         return TypeExpander::expandUnion(
@@ -1152,7 +1232,7 @@ final class ArgumentAnalyzer
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($param_type->hasMixed()) {
+        if ($param_type->hasUnconstrainedMixed()) {
             if ($codebase->infer_types_from_usage
                 && !$param_type->from_docblock
                 && !$param_type->had_template
@@ -1219,7 +1299,14 @@ final class ArgumentAnalyzer
 
         $input_type_is_bound = $input_type !== $unbound_input_type;
 
-        if ($input_type->hasMixed()) {
+        // a non-empty-mixed argument for a non-empty-mixed parameter is not a mixed one
+        $non_empty_mixed_fits = $input_type->hasMixed()
+            && $param_type->hasMixed()
+            && !$input_type->hasUnconstrainedMixed()
+            && !$param_type->hasUnconstrainedMixed()
+            && UnionTypeComparator::isContainedBy($codebase, $input_type, $param_type);
+
+        if ($input_type->hasMixed() && !$non_empty_mixed_fits) {
             $statements_analyzer->countMixed($context, true);
 
             IssueBuffer::maybeAdd(
@@ -2080,7 +2167,7 @@ final class ArgumentAnalyzer
         bool $unpack,
         ?Atomic $unpacked_atomic_array,
     ): void {
-        if ($param_type->hasMixed()) {
+        if ($param_type->hasUnconstrainedMixed()) {
             return;
         }
 
