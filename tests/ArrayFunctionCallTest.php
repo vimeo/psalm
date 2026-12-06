@@ -6137,6 +6137,17 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureParamType'],
             ],
+            'arrayMergeShapeWithUnpackedListOfShapesKeepsRequiredKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $shape
+                     * @param list<array{a: int}> $list
+                     */
+                    function f(array $shape, array $list): void {
+                        $merged = array_merge($shape, ...$list);
+                        /** @psalm-check-type-exact $merged = array{a: int, b: string} */
+                    }',
+            ],
         ];
     }
 
