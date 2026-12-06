@@ -90,6 +90,22 @@ final class ArgTest extends TestCase
                         echo count(array_map(callback: static fn(int $i): int => $i, array: [1]));
 
                         return array_intersect($a, $b);
+                    }
+
+                    final class Named {
+                        public function __construct(public int $value = 0) {}
+
+                        public function collect(int ...$named): int {
+                            return count($named);
+                        }
+                    }
+
+                    function native(): void {
+                        echo (new ReflectionClass(Named::class))->newInstance(value: 1)->value;
+                        echo (int) (new ReflectionMethod(Named::class, "collect"))->invoke(new Named(), x: 1);
+                        echo (int) (new ReflectionFunction(static fn(int ...$named): int => count($named)))->invoke(x: 1);
+                        $fiber = new Fiber(static function (int ...$named): void {});
+                        $fiber->start(x: 1);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1225,12 +1241,12 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'unknownNamedArgumentOfANativeFunctionWithOnlyAVariadicParam' => [
+            'unpackedUnknownStringKeyOfANativeVariadicFunction' => [
                 'code' => '<?php
                     function f(array $a, array $b): void {
-                        printf("%s", values: "a");
+                        array_intersect($a, ...["hello" => $b]);
                     }',
-                'error_message' => 'Parameter $values does not exist on function printf',
+                'error_message' => 'Parameter $hello does not exist on function array_intersect',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

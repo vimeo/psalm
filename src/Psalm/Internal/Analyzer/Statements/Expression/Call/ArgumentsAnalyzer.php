@@ -119,6 +119,18 @@ final class ArgumentsAnalyzer
         'reflectionenum::resetaslazyghost' => true,
     ];
 
+    /** The native functions and methods whose variadic parameter collects named arguments */
+    private const NATIVE_VARIADICS_WITH_NAMED_ARGS = [
+        'call_user_func' => true,
+        'closure::call' => true,
+        'fiber::start' => true,
+        'reflectionclass::newinstance' => true,
+        'reflectionenum::newinstance' => true,
+        'reflectionfunction::invoke' => true,
+        'reflectionmethod::invoke' => true,
+        'reflectionobject::newinstance' => true,
+    ];
+
     /**
      * @see self::getByRefFlowInputs()
      * @var array<lowercase-string, array<string, array<int|string, string>>>|null
@@ -1502,6 +1514,9 @@ final class ArgumentsAnalyzer
     ): ?bool {
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap((string) $method_id) : false;
 
+        $variadic_collects_named_args = !$in_call_map
+            || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower((string) $method_id)]);
+
         $cased_method_id = (string) $method_id;
 
         $is_variadic = false;
@@ -1784,6 +1799,14 @@ final class ArgumentsAnalyzer
                             $param_found = false;
 
                             foreach ($function_params as $candidate_param) {
+                                // NamedArgumentNotAllowed reports the keys where no named argument is allowed
+                                if ($candidate_param->is_variadic
+                                    && !$variadic_collects_named_args
+                                    && ($function_storage?->allowsNamedArguments() ?? true)
+                                ) {
+                                    continue;
+                                }
+
                                 if ($candidate_param->name === $key_type->value || $candidate_param->is_variadic) {
                                     if ($candidate_param->name === $key_type->value) {
                                         if (($candidate_param->is_variadic
@@ -1831,8 +1854,8 @@ final class ArgumentsAnalyzer
                 $named_args_was_used = true;
 
                 foreach ($function_params as $candidate_offset => $candidate_param) {
-                    // the variadic parameter of a native function collects no named arguments
-                    if ($candidate_param->is_variadic && $in_call_map) {
+                    // the variadic parameter of most native functions collects no named arguments
+                    if ($candidate_param->is_variadic && !$variadic_collects_named_args) {
                         continue;
                     }
 
