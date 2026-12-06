@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
-use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -259,29 +258,24 @@ final class StaticCallAnalyzer extends CallAnalyzer
                             null,
                             $context,
                         );
-                    } elseif ($statements_analyzer->data_flow_graph && !$stmt->isFirstClassCallable()) {
-                        // not evaluated, but written: the variables its arguments name are used by it
-                        $variables = (new NodeFinder())->findInstanceOf(
+                    } elseif (!$stmt->isFirstClassCallable()) {
+                        // not evaluated, but written: analysed for the variables its arguments use and assign, which
+                        // the statements after it read, without the issues of code that never runs
+                        IssueBuffer::startRecording();
+                        ArgumentsAnalyzer::analyze(
+                            $statements_analyzer,
                             $stmt->getArgs(),
-                            PhpParser\Node\Expr\Variable::class,
+                            null,
+                            null,
+                            $context,
                         );
-
-                        foreach ($variables as $variable) {
-                            $variable_type = is_string($variable->name)
-                                ? $context->vars_in_scope['$' . $variable->name] ?? null
-                                : null;
-
-                            foreach ($variable_type !== null ? $variable_type->parent_nodes : [] as $parent_node) {
-                                $statements_analyzer->data_flow_graph->addPath(
-                                    $parent_node,
-                                    DataFlowNode::getForVariableUse(),
-                                    'variable-use',
-                                );
-                            }
-                        }
+                        IssueBuffer::clearRecordingLevel();
+                        IssueBuffer::stopRecording();
                     }
 
-                    return $does_class_exist !== false;
+                    // the statements after it are analysed, as after `new Missing()`: stopping here left what they use
+                    // unused
+                    return true;
                 }
             }
 
