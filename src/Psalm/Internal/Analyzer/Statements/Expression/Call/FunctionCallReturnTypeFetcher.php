@@ -406,7 +406,11 @@ final class FunctionCallReturnTypeFetcher
             foreach ($function_storage->proxy_calls as $proxy_call) {
                 $fake_call_arguments = [];
                 foreach ($proxy_call['params'] as $i) {
-                    $fake_call_arguments[] = $stmt->getArgs()[$i];
+                    foreach (self::callableArgIndices($function_storage->params, $stmt->getArgs(), $i) as $arg_index) {
+                        $fake_call_argument = clone $stmt->getArgs()[$arg_index];
+                        $fake_call_argument->name = null;
+                        $fake_call_arguments[] = $fake_call_argument;
+                    }
                 }
 
                 $fake_call_factory = new BuilderFactory();
