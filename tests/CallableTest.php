@@ -449,6 +449,13 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'intKeyedGenericArrayOfStringsCanBeIdenticalToACallable' => [
+                'code' => '<?php
+                    /** @param array<int, string> $names */
+                    function f(array $names, callable $c): bool {
+                        return $names === $c;
+                    }',
+            ],
             'literalArraysOfAnExistingMethodAreCallableArrays' => [
                 'code' => '<?php
                     final class Foo {
@@ -6129,6 +6136,61 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:39 - Argument 1 of takesIntToInt expects callable[impure](int):int, but callable[impure](int):string provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'stringKeyedGenericArrayIsNotCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param array<string, string> $headers */
+                    function test(array $headers): void {
+                        run($headers);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'stringKeyedGenericArrayIsNotCallableReturn' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $headers
+                     * @return callable(int): bool
+                     */
+                    function ret(array $headers): callable {
+                        return $headers;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonEmptyStringKeyedGenericArrayIsNotCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param non-empty-array<string, string|int> $options */
+                    function test(array $options): void {
+                        run($options);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'stringKeyedGenericArrayCannotBeIdenticalToACallable' => [
+                'code' => '<?php
+                    /** @param array<string, string> $headers */
+                    function f(array $headers, callable $c): bool {
+                        return $headers === $c;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'intKeyedGenericArrayOfStringsIsCoercedToCallableArgument' => [
+                'code' => '<?php
+                    function run(callable $c): void {
+                        $c();
+                    }
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        run($names);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
             ],
             'arrayCallableOfAMethodTemplateCalledOutsideItsBound' => [
                 'code' => '<?php

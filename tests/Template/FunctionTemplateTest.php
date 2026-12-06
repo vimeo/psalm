@@ -111,6 +111,27 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'concatenatingATemplateBoundByStringable' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     */
+                    function ofBound($n): string {
+                        return $n . "x";
+                    }
+
+                    /**
+                     * @template T as object
+                     * @param T&Stringable $n
+                     */
+                    function ofIntersection($n): string {
+                        return "x" . $n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'resourceIsAValidTemplateDefaultOfAFunction' => [
                 'code' => '<?php
                     /**
@@ -5186,6 +5207,33 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     * @psalm-pure
+                     */
+                    function f($n): string {
+                        return $n . "x";
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'concatenatingATemplateBoundByAnObjectIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T as object
+                     * @param T $n
+                     */
+                    function f($n): string {
+                        return $n . "x";
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'isResourceOfATemplateBoundByIntIsImpossible' => [
                 'code' => '<?php
                     /**
