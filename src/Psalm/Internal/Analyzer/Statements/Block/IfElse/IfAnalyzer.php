@@ -444,7 +444,7 @@ final class IfAnalyzer
 
         // if there was no assignment in the first expression it's safe to proceed
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        IssueBuffer::startRecording(is_trial: true);
 
         try {
             foreach ($exprs as $expr) {

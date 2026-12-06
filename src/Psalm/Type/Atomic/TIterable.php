@@ -52,7 +52,7 @@ final class TIterable extends Atomic
     public Union $purity;
 
     /**
-     * @param array{Union, Union}|array<never, never> $type_params
+     * @param list{0?: Union, 1?: Union} $type_params
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
      */
     public function __construct(

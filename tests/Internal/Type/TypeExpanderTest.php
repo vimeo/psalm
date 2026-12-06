@@ -14,6 +14,8 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -148,5 +150,17 @@ final class TypeExpanderTest extends TestCase
         $this->assertFalse($expanded->failed_reconciliation);
         $this->assertFalse($expanded->ignore_isset);
         $this->assertFalse($expanded->different);
+    }
+
+    public function testUnrepresentableDocblockIntersectionBecomesADocblockMixedNotSetByALoop(): void
+    {
+        $intersection = new TIntersection([Type::parseString('literal-string'), Type::parseString('non-falsy-string')], true);
+
+        $expanded = TypeExpander::expandUnion($this->codebase, new Union([$intersection]), null, null, null);
+
+        $mixed = $expanded->getSingleAtomic();
+        $this->assertInstanceOf(TMixed::class, $mixed);
+        $this->assertFalse($mixed->from_loop_isset);
+        $this->assertTrue($mixed->from_docblock);
     }
 }
