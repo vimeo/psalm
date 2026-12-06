@@ -3059,17 +3059,22 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Assigns the item of $array_type at $offset_value to a variable of a destructuring. A value that can be
-     * anything gives the item no type to carry what it takes, so the item is fetched from the value here.
+     * Assigns the item of $array_type at $offset_value to a variable of a destructuring, or the type its @var gives
+     * it. A value that can be anything gives the item no type to carry what it takes, so the item is fetched from the
+     * value here.
+     *
+     * @param list<VarDocblockComment> $var_comments
      */
     private static function assignDestructuredItem(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         Context $context,
+        PhpParser\Node\Expr $assign_var,
         PhpParser\Node\Expr $var,
         ?string $list_var_id,
         ?Union $new_assign_type,
-        bool $has_comment_type,
+        array $var_comments,
+        bool $adds_null,
         PhpParser\Node\Expr $array,
         ?string $array_id,
         Union $array_type,
@@ -3077,6 +3082,23 @@ final class AssignmentAnalyzer
         int &$removed_taints,
         ?PhpParser\Comment\Doc $doc_comment,
     ): void {
+        $comment_type = self::getDestructuredVarCommentType(
+            $statements_analyzer,
+            $codebase,
+            $context,
+            $assign_var,
+            $var_comments,
+            $list_var_id,
+        );
+        $has_comment_type = $comment_type !== null;
+        $new_assign_type = $comment_type ?? $new_assign_type;
+
+        // PHP assigns null to every target of a destructured null; adding it before the assignment also updates the
+        // array holding an offset target
+        if ($new_assign_type !== null && $adds_null) {
+            $new_assign_type = $new_assign_type->getBuilder()->addType(new TNull)->freeze();
+        }
+
         if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $var instanceof PhpParser\Node\Expr\PropertyFetch
             || $var instanceof PhpParser\Node\Expr\StaticPropertyFetch
@@ -3694,34 +3716,19 @@ final class AssignmentAnalyzer
                 self::checkDestructuredOffsetExists($statements_analyzer, $var, $assign_value_type, $offset_value);
             }
 
+            $adds_null = $has_null || ($context->error_suppressing && ($offset || $can_be_empty));
+
             if (!$assigned) {
-                $comment_type = self::getDestructuredVarCommentType(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $assign_var,
-                    $var_comments,
-                    $list_var_id,
-                );
-                $has_comment_type = $comment_type !== null;
-                $new_assign_type = $comment_type ?? $new_assign_type;
-
-                // PHP assigns null to every target of a destructured null; adding it before the assignment also
-                // updates the array holding an offset target
-                if ($new_assign_type !== null
-                    && ($has_null || ($context->error_suppressing && ($offset || $can_be_empty)))
-                ) {
-                    $new_assign_type = $new_assign_type->getBuilder()->addType(new TNull)->freeze();
-                }
-
                 self::assignDestructuredItem(
                     $statements_analyzer,
                     $codebase,
                     $context,
+                    $assign_var,
                     $var,
                     $list_var_id,
                     $new_assign_type,
-                    $has_comment_type,
+                    $var_comments,
+                    $adds_null,
                     $array,
                     $array_id,
                     $assign_value_type,
@@ -3732,15 +3739,11 @@ final class AssignmentAnalyzer
             }
 
             // an array-dim target (e.g. $a['b']) never enters the scope when its root var is undefined
-            if ($list_var_id && isset($context->vars_in_scope[$list_var_id])) {
-                if (($context->error_suppressing && ($offset || $can_be_empty))
-                    || $has_null
-                ) {
-                    $context->vars_in_scope[$list_var_id] = $context->vars_in_scope[$list_var_id]
-                        ->getBuilder()
-                        ->addType(new TNull)
-                        ->freeze();
-                }
+            if ($adds_null && $list_var_id && isset($context->vars_in_scope[$list_var_id])) {
+                $context->vars_in_scope[$list_var_id] = $context->vars_in_scope[$list_var_id]
+                    ->getBuilder()
+                    ->addType(new TNull)
+                    ->freeze();
             }
         }
     }
