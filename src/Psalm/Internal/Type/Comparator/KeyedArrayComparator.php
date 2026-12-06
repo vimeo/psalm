@@ -613,21 +613,21 @@ final class KeyedArrayComparator
 
         $all_types_contain = true;
 
-        // a class declares no property a template names
-        if (!$input_type_part instanceof TObjectWithProperties) {
-            foreach ($container_type_part->template_properties as $container_property_type) {
-                if (!$container_property_type->possibly_undefined) {
-                    return false;
-                }
-            }
-        }
-
         // the value has the properties of every class and object shape of an intersection
         $input_property_types = [];
+        $input_template_property_types = [];
 
         foreach ([$input_type_part, ...$input_type_part->extra_types] as $input_member) {
             if ($input_member instanceof TObjectWithProperties) {
+                if ($input_member->template_keys) {
+                    $input_member = TemplateShapeKeys::projectKnownNames($input_member);
+                }
+
                 $member_properties = $input_member->properties;
+
+                foreach ($input_member->template_properties as $key => $property_type) {
+                    $input_template_property_types[$key][] = $property_type;
+                }
             } elseif ($input_member instanceof TNamedObject) {
                 $member_properties = self::coerceToObjectWithProperties(
                     $codebase,
@@ -640,6 +640,24 @@ final class KeyedArrayComparator
 
             foreach ($member_properties as $property_name => $property_type) {
                 $input_property_types[$property_name][] = $property_type;
+            }
+        }
+
+        // a class declares no property a template names, a shape only the ones of the same template
+        foreach ($container_type_part->template_properties as $key => $container_property_type) {
+            $is_contained = $container_property_type->possibly_undefined
+                && !isset($input_template_property_types[$key]);
+
+            foreach ($input_template_property_types[$key] ?? [] as $input_property_type) {
+                if (UnionTypeComparator::isContainedBy($codebase, $input_property_type, $container_property_type)) {
+                    $is_contained = true;
+
+                    break;
+                }
+            }
+
+            if (!$is_contained) {
+                $all_types_contain = false;
             }
         }
 

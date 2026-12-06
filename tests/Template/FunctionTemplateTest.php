@@ -53,6 +53,26 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'forwardedPendingObjectKeyOfAnIntersectedShape' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @template K of string
+                     * @param K $key
+                     * @param object{K: int} $row
+                     */
+                    function take(string $key, object $row): void {}
+
+                    /**
+                     * @template K of string
+                     * @param K $key
+                     * @param object{K: int}&Marker $row
+                     */
+                    function wrap(string $key, object $row): void {
+                        take($key, $row);
+                    }',
+            ],
             'forwardedPendingObjectKeyInfersValueTemplate' => [
                 'code' => '<?php
                     /**
@@ -5174,6 +5194,48 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'intersectedShapeWithoutThePendingObjectKey' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @template K of string
+                     * @param K $key
+                     * @param object{K: int} $row
+                     */
+                    function take(string $key, object $row): void {}
+
+                    /**
+                     * @template K of string
+                     * @param K $key
+                     * @param object{a: int}&Marker $row
+                     */
+                    function wrap(string $key, object $row): void {
+                        take($key, $row);
+                    }',
+                'error_message' => 'but object{a:int}&Marker provided',
+            ],
+            'intersectedShapeWithAWrongPendingObjectKeyValue' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @template K of string
+                     * @param K $key
+                     * @param object{K: int} $row
+                     */
+                    function take(string $key, object $row): void {}
+
+                    /**
+                     * @template K of string
+                     * @param K $key
+                     * @param object{K: string}&Marker $row
+                     */
+                    function wrap(string $key, object $row): void {
+                        take($key, $row);
+                    }',
+                'error_message' => 'as string):string}&Marker provided',
+            ],
             'singleObjectArgumentInfersItsTemplateKeyBeforeChecking' => [
                 'code' => '<?php
                     /**
