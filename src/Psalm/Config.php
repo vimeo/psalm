@@ -385,6 +385,13 @@ final class Config
      */
     private array $stub_files = [];
 
+    /**
+     * Stub files declared in the project's config, unlike plugin and bundled stubs.
+     *
+     * @var array<string, string>
+     */
+    private array $project_stub_files = [];
+
     public bool $hide_external_errors = false;
 
     public bool $hide_all_errors_except_passed_files = false;
@@ -4253,6 +4260,8 @@ final class Config
 
     private function addStubFileFromXml(string $file_path, SimpleXMLElement $stub): void
     {
+        $this->project_stub_files[$file_path] = $file_path;
+
         if (isset($stub['preloadClasses'])) {
             $preload_classes = (string)$stub['preloadClasses'];
 
@@ -4272,6 +4281,14 @@ final class Config
     public function hasStubFile(string $stub_file): bool
     {
         return isset($this->stub_files[$stub_file]);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function hasProjectStubFile(string $stub_file): bool
+    {
+        return isset($this->project_stub_files[$stub_file]);
     }
 
     /**

@@ -7990,6 +7990,13 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
             ],
+            'builtinStubbedParentConstructorKeepsMissingConstructor' => [
+                'code' => '<?php
+                    final class MyException extends Exception {
+                        public string $own;
+                    }',
+                'error_message' => 'MissingConstructor',
+            ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php
                     abstract class A {

@@ -533,14 +533,24 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // the constructor of a stubbed class isn't analysed (a stub has no body, and the real constructor is in
         // another file): the properties of its class, and of the stubbed classes it extends, are taken as initialized
-        // by it
-        $stubbed_class_storage = $construct_class_storage;
-        while ($stubbed_class_storage->stubbed) {
-            foreach ($stubbed_class_storage->properties as $property_name => $property_storage) {
+        // by it. A project stub replaces a userland constructor, so its whole inheritance chain is unknown.
+        $constructor_storage = $construct_class_storage->methods['__construct'] ?? null;
+        $constructor_declared_by_project_stub = $constructor_storage !== null
+            && $constructor_storage->stubbed
+            && $constructor_storage->location !== null
+            && $codebase->config->hasProjectStubFile($constructor_storage->location->file_path);
+
+        if (!$construct_class_storage->stubbed) {
+            return;
+        }
+
+        $ancestor_class_storage = $construct_class_storage;
+        while (true) {
+            foreach ($ancestor_class_storage->properties as $property_name => $property_storage) {
                 $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
                 if (!$property_storage->is_static
                     && (!$context_type || !$context_type->initialized)
-                    && self::isPropertyOf($self_storage, $property_name, $stubbed_class_storage)
+                    && self::isPropertyOf($self_storage, $property_name, $ancestor_class_storage)
                 ) {
                     $context->vars_in_scope['$this->' . $property_name]
                         = ($property_storage->type ?? Type::getMixed())->setProperties([
@@ -550,11 +560,15 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($stubbed_class_storage->parent_class === null) {
+            if ($ancestor_class_storage->parent_class === null) {
                 break;
             }
 
-            $stubbed_class_storage = $codebase->classlike_storage_provider->get($stubbed_class_storage->parent_class);
+            $ancestor_class_storage = $codebase->classlike_storage_provider->get($ancestor_class_storage->parent_class);
+
+            if (!$constructor_declared_by_project_stub && !$ancestor_class_storage->stubbed) {
+                break;
+            }
         }
     }
 
