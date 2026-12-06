@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use Closure;
 use InvalidArgumentException;
 use PhpParser;
 use Psalm\Internal\Analyzer\ConstructorExits;
@@ -944,6 +945,8 @@ final class Context
 
                 $this->forgetDescendantsOf($target_id);
             }
+
+            $this->forgetMethodResultsDependingOn($target_id);
 
             if (str_ends_with($target_id, ']')) {
                 $this->writeToArrayPossiblyHoldingItem($target_id, $type, $codebase);
@@ -2181,8 +2184,9 @@ final class Context
     }
 
     /**
-     * Forgets the results of the methods of the objects holding a property (`$a->b->c` is held by `$a` and `$a->b`)
-     * that are memoized, which can depend on what the property holds, once it is written
+     * Forgets the memoized results that can depend on what an item or a property holds, once it is written: those of
+     * the methods of the objects holding it (`$a->b->c` is held by `$a` and `$a->b`), and those of the functions
+     * given the variable holding it (`in_array('x', $a)` for `$a[0]`)
      */
     public function forgetMethodResultsDependingOn(string $var_id): void
     {
@@ -2192,22 +2196,32 @@ final class Context
 
         $offset = 0;
         while (($arrow = strpos($var_id, '->', $offset)) !== false) {
-            $this->forgetMemoizedMethodResults(substr($var_id, 0, $arrow));
+            $prefix = substr($var_id, 0, $arrow) . '->';
+            $this->forgetMemoizedResults(
+                static fn(string $id): bool => str_starts_with($id, $prefix)
+                    && preg_match('/^[^\[\-]*\(\)/', substr($id, strlen($prefix))) === 1,
+            );
             $offset = $arrow + 2;
+        }
+
+        $root_length = strcspn($var_id, '[-');
+
+        if ($root_length < strlen($var_id)) {
+            $root_var_id = substr($var_id, 0, $root_length);
+            $this->forgetMemoizedResults(
+                static fn(string $id): bool => ExpressionIdentifier::isFunctionCallId($id)
+                    && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
+            );
         }
     }
 
     /**
-     * Forgets the memoized results of the methods of the object (`$object->method()`)
+     * @param Closure(string): bool $is_result
      */
-    private function forgetMemoizedMethodResults(string $object_id): void
+    private function forgetMemoizedResults(Closure $is_result): void
     {
-        $prefix = $object_id . '->';
-        $is_method_result = static fn(string $var_id): bool => str_starts_with($var_id, $prefix)
-            && preg_match('/^[^\[\-]*\(\)/', substr($var_id, strlen($prefix))) === 1;
-
         foreach ($this->vars_in_scope as $var_id => $_) {
-            if ($is_method_result($var_id)) {
+            if ($is_result($var_id)) {
                 $this->forgetPropertyBoundByReference($var_id, true);
                 // forgotten, not unset: Context::update() tells the two apart
                 $this->vars_possibly_in_scope[$var_id] = true;
@@ -2218,7 +2232,7 @@ final class Context
         $clauses_to_keep = [];
         foreach ($this->clauses as $clause) {
             foreach ($clause->possibilities as $key => $_) {
-                if ($is_method_result($key)) {
+                if ($is_result($key)) {
                     $this->parent_remove_vars[$key] = ++self::$clause_removal_count;
                     continue 2;
                 }

@@ -191,23 +191,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private const SORT_LOCALE_STRING = 5;
 
     /**
-     * Builtins without side effects whose result changes once the program defines a symbol (`define()`, a declaration
-     * in an `if`, an autoload): two calls with the same arguments may differ
+     * Builtins whose comparisons AssertionFinder turns into assertions on their arguments (`count($a) > 0`,
+     * `strlen($s) === 0`, `gettype($x) === 'string'`), which it would no longer make for a remembered call
      */
-    private const SYMBOL_TABLE_READERS = [
-        'defined' => true,
-        'constant' => true,
-        'function_exists' => true,
-        'is_callable' => true,
-        'method_exists' => true,
-        'property_exists' => true,
-        'interface_exists' => true,
-        'trait_exists' => true,
-        'get_class_methods' => true,
-        'get_class_vars' => true,
-        'get_parent_class' => true,
-        'is_a' => true,
-        'is_subclass_of' => true,
+    private const ARGUMENT_ASSERTING_BUILTINS = [
+        'count' => true,
+        'sizeof' => true,
+        'strlen' => true,
+        'mb_strlen' => true,
+        'gettype' => true,
+        'get_debug_type' => true,
+        'get_class' => true,
+        'preg_match' => true,
     ];
 
     /**
@@ -550,7 +545,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
                 && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
-                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $function_call_info, $context)
+                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
                     // the call itself is made here, whatever happened to the id in a loop or a branch
@@ -3349,6 +3344,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\FuncCall $stmt,
+        Union $stmt_type,
         FunctionCallInfo $function_call_info,
         Context $context,
     ): bool {
@@ -3370,7 +3366,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return $function_call_info->function_storage?->isPure() === true;
         }
 
-        if (isset(self::SYMBOL_TABLE_READERS[$function_call_info->function_id])) {
+        // a builtin returning a bool (`is_int()`, `in_array()`, `defined()`) tells what it found through the assertions
+        // on its arguments, which AssertionFinder no longer makes for a remembered call
+        if (isset(self::ARGUMENT_ASSERTING_BUILTINS[$function_call_info->function_id])
+            || array_all($stmt_type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool)
+        ) {
             return false;
         }
 

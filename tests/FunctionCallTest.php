@@ -5117,6 +5117,115 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $next = false|int */
                     }',
             ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsAssigned' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        $list[0] = "z";
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsUnset' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        unset($list[0]);
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsAssignedInABranch' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list, bool $change): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        if ($change) {
+                            $list[0] = "z";
+                        }
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsWrittenByReference' => [
+                'code' => '<?php
+                    function change(string &$s): void {
+                        $s = "z";
+                    }
+
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        change($list[0]);
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsWrittenThroughAReference' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        $item = &$list[0];
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        $item = "z";
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsWrittenThroughAPossibleReference' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list, bool $bind): void {
+                        $item = "";
+                        if ($bind) {
+                            $item = &$list[0];
+                        }
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        $item = "z";
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
+                'code' => '<?php
+                    function check(string $haystack, string $needle): void {
+                        if (strpos($haystack, $needle)) {
+                            /** @psalm-check-type-exact $haystack = non-empty-string */
+                        }
+                    }',
+            ],
             'callGivenAnObjectIsNotRemembered' => [
                 'code' => '<?php
                     function fill(stdClass $object): void {

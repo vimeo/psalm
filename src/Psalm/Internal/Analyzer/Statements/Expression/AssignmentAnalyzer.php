@@ -726,6 +726,11 @@ final class AssignmentAnalyzer
         if ($extended_var_id !== null) {
             $context->forgetMethodResultsDependingOn($extended_var_id);
 
+            // what is bound to it by reference (`$r = &$a[0]`) is written too
+            foreach ($context->getVarsBoundTo($extended_var_id) as $bound_var_id) {
+                $context->forgetMethodResultsDependingOn($bound_var_id);
+            }
+
             // the union of an array with another (`$a += $b`, `$a = $b + $a`) keeps the slots of its items; other
             // copies that keep them (`array_merge()`) are taken as new arrays
             if (!$assign_value instanceof PhpParser\Node\Expr\BinaryOp\Plus
@@ -2488,6 +2493,17 @@ final class AssignmentAnalyzer
 
         if ($var_id !== null) {
             $context->releaseKeysBoundToList($var_id);
+        }
+
+        // an item (`$a[0]`) is written through the reference too
+        $extended_var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($extended_var_id !== null) {
+            $context->forgetMethodResultsDependingOn($extended_var_id);
         }
 
         $codebase = $statements_analyzer->getCodebase();
