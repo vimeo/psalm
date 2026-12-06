@@ -834,7 +834,7 @@ final class ArithmeticOpAnalyzer
                     );
                 }
 
-                $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase, true);
+                $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase);
 
                 if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
                     && $context
