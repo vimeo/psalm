@@ -92,7 +92,7 @@ final class EchoAnalyzer
         if (isset($codebase->config->forbidden_functions['echo'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'Use of echo',
+                    $codebase->config->forbidden_function_messages['echo'] ?? 'Use of echo',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSource()->getSuppressedIssues(),

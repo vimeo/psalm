@@ -103,7 +103,7 @@ final class TypeTest extends TestCase
                      */
                     function check(array $int_or_string, array $int_or_bool): void {
                         if ($int_or_string === $int_or_bool) {
-                            /** @psalm-check-type-exact $int_or_string = array{x?: int|string} */;
+                            /** @psalm-check-type-exact $int_or_string = array{x?: int} */;
                         }
                     }',
                 'assertions' => [],
@@ -174,7 +174,7 @@ final class TypeTest extends TestCase
                         $b = $a;
                     }',
                 'assertions' => [
-                    '$a===' => 'list{0?: 0, 1?: 1}',
+                    '$a===' => 'array<never, never>|list{0, 1}',
                     '$b===' => 'list{0, 1}|null',
                 ],
             ],
@@ -1207,6 +1207,145 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $a
+                     * @param list<non-empty-string> $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string> */
+                            /** @psalm-check-type-exact $b = non-empty-list<non-empty-string> */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, name?: string} $a
+                     * @param array{id: int|string} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{id: int} */
+                            /** @psalm-check-type-exact $b = array{id: int} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithDifferentOptionalKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, name?: string} $a
+                     * @param array{id: int, tags?: list<string>} $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        if ($a === $b) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
+            'identicalListAndShapeWithOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int|string> $a
+                     * @param array{0: int, 1?: int} $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        if ($a === $b) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
+            'identicalShapesWithDisjointOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, b?: int} $a
+                     * @param array{a?: string, b?: int} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{b?: int} */
+                            /** @psalm-check-type-exact $b = array{b?: int} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOnlyDisjointOptionalKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int} $a
+                     * @param array{a?: string} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                    }',
+            ],
+            'identicalShapesWithFallbackKeepTheirDisjointOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, ...<string, int|string>} $a
+                     * @param array{a?: string, ...<string, int|string>} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{a?: int, ...<string, int|string>} */
+                        }
+                    }',
+            ],
+            'identicalListsWithDisjointFirstOptionalKeyAreEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, 1?: int} $a
+                     * @param list{0?: string, 1?: int} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                    }',
+            ],
+            'identicalOpenShapesWithDisjointOptionalKeyKeepTheirRequiredKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, a?: int, ...<string, int|string>} $a
+                     * @param array{id: int|string, a?: string, ...<string, int|string>} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{a?: int, id: int, ...<string, int|string>} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOptionalArraysOfOtherValuesKeepThemEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{items?: array<int>, tag?: bool} $a
+                     * @param array{items?: array<string>, tag?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{items?: array<never, never>, tag?: bool} */
+                        }
+                    }',
+            ],
+            'identicalListsWithDisjointOptionalElementExcludeTheNextOnes' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, 1?: string, 2?: bool} $a
+                     * @param list{0?: int, 1?: float, 2?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list{0?: int} */
+                        }
+                    }',
+            ],
             'isIntOnUnaryPlus' => [
                 'code' => '<?php
                     $a = +"5";
@@ -1599,6 +1738,19 @@ final class TypeTest extends TestCase
                         assertStrings($li);
                     }',
                 'error_message' => 'Cannot resolve types for $li - list<int> does not contain list<string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalNonEmptyListAndListOfOtherValuesIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param list<string> $b
+                     */
+                    function foo(array $a, array $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

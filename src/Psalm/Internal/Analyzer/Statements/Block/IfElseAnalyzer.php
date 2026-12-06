@@ -302,7 +302,7 @@ final class IfElseAnalyzer
             // the negated clauses leave out what a right side of an `||` reassigns: the else derived its type instead
             self::removeMixedAssignmentsOfNarrowedVars(
                 $statements_analyzer,
-                $post_if_context,
+                $if_conditional_scope,
                 [
                     ...$pre_assignment_else_redefined_vars,
                     ...array_intersect_key($else_context->vars_in_scope, $reassigned_var_ids),
@@ -315,7 +315,7 @@ final class IfElseAnalyzer
             // what follows only runs once every condition is false
             self::removeMixedAssignmentsOfNarrowedVars(
                 $statements_analyzer,
-                $post_if_context,
+                $if_conditional_scope,
                 $else_context->getRedefinedVars($context->vars_in_scope, true),
             );
         }
@@ -526,7 +526,7 @@ final class IfElseAnalyzer
         if (!$stmt->else && !$stmt->elseifs) {
             self::removeMixedAssignmentsOfNarrowedVars(
                 $statements_analyzer,
-                $post_if_context,
+                $if_conditional_scope,
                 self::getVarsTypedByTheIf($if_scope, $if_context, $else_context, $context, $post_if_context),
             );
         }
@@ -809,6 +809,23 @@ final class IfElseAnalyzer
     }
 
     /**
+     * Whether the conditions call a method that writes a property, which counts as assigned without a position: the
+     * loops around the if don't agree on what that call assigned
+     *
+     * @psalm-pure
+     */
+    private static function callsAMethodWritingAProperty(IfConditionalScope $if_conditional_scope): bool
+    {
+        foreach ($if_conditional_scope->assigned_in_conditional_var_ids as $var_id => $assignment_position) {
+            if ($assignment_position === 0 && str_contains($var_id, '->')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A mixed variable that is narrowed by the conditions it is checked against is not reported where it is
      * assigned: the first use of the variable is the check.
      *
@@ -816,15 +833,18 @@ final class IfElseAnalyzer
      */
     private static function removeMixedAssignmentsOfNarrowedVars(
         StatementsAnalyzer $statements_analyzer,
-        Context $post_if_context,
+        IfConditionalScope $if_conditional_scope,
         array $narrowed_vars,
     ): void {
+        $post_if_context = $if_conditional_scope->post_if_context;
+        $enclosing_loops = !self::callsAMethodWritingAProperty($if_conditional_scope);
+
         foreach ($narrowed_vars as $var_id => $reconciled_type) {
             if (isset($post_if_context->vars_in_scope[$var_id])
                 && $post_if_context->vars_in_scope[$var_id]->hasMixed()
                 && !$reconciled_type->hasMixed()
             ) {
-                $statements_analyzer->removeMixedAssignments($post_if_context, $var_id);
+                $statements_analyzer->removeMixedAssignments($post_if_context, $var_id, $enclosing_loops);
             }
         }
     }

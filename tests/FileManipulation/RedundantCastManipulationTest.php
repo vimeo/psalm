@@ -31,6 +31,66 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['RedundantCast'],
                 'safe_types' => true,
             ],
+            'RemoveRedundantCastOfParenthesizedOperand' => [
+                'input' => '<?php
+                    function a(string $first, string $last): string {
+                        return (string) ($first . " " . $last);
+                    }
+                ',
+                'output' => '<?php
+                    function a(string $first, string $last): string {
+                        return ($first . " " . $last);
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
+            'RemoveRedundantCastOfParenthesizedOperandWithoutSpace' => [
+                'input' => '<?php
+                    function a(bool $a, bool $b): bool {
+                        return (bool)($a && $b);
+                    }
+                ',
+                'output' => '<?php
+                    function a(bool $a, bool $b): bool {
+                        return ($a && $b);
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
+            'RemoveRedundantCastWithSpacesInsideParentheses' => [
+                'input' => '<?php
+                    function a(int $i): int {
+                        return ( int )   ($i);
+                    }
+                ',
+                'output' => '<?php
+                    function a(int $i): int {
+                        return ($i);
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
+            'RemoveNestedRedundantCasts' => [
+                'input' => '<?php
+                    function a(int $i): int {
+                        return (int) (int) $i;
+                    }
+                ',
+                'output' => '<?php
+                    function a(int $i): int {
+                        return $i;
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
             'RemoveRedundantCastGivenDocblockType' => [
                 'input' => '<?php
                     /** @param int $test */
@@ -47,6 +107,23 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
 
                 ',
                 'php_version' => '5.6',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => true,
+            ],
+            'RemoveRedundantCastGivenDocblockTypeOfParenthesizedOperand' => [
+                'input' => '<?php
+                    /** @param int $test */
+                    function a($test) {
+                        return (int) ($test);
+                    }
+                ',
+                'output' => '<?php
+                    /** @param int $test */
+                    function a($test) {
+                        return ($test);
+                    }
+                ',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
                 'safe_types' => true,
             ],
