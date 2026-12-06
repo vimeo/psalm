@@ -3913,13 +3913,19 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var list<mixed> $mixed */
                     $mixed = [];
 
+                    /** @var non-empty-array<string, int> $nonEmptyNamed */
+                    $nonEmptyNamed = ["a" => 1];
+                    $shaped = ["a" => 1, "b" => 2];
+
                     $a = array_splice($shapes, 0, 1);
                     $b = array_splice($bools, 0, 1);
                     $c = array_splice($floats, 0, 1);
                     $d = array_splice($literals, 0, 1);
                     $e = array_splice($named, 0, 1);
                     $f = array_splice($keys, 0, 1);
-                    $g = array_splice($mixed, 0, 1);',
+                    $g = array_splice($mixed, 0, 1);
+                    $h = array_splice($nonEmptyNamed, 5);
+                    $i = array_splice($shaped, 1, 0, ["x"]);',
                 'assertions' => [
                     '$a===' => 'list<array{id: int}>',
                     '$b===' => 'list<bool>',
@@ -3928,7 +3934,55 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'array<string, int>',
                     '$f===' => 'array<array-key, int>',
                     '$g===' => 'list<mixed>',
+                    '$h===' => 'array<string, int>',
+                    '$i===' => 'array<\'a\'|\'b\', 1|2>',
                 ],
+            ],
+            'arraySpliceReturnWithTemplateKeyAndStringKeyEmptinessCheck' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int> $arr */
+                    function checkNonEmptyStringKeyed(array $arr): void
+                    {
+                        $removed = array_splice($arr, 5);
+                        if ($removed === []) {
+                            echo "nothing removed";
+                        }
+                    }
+
+                    function checkKeyedShapeInsert(): void
+                    {
+                        $arr = ["a" => 1, "b" => 2];
+                        $removed = array_splice($arr, 1, 0, ["x"]);
+                        if (!$removed) {
+                            echo "nothing removed";
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @param non-empty-array<TKey, T> $arr
+                     * @return array<TKey, T>
+                     */
+                    function takeGenericKey(array &$arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = array<TKey, T> */
+                        return $removed;
+                    }
+
+                    /**
+                     * @template TIntKey of int
+                     * @template T
+                     * @param non-empty-array<TIntKey, T> $arr
+                     * @return list<T>
+                     */
+                    function takeIntTemplateKey(array &$arr): array
+                    {
+                        $removed = array_splice($arr, 0, 1);
+                        /** @psalm-check-type-exact $removed = list<T> */
+                        return $removed;
+                    }',
             ],
             'arraySpliceReturnIsAcceptedWhereTheElementsAreExpected' => [
                 'code' => '<?php

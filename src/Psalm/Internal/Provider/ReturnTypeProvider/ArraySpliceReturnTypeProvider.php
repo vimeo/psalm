@@ -55,9 +55,11 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
             $array_type = $array_type->getGenericArrayType();
         }
 
-        // the removed elements are renumbered, unless they have string keys
-        if (!$array_type->type_params[0]->hasString()) {
+        // the removed elements are renumbered only when all keys are int
+        if (!$array_type->type_params[0]->isNever() && $array_type->type_params[0]->isInt(true)) {
             $array_type = Type::getListAtomic($array_type->type_params[1]);
+        } else {
+            $array_type = new TArray($array_type->type_params, $array_type->from_docblock);
         }
 
         return new Union([$array_type]);
