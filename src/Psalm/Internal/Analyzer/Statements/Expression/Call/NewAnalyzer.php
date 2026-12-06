@@ -1440,29 +1440,39 @@ final class NewAnalyzer extends CallAnalyzer
         return false;
     }
 
-    private static function markConstructorUsed(
+    /**
+     * `new $class` runs the constructor of the class named by a class-string
+     */
+    private static function markConstructorsUsed(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         Context $context,
         PhpParser\Node\Expr\New_ $stmt,
-        Atomic $lhs_type_part,
+        Union $stmt_class_type,
     ): void {
-        $fq_class_name = $lhs_type_part instanceof TLiteralClassString
-            ? $lhs_type_part->value
-            : ($lhs_type_part instanceof TClassString ? $lhs_type_part->as_type?->value : null);
+        foreach (TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type)->getAtomicTypes() as $part) {
+            if ($part instanceof TTemplateParam) {
+                self::markConstructorsUsed($statements_analyzer, $codebase, $context, $stmt, $part->as);
+                continue;
+            }
 
-        if ($fq_class_name === null) {
-            return;
+            $fq_class_name = $part instanceof TLiteralClassString
+                ? $part->value
+                : ($part instanceof TClassString ? $part->as_type?->value : null);
+
+            if ($fq_class_name === null) {
+                continue;
+            }
+
+            $codebase->methodExists(
+                new MethodIdentifier($fq_class_name, '__construct'),
+                $context->calling_method_id,
+                $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+            );
         }
-
-        $codebase->methodExists(
-            new MethodIdentifier($fq_class_name, '__construct'),
-            $context->calling_method_id,
-            $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt) : null,
-            $statements_analyzer,
-            $statements_analyzer->getFilePath(),
-        );
     }
 
     private static function checkDynamicConstructorPurity(
@@ -1599,6 +1609,8 @@ final class NewAnalyzer extends CallAnalyzer
                 return;
             }
         }
+
+        self::markConstructorsUsed($statements_analyzer, $codebase, $context, $stmt, $stmt_class_type);
 
         $new_type = self::getNewType(
             $statements_analyzer,
@@ -1797,14 +1809,6 @@ final class NewAnalyzer extends CallAnalyzer
                     }
                 }
 
-                self::markConstructorUsed(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $stmt,
-                    $lhs_type_part,
-                );
-
                 self::checkDynamicConstructorPurity(
                     $statements_analyzer,
                     $codebase,
@@ -1898,14 +1902,6 @@ final class NewAnalyzer extends CallAnalyzer
 
                     $new_types []= new Union([$generated_type]);
                 }
-
-                self::markConstructorUsed(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $stmt,
-                    $lhs_type_part,
-                );
 
                 continue;
             }
