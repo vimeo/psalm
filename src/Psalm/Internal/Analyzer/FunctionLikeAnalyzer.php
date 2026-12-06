@@ -600,6 +600,26 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        // as for the type of a parameter, but the body is analysed anyway: an assertion doesn't change how it is
+        foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
+            foreach ($assertions as $assertion) {
+                foreach ($assertion->rule as $rule) {
+                    $atomic_type = $rule->getAtomicType();
+
+                    if ($atomic_type !== null && $storage->location) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                        (new Union([$atomic_type]))->setFromDocblock()->check(
+                            $this->source,
+                            $storage->location,
+                            $storage->suppressed_issues + $this->suppressed_issues,
+                            [],
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+
         $this->taintPromotedProperties($statements_analyzer, $context);
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
