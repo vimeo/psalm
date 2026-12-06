@@ -10,13 +10,12 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -28,7 +27,6 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\FalseOperand;
 use Psalm\Issue\ImplicitToStringCast;
-use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\MixedOperand;
 use Psalm\Issue\NullOperand;
@@ -59,7 +57,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_any;
 use function array_values;
@@ -894,44 +891,16 @@ final class ConcatAnalyzer
 
             foreach ($operand_atomic_types as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject) {
-                    $to_string_method_id = new MethodIdentifier(
-                        $atomic_type->value,
-                        '__tostring',
-                    );
-
-                    if ($codebase->methodExists(
-                        $to_string_method_id,
-                        $context->calling_method_id,
-                        $codebase->collect_locations
-                            ? new CodeLocation($statements_analyzer->getSource(), $operand)
-                            : null,
-                        !$context->collect_initializations
-                            ? $statements_analyzer
-                            : null,
-                        $statements_analyzer->getFilePath(),
-                    )) {
-                        try {
-                            $storage = $codebase->methods->getStorage($to_string_method_id);
-                        } catch (UnexpectedValueException) {
-                            continue;
+                    foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $object_type) {
+                        if ($object_type instanceof TNamedObject) {
+                            MethodCallPurityAnalyzer::signalImplicitToStringCall(
+                                $statements_analyzer,
+                                $context,
+                                $operand,
+                                $object_type,
+                                $operand,
+                            );
                         }
-
-                        $var_id = ExpressionIdentifier::getExtendedVarId(
-                            $operand,
-                            $statements_analyzer->getFQCLN(),
-                            $statements_analyzer,
-                        );
-                        $statements_analyzer->signalMutation(
-                            $storage->capabilities,
-                            $context,
-                            'possibly-mutating method '
-                                        . $atomic_type->value . '::__toString',
-                            ImpureMethodCall::class,
-                            $operand,
-                            null,
-                            false,
-                            $var_id === '$this' ? $storage : null,
-                        );
                     }
                 }
             }
