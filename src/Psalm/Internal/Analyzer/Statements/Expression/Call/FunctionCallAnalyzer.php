@@ -191,6 +191,26 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private const SORT_LOCALE_STRING = 5;
 
     /**
+     * Builtins without side effects whose result changes once the program defines a symbol (`define()`, a declaration
+     * in an `if`, an autoload): two calls with the same arguments may differ
+     */
+    private const SYMBOL_TABLE_READERS = [
+        'defined' => true,
+        'constant' => true,
+        'function_exists' => true,
+        'is_callable' => true,
+        'method_exists' => true,
+        'property_exists' => true,
+        'interface_exists' => true,
+        'trait_exists' => true,
+        'get_class_methods' => true,
+        'get_class_vars' => true,
+        'get_parent_class' => true,
+        'is_a' => true,
+        'is_subclass_of' => true,
+    ];
+
+    /**
      * @psalm-suppress ComplexMethod
      */
     public static function analyze(
@@ -526,13 +546,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
             }
 
-            // the result of a pure function called with literals is the same every time (the capabilities of a
-            // function of the call map are only worked out at the call): what is known about it
-            // (`if (lookup('a') !== null)`) holds for the next call
+            // the result of a pure function called with the same arguments is the same every time: what is known
+            // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
-                && !$function_call_info->in_call_map
-                && $function_call_info->function_storage?->isPure()
                 && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
+                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $function_call_info, $context)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
                     // the call itself is made here, whatever happened to the id in a loop or a branch
@@ -3320,6 +3338,50 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether the result of the call is the same as that of the next call with the same arguments, while none of
+     * the variables passed is assigned: the function is pure, writes no argument and is given no object, whose
+     * state may change while the variable holding it does not
+     */
+    private static function isMemoizable(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+    ): bool {
+        if ($function_call_info->function_id === null || $function_call_info->hasByReferenceParameters()) {
+            return false;
+        }
+
+        foreach ($stmt->getArgs() as $arg) {
+            if ($arg->value instanceof PhpParser\Node\Expr\Variable) {
+                $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+                if ($arg_type === null || $arg_type->canContainObjectType($codebase)) {
+                    return false;
+                }
+            }
+        }
+
+        if (!$function_call_info->in_call_map) {
+            return $function_call_info->function_storage?->isPure() === true;
+        }
+
+        if (isset(self::SYMBOL_TABLE_READERS[$function_call_info->function_id])) {
+            return false;
+        }
+
+        // the capabilities of a function of the call map depend on the arguments of the call
+        return $codebase->functions->getCallMapFunctionCapabilities(
+            $statements_analyzer,
+            $context,
+            $codebase,
+            $function_call_info->function_id,
+            $stmt->getArgs(),
+        ) === Capabilities::NONE;
     }
 
     /**

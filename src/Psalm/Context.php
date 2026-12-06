@@ -1378,13 +1378,14 @@ final class Context
     ): array {
         $new_type_string = $new_type ? $new_type->getId() : '';
         $clauses_to_keep = [];
-        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
 
         foreach ($clauses as $clause) {
             $clause = $clause->calculateNegation();
 
             foreach ($clause->possibilities as $var_id => $_) {
-                if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
+                if (str_contains($var_id, $remove_var_id)
+                    && ExpressionIdentifier::dependsOnVar($var_id, $remove_var_id)
+                ) {
                     continue 2;
                 }
             }
@@ -1877,7 +1878,6 @@ final class Context
             $statements_analyzer,
         );
 
-        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
         $removed_any = false;
 
         foreach ($this->vars_in_scope as $var_id => $type) {
@@ -1890,7 +1890,7 @@ final class Context
                 $type = $this->vars_in_scope[$var_id];
             }
 
-            if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
+            if (str_contains($var_id, $remove_var_id) && ExpressionIdentifier::dependsOnVar($var_id, $remove_var_id)) {
                 $this->remove($var_id, false);
                 $removed_any = true;
 

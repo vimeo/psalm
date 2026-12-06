@@ -342,11 +342,21 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                             ->setParentNodes($written_type->parent_nodes);
                     }
 
-                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $new_type = Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $written_type,
                         $codebase,
                     );
+
+                    // what depends on its value (`$a[$k]`, `strlen($k)`) is stale once the closure wrote it
+                    $context->removeDescendents(
+                        $var_id,
+                        $context->vars_in_scope[$var_id],
+                        $new_type,
+                        $statements_analyzer,
+                    );
+
+                    $context->vars_in_scope[$var_id] = $new_type;
                 }
             }
         }

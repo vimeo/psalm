@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -42,8 +43,6 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
-use function preg_match;
-use function preg_quote;
 use function str_contains;
 use function str_starts_with;
 use function strpbrk;
@@ -484,11 +483,15 @@ final class IfElseAnalyzer
             }
         }
 
-        // an offset or a property is known after the if as the branches reaching its end leave it: not at all once
-        // one of them forgot it or the type Context::update() left, and as they all leave it when the redefinition of
-        // a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which forgets it)
+        // an offset, a property or a remembered call is known after the if as the branches reaching its end leave it:
+        // not at all once one of them forgot it or the type Context::update() left, and as they all leave it when the
+        // redefinition of a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which
+        // forgets it)
         foreach ($vars_before_redefinitions + $context->vars_in_scope as $var_id => $_) {
-            if (!str_contains($var_id, '[') && !str_contains($var_id, '->')) {
+            if (!str_contains($var_id, '[')
+                && !str_contains($var_id, '->')
+                && !ExpressionIdentifier::isFunctionCallId($var_id)
+            ) {
                 continue;
             }
 
@@ -496,8 +499,12 @@ final class IfElseAnalyzer
 
             foreach ($if_scope->end_contexts as $end_context) {
                 if (!isset($end_context->vars_in_scope[$var_id])) {
+                    // a call made in the condition is missing from a branch that started before it: only a change of
+                    // one of its arguments forgets it
                     if (self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
-                        || (isset($if_scope->updated_vars[$var_id]) && isset($if_context->vars_in_scope[$var_id]))
+                        || (isset($if_scope->updated_vars[$var_id])
+                            && isset($if_context->vars_in_scope[$var_id])
+                            && !ExpressionIdentifier::isFunctionCallId($var_id))
                     ) {
                         // what was bound to it by reference stays bound together
                         $context->removePossibleReference($var_id);
@@ -617,7 +624,7 @@ final class IfElseAnalyzer
             if ($stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
                 && ($changed_var_id === $var_id
                     ? $is_possibly_in_scope
-                    : preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-}]/', $var_id) === 1)
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
             ) {
                 return true;
             }
