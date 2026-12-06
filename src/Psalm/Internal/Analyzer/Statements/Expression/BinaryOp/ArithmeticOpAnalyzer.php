@@ -1079,15 +1079,21 @@ final class ArithmeticOpAnalyzer
                                 ? PHP_INT_MAX
                                 : abs($right_type_part->value) - 1;
                             if ($always_positive) {
-                                $result_type = Type::getIntRange(0, $literal_value_max);
+                                $result_type = Type::combineUnionTypes(
+                                    Type::getIntRange(0, $literal_value_max),
+                                    $result_type,
+                                );
                             } else {
-                                $result_type = Type::getIntRange(-$literal_value_max, $literal_value_max);
+                                $result_type = Type::combineUnionTypes(
+                                    Type::getIntRange(-$literal_value_max, $literal_value_max),
+                                    $result_type,
+                                );
                             }
                         } else {
                             if ($always_positive) {
-                                $result_type = Type::getListKey();
+                                $result_type = Type::combineUnionTypes(Type::getListKey(), $result_type);
                             } else {
-                                $result_type = Type::getInt();
+                                $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                             }
                         }
                     } elseif ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus) {
