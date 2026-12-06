@@ -6,15 +6,18 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -42,6 +45,20 @@ final class TypeCombination
     /** @var array<string, non-empty-list<Union>> */
     public array $object_type_params = [];
 
+    /** @var array<string, array<int, TypeArgumentProjection>> */
+    public array $object_projections = [];
+
+    /**
+     * How many generic objects were combined under a key, and for each offset how many of them left the argument out:
+     * an argument is left out in the union only when every one of them left it out
+     *
+     * @var array<string, int>
+     */
+    public array $object_member_counts = [];
+
+    /** @var array<string, array<int, int>> */
+    public array $object_omitted_counts = [];
+
     /** @var array<string, bool> */
     public array $object_static = [];
 
@@ -61,26 +78,59 @@ final class TypeCombination
     /** @var array<string|int, Union> */
     public array $objectlike_entries = [];
 
+    /**
+     * The literal strings and ints of the entries of objectlike_entries that only hold literals, as combining
+     * them so far gives them, keyed by type key. The type of such an entry holds its flags, not its literals.
+     *
+     * @var array<string|int, array{array<string, TLiteralString>, array<string, TLiteralInt>}>
+     */
+    public array $objectlike_entry_literals = [];
+
     /** @var array<string, bool> */
     public array $objectlike_class_string_keys = [];
 
     public bool $objectlike_sealed = true;
+
+    /**
+     * The keyed arrays that were combined, or null when they cannot be kept apart.
+     *
+     * @var list<TKeyedArray>|null
+     */
+    public ?array $objectlike_shapes = [];
 
     public ?Union $objectlike_key_type = null;
 
     public ?Union $objectlike_value_type = null;
 
     /**
-     * Whether every keyed array is unsealed, with the same fallback key type.
+     * Whether every unsealed keyed array has the same fallback key type.
      */
     public bool $objectlike_same_fallback_key = true;
 
     /**
-     * Keys that a keyed array does not declare.
+     * Whether a sealed keyed array was combined.
+     */
+    public bool $objectlike_some_sealed = false;
+
+    /**
+     * Whether a keyed array that is a list was combined.
+     */
+    public bool $objectlike_some_list = false;
+
+    /**
+     * Keys that a keyed array does not declare, mapped to whether every keyed array lacking the key is unsealed.
+     *
+     * @var array<string|int, bool>
+     */
+    public array $objectlike_missing_keys = [];
+
+    /**
+     * Keys of objectlike_entries that a sealed keyed array lacking them would still change: the others are
+     * already possibly undefined and, while objectlike_same_fallback_key holds, missing from a sealed array.
      *
      * @var array<string|int, true>
      */
-    public array $objectlike_missing_keys = [];
+    public array $objectlike_unsettled_keys = [];
 
     /**
      * What iterating over any of the iterables combined may do (arrays do nothing).
@@ -106,9 +156,24 @@ final class TypeCombination
     public ?array $class_string_types = [];
 
     /**
+     * [is_interface, is_enum] shared by every class-string merged into the same `class_string_types` key.
+     * Holds only non-plain kinds; an absent key means a plain class-string.
+     *
+     * @var array<string, array{bool, bool}>
+     */
+    public array $class_string_kinds = [];
+
+    /**
      * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
      */
     public array $extra_types = [];
+
+    /**
+     * What the generic objects and the iterables combined under a key are intersected with: only what all of them are
+     *
+     * @var array<string, array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>>
+     */
+    public array $extra_types_by_key = [];
 
     public ?bool $all_arrays_lists = null;
 
@@ -121,6 +186,8 @@ final class TypeCombination
 
     /** @var array<string, ?TNamedObject> */
     public array $class_string_map_as_types = [];
+
+    public ?Union $class_string_map_value_param = null;
 
     /**
      * @psalm-assert-if-true !null $this->objectlike_key_type
@@ -184,5 +251,27 @@ final class TypeCombination
             }
         }
         return false;
+    }
+
+    /**
+     * The projections of the generic object combined under a key: an argument left out stays so only when every
+     * object combined under the key left it out
+     *
+     * @return array<int, TypeArgumentProjection>
+     * @psalm-mutation-free
+     */
+    public function getProjections(string $key): array
+    {
+        $projections = $this->object_projections[$key] ?? [];
+
+        foreach ($projections as $offset => $projection) {
+            if ($projection === TypeArgumentProjection::Omitted
+                && ($this->object_omitted_counts[$key][$offset] ?? 0) !== ($this->object_member_counts[$key] ?? 0)
+            ) {
+                unset($projections[$offset]);
+            }
+        }
+
+        return $projections;
     }
 }

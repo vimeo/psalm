@@ -8,6 +8,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\IncompatibleTypeParameters;
@@ -21,6 +22,7 @@ use Psalm\Type\Union;
 
 use function array_filter;
 use function array_map;
+use function array_reverse;
 use function array_splice;
 use function array_unique;
 use function array_values;
@@ -107,7 +109,7 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->lower_bounds[] = $bound;
+                $this->bounds[$name]->addLowerBound($bound);
             }
         }
 
@@ -119,6 +121,34 @@ final class TypeVariableTracker
                 $this->bounds[$name]->upper_bounds[] = $bound;
             }
         }
+    }
+
+    /**
+     * Transfers the bounds recorded while checking a value assigned to a property against its declared type; a value
+     * that only reaches an upper bound through mixed is reported as MixedPropertyTypeCoercion at reconciliation.
+     *
+     * @param array<string> $suppressed_issues
+     */
+    public function addPropertyAssignmentBounds(
+        TypeComparisonResult $comparison_result,
+        string $property_id,
+        CodeLocation $pos,
+        array $suppressed_issues,
+    ): void {
+        foreach ($comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
+            $upper_bound->property_requirement_id = $property_id;
+        }
+
+        foreach ($comparison_result->type_variable_lower_bounds as [$_, $lower_bound]) {
+            $lower_bound->property_value_id = $property_id;
+        }
+
+        $this->addBounds(
+            $comparison_result->type_variable_lower_bounds,
+            $comparison_result->type_variable_upper_bounds,
+            $pos,
+            $suppressed_issues,
+        );
     }
 
     /**
@@ -274,14 +304,53 @@ final class TypeVariableTracker
         $this->bounds = [];
         $this->position_orders = [];
 
-        foreach ($all_bounds as $bounds) {
+        // a bound may name another variable (the `list<TItem>` bounding `TList` in a `new Lists()`), which was
+        // minted before it: going from the latest variable back, what the bounds of the others put on a variable
+        // is known before it is reconciled
+        $nested_lower_bounds = [];
+        $nested_upper_bounds = [];
+
+        foreach (array_reverse($all_bounds, true) as $name => $bounds) {
+            $nested_bounds = [];
+
+            $upper_bounds = $bounds->upper_bounds;
+
+            // a bound that names the variable itself (`T of Comparable<T>`) is checked for what the variable holds
+            if ($bounds->lower_bounds) {
+                foreach ($upper_bounds as $i => $upper_bound) {
+                    $visitor = new ContainsTypeVariableVisitor($name);
+                    $visitor->traverseArray([$upper_bound->type]);
+
+                    if ($visitor->matches()) {
+                        $resolved_bound = clone $upper_bound;
+                        (new TypeVariableResolver($codebase, false, false, false))->traverse($resolved_bound->type);
+                        $upper_bounds[$i] = $resolved_bound;
+                    }
+                }
+            }
+
             self::reconcileLowerBoundsWithUpperBounds(
                 $codebase,
-                $bounds->lower_bounds,
-                $bounds->upper_bounds,
+                [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
+                [...$upper_bounds, ...$nested_upper_bounds[$name] ?? []],
                 $fallback_location,
                 $suppressed_issues,
+                $nested_bounds,
             );
+
+            unset($all_bounds[$name], $nested_lower_bounds[$name], $nested_upper_bounds[$name]);
+
+            foreach ($nested_bounds as [$nested_name, $is_lower, $nested_bound]) {
+                if (!isset($all_bounds[$nested_name])) {
+                    continue;
+                }
+
+                if ($is_lower) {
+                    $nested_lower_bounds[$nested_name][] = $nested_bound;
+                } else {
+                    $nested_upper_bounds[$nested_name][] = $nested_bound;
+                }
+            }
         }
     }
 
@@ -305,6 +374,9 @@ final class TypeVariableTracker
      * @param list<TemplateBound> $lower_bounds
      * @param list<TemplateBound> $upper_bounds
      * @param array<string> $suppressed_issues
+     * @param list<array{string, bool, TemplateBound}> $nested_bounds receives what a lower bound held by an upper
+     *     bound puts on the variables they name (`list{'a'}` held by `list<T>` puts `'a'` below `T`): the name of
+     *     the variable, whether the bound is a lower one, and the bound
      */
     private static function reconcileLowerBoundsWithUpperBounds(
         Codebase $codebase,
@@ -312,6 +384,7 @@ final class TypeVariableTracker
         array $upper_bounds,
         CodeLocation $fallback_location,
         array $suppressed_issues,
+        array &$nested_bounds,
     ): void {
         $relevant_lower_bounds = self::getRelevantBounds($lower_bounds);
 
@@ -337,7 +410,7 @@ final class TypeVariableTracker
             foreach ($upper_bounds as $upper_bound) {
                 $union_comparison_result = new TypeComparisonResult();
 
-                if (!UnionTypeComparator::isContainedBy(
+                if (UnionTypeComparator::isContainedBy(
                     $codebase,
                     $relevant_lower_bound->type,
                     $upper_bound->type,
@@ -345,6 +418,20 @@ final class TypeVariableTracker
                     false,
                     $union_comparison_result,
                 )) {
+                    foreach ([
+                        [true, $union_comparison_result->type_variable_lower_bounds],
+                        [false, $union_comparison_result->type_variable_upper_bounds],
+                    ] as [$is_lower, $recorded_bounds]) {
+                        foreach ($recorded_bounds as [$nested_name, $nested_bound]) {
+                            // a violation is reported where the value that causes it was given
+                            $nested_bound->pos = $relevant_lower_bound->pos;
+                            $nested_bound->suppressed_issues = $relevant_lower_bound->suppressed_issues;
+                            $nested_bound->recorded_order = $relevant_lower_bound->recorded_order;
+
+                            $nested_bounds[] = [$nested_name, $is_lower, $nested_bound];
+                        }
+                    }
+                } else {
                     // suppressions in effect where either bound was recorded
                     // apply to the issue, as the statement-level suppression
                     // of an eagerly reported coercion would have (the keys are

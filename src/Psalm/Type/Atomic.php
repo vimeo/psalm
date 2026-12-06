@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Type;
 
 use InvalidArgumentException;
+use LogicException;
 use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
@@ -13,6 +14,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -79,8 +81,6 @@ use function array_keys;
 use function count;
 use function is_array;
 use function is_numeric;
-use function str_starts_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -118,6 +118,40 @@ abstract class Atomic implements TypeNode, Stringable
     public ?int $offset_end = null;
 
     public ?string $text = null;
+
+    /**
+     * Whether the type is only what is known to have reached a type variable of a constructed object (see
+     * TTypeVariable), or comes from such a type: what else its constraint allows may reach it where that can't be seen,
+     * such as in a function the object is passed to
+     *
+     * @internal
+     */
+    public bool $from_type_variable = false;
+
+    /**
+     * Whether the value may be something else than the type says
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable;
+    }
+
+    /**
+     * @internal
+     * @return static
+     */
+    public function setFromTypeVariable(bool $from_type_variable): self
+    {
+        if ($from_type_variable === $this->from_type_variable) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_type_variable = $from_type_variable;
+        return $cloned;
+    }
 
     /**
      * @return static
@@ -441,7 +475,7 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TClosure();
         }
 
-        if (strpos($value, '-') && !str_starts_with($value, 'OCI-')) {
+        if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
         }
 
@@ -473,9 +507,17 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * This is the string that will be used to represent the type in Union::$types. This means that two types sharing
-     * the same getKey value will override themselves in a Union
+     * The key the type is stored under in Union::$types: a union holds at most one type per key, so adding a type
+     * replaces the one of the same key. Different types may share a key, where TypeCombiner merges them into one:
      *
+     *     type                        key
+     *     non-empty-string            string
+     *     Foo<5>, Foo<array{a: int}>  Foo<int>, Foo<array>
+     *     Foo&Bar<5>                  Foo&Bar<5>
+     *
+     * As it doesn't tell types apart, it is not meant to compare types or show them: use getId().
+     *
+     * @param bool $include_extra whether the key includes the intersected types (`&Bar<5>`)
      * @psalm-mutation-free
      */
     abstract public function getKey(bool $include_extra = true): string;
@@ -570,7 +612,7 @@ abstract class Atomic implements TypeNode, Stringable
             }
 
             if (count($traversable_params) > 3
-                || !isset($traversable_params[0], $traversable_params[1])
+                || !isset($traversable_params[1])
             ) {
                 throw new InvalidArgumentException('Wrong number of templates!');
             }
@@ -767,6 +809,9 @@ abstract class Atomic implements TypeNode, Stringable
         return [];
     }
 
+    /**
+     * The id of the type, see getId()
+     */
     #[Override]
     final public function __toString(): string
     {
@@ -774,17 +819,27 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * This is the true identifier for the type. It defaults to self::getKey() but can be overridden to be more precise
+     * The string that identifies the type: two types are the same type when they have the same id. Types are compared,
+     * cached and named in issue messages by their id. Without $exact, literals and refinements are left out:
+     *
+     *     exact             not exact
+     *     5                 int
+     *     'a'               string
+     *     non-empty-string  string
+     *
+     * A type that extends Atomic directly must override it. A type that extends one of Psalm's types inherits that
+     * type's id: override getId() along with getKey().
      *
      * @psalm-mutation-free
      */
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
-        return $this->getKey();
+        throw new LogicException(static::class . ' must override getId()');
     }
+
     /**
-     * This string is used in order to transform a type into an string assertion for the assertion module
-     * Default to self::getId()
+     * How the type is written in the string form of an assertion: `int(5)` and `string(a)` for literals, the id
+     * otherwise
      *
      * @psalm-mutation-free
      */
@@ -794,8 +849,16 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * Returns the detailed description of the type, either in phpdoc standard format or Psalm format depending on flag
-     * Default to self::getKey()
+     * The type as Psalm writes it in the docblocks and stubs it generates (`--alter`, stub generation), with class
+     * names shortened by $namespace and $aliased_classes. With $use_phpdoc_format, for `@param` and `@return`,
+     * literals and refinements are left out; without it, for `@psalm-param` and `@psalm-return`, they are kept:
+     *
+     *     with $use_phpdoc_format  without
+     *     int                      5
+     *     string                   non-empty-string
+     *
+     * Defaults to getId(), not exact with $use_phpdoc_format. A type whose id can't be written in a docblock
+     * (`empty-mixed`, a type variable) overrides it.
      *
      * @param array<lowercase-string, string> $aliased_classes
      * @psalm-mutation-free
@@ -806,12 +869,12 @@ abstract class Atomic implements TypeNode, Stringable
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        return $this->getKey();
+        return $this->getId(!$use_phpdoc_format);
     }
 
     /**
-     * Returns a string representation of the type compatible with php signature or null if the type can't be expressed
-     *  with the given php version
+     * The type as a native type declaration (`?int`, `int|string`) for the given PHP version, null when it can't be
+     * declared natively in that version
      *
      * @psalm-mutation-free
      * @param  array<lowercase-string, string> $aliased_classes
@@ -936,6 +999,11 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TResource || $this instanceof TClosedResource) {
+            return true;
+        }
+
+        // a callable is a non-empty string, a non-empty array or an object
+        if ($this instanceof TCallable) {
             return true;
         }
 

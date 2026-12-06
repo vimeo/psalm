@@ -1117,6 +1117,67 @@ final class ReferenceTest extends TestCase
                         return $total + $sub;
                     }',
             ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnotherLoopAfterTheVariableItWasBoundToIsReleased' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        unset($a);
+                        foreach ($keys as $_k) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c;
+                    }',
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnotherLoopAfterTheVariableItWasBoundToIsRebound' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $o = 5;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        $a = &$o;
+                        foreach ($keys as $_k) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c + $o;
+                    }',
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnIfAfterTheVariableItWasBoundToIsReleased' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        unset($a);
+                        if (rand(0, 1)) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c;
+                    }',
+            ],
             'referenceThatWasOneBeforeTheIfIsReboundToTheSameTargetInBothBranches' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -1204,6 +1265,93 @@ final class ReferenceTest extends TestCase
                         if ($nested) {
                             $cursor = &$cursor[$key];
                             $cursor = $value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceReboundToAnItemBeforeABreakDoesNotWriteToTheArrayItWasBoundTo' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function rebindThenBreak(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            if ($key === "stop") {
+                                $cursor = &$cursor[$key];
+                                $cursor = $value;
+                                break;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<list<string>> $paths
+                     */
+                    function rebindThenBreakTwoLoops(array &$data, array $paths, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($paths as $path) {
+                            foreach ($path as $key) {
+                                $cursor = &$cursor[$key];
+                                $cursor = $value;
+                                break 2;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function rebindThenBreakOutOfASwitchAndALoop(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            switch ($key) {
+                                case "stop":
+                                    $cursor = &$cursor[$key];
+                                    $cursor = $value;
+                                    break 2;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceReboundToAnItemInASwitchCaseDoesNotWriteToTheArrayItWasBoundTo' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $data */
+                    function inACase(array &$data, string $key, string $value): void {
+                        $cursor = &$data;
+
+                        switch ($key) {
+                            case "nested":
+                                $cursor = &$cursor[$key];
+                                $cursor = $value;
+                                break;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $data */
+                    function beforeABreakInACase(array &$data, string $key, string $value, bool $nested): void {
+                        $cursor = &$data;
+
+                        switch ($key) {
+                            case "nested":
+                                if ($nested) {
+                                    $cursor = &$cursor[$key];
+                                    $cursor = $value;
+                                    break;
+                                }
+
+                                echo 1;
                         }
                     }',
                 'assertions' => [],
@@ -2001,6 +2149,328 @@ final class ReferenceTest extends TestCase
                         }
                     }',
             ],
+            'writeAfterLoopReachesItemsBoundUnderLoopKey' => [ // #14206
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    foreach ($keys as $k) {
+                        $out[$k] = &$x;
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array<string, \'z\'|1>',
+                ],
+            ],
+            'writeAfterIfReachesItemBoundInIt' => [
+                'code' => '<?php
+                    $x = 1;
+                    $out = ["b" => true];
+                    if (rand(0, 1)) {
+                        $out["a"] = &$x;
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{a?: \'z\'|1, b: true}',
+                ],
+            ],
+            'writeAfterSwitchReachesItemBoundInACase' => [
+                'code' => '<?php
+                    /** @var string */
+                    $k = "";
+                    $x = 1;
+                    $out = [];
+                    switch (rand(0, 2)) {
+                        case 1:
+                            $out[$k] = &$x;
+                            break;
+                        default:
+                            echo "d";
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array<string, \'z\'|1>',
+                ],
+            ],
+            'writeAfterTernaryReachesVariableBoundInABranch' => [
+                'code' => '<?php
+                    $x = 1;
+                    $r = 0;
+                    rand(0, 1) ? ($r = &$x) : null;
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|0|1',
+                ],
+            ],
+            'writeAfterMatchReachesVariableBoundInAnArm' => [
+                'code' => '<?php
+                    $x = 1;
+                    $r = 0;
+                    match (rand(0, 2)) {
+                        1 => $r = &$x,
+                        default => null,
+                    };
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|0|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeAfterSwitchReachesVariableBoundBeforeTheBreakOfACase' => [
+                'code' => '<?php
+                    $x = 1;
+                    $r = 0;
+                    switch (rand(0, 2)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                $r = &$x;
+                                break;
+                            }
+                            return;
+                        default:
+                            echo "d";
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|0|1',
+                ],
+            ],
+            'writeAfterTernaryReachesVariableBoundInTheOnlyBranchThatCompletes' => [
+                'code' => '<?php
+                    $x = 1;
+                    $r = 0;
+                    $v = rand(0, 1) ? ($r = &$x) : throw new Exception();
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeAfterMatchReachesVariableBoundInTheOnlyArmThatCompletes' => [
+                'code' => '<?php
+                    $x = 1;
+                    $r = 0;
+                    $v = match (rand(0, 2)) {
+                        1 => ($r = &$x),
+                        default => throw new Exception(),
+                    };
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeAfterLoopReachesVariableBoundInIt' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $r = 0;
+                    foreach ($keys as $_k) {
+                        $r = &$x;
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|0|1',
+                ],
+            ],
+            'writeAfterIfElseReachesVariableBoundInBothBranches' => [
+                'code' => '<?php
+                    $x = 1;
+                    $y = 2;
+                    if (rand(0, 1)) {
+                        $r = &$x;
+                    } else {
+                        $r = &$y;
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$r===' => '\'z\'|1|2',
+                ],
+            ],
+            'writeToItemAfterLoopReachesVariableBoundToIt' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    foreach ($keys as $_k) {
+                        $out["a"] = &$x;
+                    }
+                    $out["a"] = "z";
+                ',
+                'assertions' => [
+                    '$x===' => '\'z\'|1',
+                ],
+            ],
+            'writeAfterLoopReachesItemBoundToVariableInIt' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $out = ["a" => 1];
+                    $r = 0;
+                    foreach ($keys as $_k) {
+                        $r = &$out["a"];
+                    }
+                    /** @psalm-suppress ReferenceReusedFromConfusingScope */
+                    $r = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{a: \'z\'|1}',
+                ],
+            ],
+            'writeAfterLoopReachesNestedItemsBoundUnderLoopKey' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = ["n" => ["m" => true]];
+                    foreach ($keys as $k) {
+                        $out["n"][$k] = &$x;
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{n: array{m: \'z\'|1|true, ...<string, \'z\'|1>}}',
+                ],
+            ],
+            'writeAfterLoopReachesItemsBoundInNestedIf' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    foreach ($keys as $k) {
+                        if (rand(0, 1)) {
+                            $out[$k] = &$x;
+                        }
+                    }
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array<string, \'z\'|1>',
+                ],
+            ],
+            'writeAfterLoopReachesKnownItemsOfArrayHoldingItemsOfUnknownKey' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    $out["b"] = 1;
+                    foreach ($keys as $k) {
+                        $out[$k] = &$x;
+                    }
+                    echo $out["b"];
+                    $x = "z";
+                    $b = $out["b"];
+                ',
+                'assertions' => [
+                    '$b===' => '\'z\'|1',
+                ],
+            ],
+            'writeAfterLoopKeepsItemOfArrayHoldingItemsOfUnknownKeyBoundSince' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $elements = [];
+                    /** @var string */
+                    $key = "";
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    foreach ($keys as $k) {
+                        if (rand(0, 1)) {
+                            $elements[$k] = &$x;
+                        }
+                    }
+                    $r = &$elements[$key];
+                    $x = 2;
+                    $r = "s";
+                ',
+                'assertions' => [
+                    '$elements===' => 'array<string, \'s\'|int>',
+                ],
+            ],
+            'writeAfterLoopReachesItemsBoundUnderLoopKeyOfArrayUnitedSince' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    foreach ($keys as $k) {
+                        $out[$k] = &$x;
+                    }
+                    $out += ["q" => 3];
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{q: \'z\'|1|3, ...<string, \'z\'|1>}',
+                ],
+            ],
+            'writeAfterLoopLeavesArrayAssignedSinceUnchanged' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    foreach ($keys as $k) {
+                        $out[$k] = &$x;
+                    }
+                    $out = ["a" => 5];
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{a: 5}',
+                ],
+            ],
+            'writeAfterLoopLeavesArrayUnsetAndAssignedSinceUnchanged' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $x = 1;
+                    $out = [];
+                    foreach ($keys as $k) {
+                        $out[$k] = &$x;
+                    }
+                    unset($out);
+                    $out = ["b" => 5];
+                    $x = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{b: 5}',
+                ],
+            ],
+            'writeAfterLoopToVariableBoundToItemLeavesArrayAssignedSinceUnchanged' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $keys = [];
+                    $out = ["a" => 1];
+                    $r = 0;
+                    foreach ($keys as $_k) {
+                        $r = &$out["a"];
+                    }
+                    $out = ["a" => 7];
+                    /** @psalm-suppress ReferenceReusedFromConfusingScope */
+                    $r = "z";
+                ',
+                'assertions' => [
+                    '$out===' => 'array{a: 7}',
+                ],
+            ],
         ];
     }
 
@@ -2163,6 +2633,28 @@ final class ReferenceTest extends TestCase
                     . 'reference, array<string, mixed>|string type found',
                 'error_levels' => ['MixedArrayAccess'],
             ],
+            'referenceThatWasOneBeforeTheLoopIsReboundBeforeABreakAndWrittenToAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function set(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            if ($key === "stop") {
+                                $cursor = &$cursor[$key];
+                                break;
+                            }
+                        }
+
+                        $cursor = $value;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41 - '
+                    . 'Variable $data is limited to values of type array<string, mixed> because it is passed by '
+                    . 'reference, array<string, mixed>|string type found',
+            ],
             'referenceThatWasOneBeforeATernaryIsReboundAndWrittenToAfterIt' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $data */
@@ -2250,6 +2742,7 @@ final class ReferenceTest extends TestCase
                         return $h;
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'issueInTheKeyOfAnArrayItemPassedByReference' => [
                 'code' => '<?php
@@ -2441,6 +2934,40 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
+            'referenceNotReboundBeforeABreakStillWritesToTheParameter' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $path
+                     */
+                    function set(array &$data, array $path, string $value): void {
+                        $cursor = &$data;
+
+                        foreach ($path as $key) {
+                            if ($key === "stop") {
+                                $cursor = $value;
+                                break;
+                            }
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'referenceReboundInASwitchCaseThatFallsThroughIsStillWrittenToInTheNextCase' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $data */
+                    function fallthroughThenWrite(array &$data, string $key, string $value): void {
+                        $cursor = &$data;
+
+                        switch ($key) {
+                            case "a":
+                                $cursor = &$cursor["x"];
+                                // no break
+                            case "b":
+                                $cursor = $value;
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
             'referenceReuseDeclaredInElseif' => [
                 'code' => '<?php
                     /** @var array<int> */
@@ -2553,6 +3080,104 @@ final class ReferenceTest extends TestCase
                     /** @psalm-trace $bar */;
                 ',
                 'error_message' => ' - $bar: string',
+            ],
+            'referenceReuseOfVariableBoundToArrayItemsInPreviousLoop' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
+            'referenceReuseOfVariableReleasedSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $a = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$keys;
+                        }
+                        unset($x);
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25',
+            ],
+            'referenceReuseOfVariableMadeStaticSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $a = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$keys;
+                        }
+                        static $x;
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25',
+            ],
+            'referenceReuseOfVariableBoundByAForeachAndReleasedSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $keys
+                     * @param non-empty-list<int> $arr
+                     */
+                    function f(array $keys, array $arr): array {
+                        $a = $m = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$m;
+                        }
+                        foreach ($arr as &$x) {}
+                        unset($x);
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a, $m, $arr];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:25',
             ],
         ];
     }
