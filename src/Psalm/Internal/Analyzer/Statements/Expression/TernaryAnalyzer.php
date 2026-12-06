@@ -159,9 +159,7 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = Algebra::simplifyCNF(
-            [...$t_else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
 
         $changed_var_ids = [];
 

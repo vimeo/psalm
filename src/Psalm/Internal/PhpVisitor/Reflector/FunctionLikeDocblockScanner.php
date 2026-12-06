@@ -21,6 +21,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
@@ -80,6 +81,7 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -158,6 +160,10 @@ final class FunctionLikeDocblockScanner
                     $file_storage->referenced_classlikes[strtolower($exception_fqcln)] = $exception_fqcln;
                     $storage->throws[$exception_fqcln] = true;
                     $storage->throw_locations[$exception_fqcln] = $throw_location;
+                }
+
+                if (count($throw_group) === 1) {
+                    $storage->throws_alone[$throw_group[0]] = true;
                 }
 
                 if (count($throw_group) > 1) {
@@ -540,7 +546,7 @@ final class FunctionLikeDocblockScanner
                 $file_storage->scan_issues,
             );
             if ($t !== null) {
-                $storage->removed_taints |= $t;
+                $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
             }
         }
         $invalid_annotations = [
@@ -743,6 +749,8 @@ final class FunctionLikeDocblockScanner
         ) {
             $storage->specialize_call = true;
         }
+
+        $storage->returns_fresh = $docblock_info->returns_fresh;
     }
 
     /**
@@ -1750,6 +1758,28 @@ final class FunctionLikeDocblockScanner
             }
         }
 
+        foreach ($docblock_info->conditional_taint_sources as $source) {
+            $conditional = self::parseTaintConditional(
+                $codebase,
+                $stmt,
+                $aliases,
+                $source,
+                'The taint of a source',
+                $function_template_types,
+                $class_template_types,
+                $type_aliases,
+                $storage,
+                $classlike_storage,
+                $cased_function_id,
+                $file_storage,
+                $file_scanner,
+            );
+
+            if ($conditional !== null) {
+                $storage->conditional_taint_sources[] = $conditional;
+            }
+        }
+
         foreach ($docblock_info->conditional_taint_sink_params as $sink_param) {
             $sink_offset = null;
             foreach ($storage->params as $i => $param_storage) {
@@ -2359,6 +2389,14 @@ final class FunctionLikeDocblockScanner
             }
         }
 
+        $storage->template_types = self::boundTemplatesBySignature(
+            $storage->template_types,
+            $storage->params,
+            $storage->signature_return_type,
+            $docblock_info,
+            'fn-' . strtolower($cased_function_id),
+        );
+
         // a bound read another template before that template's own bound was final
         for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
             $settled = true;
@@ -2419,6 +2457,84 @@ final class FunctionLikeDocblockScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         return array_merge($template_types ?: [], $storage->template_types);
+    }
+
+    /**
+     * A template without bound nor default can only hold values of the native type of the parameters it types,
+     * when it types them alone and they share one native type, and a value it returns has the native return type
+     *
+     * @psalm-capabilities read-props
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param list<FunctionLikeParameter> $params
+     * @return array<string, non-empty-array<string, Union>>
+     */
+    private static function boundTemplatesBySignature(
+        array $template_types,
+        array $params,
+        ?Union $signature_return_type,
+        FunctionDocblockComment $docblock_info,
+        string $defining_id,
+    ): array {
+        $signature_params = [];
+
+        foreach ($params as $param) {
+            $signature_params[$param->name] = $param;
+        }
+
+        $return_bound = $docblock_info->return_type !== null
+            && $signature_return_type !== null
+            && !$signature_return_type->by_ref
+            && !$signature_return_type->isVoid()
+            && !$signature_return_type->isNever()
+            && !$signature_return_type->isMixed()
+            // the class `static` stands for depends on the call
+            && !$signature_return_type->hasStaticObject()
+            ? $signature_return_type
+            : null;
+
+        foreach ($template_types as $template_name => $bounds) {
+            if (!isset($bounds[$defining_id])
+                || !$bounds[$defining_id]->isVanillaMixed()
+                || isset($docblock_info->template_defaults[$template_name])
+            ) {
+                continue;
+            }
+
+            $template_regex = '/(?<![\w\\\\$-])' . preg_quote($template_name, '/') . '(?![\w\\\\-])/';
+            $bound = null;
+
+            foreach ($docblock_info->params as $docblock_param) {
+                if (!preg_match($template_regex, $docblock_param['type'])) {
+                    continue;
+                }
+
+                $param = $signature_params[ltrim($docblock_param['name'], '.$')] ?? null;
+
+                if (trim($docblock_param['type']) !== $template_name
+                    || $param === null
+                    || $param->signature_type === null
+                    || ($bound !== null && $bound->getId() !== $param->signature_type->getId())
+                ) {
+                    $bound = null;
+                    break;
+                }
+
+                $bound = $param->signature_type;
+            }
+
+            if ($bound === null
+                && $return_bound !== null
+                && trim((string) $docblock_info->return_type) === $template_name
+            ) {
+                $bound = $return_bound;
+            }
+
+            if ($bound !== null && !$bound->isMixed()) {
+                $template_types[$template_name][$defining_id] = $bound;
+            }
+        }
+
+        return $template_types;
     }
 
     private static function handleUnexpectedTags(

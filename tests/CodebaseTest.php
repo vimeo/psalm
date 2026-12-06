@@ -15,6 +15,7 @@ use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
+use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -24,6 +25,7 @@ use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\InvalidReturnType;
+use Psalm\Issue\MissingDependency;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
@@ -490,6 +492,46 @@ final class CodebaseTest extends TestCase
         $this->analyzeFile('somefile.php', new Context);
         self::assertSame(0, IssueBuffer::getErrorCount());
     }
+    #[Test]
+    public function acceptsOrRecordsIsFalseForASuppressedIssueWhenAnotherIsRecorded(): void
+    {
+        $eventHandler = new class implements BeforeAddIssueInterface
+        {
+            #[Override]
+            public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
+            {
+                $issue = $event->getIssue();
+
+                if ($issue instanceof MissingDependency) {
+                    IssueBuffer::accepts(new InvalidReturnType('another issue', $issue->code_location));
+                }
+
+                return null;
+            }
+        };
+
+        (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
+            ->registerHooksFromClass(get_class($eventHandler));
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php');
+        $this->codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $location = new Raw('<?php', $file_path, 'somefile.php', 0, 5);
+
+        IssueBuffer::startRecording();
+
+        try {
+            self::assertFalse(IssueBuffer::acceptsOrRecords(
+                new MissingDependency('suppressed', $location, 'Foo'),
+                ['MissingDependency'],
+            ));
+            self::assertTrue(IssueBuffer::acceptsOrRecords(new MissingDependency('recorded', $location, 'Foo')));
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+        }
+    }
+
     #[Test]
     public function addingCodeIssueIsMarkedAsRedundant(): void
     {

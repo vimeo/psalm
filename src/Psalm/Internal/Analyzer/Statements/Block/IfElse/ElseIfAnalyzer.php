@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
@@ -24,14 +25,12 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
 
 use function array_any;
-use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
-use function array_reduce;
 use function array_unique;
 use function array_values;
 use function count;
@@ -202,18 +201,14 @@ final class ElseIfAnalyzer
                 $entry_clauses,
                 static fn(Clause $clause): bool => (bool) $clause->possibilities,
             )) {
-                $omit_keys = array_reduce(
-                    $entry_clauses,
-                    /**
-                     * @param array<string> $carry
-                     * @return array<string>
-                     */
-                    static fn(array $carry, Clause $clause): array
-                        => array_merge($carry, array_keys($clause->possibilities)),
-                    [],
-                );
+                $omit_keys = [];
 
-                $omit_keys = array_combine($omit_keys, $omit_keys);
+                foreach ($entry_clauses as $clause) {
+                    foreach ($clause->possibilities as $key => $_) {
+                        $omit_keys[$key] = $key;
+                    }
+                }
+
                 $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
 
                 // the entry clauses only get in the way when they assert something of the variable the condition
@@ -328,11 +323,9 @@ final class ElseIfAnalyzer
 
         $outer_context->removeClausesOfVarsChangedIn($elseif_context, $statements_analyzer);
 
-        /** @var array<string, int> */
         $new_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
-        $elseif_context->assigned_var_ids = $pre_stmts_assigned_var_ids + $new_stmts_assigned_var_ids;
+        $elseif_context->assigned_var_ids = $new_stmts_assigned_var_ids + $pre_stmts_assigned_var_ids;
 
-        /** @var array<string, bool> */
         $new_stmts_possibly_assigned_var_ids = $elseif_context->possibly_assigned_var_ids;
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
@@ -409,13 +402,20 @@ final class ElseIfAnalyzer
 
             $reasonable_clause_count = count($if_scope->reasonable_clauses);
 
-            if ($reasonable_clause_count && $reasonable_clause_count < 20_000 && $elseif_exit_clauses) {
+            if ($reasonable_clause_count
+                && $reasonable_clause_count <= Algebra::MAX_COMBINATIONS
+                && $elseif_exit_clauses
+            ) {
                 $if_scope->reasonable_clauses = Algebra::combineOredClauses(
                     $if_scope->reasonable_clauses,
                     $elseif_exit_clauses,
                     $elseif_cond_id,
                 );
             } else {
+                if ($reasonable_clause_count > Algebra::MAX_COMBINATIONS && $elseif_exit_clauses) {
+                    Perf\Collector::cap('elseif.too_many_clauses');
+                }
+
                 $if_scope->reasonable_clauses = [];
             }
         } else {

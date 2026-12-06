@@ -1996,6 +1996,28 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'numericStringIsNeverAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $x */
+                    function takesClassString($x): void {}
+
+                    /** @param numeric-string $v */
+                    function f($v): void {
+                        takesClassString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Argument 1 of takesClassString expects class-string, but numeric-string provided',
+            ],
+            'traitStringIsNeverANumericString' => [
+                'code' => '<?php
+                    /** @param numeric-string $x */
+                    function takesNumericString($x): void {}
+
+                    /** @param trait-string $v */
+                    function f($v): void {
+                        takesNumericString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44 - Argument 1 of takesNumericString expects numeric-string, but trait-string provided',
+            ],
             'templateClassStringIsNeverAClassThatDoesNotExist' => [
                 'code' => '<?php
                     /**

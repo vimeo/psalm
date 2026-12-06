@@ -247,6 +247,8 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
     /**
      * @param  string[]     $suppressed_issues
      * @param  lowercase-string|null  $calling_method_id
+     * @param  CodeLocation|null  $reference_location where the reference to the method is, if not at $code_location,
+     *                                                the location of the issues
      */
     public static function checkMethodExists(
         Codebase $codebase,
@@ -256,13 +258,14 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         ?string $calling_method_id = null,
         bool $with_pseudo = false,
         ?Context $context = null,
+        ?CodeLocation $reference_location = null,
     ): ?bool {
         if ($codebase->methodExists(
             method_id: $method_id,
             calling_method_id: $calling_method_id,
             code_location: !$calling_method_id
                 || $calling_method_id !== strtolower((string) $method_id)
-                ? $code_location
+                ? $reference_location ?? $code_location
                 : null,
             source_file_path: $code_location->file_path,
             with_pseudo: $with_pseudo,

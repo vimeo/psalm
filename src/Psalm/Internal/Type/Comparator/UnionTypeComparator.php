@@ -13,7 +13,9 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
@@ -34,6 +36,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -41,6 +44,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
 use function array_filter;
+use function array_intersect_key;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -573,10 +577,10 @@ final class UnionTypeComparator
         array $container_parts,
         ?TypeComparisonResult $union_comparison_result,
     ): array {
-        $input_parts = self::withConditionalsSplit(
+        $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, !self::hasTemplateKeyOrValueOf($container_type)),
-        );
+        ));
 
         if ($container_type->hasTemplateOrStatic()) {
             return $input_parts;
@@ -602,6 +606,45 @@ final class UnionTypeComparator
         }
 
         return $parts;
+    }
+
+    /**
+     * The name `get_class()` gives of a union of classes is the name of any one of them, so each has to fit
+     *
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function withDependentGetClassesOfUnionsSplit(array $parts): array
+    {
+        $split_parts = [];
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TDependentGetClass || $part->as_type->isSingleAtomic()) {
+                $split_parts[] = $part;
+
+                continue;
+            }
+
+            foreach ($part->as_type->getAtomicTypes() as $class_type) {
+                if ($class_type instanceof TTemplateParam) {
+                    $bound = $class_type->as->isSingleAtomic() ? $class_type->as->getSingleAtomic() : null;
+
+                    $split_parts[] = new TTemplateParamClass(
+                        $class_type->param_name,
+                        $class_type->as->getId(),
+                        $bound instanceof TNamedObject ? $bound : null,
+                        $class_type->defining_class,
+                    );
+
+                    continue;
+                }
+
+                $split_parts[] = new TClassString('object', $class_type instanceof TNamedObject ? $class_type : null);
+            }
+        }
+
+        return $split_parts;
     }
 
     /**
@@ -879,7 +922,9 @@ final class UnionTypeComparator
 
         $input_type_parts = [];
 
-        foreach (self::getTypeParts($codebase, $input_type) as $input_type_part) {
+        foreach (self::withDependentGetClassesOfUnionsSplit(
+            self::getTypeParts($codebase, $input_type),
+        ) as $input_type_part) {
             if (!$input_type_part instanceof TTypeVariable
                 && (($ignore_null && AtomicTypeComparator::isContainedBy($codebase, $input_type_part, new TNull()))
                     || ($ignore_false
@@ -1088,32 +1133,68 @@ final class UnionTypeComparator
             return true;
         }
 
-        foreach (self::getTypeParts($codebase, $type1, true) as $type1_part) {
-            foreach (self::getTypeParts($codebase, $type2, true) as $type2_part) {
-                //special case for TIntRange because it can contain a part of another TIntRange.
-                //For example int<0,10> and int<5, 15> can be identical but none contain the other
-                if ($type1_part instanceof TIntRange && $type2_part instanceof TIntRange) {
-                    $intersection_range = TIntRange::intersectIntRanges(
+        [$type1_literals, $type1_others] = self::splitLiterals(self::getTypeParts($codebase, $type1, true));
+        [$type2_literals, $type2_others] = self::splitLiterals(self::getTypeParts($codebase, $type2, true));
+
+        if (array_intersect_key($type1_literals, $type2_literals) !== []) {
+            return true;
+        }
+
+        // two different literals are never identical: only pairs with a non-literal part are left to compare
+        $part_lists = [[$type1_others, [...$type2_literals, ...$type2_others]], [$type1_literals, $type2_others]];
+
+        foreach ($part_lists as [$type1_parts, $type2_parts]) {
+            foreach ($type1_parts as $type1_part) {
+                foreach ($type2_parts as $type2_part) {
+                    //special case for TIntRange because it can contain a part of another TIntRange.
+                    //For example int<0,10> and int<5, 15> can be identical but none contain the other
+                    if ($type1_part instanceof TIntRange && $type2_part instanceof TIntRange) {
+                        if (TIntRange::intersectIntRanges($type1_part, $type2_part) !== null) {
+                            return true;
+                        }
+
+                        continue;
+                    }
+
+                    if (AtomicTypeComparator::canBeIdentical(
+                        $codebase,
                         $type1_part,
                         $type2_part,
-                    );
-                    return $intersection_range !== null;
-                }
-
-                $either_contains = AtomicTypeComparator::canBeIdentical(
-                    $codebase,
-                    $type1_part,
-                    $type2_part,
-                    $allow_interface_equality,
-                );
-
-                if ($either_contains) {
-                    return true;
+                        $allow_interface_equality,
+                    )) {
+                        return true;
+                    }
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * Splits int and string literals and enum cases, keyed by getKey(), from the other parts
+     *
+     * @param list<Atomic> $parts
+     * @return array{array<string, TLiteralInt|TLiteralString|TEnumCase>, list<Atomic>}
+     * @psalm-pure
+     */
+    private static function splitLiterals(array $parts): array
+    {
+        $literals = [];
+        $others = [];
+
+        foreach ($parts as $part) {
+            if ($part::class === TLiteralString::class
+                || $part::class === TLiteralInt::class
+                || ($part::class === TEnumCase::class && $part->extra_types === [])
+            ) {
+                $literals[$part->getKey()] = $part;
+            } else {
+                $others[] = $part;
+            }
+        }
+
+        return [$literals, $others];
     }
 
     /**

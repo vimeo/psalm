@@ -25,12 +25,14 @@ use Psalm\Type\Union;
 use Symfony\Component\Process\Process;
 
 use function array_map;
+use function dirname;
 use function file_put_contents;
 use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
 use const PHP_VERSION_ID;
 
@@ -106,6 +108,82 @@ final class StubsGeneratorTest extends TestCase
         );
 
         self::assertStringContainsString('function f(string|int|float|bool|null $x)', $stub);
+    }
+
+    public function testTheGeneratedStubKeepsAClassDeclaredOnItsOwnBesideAnIntersectionOfIt(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /**
+                 * @throws Marker
+                 * @throws Marker&\\Throwable
+                 * @psalm-suppress InvalidThrow
+                 */
+                function f(): void {}',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertSame(2, substr_count($stub, '@throws'));
+        self::assertSame(1, substr_count($stub, '@throws Marker&Throwable'));
+        self::assertSame(1, substr_count($stub, '@throws Marker' . "\n"));
+    }
+
+    public function testTheGeneratedStubLeavesOutTheConstantsOfPsalmsOwnStubs(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        // a bundled stub, and a dependency of Psalm defining a constant as the polyfills do
+        $bundled_stub = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'fake.phpstub';
+        $psalm_dependency = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'fake.php';
+        $project_stub = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'project.phpstub';
+
+        $this->file_provider->registerFile($bundled_stub, '<?php
+            const BUNDLED_CONSTANT = 1;');
+        $this->file_provider->registerFile($psalm_dependency, '<?php
+            if (!defined("DEPENDENCY_CONSTANT")) {
+                define("DEPENDENCY_CONSTANT", 2);
+            }');
+        $this->file_provider->registerFile($project_stub, '<?php
+            const PROJECT_STUB_CONSTANT = 3;');
+
+        $codebase->register_stub_files = true;
+        $codebase->scanner->addFileToShallowScan($bundled_stub);
+        $codebase->scanner->addFileToShallowScan($psalm_dependency);
+        $codebase->scanner->addFileToShallowScan($project_stub);
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                const LIMIT = 5;',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertStringNotContainsString('BUNDLED_CONSTANT', $stub);
+        self::assertStringNotContainsString('DEPENDENCY_CONSTANT', $stub);
+        self::assertStringContainsString('const PROJECT_STUB_CONSTANT = 3;', $stub);
+        self::assertStringContainsString('const LIMIT = 5;', $stub);
     }
 
     public function testTheGeneratedStubKeepsTheIntersectionOfAThrows(): void
