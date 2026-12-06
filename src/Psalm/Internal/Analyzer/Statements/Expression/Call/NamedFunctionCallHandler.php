@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -413,8 +414,13 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'extract') {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
             self::handleExtract($statements_analyzer, $codebase, $stmt, $context);
             return;
+        }
+
+        if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($stmt->getArgs()) < 2) {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
 
         if ($function_id === 'compact') {
@@ -498,7 +504,8 @@ final class NamedFunctionCallHandler
         ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of ' . $function_id,
+                    $codebase->config->forbidden_function_messages[$function_id]
+                        ?? 'You have forbidden the use of ' . $function_id,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
