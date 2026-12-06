@@ -928,6 +928,34 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
             ],
+            'coalesceOnATemplateBoundByNonEmptyMixedIsTheTemplate' => [ // #15984
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T $value
+                     * @return T
+                     */
+                    function withFallback($value)
+                    {
+                        return $value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+            ],
+            'coalesceOnATemplateIntersectedWithAnObjectIsTheTemplate' => [ // #15984
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $value
+                     * @return T&Countable
+                     */
+                    function withFallback($value)
+                    {
+                        return $value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+            ],
             'offsetUnderOneOfSeveralLiteralKeysIsTheValueOfThoseKeys' => [
                 'code' => '<?php
                     function getUserIps(): string {

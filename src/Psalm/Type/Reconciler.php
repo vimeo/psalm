@@ -89,6 +89,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -2998,13 +2999,16 @@ class Reconciler
      */
     public static function mayHoldNull(Union $type): bool
     {
-        if ($type->isNullable() || $type->hasMixed()) {
+        if ($type->isNullable()) {
             return true;
         }
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TConditional
-                || ($atomic_type instanceof TTemplateParam && self::mayHoldNull($atomic_type->as))
+                || ($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
+                || ($atomic_type instanceof TTemplateParam
+                    && !$atomic_type->extra_types
+                    && self::mayHoldNull($atomic_type->as))
             ) {
                 return true;
             }
