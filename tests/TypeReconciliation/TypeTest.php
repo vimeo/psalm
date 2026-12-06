@@ -174,7 +174,7 @@ final class TypeTest extends TestCase
                         $b = $a;
                     }',
                 'assertions' => [
-                    '$a===' => 'list{0?: 0, 1?: 1}',
+                    '$a===' => 'array<never, never>|list{0, 1}',
                     '$b===' => 'list{0, 1}|null',
                 ],
             ],

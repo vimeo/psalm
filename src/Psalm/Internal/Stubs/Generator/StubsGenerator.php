@@ -135,8 +135,17 @@ final class StubsGenerator
             );
         }
 
+        // the constants of Psalm's own stubs and dependencies, which are global like those of the project's stubs
+        $psalm_constants = [];
+
+        foreach ($file_provider->getAll() as $file_storage) {
+            if (str_starts_with($file_storage->file_path, $psalm_base)) {
+                $psalm_constants += $file_storage->constants;
+            }
+        }
+
         foreach ($codebase->getAllStubbedConstants() as $fq_name => $type) {
-            if ($type->isMixed()) {
+            if ($type->isMixed() || isset($psalm_constants[$fq_name])) {
                 continue;
             }
 

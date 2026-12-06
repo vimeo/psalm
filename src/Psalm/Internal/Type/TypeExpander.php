@@ -887,9 +887,10 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 ));
             }
-        } elseif ($return_type instanceof TKeyedArray && $return_type->disjoint_shapes !== null) {
+        } elseif ($return_type instanceof TKeyedArray && $return_type->hasDisjointMembers()) {
+            $members = $return_type->getDisjointMembers();
             $shapes = [];
-            foreach ($return_type->disjoint_shapes as $shape) {
+            foreach ($members as $shape) {
                 $shapes = [...$shapes, ...self::expandAtomic(
                     $codebase,
                     $shape,
@@ -904,7 +905,7 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 )];
             }
-            if ($shapes !== $return_type->disjoint_shapes) {
+            if ($shapes !== $members) {
                 return array_values(TypeCombiner::combine($shapes, $codebase)->getAtomicTypes());
             }
         } elseif ($return_type instanceof TKeyedArray) {
@@ -1449,7 +1450,7 @@ final class TypeExpander
 
             // Psalm has no type for the intersection: as a docblock type it can't parse, it's ignored (and reported
             // by TypeChecker)
-            return [new TMixed($return_type->from_docblock)];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         // an intersection no value has all the types of, reported by TypeChecker when the declared type is one
@@ -1716,6 +1717,7 @@ final class TypeExpander
     }
 
     /**
+     * @param array<lowercase-string, true> $expanding the classes whose properties are being listed around this one
      * @return non-empty-list<Atomic>
      */
     private static function expandPropertiesOf(
@@ -1723,6 +1725,7 @@ final class TypeExpander
         TPropertiesOf &$return_type,
         ?string $self_class,
         string|TNamedObject|TTemplateParam|null $static_class_type,
+        array $expanding = [],
     ): array {
         if ($self_class) {
             $return_type = $return_type->replaceClassLike(
@@ -1748,9 +1751,11 @@ final class TypeExpander
         }
 
         // a class that exists but is not scanned (or populated) yet
-        if (!$class_storage?->populated) {
+        if (!$class_storage?->populated || isset($expanding[strtolower($class_storage->name)])) {
             return [$return_type];
         }
+
+        $expanding[strtolower($class_storage->name)] = true;
 
         $all_sealed = true;
         $properties = [];
@@ -1809,6 +1814,32 @@ final class TypeExpander
                     )
                     : $property_type
                 ;
+
+                // a property that is itself a `properties-of<...>` holds the shape of that class
+                $type_parts = [];
+                $has_properties_of = false;
+                foreach ($type->getAtomicTypes() as $type_part) {
+                    if ($type_part instanceof TPropertiesOf) {
+                        $has_properties_of = true;
+                        $type_parts = [
+                            ...$type_parts,
+                            ...self::expandPropertiesOf(
+                                $codebase,
+                                $type_part,
+                                $storage->name,
+                                $storage->name,
+                                $expanding,
+                            ),
+                        ];
+                    } else {
+                        $type_parts[] = $type_part;
+                    }
+                }
+
+                if ($has_properties_of) {
+                    $type = TypeCombiner::combine($type_parts, $codebase);
+                }
+
                 $properties[$key] = $type;
             }
         }

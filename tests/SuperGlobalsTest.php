@@ -107,6 +107,39 @@ final class SuperGlobalsTest extends TestCase
             ],
         ];
 
+        yield 'SERVER keys the client or the environment may leave empty are strings' => [
+            'code' => '<?php
+                $referer = $_SERVER["HTTP_REFERER"] ?? null;
+                $agent = $_SERVER["HTTP_USER_AGENT"] ?? null;
+                $auth_user = $_SERVER["PHP_AUTH_USER"] ?? null;
+                $home = $_SERVER["HOME"] ?? null;
+                $env_home = $_ENV["HOME"] ?? null;
+                $path = $_SERVER["PATH"] ?? null;
+                $user = $_SERVER["USER"] ?? null;
+                $referer === "";
+            ',
+            'assertions' => [
+                '$referer===' => 'null|string',
+                '$agent===' => 'null|string',
+                '$auth_user===' => 'null|string',
+                '$home===' => 'null|string',
+                '$env_home===' => 'null|string',
+                '$path===' => 'null|string',
+                '$user===' => 'null|string',
+            ],
+        ];
+
+        yield 'ENV entries are the environment, not the server' => [
+            'code' => '<?php
+                $addr = $_ENV["REMOTE_ADDR"] ?? null;
+                $time = $_ENV["REQUEST_TIME"] ?? null;
+            ',
+            'assertions' => [
+                '$addr===' => 'null|string',
+                '$time===' => 'null|string',
+            ],
+        ];
+
         yield 'globalSuperGlobalKeepsItsType' => [
             'code' => '<?php
                 function printers(): string {
@@ -354,6 +387,15 @@ final class SuperGlobalsTest extends TestCase
                 echo $_SERVER["REQUEST_TIME"];
             ',
             'error_message' => 'REQUEST_TIME?: int<1, max',
+        ];
+
+        yield 'ENV HOME is possibly undefined' => [
+            'code' => '<?php
+                function home(): string {
+                    return $_ENV["HOME"];
+                }
+            ',
+            'error_message' => 'PossiblyUndefinedArrayOffset',
         ];
     }
 }

@@ -109,6 +109,8 @@ final class StaticPropertyFetchAnalyzer
                 return true;
             }
 
+            ConstFetchAnalyzer::checkClassDeclaredLater($statements_analyzer, $context, $stmt, $fq_class_name, null);
+
             if ($context->check_classes
                 && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
             ) {
@@ -123,6 +125,20 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
             }
+        }
+
+        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
+        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
+            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
+
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $referenced_class_storage,
+                $referenced_class_storage->name,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
         }
 
         if ($fq_class_name
@@ -553,15 +569,11 @@ final class StaticPropertyFetchAnalyzer
 
         $stmt_class_type = $statements_analyzer->node_data->getType($stmt_class) ?? Type::getMixed();
 
-        $old_data_provider = $statements_analyzer->node_data;
-
         $stmt_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class
                 && !$codebase->config->allow_string_standin_for_class
@@ -650,8 +662,6 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = $stmt_type
                 ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
                 : $fake_stmt_type;
-
-            $statements_analyzer->node_data = $old_data_provider;
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
