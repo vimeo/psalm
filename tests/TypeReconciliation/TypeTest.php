@@ -1270,6 +1270,47 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNullableNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param ?non-empty-list<string> $a
+                     * @param ?list<non-empty-string> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string>|null */
+                            /** @psalm-check-type-exact $b = non-empty-list<non-empty-string>|null */
+                        }
+                    }',
+            ],
+            'identicalFalsableNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string>|false $a
+                     * @param list<non-empty-string>|false $b
+                     */
+                    function foo($a, $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string>|false */
+                        }
+                    }',
+            ],
+            'identicalNullableListsWithoutACommonValue' => [
+                'code' => '<?php
+                    /**
+                     * @param ?list<int> $a
+                     * @param ?list<string> $b
+                     * @param ?non-empty-list<int> $c
+                     */
+                    function foo(?array $a, ?array $b, ?array $c): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never>|null */
+                        }
+                        if ($c === $b) {
+                            /** @psalm-check-type-exact $c = null */
+                        }
+                    }',
+            ],
             'identicalShapesWithOptionalKey' => [
                 'code' => '<?php
                     /**
