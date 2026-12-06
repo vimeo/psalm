@@ -4278,6 +4278,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$listResult' => 'list<non-empty-array<int<0, max>, string>>',
                 ],
             ],
+            'arrayChunkPreserveKeysAlwaysTrueTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKeep of true
+                     * @param array<string, int> $arr
+                     * @param TKeep $keep
+                     */
+                    function chunker(array $arr, bool $keep): array {
+                        return array_chunk($arr, 2, $keep);
+                    }
+
+                    /**
+                     * @template TKeep of true
+                     * @param array<string, int> $arr
+                     * @param TKeep $keep
+                     */
+                    function chunkerResult(array $arr, bool $keep): void {
+                        $result = array_chunk($arr, 2, $keep);
+                        /** @psalm-check-type-exact $result = list<non-empty-array<string, int>> */
+                    }',
+            ],
             'arrayChunkMixed' => [
                 'code' => '<?php
                     /** @var array{a: mixed, b: mixed, c: mixed} $arr */

@@ -44,22 +44,19 @@ final class ArrayChunkReturnTypeProvider implements FunctionReturnTypeProviderIn
                 ? $statements_source->getNodeTypeProvider()->getType($call_args[2]->value)
                 : null;
 
-            $chunk_types = [];
-            if (!$preserve_keys_arg_type || $preserve_keys_arg_type->isFalse()) {
-                $chunk_types[] = Type::getNonEmptyListAtomic($array_type->value);
-            } elseif ($preserve_keys_arg_type->isTrue()) {
-                $chunk_types[] = new TNonEmptyArray([$array_type->key, $array_type->value]);
+            if (!$preserve_keys_arg_type || $preserve_keys_arg_type->isAlwaysFalsy()) {
+                $chunk_type = Type::getNonEmptyListAtomic($array_type->value);
+            } elseif ($preserve_keys_arg_type->isAlwaysTruthy()) {
+                $chunk_type = new TNonEmptyArray([$array_type->key, $array_type->value]);
             } else {
-                // $preserve_keys is not a known literal (e.g. a plain bool): either shape is possible
-                // (a chunk is then either a list or keeps the original keys; the combination
-                // of both is an array whose keys are the original ones or list indexes)
-                $chunk_types[] = new TNonEmptyArray([
+                // either a list or the original keys
+                $chunk_type = new TNonEmptyArray([
                     Type::combineUnionTypes($array_type->key, Type::getListKey()),
                     $array_type->value,
                 ]);
             }
 
-            return Type::getList(new Union($chunk_types));
+            return Type::getList(new Union([$chunk_type]));
         }
 
         return new Union([Type::getListAtomic(Type::getArray())]);
