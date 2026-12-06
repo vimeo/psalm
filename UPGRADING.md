@@ -123,6 +123,8 @@
 - [BC] The keys of `Psalm\Storage\ClassLikeStorage::$template_type_extends_count` and of the internal `$template_extended_offsets` are the lowercase name of the parent class, interface or trait, as the keys of `$template_type_implements_count` and `$template_type_uses_count` already were, instead of its name as written in the `@extends`, `@implements` or `@use` tag.
 - [BC] Class Psalm\Type\Atomic\TKeyedArray can only be created using the new `make` or `makeCallable` factory methods, the constructor was rendered private.  
 
+- [BC] `new Psalm\Type\Atomic\TNamedObject($name, true)` is the late static type of the analysed code (`$this`, `static::class`), bound already (`$is_static_resolved`): a method call no longer binds it to the object the method is called on. Build the `X&static` of a method signature with `(new TNamedObject($name))->setIsStatic(true, false)`.
+
 - [BC] Class Psalm\Type\Atomic\TCallableKeyedArray has been deleted, and replaced with a new `is_callable` flag in Psalm\Type\Atomic\TKeyedArray
 
 - [BC] Class Psalm\Type\Atomic\TCallableInterface has been deleted, use `\Psalm\Type\Atomic::isCallableType()` instead

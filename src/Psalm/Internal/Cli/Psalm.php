@@ -20,6 +20,7 @@ use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -107,6 +108,7 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/../Perf/Collector.php';
+require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
 /**
  * @internal
@@ -174,6 +176,7 @@ final class Psalm
         'alter',
         'review',
         'language-server',
+        'mcp',
         'refactor',
         'shepherd::',
         'no-progress',
@@ -195,6 +198,7 @@ final class Psalm
      */
     public static function run(array $argv): void
     {
+        ProcessGroup::enter();
         CliUtils::checkRuntimeRequirements();
         $argv = CliUtils::chosenByOperator($argv);
         gc_collect_cycles();
@@ -391,6 +395,12 @@ final class Psalm
             self::clearCache($config);
         }
 
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
+
         if (isset($options['consolidate-cache'])) {
             self::consolidateCache($config, $current_dir);
         }
@@ -424,7 +434,6 @@ final class Psalm
             $threads,
             $scanThreads,
             $progress,
-            $plugins,
             $find_references_to,
             $run_taint_analysis,
         );
@@ -711,7 +720,7 @@ final class Psalm
             }
 
             echo 'Created psalm.xml with errorLevel ' . $init_level . ' (1 is the strictest, 8 the most lenient)'
-                . PHP_EOL . 'Run Psalm again to analyze the project' . PHP_EOL;
+                . PHP_EOL . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
             exit(0);
         }
     }
@@ -954,8 +963,27 @@ final class Psalm
         echo 'Created psalm.xml with errorLevel ' . $init_level
             . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
+            . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";
         exit(0);
+    }
+
+    /**
+     * A level above 1 is where a project starts, not where it stays: it only downgrades the issues of the stricter
+     * levels, which are bugs too
+     *
+     * @psalm-pure
+     */
+    public static function getInitLevelNote(int $level): string
+    {
+        if ($level <= 1) {
+            return '';
+        }
+
+        return 'errorLevel ' . $level . ' is where the project starts, not where it should stay: the issues of the'
+            . ' stricter levels are only reported as info (--show-info=true) or not at all, though they are bugs and'
+            . ' possible vulnerabilities too. Fix them, and lower errorLevel by one each time the project passes, until'
+            . ' it is 1.' . PHP_EOL;
     }
 
     private static function initStdoutReportOptions(
@@ -1151,6 +1179,12 @@ final class Psalm
             exit;
         }
 
+        if (isset($options['mcp'])) {
+            require_once __DIR__ . '/Mcp.php';
+            Mcp::run($argv);
+            exit;
+        }
+
         if (isset($options['refactor'])) {
             require_once __DIR__ . '/Refactor.php';
             Refactor::run($argv);
@@ -1199,6 +1233,7 @@ final class Psalm
 
             $config = Config::getInstance();
             $config->setComposerClassLoader($autoloaders);
+            CliUtils::initCachePhpVersion($options, $config);
         } else {
             $config = ProjectBootstrap::loadConfig(
                 $path_to_config,
@@ -1585,6 +1620,9 @@ final class Psalm
 
             --language-server
                 Run Psalm Language Server
+
+            --mcp
+                Run the MCP server for AI agents (see psalm-mcp --help)
 
         HELP;
         // phpcs:enable

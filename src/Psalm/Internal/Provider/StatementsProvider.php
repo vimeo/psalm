@@ -108,6 +108,14 @@ final class StatementsProvider
     }
 
     /**
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->evictStatements($file_path);
+    }
+
+    /**
      * @return list<Stmt>
      */
     public function getStatementsForFile(
@@ -115,6 +123,7 @@ final class StatementsProvider
         int $analysis_php_version_id,
         bool $do_diff,
         ?Progress $progress = null,
+        bool $is_stub_file = false,
     ): array {
         unset($this->errors[$file_path]);
 
@@ -126,8 +135,10 @@ final class StatementsProvider
 
         $config = Config::getInstance();
 
+        // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
-            || (!$config->isInProjectDirs($file_path)
+            || (!$is_stub_file
+                && !$config->isInProjectDirs($file_path)
                 && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
         ) {
             // ProjectAnalyzer::getMethodMutations() asks for the same vendor parent classes over and over. Without a
@@ -206,6 +217,13 @@ final class StatementsProvider
             $existing_statements_copy = null;
 
             if ($existing_statements !== null
+                && $existing_file_contents !== null
+                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
+            ) {
+                Perf\Collector::cap('parser.partial_reparse_size');
+            }
+
+            if ($existing_statements !== null
                 && $existing_file_contents  !== null
                 && abs(strlen($existing_file_contents) - strlen($file_contents)) < 5_000
             ) {
@@ -218,6 +236,7 @@ final class StatementsProvider
                     /** @var list<PhpParser\Node\Stmt> */
                     $existing_statements_copy = $traverser->traverse($existing_statements);
                 } else {
+                    Perf\Collector::cap('parser.partial_reparse_changes');
                     $file_changes = null;
                 }
             }

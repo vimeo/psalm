@@ -28,9 +28,6 @@ final class IntersectedTemplateNarrower extends MutableTypeVisitor
     ) {
     }
 
-    /**
-     * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
-     */
     #[Override]
     protected function enterNode(TypeNode &$type): ?int
     {

@@ -1297,14 +1297,14 @@ class SplObjectStorage implements Countable, SeekableIterator, Serializable, Arr
      * Unserializes a storage from its string representation
      * @link https://php.net/manual/en/splobjectstorage.unserialize.php
      *
-     * @param string $serialized The serialized representation of a storage.
+     * @param string $data The serialized representation of a storage.
      * @return void
      *
      * @since 5.2.2
      *
      * @psalm-impure
      */
-    public function unserialize($serialized) {}
+    public function unserialize($data) {}
 
     /**
      * Serializes the storage

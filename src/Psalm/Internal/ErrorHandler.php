@@ -55,7 +55,8 @@ final class ErrorHandler
     }
 
     /**
-     * @psalm-suppress UnusedConstructor added to prevent instantiations
+     * Prevents instantiations
+     *
      * @psalm-mutation-free
      */
     private function __construct()

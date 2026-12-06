@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use PhpParser\Node\Expr\BinaryOp;
+use Psalm\Internal\Perf;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
@@ -35,9 +36,10 @@ final class IntMask
     private const MAX_LITERAL_PAIRS = 256;
 
     /**
-     * Above this many bits, the sets of a mask's bits are not listed one by one.
+     * Above this many bits, the sets of a mask's bits are not listed one by one: enough for the
+     * 9 bits of capability sets.
      */
-    private const MAX_LITERAL_BITS = 8;
+    private const MAX_LITERAL_BITS = 9;
 
     /**
      * Whether an atomic type may be an int that is not known literally.
@@ -162,7 +164,13 @@ final class IntMask
      */
     public static function isTooCostlyPairwise(Union $left_type, Union $right_type): bool
     {
-        return count($left_type->getAtomicTypes()) * count($right_type->getAtomicTypes()) > self::MAX_LITERAL_PAIRS;
+        if (count($left_type->getAtomicTypes()) * count($right_type->getAtomicTypes()) > self::MAX_LITERAL_PAIRS) {
+            Perf\Collector::cap('int_mask.literal_pairs');
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -185,6 +193,8 @@ final class IntMask
         }
 
         if (count($single_bits) > self::MAX_LITERAL_BITS) {
+            Perf\Collector::cap('int_mask.literal_bits');
+
             return Type::getInt();
         }
 
