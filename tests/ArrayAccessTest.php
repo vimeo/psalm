@@ -1725,6 +1725,31 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intOffsetOfAShapeDoesNotReadItsStringKeys' => [
+                'code' => '<?php
+                    /** @param array{data: string, 0: int, ...<int, float>} $p */
+                    function intOffset(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /** @param array{data: string, 0: int, ...<array-key, float>} $p */
+                    function stringOffset(array $p, string $s): void {
+                        $v = $p[$s];
+                        /** @psalm-check-type-exact $v = float|int|string */;
+                    }
+
+                    function nestedWriteInALoop(array $p, int $n): void {
+                        $p["data"] = "x";
+                        $i = 0;
+                        while ($n-- > 0) {
+                            $p[$i]["a"] = 1;
+                            $i++;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
             'listReadByARangeOnlyPartlyWithinItsKeysGivesItsValues' => [
                 'code' => '<?php
                     /**

@@ -2680,6 +2680,8 @@ final class ArrayFetchAnalyzer
                     || $in_assignment)
                 && !$union_comparison_results->to_string_cast
             ) {
+                $offset_value_type = self::getValueTypeForOffset($type, $offset_type->freeze());
+
                 if ($replacement_type) {
                     $generic_params = Type::combineUnionTypes(
                         $type->getGenericValueType(),
@@ -2761,12 +2763,12 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $generic_params,
+                        Type::combineUnionTypes($offset_value_type, $replacement_type),
                     );
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $offset_value_type,
                     );
                 }
 
@@ -2792,6 +2794,41 @@ final class ArrayFetchAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The values of the shape an offset that is not a literal may read: an int offset never reads a string key, which
+     * PHP would have made an int key if it were numeric
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function getValueTypeForOffset(TKeyedArray $type, Union $offset_type): Union
+    {
+        if (!$offset_type->isInt()) {
+            return $type->getGenericValueType();
+        }
+
+        $value_type = null;
+
+        foreach ($type->properties as $key => $property) {
+            if (is_int($key)) {
+                $value_type = Type::combineUnionTypes($property, $value_type);
+            }
+        }
+
+        if ($value_type === null && $type->fallback_params === null) {
+            return $type->getGenericValueType();
+        }
+
+        return Type::combineUnionTypes(
+            $type->fallback_params[1] ?? null,
+            $value_type,
+            null,
+            false,
+            true,
+            500,
+            false,
+        );
     }
 
     /**
