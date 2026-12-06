@@ -6,6 +6,7 @@ namespace Psalm\Storage;
 
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -29,10 +30,26 @@ final class EnumCaseStorage implements HasAttributesInterface
         public CodeLocation $stmt_location,
         public bool $deprecated = false,
         public array $attributes = [],
+        /**
+         * The taints of its value (`@psalm-taint-source`)
+         */
+        public int $taint_source_types = 0,
     ) {
     }
 
     public function getValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
+    {
+        try {
+            return $this->resolveValue($classlikes);
+        } catch (CircularReferenceException) {
+            return null;
+        }
+    }
+
+    /**
+     * @throws CircularReferenceException when the value refers back to this case
+     */
+    public function resolveValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
     {
         $case_value = $this->value;
 
