@@ -1807,6 +1807,17 @@ final class TemplateStandinTypeReplacer
             }
         }
 
+        if (!$atomic_types
+            && $as_type
+            && $atomic_type->as_type
+            && $as_type->equals($atomic_type->as_type, false)
+        ) {
+            // a class-string<T> keeps only the first class of a bound like `T as A|B`, so take the bound itself
+            $atomic_types = self::getClassStringsOfBound(
+                $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class] ?? null,
+            );
+        }
+
         $class_string = new TClassString($atomic_type->as, $as_type);
 
         if (!$atomic_types) {
@@ -1814,6 +1825,31 @@ final class TemplateStandinTypeReplacer
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * The class-strings of a bound made of several classes, or none if it is anything else
+     *
+     * @return list<TClassString>
+     * @psalm-pure
+     */
+    private static function getClassStringsOfBound(?Union $bound): array
+    {
+        if ($bound === null || count($bound->getAtomicTypes()) < 2) {
+            return [];
+        }
+
+        $class_strings = [];
+
+        foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
+            if (!$bound_atomic_type instanceof TNamedObject) {
+                return [];
+            }
+
+            $class_strings[] = new TClassString($bound_atomic_type->value, $bound_atomic_type);
+        }
+
+        return $class_strings;
     }
 
     /**
