@@ -5243,6 +5243,58 @@ final class AssertAnnotationTest extends TestCase
                         $either->isLeft() ? testLeft($either) : testRight($either);
                     }',
             ],
+            'negatedInstanceofClosedInheritanceTooFewTemplateParams' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @psalm-inheritors A|B
+                     */
+                    interface I {}
+                    /** @implements I<int, string> */
+                    final class A implements I {}
+                    /** @implements I<int, string> */
+                    final class B implements I {}
+
+                    /** @param I<int> $x */
+                    function f(I $x): void {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'negatedInstanceofClosedInheritanceTooFewTemplateParamsUsesAsType' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @psalm-inheritors A<T, U> | B<T, U>
+                     */
+                    interface I {}
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @implements I<T, U>
+                     */
+                    final class A implements I {}
+                    /**
+                     * @template-covariant T
+                     * @template-covariant U of string
+                     * @implements I<T, U>
+                     */
+                    final class B implements I {}
+
+                    /** @param I<int> $x */
+                    function f(I $x): void {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B<int, string> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
+            ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
                     /**
