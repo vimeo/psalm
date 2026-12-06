@@ -331,6 +331,7 @@ final class TemplateStandinTypeReplacer
      * arguments (`Box` for `T of Box<U>`), or null when the bound is not made of classes
      *
      * @return ?non-empty-list<TClassString>
+     * @psalm-capabilities read-props
      */
     private static function getBoundClassStrings(
         TTemplateParamClass $atomic_type,
