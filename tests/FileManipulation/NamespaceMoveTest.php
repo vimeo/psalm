@@ -193,6 +193,19 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Foo',
                 ],
             ],
+            'moveClassIntoGlobalNamespaceWithACommentBeforeTheSemicolon' => [
+                'input' => '<?php
+                    namespace Ns /* namespace */;
+
+                    class A {}',
+                'output' => '<?php
+                    
+
+                    class Foo {}',
+                'migrations' => [
+                    'Ns\A' => 'Foo',
+                ],
+            ],
             'moveClassIntoGlobalNamespaceFromBracedNamespace' => [
                 'input' => '<?php
                     namespace Ns {

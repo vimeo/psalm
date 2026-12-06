@@ -130,7 +130,6 @@ use function reset;
 use function str_replace;
 use function strlen;
 use function strpos;
-use function strripos;
 use function strtolower;
 use function substr;
 use function substr_count;
@@ -334,32 +333,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     if ($storage->namespace_name_location) {
                         $bounds = $storage->namespace_name_location->getSelectionBounds();
 
-                        if ($destination_ns === ''
-                            && preg_match(
-                                '/\G\s*;/',
-                                $codebase->getFileContents($this->getFilePath()),
-                                $semicolon,
-                                0,
-                                $bounds[1],
-                            )
-                        ) {
-                            // the global namespace has no "namespace X;" statement
-                            $keyword_pos = (int) strripos(
-                                substr($codebase->getFileContents($this->getFilePath()), 0, $bounds[0]),
-                                'namespace',
-                            );
-                            $file_manipulations = [
-                                new FileManipulation($keyword_pos, $bounds[1] + strlen($semicolon[0]), ''),
-                            ];
-                        } else {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    $bounds[0],
-                                    $bounds[1],
-                                    $destination_ns,
-                                ),
-                            ];
-                        }
+                        $file_manipulations = [
+                            $this->getNamespaceMoveManipulation($bounds, $destination_ns),
+                        ];
 
                         FileManipulationBuffer::add(
                             $this->getFilePath(),
@@ -1353,6 +1329,45 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }
+    }
+
+    /**
+     * @param array{int, int} $bounds
+     */
+    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
+    {
+        if ($destination_ns === '') {
+            $file_path = $this->getFilePath();
+            $codebase = $this->getCodebase();
+
+            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
+                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                    || !$stmt->name
+                    || $stmt->name->getStartFilePos() !== $bounds[0]
+                ) {
+                    continue;
+                }
+
+                // the global namespace has no "namespace X;" statement
+                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
+                    && preg_match(
+                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
+                        $codebase->getFileContents($file_path),
+                        $semicolon,
+                        0,
+                        $bounds[1],
+                    )
+                ) {
+                    return new FileManipulation(
+                        $stmt->getStartFilePos(),
+                        $bounds[1] + strlen($semicolon[0]),
+                        '',
+                    );
+                }
+            }
+        }
+
+        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
     }
 
     /**
