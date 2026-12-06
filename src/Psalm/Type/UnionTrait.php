@@ -875,7 +875,8 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isNullable()) {
+            // a template intersected with a class is an object, whatever its bound allows
+            if ($type instanceof TTemplateParam && !$type->extra_types && $type->as->isNullable()) {
                 return true;
             }
         }
@@ -893,7 +894,8 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isFalsable()) {
+            // a template intersected with a class is an object, whatever its bound allows
+            if ($type instanceof TTemplateParam && !$type->extra_types && $type->as->isFalsable()) {
                 return true;
             }
         }
