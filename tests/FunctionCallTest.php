@@ -5117,17 +5117,16 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $next = false|int */
                     }',
             ],
-            'countOfAnObjectIsNotRemembered' => [
+            'callGivenAnObjectIsNotRemembered' => [
                 'code' => '<?php
-                    /** @param ArrayObject<int, int> $list */
-                    function clear(ArrayObject $list): void {
-                        if (count($list) === 0) {
+                    function fill(stdClass $object): void {
+                        if (get_object_vars($object) !== []) {
                             return;
                         }
 
-                        $list->exchangeArray([]);
+                        $object->name = "x";
 
-                        if (count($list) === 0) {
+                        if (get_object_vars($object) === []) {
                             echo "empty";
                         }
                     }',
@@ -6296,6 +6295,47 @@ final class FunctionCallTest extends TestCase
                         $found = is_int(strpos($haystack, $needle));
                         $haystack = strrev($haystack);
                         if ($found) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedAfterAStoredConditionAndCalledAgain' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $found = is_int(strpos($haystack, $needle));
+                        $haystack = strrev($haystack);
+                        $position = strpos($haystack, $needle);
+                        if ($found) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return $position === false ? 0 : 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInAStoredCondition' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $found = is_int(strpos($haystack, $needle)) && ($haystack = strrev($haystack)) !== "";
+                        if ($found) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheLeftOperandOfAnAnd' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, bool $change): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        if (($haystack = strrev($haystack)) !== "" && $change) {
                             return strpos($haystack, $needle) - 1;
                         }
 
