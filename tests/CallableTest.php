@@ -449,6 +449,13 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'intKeyedGenericArrayOfStringsCanBeIdenticalToACallable' => [
+                'code' => '<?php
+                    /** @param array<int, string> $names */
+                    function f(array $names, callable $c): bool {
+                        return $names === $c;
+                    }',
+            ],
             'literalArraysOfAnExistingMethodAreCallableArrays' => [
                 'code' => '<?php
                     final class Foo {
@@ -6164,6 +6171,14 @@ final class CallableTest extends TestCase
                         run($options);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'stringKeyedGenericArrayCannotBeIdenticalToACallable' => [
+                'code' => '<?php
+                    /** @param array<string, string> $headers */
+                    function f(array $headers, callable $c): bool {
+                        return $headers === $c;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
             ],
             'intKeyedGenericArrayOfStringsIsCoercedToCallableArgument' => [
                 'code' => '<?php
