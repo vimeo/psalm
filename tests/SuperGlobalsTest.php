@@ -48,6 +48,7 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
             'assertions' => [],
+            'ignored_issues' => ['DeprecatedSyntax'],
         ];
 
         yield 'COOKIE keys can be ints' => [
@@ -88,6 +89,54 @@ final class SuperGlobalsTest extends TestCase
             ',
             'assertions' => [
                 '$time===' => 'int<1, max>|null',
+            ],
+        ];
+
+        yield 'SERVER keys that are empty in CLI are possibly undefined strings' => [
+            'code' => '<?php
+                $document_root = $_SERVER["DOCUMENT_ROOT"] ?? null;
+                $script_filename = $_SERVER["SCRIPT_FILENAME"] ?? null;
+                $path_translated = $_SERVER["PATH_TRANSLATED"] ?? null;
+                $env_document_root = $_ENV["DOCUMENT_ROOT"] ?? null;
+            ',
+            'assertions' => [
+                '$document_root===' => 'null|string',
+                '$script_filename===' => 'null|string',
+                '$path_translated===' => 'null|string',
+                '$env_document_root===' => 'null|string',
+            ],
+        ];
+
+        yield 'SERVER keys the client or the environment may leave empty are strings' => [
+            'code' => '<?php
+                $referer = $_SERVER["HTTP_REFERER"] ?? null;
+                $agent = $_SERVER["HTTP_USER_AGENT"] ?? null;
+                $auth_user = $_SERVER["PHP_AUTH_USER"] ?? null;
+                $home = $_SERVER["HOME"] ?? null;
+                $env_home = $_ENV["HOME"] ?? null;
+                $path = $_SERVER["PATH"] ?? null;
+                $user = $_SERVER["USER"] ?? null;
+                $referer === "";
+            ',
+            'assertions' => [
+                '$referer===' => 'null|string',
+                '$agent===' => 'null|string',
+                '$auth_user===' => 'null|string',
+                '$home===' => 'null|string',
+                '$env_home===' => 'null|string',
+                '$path===' => 'null|string',
+                '$user===' => 'null|string',
+            ],
+        ];
+
+        yield 'ENV entries are the environment, not the server' => [
+            'code' => '<?php
+                $addr = $_ENV["REMOTE_ADDR"] ?? null;
+                $time = $_ENV["REQUEST_TIME"] ?? null;
+            ',
+            'assertions' => [
+                '$addr===' => 'null|string',
+                '$time===' => 'null|string',
             ],
         ];
 
@@ -206,6 +255,72 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
         ];
+
+        yield 'superGlobalAssignedInAnIfOnlyKeepsItsDefaultType' => [
+            'code' => '<?php
+                function f(): void {
+                    if (rand(0, 1)) {
+                        $_SESSION = ["a" => 1];
+                    }
+
+                    $session = $_SESSION;
+                    /** @psalm-check-type-exact $session = array<non-empty-string, mixed> */;
+                }
+            ',
+        ];
+
+        yield 'superGlobalAssignedInATryOnlyKeepsItsDefaultType' => [
+            'code' => '<?php
+                function f(): void {
+                    try {
+                        $_SESSION = ["a" => 1];
+                    } catch (Exception) {
+                    }
+
+                    $session = $_SESSION;
+                    /** @psalm-check-type-exact $session = array<non-empty-string, mixed> */;
+                }
+            ',
+        ];
+
+        yield 'superGlobalAssignedInALoopOnlyKeepsItsDefaultType' => [
+            'code' => '<?php
+                function f(int $n): void {
+                    while ($n-- > 0) {
+                        $_SESSION = ["a" => 1];
+                    }
+
+                    $session = $_SESSION;
+                    /** @psalm-check-type-exact $session = array<non-empty-string, mixed> */;
+                }
+            ',
+        ];
+
+        yield 'superGlobalAssignedOnEveryPathHasTheAssignedType' => [
+            'code' => '<?php
+                function f(): void {
+                    if (rand(0, 1)) {
+                        $_SESSION = ["a" => 1];
+                    } else {
+                        $_SESSION = ["a" => 2];
+                    }
+
+                    $session = $_SESSION;
+                    /** @psalm-check-type-exact $session = array{a: 1|2} */;
+                }
+            ',
+        ];
+
+        yield 'superGlobalAssignedUnconditionallyHasTheAssignedType' => [
+            'code' => '<?php
+                function f(): void {
+                    $_SESSION = ["a" => 1];
+
+                    $session = $_SESSION;
+                    /** @psalm-check-type-exact $session = array{a: 1} */;
+                }
+            ',
+        ];
     }
 
     /**
@@ -222,6 +337,7 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
             'error_message' => 'InvalidReturnStatement',
+            'error_levels' => ['DeprecatedSyntax'],
         ];
 
         yield 'aCopyOfHttpResponseHeaderIsPossiblyUndefined' => [
@@ -232,6 +348,7 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
             'error_message' => 'PossiblyUndefinedVariable',
+            'error_levels' => ['DeprecatedSyntax'],
         ];
 
         yield 'superGlobalPassedByReferenceKeepsItsType' => [
@@ -270,6 +387,15 @@ final class SuperGlobalsTest extends TestCase
                 echo $_SERVER["REQUEST_TIME"];
             ',
             'error_message' => 'REQUEST_TIME?: int<1, max',
+        ];
+
+        yield 'ENV HOME is possibly undefined' => [
+            'code' => '<?php
+                function home(): string {
+                    return $_ENV["HOME"];
+                }
+            ',
+            'error_message' => 'PossiblyUndefinedArrayOffset',
         ];
     }
 }

@@ -129,6 +129,197 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function created(?Bag $x): void {
+                        $has = $x !== null;
+                        $reader = function () use (&$x): void {
+                            echo $x !== null ? 1 : 0;
+                        };
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }
+
+                    function called(?Bag $x): void {
+                        $has = $x !== null;
+                        $reader = function () use (&$x): void {
+                            echo $x !== null ? 1 : 0;
+                        };
+                        $reader();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
+            'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
+                'code' => '<?php
+                    interface Item {}
+                    interface TaggedItem extends Item {
+                        public function tag(string $t): void;
+                    }
+                    interface Cache {
+                        /** @param (callable(Item):mixed)|(callable(TaggedItem):mixed) $callback */
+                        public function fetch(callable $callback): mixed;
+                    }
+                    interface TaggedCache {
+                        /** @param callable(TaggedItem):mixed $callback */
+                        public function fetch(callable $callback): mixed;
+                    }
+
+                    function useCache(Cache|TaggedCache $cache): void {
+                        $cache->fetch(function (TaggedItem $item): int {
+                            $item->tag("t");
+                            return 1;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
+                'code' => '<?php
+                    class Foo {
+                        public function self(): static {
+                            return $this;
+                        }
+
+                        public function test(): void {
+                            $a = box(Closure::fromCallable([$this, "self"])())->same()->same();
+                            /** @psalm-check-type-exact $a = Box<Foo&static> */;
+
+                            $b = box($this->self(...)())->same()->same();
+                            /** @psalm-check-type-exact $b = Box<Foo&static> */;
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureFromAnAssertionOfAClassStringIsAClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @psalm-assert T $value
+                     */
+                    function assertInstanceOf(mixed $value, string $class): void {
+                        if (!$value instanceof $class) {
+                            throw new InvalidArgumentException();
+                        }
+                    }
+
+                    function makesClosure(mixed $thing): Closure {
+                        assertInstanceOf($thing, Closure::class);
+
+                        return $thing;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureFromAnAssertionOfAClassStringIsAClosureAsAnArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @psalm-assert T $value
+                     */
+                    function assertInstanceOf(mixed $value, string $class): void {
+                        if (!$value instanceof $class) {
+                            throw new InvalidArgumentException();
+                        }
+                    }
+
+                    function takesClosure(Closure $c): void {}
+                    function takesObj(object $o): void {}
+
+                    function f(mixed $t): void {
+                        assertInstanceOf($t, Closure::class);
+                        takesClosure($t);
+                        takesObj($t);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAnInterfaceExcludesTheFinalClosure' => [
+                'code' => '<?php
+                    interface K {}
+                    /** @return K|Closure */
+                    function getC() {
+                        return function (): void {};
+                    }
+                    $c = getC();
+                    if ($c instanceof K) {
+                        $d = $c;
+                    } else {
+                        $d = null;
+                    }',
+                'assertions' => [
+                    '$d===' => 'K|null',
+                ],
+            ],
+            'closureGetCurrentSinceEightFive' => [
+                'code' => '<?php
+                    $fib = static function (int $n): int {
+                        $self = Closure::getCurrent();
+                        return $n < 2 ? $n : $self($n - 1) + $self($n - 2);
+                    };
+                    $result = $fib(10);',
+                'assertions' => [
+                    '$result' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'theCurrentClosureHasItsSignature' => [
+                'code' => '<?php
+                    $factorial = function (int $n): int {
+                        $self = Closure::getCurrent();
+                        return $n <= 1 ? 1 : $n * $self($n - 1);
+                    };
+                    $double = fn (int $n): int => $n > 0 ? Closure::getCurrent()($n - 1) + 2 : 0;
+                    $outer = function (): string {
+                        $inner = function (string $s): string {
+                            return Closure::getCurrent()("x") . $s;
+                        };
+                        return $inner("y");
+                    };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'staticCallOfAMethodNewerThanTheRuntime' => [
+                'code' => '<?php
+                    $date = DateTime::createFromTimestamp(1);',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.4',
+            ],
             'closureFallingOffItsEndReturnsNull' => [
                 'code' => '<?php
                     $f = function(int $x) {
@@ -306,7 +497,7 @@ final class ClosureTest extends TestCase
                     };
                     $r = $f(1);',
                 'assertions' => [
-                    '$r===' => 'Generator[pure]<int, 1, mixed, void>',
+                    '$r===' => 'Generator[pure]<int, 1, mixed, null>',
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
@@ -644,6 +835,32 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCapturedDocblockBoolOfAShapeIsNotItsCaptureTimeLiteral' => [
+                'code' => '<?php
+                    /** @param array{a: false} $flags */
+                    function f(array $flags): void {
+                        $callback = function () use (&$flags): void {
+                            if ($flags["a"]) {
+                                echo "set";
+                            }
+                        };
+                        $flags["a"] = true;
+                        $callback();
+                    }',
+            ],
+            'byRefCapturedDocblockFalseOfAGenericArrayIsNotItsCaptureTimeLiteral' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function f(array $env): void {
+                        $callback = function () use (&$env): void {
+                            if (($env["k"] ?? null) === true) {
+                                echo "set";
+                            }
+                        };
+                        $env["k"] = true;
+                        $callback();
+                    }',
+            ],
             'byRefCapturedArrayShapeKeepsItsLiteralsInTheEnclosingScope' => [
                 'code' => '<?php
                     $state = ["k" => "idle"];
@@ -653,6 +870,135 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$state===' => "array{k: 'idle'}",
                 ],
+            ],
+            'calledClosureWritesAByRefCaptureAssignedAfterItWasCreated' => [
+                'code' => '<?php
+                    $set = function (int $value) use (&$total): void {
+                        $total = $value;
+                    };
+                    $total = 0;
+                    $set(5);
+
+                    $seen = [0];
+                    $add = function (int $id) use (&$seen): void {
+                        $seen[] = $id;
+                    };
+                    $seen = [];
+                    array_map($add, [1, 2]);',
+                'assertions' => [
+                    '$total===' => 'int',
+                    '$seen===' => 'list{0?: int, 1?: int, ...<int>}',
+                ],
+            ],
+            'calledClosureLeavesAByRefCaptureItOnlyReadsAsAssigned' => [
+                'code' => '<?php
+                    $get = function () use (&$total): int {
+                        return (int) $total;
+                    };
+                    $total = 0;
+                    $get();',
+                'assertions' => [
+                    '$total===' => '0',
+                ],
+            ],
+            'calledClosureKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureKeepsTheTrueAndFalseOfADeclaredShapeItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array{a: false, b: true, c: string} $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["c"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array{a: false, b: true, c: string} */
+                    }',
+            ],
+            'calledClosureWidensTheFalseOfAnArrayLiteralItWritesAnElementOf' => [
+                'code' => '<?php
+                    $env = ["a" => false];
+                    $f = static function () use (&$env): void {
+                        $env["b"] = "x";
+                    };
+                    $env["a"] = true;
+                    $f();
+                    /** @psalm-check-type $env = array{a: bool, b: string}|array{a: true, b?: string} */',
+            ],
+            'calledClosureKeepsTheStringLiteralsOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, "a"|"b"> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "a";
+                        };
+                        $f();
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, "a"|"b"> */
+                    }',
+            ],
+            'calledClosureKeepsTheFalseOfADeclaredUnionItWritesOnSomePaths' => [
+                'code' => '<?php
+                    /** @param false|string $x */
+                    function run($x): void {
+                        $f = static function () use (&$x): void {
+                            if (rand(0, 1)) {
+                                $x = "y";
+                            }
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $x = false|string */
+                    }',
+            ],
+            'closurePassedAsACallableKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function (int $i) use (&$env): void {
+                            $env["k"] = (string) $i;
+                        };
+                        array_map($f, [1, 2]);
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureWidensItsWritesWhenAnotherByRefCaptureWasAssignedSinceItWasCreated' => [
+                'code' => '<?php
+                    /** @param array<string, "a"|"b"> $env */
+                    function run(array $env, string $source): void {
+                        $value = "a";
+                        $f = static function () use (&$env, &$value): void {
+                            $env["k"] = $value;
+                        };
+                        $value = $source;
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, string> */
+                    }',
+            ],
+            'calledClosureWidensItsWritesWhenAPropertyOfACaptureWasNarrowedWhereItWasCreated' => [
+                'code' => '<?php
+                    final class State {
+                        public int $code = 0;
+                    }
+
+                    function run(State $state): void {
+                        $out = 0;
+                        if ($state->code === 5) {
+                            $f = static function () use (&$state, &$out): void {
+                                $out = $state->code;
+                            };
+                            $state->code = 7;
+                            $f();
+                            /** @psalm-check-type-exact $out = int */
+                        }
+                    }',
             ],
             'closureByRefWriteInABranchBeforeAReturnIsKept' => [
                 'code' => '<?php
@@ -1122,7 +1468,7 @@ final class ClosureTest extends TestCase
 
                     function a(string $arg): int {
                         $v = function() use (&$arg): void {
-                            if (is_integer($arg)) {
+                            if (is_int($arg)) {
                                 echo $arg;
                             }
                             if (random_bytes(1)) {
@@ -2263,6 +2609,9 @@ final class ClosureTest extends TestCase
                     function takesIntToHolder(\Closure $_): void {}
 
                     takesIntToHolder(C::create(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'FirstClassCallable:WithArrayMap' => [
                 'code' => '<?php
@@ -2367,7 +2716,7 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$has===' => 'Closure[impure](string):Builder<Model>',
                     '$save===' => 'Closure[impure](Model):void',
-                    '$filter===' => 'Closure[impure]():Collection<int>&static',
+                    '$filter===' => 'Closure[impure]():Collection<int>',
                     '$final_filter===' => 'Closure[impure]():FinalCollection',
                 ],
                 'ignored_issues' => [],
@@ -2609,7 +2958,7 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$first===' => 'Closure[impure]():string',
                     '$find===' => 'Closure[impure](int):int',
-                    '$fresh===' => 'Closure[impure]():Repository<int>&static',
+                    '$fresh===' => 'Closure[impure]():Repository<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -3026,6 +3375,9 @@ final class ClosureTest extends TestCase
 
                         echo $closure() . $arrow();
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'recursiveClosureCalledThroughItsByReferenceUseHasItsOwnReturnType' => [
                 'code' => '<?php
@@ -3137,7 +3489,7 @@ final class ClosureTest extends TestCase
 
                         $fromCallable = Closure::fromCallable([$c, 'm']);
                         $viaFromCallable = $fromCallable('a');
-                        /** @psalm-check-type-exact $viaFromCallable = bool|int */
+                        /** @psalm-check-type-exact $viaFromCallable = int */
                     }
                     PHP,
                 'assertions' => [],
@@ -3173,7 +3525,7 @@ final class ClosureTest extends TestCase
                     function check(C $c): void {
                         $string = Closure::fromCallable('C::s');
                         $viaString = $string('a');
-                        /** @psalm-check-type-exact $viaString = bool|int */
+                        /** @psalm-check-type-exact $viaString = int */
 
                         $viaArray = run([$c, 'm'], 'a');
                         /** @psalm-check-type-exact $viaArray = bool|int */
@@ -3243,6 +3595,162 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:MethodForwardedToCallResolvesStaticAndClassTemplates' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    abstract class Base {
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public function hello(): string {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @psalm-no-seal-methods
+                     */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @return T */
+                        public function __call(string $name, array $args): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function intBox(): Box {
+                        return new Box(1);
+                    }
+
+                    $viaStatic = (new Child())->x(...)();
+                    $hello = $viaStatic->hello();
+                    $viaTemplate = intBox()->x(...)();',
+                'assertions' => [
+                    '$viaStatic===' => 'Child',
+                    '$hello===' => 'string',
+                    '$viaTemplate===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodForwardedToCallOfAnUnsealedClass' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    final class Dynamic {
+                        public function __call(string $name, array $args): int {
+                            return 1;
+                        }
+
+                        private function hidden(): string {
+                            return "";
+                        }
+                    }
+
+                    $d = new Dynamic();
+                    $missing = $d->missing(...);
+                    $hidden = $d->hidden(...);
+                    $direct = $d->missing(1);
+                    $viaCallable = $missing(1);
+                    $viaHidden = $hidden();',
+                'assertions' => [
+                    '$direct' => 'int',
+                    '$viaCallable' => 'int',
+                    '$viaHidden' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureThatFallsThroughAfterAThrowReturnsVoid' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable():T $f
+                     * @return T
+                     */
+                    function wrap(callable $f): mixed {
+                        return $f();
+                    }
+
+                    $ok = (bool) rand(0, 1);
+                    $f = function () use ($ok): void {
+                        if (!$ok) {
+                            throw new RuntimeException();
+                        }
+                    };
+                    wrap($f);
+                    $after = 1;',
+                'assertions' => [
+                    '$after' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureThatFallsThroughAfterAThrowOrExitIsNotNever' => [
+                'code' => '<?php
+                    $ok = (bool) rand(0, 1);
+                    $declared = function () use ($ok): void {
+                        if (!$ok) {
+                            throw new RuntimeException();
+                        }
+                    };
+                    $inferred = function () use ($ok) {
+                        if (!$ok) {
+                            throw new RuntimeException();
+                        }
+                    };
+                    $exits = function () use ($ok): void {
+                        if (!$ok) {
+                            exit(1);
+                        }
+                    };
+                    $elseBranch = function () use ($ok): void {
+                        if (!$ok) {
+                            throw new RuntimeException();
+                        } else {
+                            echo "x";
+                        }
+                    };
+                    $afterwards = function () use ($ok): void {
+                        if (!$ok) {
+                            throw new RuntimeException();
+                        }
+                        echo "x";
+                    };',
+                'assertions' => [
+                    '$declared' => 'Closure[pure]():void',
+                    '$inferred' => 'Closure[pure]():void',
+                    '$exits' => 'Closure[pure]():void',
+                    '$elseBranch' => 'Closure[io]():void',
+                    '$afterwards' => 'Closure[io]():void',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
+            ],
+            'closureThatAlwaysExitsStaysNever' => [
+                'code' => '<?php
+                    $ok = (bool) rand(0, 1);
+                    $throws = function () { throw new RuntimeException(); };
+                    $both = function () use ($ok) {
+                        if ($ok) {
+                            throw new RuntimeException();
+                        } else {
+                            exit(1);
+                        }
+                    };',
+                'assertions' => [
+                    '$throws' => 'Closure[pure]():never',
+                    '$both' => 'Closure[pure]():never',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
@@ -3253,6 +3761,237 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { nullify($x); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $g = function () use (&$x): void { $x = null; }; $g(); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureUnsettingAnElementOfAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $y */
+                    function f(array $y): void {
+                        $has = isset($y["a"]);
+                        $f = function () use (&$y): void { unset($y["a"]); };
+                        $f();
+                        if ($has) {
+                            echo $y["a"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAByRefCaptureThroughAReferenceDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $y = &$x; $y = null; };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCatchingIntoAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(Bag|Exception $x): void {
+                        $has = $x instanceof Bag;
+                        $f = function () use (&$x): void { try { throw new RuntimeException(); } catch (Exception $x) {} };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureExtractingIntoAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { extract(["x" => null]); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAVariableVariableDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; $$n = null; };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAVariableVariableThroughAByRefArgumentDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; nullify($$n); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureUnsettingAnElementOfAVariableVariableDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; unset($$n["a"]); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureFromAnAssertionIsCoercedToASpecificClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @psalm-assert T $value
+                     */
+                    function assertInstanceOf(mixed $value, string $class): void {
+                        if (!$value instanceof $class) {
+                            throw new InvalidArgumentException();
+                        }
+                    }
+
+                    /** @return Closure(int): int */
+                    function makesClosure(mixed $thing): Closure {
+                        assertInstanceOf($thing, Closure::class);
+
+                        return $thing;
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureIsFinal' => [
+                'code' => '<?php
+                    class C extends Closure {}',
+                'error_message' => 'InvalidExtendClass',
+            ],
+            'closureGetCurrentBeforeEightFive' => [
+                'code' => '<?php
+                    $self = Closure::getCurrent();',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'theCurrentClosureChecksItsArguments' => [
+                'code' => '<?php
+                    $countdown = function (int $n): void {
+                        if ($n > 0) {
+                            Closure::getCurrent()("again");
+                        }
+                    };',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
             'resultOfAClosureFallingOffItsEndIsPossiblyNull' => [
                 'code' => '<?php
                     /** @param list<string> $rows */
@@ -3832,6 +4571,28 @@ final class ClosureTest extends TestCase
                     $length = $closure();
                 ',
                 'error_message' => 'UndefinedMagicMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:UndefinedMagicInstanceMethodOfASealedClassWithAnotherUnsealedOne' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    final class Loose {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    final class Strict {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    $loose = (new Loose())->anything(...);
+                    $strict = (new Strict())->anything(...);
+                ',
+                'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:47 - Magic method Strict::anything does not exist',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -208,6 +208,63 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::$foo' => 'Ns\B::$fooBar',
                 ],
             ],
+            'movePropertyOutOfAClassDeclaredOnOneLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { public static int $foo = 1; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+public static int $fooBar = 1;
+}',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\B::$fooBar',
+                ],
+            ],
+            'movePropertyWithADocblockOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** @var int */ public static $foo = 1; public $p = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  public $p = 2; }
+                    final class B {
+/** @var int */ public static $fooBar = 1;
+}',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\B::$fooBar',
+                ],
+            ],
+            'movePropertyWithATrailingComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A {
+                        public static int $foo = 1; // the foo
+                        public $p = 2;
+                    }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {
+
+                        public $p = 2;
+                    }
+                    final class B {
+                        public static int $fooBar = 1; // the foo
+}',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\B::$fooBar',
+                ],
+            ],
             'moveStaticPropertyFetchedTwice' => [
                 'input' => '<?php
                     namespace Ns;

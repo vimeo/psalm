@@ -16,8 +16,13 @@ use Psalm\Exception\InvalidClasslikeOverrideException;
 use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
+use Psalm\Storage\Capabilities;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+use Psalm\Type;
+use Psalm\Type\Union;
 
 use function array_values;
 use function assert;
@@ -51,7 +56,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         new TestConfig();
     }
 
-    private function getProjectAnalyzerWithConfig(Config $config): ProjectAnalyzer
+    private function getProjectAnalyzerWithConfig(Config $config, string $php_version = '7.4'): ProjectAnalyzer
     {
         $project_analyzer = new ProjectAnalyzer(
             $config,
@@ -62,7 +67,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
         $project_analyzer->initExtraFiles();
         $project_analyzer->initProjectFiles();
-        $project_analyzer->setPhpVersion('7.4', 'tests');
+        $project_analyzer->setPhpVersion($php_version, 'tests');
 
         $config->setIncludeCollector(new IncludeCollector());
         $config->visitComposerAutoloadFiles($project_analyzer, null);
@@ -163,6 +168,17 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
 
         $this->assertSame([], $config->getStubFiles());
+
+        $directory = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR
+            . 'fixtures' . DIRECTORY_SEPARATOR . 'stubs_directory' . DIRECTORY_SEPARATOR;
+
+        $this->assertSame(
+            [
+                $directory . 'nested' . DIRECTORY_SEPARATOR . 'two.php',
+                $directory . 'one.phpstub',
+            ],
+            array_values($config->getPreloadedStubFiles()),
+        );
     }
 
     public function testStubDirectoryMustBeADirectory(): void
@@ -372,6 +388,133 @@ final class StubTest extends DeferredAnalyzerTestCase
         } finally {
             unlink($stub_path);
         }
+    }
+
+    public function testUnannotatedStubbedConstructorWithAnEmptyBodyIsImpure(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('ImpureMethodCall');
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/empty_constructor.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-pure */
+                function make(): StubbedWithEmptyConstructor {
+                    return new StubbedWithEmptyConstructor(1);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStubbedClassHasTheInterfaceMethodsItLeavesOut(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/class_leaving_out_interface_methods.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param StubbedCollection<string> $collection */
+                function read(StubbedCollection $collection): void {
+                    $count = $collection->count();
+                    /** @psalm-check-type-exact $count = int */
+
+                    $first = $collection[0];
+                    /** @psalm-check-type-exact $first = string */
+
+                    $collection[] = "a";
+
+                    foreach ($collection as $key => $value) {
+                        /** @psalm-check-type-exact $key = int */
+                        /** @psalm-check-type-exact $value = string */
+                    }
+                }
+
+                /** @extends StubbedCollection<int> */
+                final class IntCollection extends StubbedCollection {}
+
+                function readInts(IntCollection $collection): void {
+                    $first = $collection[0];
+                    /** @psalm-check-type-exact $first = int */
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStubbedClassChecksTheInterfaceMethodsItLeavesOut(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/class_leaving_out_interface_methods.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param StubbedCollection<string> $collection */
+                function write(StubbedCollection $collection): void {
+                    $collection[] = 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testStubFileClass(): void
@@ -740,6 +883,102 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testPhpStormMetaFunctionOverrideFallsBackToInferredReturnType(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/phpstorm.meta.templated.php" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Foo {}
+
+                /**
+                 * @template T of object
+                 * @param class-string<T> $c
+                 * @return T
+                 */
+                function makeObject(string $c): object {
+                    throw new RuntimeException($c);
+                }
+
+                /**
+                 * @template T
+                 * @param T $a
+                 * @return T
+                 */
+                function pickType($a, int $b = 0) {
+                    return $a;
+                }
+
+                /**
+                 * @template T
+                 * @param T $a
+                 * @return T
+                 */
+                function pickElement($a, array $b = []) {
+                    return $a;
+                }
+
+                /**
+                 * @return ($s is "a" ? int : string)
+                 */
+                function pickConditional(string $s) {
+                    return $s === "a" ? 1 : $s;
+                }
+
+                /** @return class-string<Foo> */
+                function getFooClass(): string {
+                    return Foo::class;
+                }
+
+                $a = makeObject(stdClass::class);
+                $b = makeObject(getFooClass());
+                $c = pickType(new Foo());
+                $d = pickElement(new Foo());
+                $e = pickElement(new Foo(), [1]);
+                $f = ucfirst("object");
+                $g = ucfirst((string) rand(0, 1));
+                $h = pickConditional("a");
+                $i = pickElement(new Foo(), []);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(
+            [
+                '$a===' => 'stdClass',
+                '$b===' => 'Foo',
+                '$c===' => 'Foo',
+                '$d===' => 'Foo',
+                '$e===' => '1',
+                '$f===' => 'stdClass',
+                '$g' => 'string',
+                '$h===' => 'int',
+                '$i===' => 'Foo',
+            ],
+            $context,
+        );
+    }
+
     /** @param array<string, string> $assertions */
     private function assertContextVars(array $assertions, Context $context): void
     {
@@ -956,6 +1195,75 @@ final class StubTest extends DeferredAnalyzerTestCase
                 $a = random_bytes(16);
                 $b = new_random_bytes(16);',
         );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * PHP skips a polyfill of a function it has, so the native signature stays, also where the analysed version
+     * has the function
+     */
+    #[RunInSeparateProcess]
+    public function testPolyfillOfANativeFunctionKeepsTheNativeSignature(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                    autoloader="tests/fixtures/stubs/native_function_polyfill.phpstub"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+            '8.6',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $a = stream_last_errors();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('list<StreamError>', $context->vars_in_scope['$a']->getId());
+    }
+
+    #[RunInSeparateProcess]
+    public function testDeprecatedConstantOfAnAutoloadedFile(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                    autoloader="tests/fixtures/stubs/deprecated_constant.phpstub"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                echo AUTOLOADED_OLD;',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^DeprecatedConstant - .*somefile\\.php:2:22 - Constant AUTOLOADED_OLD is deprecated/');
 
         $this->analyzeFile($file_path, new Context());
     }
@@ -1513,6 +1821,8 @@ final class StubTest extends DeferredAnalyzerTestCase
             ),
         );
         $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        // the config comes from Psalm's own composer.json, which doesn't declare the extensions of these stubs
+        $this->project_analyzer->getConfig()->declared_extensions = null;
     }
 
     public function testStubPropertyDocblockTypeWinsOverPropertyMap(): void
@@ -1896,6 +2206,108 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    private function analyzeWithPartialUserlandStubs(string $code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/partial_userland_classes.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+            '8.0',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Foo;
+
+                interface PartiallyStubbedInterface {
+                    /** @param array<string, mixed> $context */
+                    public function denormalize(mixed $data, array $context = []): mixed;
+
+                    /** @param array<string, mixed> $context */
+                    public function supportsDenormalization(mixed $data, array $context = []): bool;
+                }
+
+                class PartiallyStubbedResponse {
+                    public function setContent(?string $content): void {}
+
+                    public function setStatus(int|string $code): void {}
+
+                    /** @param array<string, mixed> $headers */
+                    public function setHeaders(array $headers): void {}
+                }
+                ' . $code,
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testWiderParamOfAnInterfaceMethodLeftOutOfAStub(): void
+    {
+        $this->analyzeWithPartialUserlandStubs('
+            final class Denormalizer implements PartiallyStubbedInterface {
+                public function denormalize(mixed $data, array $context = []): mixed {
+                    return null;
+                }
+
+                public function supportsDenormalization(mixed $data, array $context = []): bool {
+                    return true;
+                }
+            }');
+    }
+
+    public function testWiderParamOfAMethodLeftOutOfAStub(): void
+    {
+        $this->analyzeWithPartialUserlandStubs('
+            final class Response extends PartiallyStubbedResponse {
+                public function setContent(mixed $content): void {}
+            }');
+    }
+
+    public function testWiderParamOfAStubbedMethod(): void
+    {
+        $this->analyzeWithPartialUserlandStubs('
+            final class Response extends PartiallyStubbedResponse {
+                public function setHeaders(array $headers): void {}
+            }');
+    }
+
+    public function testNarrowerParamOfAMethodLeftOutOfAStub(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MethodSignatureMismatch');
+
+        $this->analyzeWithPartialUserlandStubs('
+            final class Response extends PartiallyStubbedResponse {
+                public function setStatus(int $code): void {}
+            }');
+    }
+
+    public function testFloatParamOverridingAnIntParamLeftOutOfAStub(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MethodSignatureMismatch');
+
+        $this->analyzeWithPartialUserlandStubs('
+            final class Response extends PartiallyStubbedResponse {
+                public function setStatus(float|string $code): void {}
+            }');
+    }
+
     public function testStubbedMethodWithConditionalReturnOverridingSource(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2127,6 +2539,126 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         $this->project_analyzer->consolidateAnalyzedData();
+    }
+
+    public function testStubWithoutConstructorKeepsTheInheritedConstructor(): void
+    {
+        $this->analyzeChildOfClassStubbedWithoutConstructor(
+            '<?php
+                namespace App;
+
+                final class MyRequest extends \Vendor\Request {
+                    /** @var \Closure */
+                    protected $resolver;
+                }',
+        );
+    }
+
+    public function testStubWithoutConstructorKeepsThePropertiesTheRealConstructorInitializes(): void
+    {
+        $this->analyzeChildOfClassStubbedWithoutConstructor(
+            '<?php
+                namespace App;
+
+                final class MyRequest extends \Vendor\Request {}',
+        );
+    }
+
+    public function testConstructorOfStubbedAncestorCalledByItsName(): void
+    {
+        $this->analyzeChildOfClassStubbedWithoutConstructor(
+            '<?php
+                namespace App;
+
+                final class MyRequest extends \Vendor\Request {
+                    public string $own;
+
+                    public function __construct() {
+                        \Vendor\Request::__construct();
+                        $this->own = "";
+                    }
+                }',
+        );
+    }
+
+    public function testStubOfBuiltinClassWithoutConstructorKeepsMissingConstructor(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingConstructor');
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/partial_builtin_class.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class MyDateTime extends DateTime {
+                    public string $foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    private function analyzeChildOfClassStubbedWithoutConstructor(string $code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/class_without_constructor.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        // stubs only override classes declared outside the project directories
+        $this->addFile(
+            (string) getcwd() . '/vendor/Request.php',
+            '<?php
+                namespace Vendor;
+
+                class Request {
+                    public string $real;
+                    public string $query;
+
+                    public function __construct() {
+                        $this->real = "";
+                        $this->query = "";
+                    }
+                }',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testStubOverridingMissingClass(): void
@@ -2407,6 +2939,139 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    /**
+     * The project is scanned before the stubs: a class implementing an interface of a stub is populated again once the
+     * stub declares it, and takes the sinks of its methods
+     */
+    public function testProjectClassImplementingAStubInterfaceTakesItsSinks(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:9');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                final class LocalRunner implements StubRunner {
+                    public function run(string $command): void {}
+                }
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    // via the class, whose method declares no sink of its own
+                    (new LocalRunner())->run($command);
+                }',
+        );
+    }
+
+    public function testProjectClassImplementingAProjectInterfaceExtendingAStubInterfaceTakesItsSinks(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:10');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                interface NamedRunner extends StubRunner {}
+                final class Named implements NamedRunner {
+                    public function run(string $command): void {}
+                }
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    // the class was populated from the interface before the stub declared its parent
+                    (new Named())->run($command);
+                }',
+        );
+    }
+
+    public function testProjectClassUsingAStubTraitTakesItsMethods(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:6');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                final class UsesTrait { use StubRunsCommands; }
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    (new UsesTrait())->exec($command);
+                }',
+        );
+    }
+
+    public function testProjectClassExtendingAClassUsingAStubTraitTakesItsMethods(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:7');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                class UsesTrait { use StubRunsCommands; }
+                final class Child extends UsesTrait {}
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    (new Child())->exec($command);
+                }',
+        );
+    }
+
+    public function testProjectClassUsingATraitUsingAStubTraitTakesItsMethods(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:7');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                trait RunsCommands { use StubRunsCommands; }
+                final class UsesTrait { use RunsCommands; }
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    (new UsesTrait())->exec($command);
+                }',
+        );
+    }
+
+    public function testProjectClassOfAStubInterfaceOrTraitWithoutInput(): void
+    {
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                final class LocalRunner implements StubRunner {
+                    public function run(string $command): void {}
+                }
+                final class UsesTrait { use StubRunsCommands; }
+
+                (new LocalRunner())->run("ls");
+                (new UsesTrait())->exec("ls");',
+        );
+    }
+
+    private function analyzeWithInterfaceAndTraitStub(string $code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/interface_and_trait_with_sinks.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src/somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+    }
+
     private function analyzeWithRedeclaredStubMethod(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2432,6 +3097,219 @@ final class StubTest extends DeferredAnalyzerTestCase
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src/somefile.php';
         $this->addFile($file_path, $code);
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStubReturnReplacesTheReturnThisOfTheScannedMethod(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->using(stdClass::class);');
+
+        $this->assertContextVars(
+            ['$x===' => 'StubbedRelation<int|stdClass>', '$r===' => 'StubbedRelation<stdClass>'],
+            $context,
+        );
+    }
+
+    public function testReturnTypeProviderAnswersForAStubbedMethodThatReturnedThis(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods(
+            '$x = $r->using(stdClass::class);',
+            Type::getInt(),
+        );
+
+        $this->assertContextVars(['$x===' => 'int'], $context);
+    }
+
+    public function testLaterStubReturnReplacesTheReturnThisOfAnEarlierStub(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->usingTwice(stdClass::class);');
+
+        $this->assertContextVars(['$x===' => 'StubbedRelation<int|stdClass>'], $context);
+    }
+
+    public function testStubReturnReplacesTheReturnThisTheScannedBodyProves(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->with(1.5);');
+
+        $this->assertContextVars(['$x===' => 'StubbedRelation<int>'], $context);
+    }
+
+    public function testOverrideOfAStubbedMethodNoLongerReturningThisMayReturnAnotherObject(): void
+    {
+        $this->analyzeWithStubsRedeclaringReceiverMethods(
+            '/** @extends StubbedRelation<int> */
+            final class CopyingRelation extends StubbedRelation
+            {
+                public function chain()
+                {
+                    return new self();
+                }
+            }',
+        );
+    }
+
+    public function testStubKeepsItsOwnReturnThisAndThisOut(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->usingKept(stdClass::class);');
+
+        $this->assertContextVars(
+            ['$x===' => 'StubbedRelation<float|stdClass>', '$r===' => 'StubbedRelation<float|stdClass>'],
+            $context,
+        );
+    }
+
+    public function testStubWithoutReturnTypeKeepsTheReturnThisOfTheScannedMethod(): void
+    {
+        $this->analyzeWithStubsRedeclaringReceiverMethods(
+            '/** @extends StubbedRelation<int> */
+            final class ChainingRelation extends StubbedRelation
+            {
+                /** @psalm-external-mutation-free */
+                public function setTwice(): void
+                {
+                    $this->setA(1)->setA(2);
+                }
+            }',
+        );
+    }
+
+    public function testStubReturnReplacesTheOverloadsOfTheScannedMethod(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->pick(1);');
+
+        $this->assertContextVars(['$x===' => 'float'], $context);
+    }
+
+    public function testStubOverloadsReplaceTheOverloadsOfTheScannedMethod(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->pickOwn(1);');
+
+        $this->assertContextVars(['$x===' => 'bool'], $context);
+    }
+
+    public function testStubWithoutReturnTypeKeepsTheOverloadsOfTheScannedMethod(): void
+    {
+        $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->pickKept(1);');
+
+        $this->assertContextVars(['$x===' => 'int'], $context);
+    }
+
+    /**
+     * Analyzes `$code` after a `StubbedRelation<string> $r`, with a scanned `StubbedRelation` redeclared by two stubs
+     */
+    private function analyzeWithStubsRedeclaringReceiverMethods(
+        string $code,
+        ?Union $provided_return_type = null,
+    ): Context {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/redeclared_receiver_methods.phpstub" />
+                        <file name="tests/fixtures/stubs/redeclared_receiver_methods_later.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        if ($provided_return_type !== null) {
+            $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+                'StubbedRelation',
+                static fn(MethodReturnTypeProviderEvent $event): ?Union
+                    => $event->getMethodNameLowercase() === 'using' ? $provided_return_type : null,
+            );
+        }
+
+        // stubs only override classes declared outside the project directories
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor/receiver_methods.php',
+            '<?php
+                /** @template T */
+                class StubbedRelation
+                {
+                    /**
+                     * @template N
+                     * @param class-string<N> $c
+                     * @return $this
+                     * @psalm-this-out StubbedRelation<N>
+                     */
+                    public function using($c) { return $this; }
+
+                    /**
+                     * @template N
+                     * @param class-string<N> $c
+                     * @return $this
+                     * @psalm-this-out StubbedRelation<N>
+                     */
+                    public function usingKept($c) { return $this; }
+
+                    public function usingTwice($c) { return $this; }
+
+                    /**
+                     * @template N
+                     * @param N $v
+                     * @psalm-this-out StubbedRelation<N>
+                     */
+                    final public function with($v) { return $this; }
+
+                    /**
+                     * @return $this
+                     */
+                    public function chain() { return $this; }
+
+                    /**
+                     * @psalm-overload (int $x): int
+                     * @psalm-overload (string $x): string
+                     * @param int|string $x
+                     * @return int|string
+                     */
+                    public function pick($x) { return $x; }
+
+                    /**
+                     * @psalm-overload (int $x): int
+                     * @psalm-overload (string $x): string
+                     * @param int|string $x
+                     * @return int|string
+                     */
+                    public function pickOwn($x) { return $x; }
+
+                    /**
+                     * @psalm-overload (int $x): int
+                     * @psalm-overload (string $x): string
+                     */
+                    public function pickKept(int|string $x): int|string { return $x; }
+
+                    /** @var int */
+                    public $a = 0;
+
+                    /**
+                     * @return $this
+                     * @psalm-external-mutation-free
+                     */
+                    public function setA(int $a) { $this->a = $a; return $this; }
+                }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @var StubbedRelation<string> $r */
+                $r = new StubbedRelation();
+                ' . $code,
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        return $context;
     }
 
     private function analyzeWithLibraryStubs(string $code, bool $load_library_stubs = true): Config
@@ -2549,6 +3427,41 @@ final class StubTest extends DeferredAnalyzerTestCase
     }
 
     /**
+     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     */
+    public function testRealFileRescannedDuringStubRegistrationKeepsItsTrivialConstructor(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/stub_extending_trivial_constructor.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToShallowScan(
+            dirname(__DIR__) . '/tests/fixtures/stub_dependency/TrivialConstructor.php',
+        );
+        $codebase->scanFiles();
+        $codebase->config->visitStubFiles($codebase);
+
+        $constructor = $codebase->methods->getStorage(
+            new MethodIdentifier('StubDependency\TrivialConstructor', '__construct'),
+        );
+        $this->assertFalse($constructor->stubbed);
+        $this->assertSame(Capabilities::WRITE_THIS_PROPS, $constructor->capabilities);
+    }
+
+    /**
      * @return iterable<string, array{string}>
      * @psalm-pure
      */
@@ -2582,6 +3495,39 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testDateIntervalConstructorStillDeclaresItsThrows(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                    checkForThrowsDocblock="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function i(): DateInterval {
+                    return new DateInterval("P1D");
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     private function analyzeWithThrowingBuiltinFunctionStubs(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2606,6 +3552,80 @@ final class StubTest extends DeferredAnalyzerTestCase
         $file_path = (string) getcwd() . '/src/somefile.php';
 
         $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, ?string}>
+     */
+    public static function providerChildOfStubbedParentWithProperties(): iterable
+    {
+        yield 'redeclared public property, initialized by the parent constructor' => [
+            '<?php
+                final class Xyz extends \Foo\Bar {
+                    /** @var string */
+                    public $hello;
+
+                    public function __construct() {
+                        parent::__construct("b");
+                    }
+                }',
+            null,
+        ];
+
+        yield 'private property shadowing one of the parent' => [
+            '<?php
+                final class Xyz extends \Foo\Bar {
+                    /** @var string */
+                    private $world;
+
+                    public function __construct() {
+                        parent::__construct("b");
+                    }
+                }',
+            'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Property Xyz::$world',
+        ];
+
+        yield 'parent constructor not called' => [
+            '<?php
+                final class Xyz extends \Foo\Bar {
+                    public function __construct() {}
+                }',
+            'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:29 - Property Xyz::$hello',
+        ];
+    }
+
+    #[DataProvider('providerChildOfStubbedParentWithProperties')]
+    public function testChildOfStubbedParentWithProperties(string $code, ?string $error_message): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/ParentClassWithProperty.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        if ($error_message !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($error_message);
+        }
 
         $this->analyzeFile($file_path, new Context());
     }

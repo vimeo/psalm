@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -65,10 +66,11 @@ final class HighOrderFunctionArgHandler
         HighOrderFunctionArgInfo $input_function,
         Union $container_function_type,
     ): TemplateResult {
-        // Try to infer container callable by $inferred_template_result
+        // Try to infer container callable by $inferred_template_result. The callable is given to the call: what its
+        // params take is read from the receiver (the bound of a `contravariant X`, not the `X`)
         $container_type = TemplateInferredTypeReplacer::replace(
             $container_function_type,
-            $inferred_template_result,
+            $inferred_template_result->withStarPosition(true),
             $statements_analyzer->getCodebase(),
         );
 
@@ -182,6 +184,16 @@ final class HighOrderFunctionArgHandler
             return null;
         }
 
+        // only a closure is a Closure: a string naming a function, or an object, is not
+        if ($container_param->type?->isSingleAtomic()
+            && $container_param->type->getSingleAtomic() instanceof TClosure
+            && !$input_arg_expr instanceof PhpParser\Node\Expr\FuncCall
+            && !$input_arg_expr instanceof PhpParser\Node\Expr\MethodCall
+            && !$input_arg_expr instanceof PhpParser\Node\Expr\StaticCall
+        ) {
+            return null;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
 
         try {
@@ -257,7 +269,16 @@ final class HighOrderFunctionArgHandler
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
-                $constant = $context->constants[$input_arg_expr->name->toString()] ?? null;
+                [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName(
+                    $statements_analyzer,
+                    $input_arg_expr,
+                );
+                $constant = ConstFetchAnalyzer::getConstType(
+                    $statements_analyzer,
+                    $const_name,
+                    $is_fully_qualified,
+                    $context,
+                );
 
                 return null !== $constant
                     ? self::fromLiteralString($constant, $statements_analyzer)
@@ -339,7 +360,7 @@ final class HighOrderFunctionArgHandler
         Union $constant,
         StatementsAnalyzer $statements_analyzer,
     ): ?HighOrderFunctionArgInfo {
-        $literal = $constant->isSingle() ? $constant->getSingleAtomic() : null;
+        $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
         if (!$literal instanceof Type\Atomic\TLiteralString || empty($literal->value)) {
             return null;
