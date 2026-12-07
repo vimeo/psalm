@@ -407,7 +407,8 @@ final class HighOrderFunctionArgHandler
         MethodIdentifier $method_id,
     ): MethodStorage {
         $codebase = $statements_analyzer->getCodebase();
-        $declaring_method_id = $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($method_id->fq_class_name);
+        $declaring_method_id = $codebase->classlike_storage_provider->has($fq_class_name)
             ? $codebase->methods->getDeclaringMethodId($method_id)
             : null;
 

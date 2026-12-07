@@ -2844,6 +2844,41 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'inferTemplateOfAStringCallableNamingAnAliasOfAClassInheritingTheMethod' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $ab
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $ab): array {
+                        return array_map($ab, $items);
+                    }
+
+                    class Base {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public static function wrap(mixed $x): array {
+                            return [$x];
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    class_alias(Child::class, "ChildAlias");
+
+                    $a = map([1, 2], "ChildAlias::wrap");',
+                'assertions' => [
+                    '$a===' => 'list<list<1|2>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inferTemplateOfHighOrderFunctionArgInheritedFromAParent' => [
                 'code' => '<?php
                     /**
