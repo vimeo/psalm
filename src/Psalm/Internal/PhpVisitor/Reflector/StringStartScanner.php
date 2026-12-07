@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
-use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
@@ -26,6 +25,7 @@ use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\Node\Stmt\Trait_;
@@ -121,7 +121,7 @@ final class StringStartScanner
 
         foreach ($class->getMethods() as $method) {
             $body = $nodes->getBody($method);
-            $return_start = self::getReturnStart($aliases, $self, $method->stmts ?? [], $body);
+            $return_start = self::getReturnStart($aliases, $self, $method, $body);
             if ($return_start !== null) {
                 $encoded['m:' . $method->name->toLowerString()] = $return_start;
             }
@@ -201,7 +201,7 @@ final class StringStartScanner
         $return_start = self::getReturnStart(
             $aliases,
             '',
-            $function->stmts,
+            $function,
             StringStartVisitor::collect($function->stmts, [$function])->getBody($function),
         );
 
@@ -387,16 +387,14 @@ final class StringStartScanner
      * The starts of what a function-like ending in a return returns, separated by START_SEPARATOR: those of all its
      * returns (`return "lock_$id";`), or the items of the list it returns from a variable that it only sets to literal
      * lists and assigns items of (`$keys[] = "lock_$id"; ... return $keys;`), null if neither
-     *
-     * @param array<array-key, Node\Stmt> $stmts
      */
     private static function getReturnStart(
         Aliases $aliases,
         string $self,
-        array $stmts,
+        ClassMethod|Function_ $function_like,
         StringStartBody $body,
     ): ?string {
-        $stmts = array_values($stmts);
+        $stmts = array_values($function_like->stmts ?? []);
         $return = $stmts === [] ? null : $stmts[count($stmts) - 1];
         if (!$return instanceof Return_ || $return->expr === null) {
             return null;
@@ -447,6 +445,13 @@ final class StringStartScanner
 
                     $starts[] = implode(self::PART_SEPARATOR, self::getStart($aliases, $self, $item->value));
                 }
+            }
+        }
+
+        // a parameter holds the items the caller gives it
+        foreach ($function_like->params as $param) {
+            if ($param->var instanceof Variable && $param->var->name === $name) {
+                return null;
             }
         }
 
