@@ -74,7 +74,6 @@ use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
-use function assert;
 use function count;
 use function explode;
 use function implode;
@@ -1403,8 +1402,23 @@ abstract class Type
             $allow_float_int_equality,
         );
 
+        if ($value_intersection === null
+            && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                $list->fallback_params[1],
+                $wider_value_type,
+                $allow_interface_equality,
+            )
+        ) {
+            $value_intersection = self::getNever();
+        }
+
         if ($value_intersection === null || ($list->isNonEmpty() && $value_intersection->isNever())) {
             return null;
+        }
+
+        if ($value_intersection->isNever()) {
+            return self::getEmptyArrayAtomic();
         }
 
         return $list->isNonEmpty()
@@ -1450,13 +1464,29 @@ abstract class Type
             && $type_2_atomic->isGenericList()
         ) {
             // e.g. non-empty-list<string> and list<non-empty-string> are non-empty-list<non-empty-string>
-            return self::intersectGenericLists(
-                $type_1_atomic,
-                $type_2_atomic,
+            $value_intersection = self::intersectUnionTypes(
+                $type_1_atomic->fallback_params[1],
+                $type_2_atomic->fallback_params[1],
                 $codebase,
                 $allow_interface_equality,
                 $allow_float_int_equality,
             );
+
+            // null can also mean that the values could not be intersected, not that they have nothing in common
+            if ($value_intersection === null
+                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $type_1_atomic->fallback_params[1],
+                    $type_2_atomic->fallback_params[1],
+                    $allow_interface_equality,
+                )
+            ) {
+                $value_intersection = self::getNever();
+            }
+
+            if ($value_intersection !== null) {
+                return self::intersectGenericLists($type_1_atomic, $type_2_atomic, $value_intersection);
+            }
         }
 
         $array_iterable_intersection = self::intersectArrayWithIterable(
@@ -1508,25 +1538,15 @@ abstract class Type
     private static function intersectGenericLists(
         TKeyedArray $type_1_atomic,
         TKeyedArray $type_2_atomic,
-        Codebase $codebase,
-        bool $allow_interface_equality,
-        bool $allow_float_int_equality,
+        Union $value_intersection,
     ): ?Atomic {
-        assert($type_1_atomic->fallback_params !== null && $type_2_atomic->fallback_params !== null);
-
-        $value_intersection = self::intersectUnionTypes(
-            $type_1_atomic->fallback_params[1],
-            $type_2_atomic->fallback_params[1],
-            $codebase,
-            $allow_interface_equality,
-            $allow_float_int_equality,
-        );
         $is_non_empty = $type_1_atomic->isNonEmpty() || $type_2_atomic->isNonEmpty();
-        $from_docblock = $type_1_atomic->from_docblock && $type_2_atomic->from_docblock;
 
-        if ($value_intersection === null || $value_intersection->isNever()) {
+        if ($value_intersection->isNever()) {
             return $is_non_empty ? null : self::getEmptyArrayAtomic();
         }
+
+        $from_docblock = $type_1_atomic->from_docblock && $type_2_atomic->from_docblock;
 
         return $is_non_empty
             ? self::getNonEmptyListAtomic($value_intersection, $from_docblock)
