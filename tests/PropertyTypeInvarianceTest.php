@@ -902,6 +902,9 @@ final class PropertyTypeInvarianceTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
+                'error_levels' => [],
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with another default value
+                'php_version' => '8.5',
             ],
             'propertyTypeComputedFromTemplatesIsNotInherited' => [
                 'code' => '<?php
