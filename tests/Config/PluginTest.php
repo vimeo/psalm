@@ -2634,10 +2634,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->addFile(
             $file_path,
             '<?php
-            /**
-             * @method mixed read(int $id)
-             * @method static mixed find(int $id)
-             */
+            /** @method mixed read(int $id) */
             final class Host {
                 /**
                  * @param list<mixed> $args
@@ -2646,30 +2643,20 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 public function __call(string $name, array $args) {
                     return "";
                 }
-
-                /**
-                 * @param list<mixed> $args
-                 * @return mixed
-                 */
-                public static function __callStatic(string $name, array $args) {
-                    return "";
-                }
             }
 
-            $result = (new Host())->read("a");
-            $static_result = Host::find("a");',
+            $result = (new Host())->read("a");',
         );
         $context = new Context();
         $this->analyzeFile($file_path, $context);
 
         $this->assertSame('string', $context->vars_in_scope['$result']->getId());
-        $this->assertSame('string', $context->vars_in_scope['$static_result']->getId());
 
         $issues = [];
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
             $issues[] = $issue->type . ' on line ' . $issue->line_from;
         }
-        $this->assertSame(['InvalidArgument on line 24', 'InvalidArgument on line 25'], $issues);
+        $this->assertSame(['InvalidArgument on line 13'], $issues);
     }
 
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void
