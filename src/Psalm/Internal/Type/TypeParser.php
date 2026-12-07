@@ -778,7 +778,7 @@ final class TypeParser
         }
 
         if (in_array($generic_type, ['Closure', '\\Closure', 'pure-Closure', 'impure-Closure'], true)
-            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable'], true)
+            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable', 'callable-object'], true)
         ) {
             // `Closure[purity]` / `callable[purity]` without a parameter list
             if ($parse_tree->children !== [] || count($purity_trees) !== 1) {
@@ -801,7 +801,9 @@ final class TypeParser
                 return new TClosure(null, null, $purity, [], [], $from_docblock);
             }
 
-            return new TCallable(null, null, $purity, $from_docblock);
+            $callable = new TCallable(null, null, $purity, $from_docblock);
+
+            return $n === 'callable-object' ? new TCallableObject($from_docblock, $callable) : $callable;
         }
 
         $purity_params = [];

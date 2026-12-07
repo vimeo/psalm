@@ -44,7 +44,7 @@ trait HasIntersectionTrait
                 static fn(Atomic $extra_type): string => ($exact
                     && $extra_type instanceof TTemplateParam
                     && !$extra_type->extra_types)
-                    || ($extra_type instanceof TCallableObject && $extra_type->callable !== null)
+                    || ($extra_type instanceof TCallableObject && $extra_type->hasSignature())
                         ? '(' . $extra_type->getId($exact) . ')'
                         : $extra_type->getId($exact),
                 $this->extra_types,
@@ -104,7 +104,7 @@ trait HasIntersectionTrait
             // in phpdoc format, a template param is written as its bound, which can be a union;
             // a callable-object with a signature is parenthesised as in getIntersectionTypesId()
             $type_strings[] = TypeTokenizer::hasTopLevelOperator($type_string, '|')
-                || (!$use_phpdoc_format && $extra_type instanceof TCallableObject && $extra_type->callable !== null)
+                || (!$use_phpdoc_format && $extra_type instanceof TCallableObject && $extra_type->hasSignature())
                 ? '(' . $type_string . ')'
                 : $type_string;
         }

@@ -389,7 +389,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @param callable(A):A|array $c
                      *
-                     * @return callable-string|null|object
+                     * @return callable-object|callable-string|null
                      *
                      * @psalm-return callable-object(A):A|callable-string|null
                      */
@@ -403,7 +403,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @param I&callable(A):A $c
                      *
-                     * @return I&object
+                     * @return I&callable-object
                      *
                      * @psalm-return I&(callable-object(A):A)
                      */

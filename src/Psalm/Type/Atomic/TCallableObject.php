@@ -37,11 +37,7 @@ final class TCallableObject extends TObject
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $key = 'callable-object';
-        if ($this->callable !== null) {
-            $key .= $this->callable->getTemplatesId() . $this->callable->getParamString()
-                . $this->callable->getReturnTypeString();
-        }
+        $key = $this->getCallableId();
         if ($include_extra && $this->extra_types) {
             // parenthesised so that the intersection doesn't read as part of the return type
             $key = '(' . $key . ')&' . implode('&', $this->extra_types);
@@ -52,16 +48,10 @@ final class TCallableObject extends TObject
     #[Override]
     public function getId(bool $exact = true): string
     {
-        if ($this->callable === null) {
-            return 'callable-object' . $this->getIntersectionTypesId($exact);
-        }
-
-        $id = self::getKeyword($this->callable->purity->getId($exact)) . $this->callable->getTemplatesId($exact)
-            . $this->callable->getParamString()
-            . $this->callable->getReturnTypeString();
-
         // parenthesised so that the intersection doesn't read as part of the return type
-        return $this->extra_types ? '(' . $id . ')' . $this->getIntersectionTypesId($exact) : $id;
+        return $this->hasSignature() && $this->extra_types
+            ? '(' . $this->getCallableId($exact) . ')' . $this->getIntersectionTypesId($exact)
+            : $this->getCallableId($exact) . $this->getIntersectionTypesId($exact);
     }
 
     /**
@@ -81,11 +71,8 @@ final class TCallableObject extends TObject
             $use_phpdoc_format,
         );
 
-        if ($use_phpdoc_format) {
-            return 'object' . $intersection_types;
-        }
-
-        if ($this->callable === null) {
+        // the PHPDoc format has no signatures
+        if ($use_phpdoc_format || $this->callable === null) {
             return 'callable-object' . $intersection_types;
         }
 
@@ -93,7 +80,30 @@ final class TCallableObject extends TObject
             $this->callable->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
         ) . $this->callable->toNamespacedSignature($namespace, $aliased_classes, $this_class);
 
-        return $intersection_types ? '(' . $type_string . ')' . $intersection_types : $type_string;
+        return $this->hasSignature() && $intersection_types
+            ? '(' . $type_string . ')' . $intersection_types
+            : $type_string . $intersection_types;
+    }
+
+    /**
+     * Whether it has parameters, which a return type can follow
+     *
+     * @psalm-mutation-free
+     */
+    public function hasSignature(): bool
+    {
+        return $this->callable !== null && $this->callable->params !== null;
+    }
+
+    private function getCallableId(bool $exact = true): string
+    {
+        if ($this->callable === null) {
+            return 'callable-object';
+        }
+
+        return self::getKeyword($this->callable->purity->getId($exact)) . $this->callable->getTemplatesId($exact)
+            . $this->callable->getParamString()
+            . $this->callable->getReturnTypeString();
     }
 
     /**
