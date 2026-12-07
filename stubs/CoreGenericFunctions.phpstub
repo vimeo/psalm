@@ -6,7 +6,7 @@
  * @param mixed $filter_value
  * @param bool  $strict
  *
- * @return (TArray is non-empty-array ? non-empty-list<key-of<TArray>> : list<key-of<TArray>>)
+ * @return (func_num_args() is 1 ? (TArray is non-empty-array ? non-empty-list<key-of<TArray>> : list<key-of<TArray>>) : list<key-of<TArray>>)
  * @psalm-pure
  * @psalm-flow ($array) -(arraykey-fetch)-> return
  */

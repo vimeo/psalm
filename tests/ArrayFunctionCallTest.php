@@ -1720,6 +1720,25 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'arrayKeysWithAFilterValueMayBeEmpty' => [
+                'code' => '<?php
+                    /** @var non-empty-array<string, int> $stock */
+                    $stock = ["apple" => 3];
+                    $all = array_keys($stock);
+                    $empty = array_keys($stock, 0, true);
+                    $named = array_keys($stock, filter_value: 0);
+                    $literal = array_keys(["a" => 1, "b" => 2], 1);
+                    $none = $empty === [];',
+                'assertions' => [
+                    '$all===' => 'non-empty-list<string>',
+                    '$empty===' => 'list<string>',
+                    '$named===' => 'list<string>',
+                    '$literal===' => "list<'a'|'b'>",
+                    '$none===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayValues' => [
                 'code' => '<?php
                     $b = array_values(["a" => 1, "b" => 2]);
