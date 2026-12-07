@@ -35,6 +35,7 @@ use function preg_match;
 use function preg_replace_callback;
 use function sort;
 use function sprintf;
+use function str_replace;
 use function strtolower;
 use function strtr;
 
@@ -1234,9 +1235,10 @@ final class TKeyedArray extends Atomic
             }
 
             if ($quote) {
-                // a literal that reads back as the same key: only a double-quoted one can hold control characters
-                $name = preg_match('/[\x00-\x1f\x7f]/', $name)
-                    ? '"' . (string) preg_replace_callback(
+                // a literal that reads back as the same key: only a double-quoted one can hold control characters,
+                // and `*/` is written `*\057` there so that it does not end the docblock the type is written in
+                $name = preg_match('@[\x00-\x1f\x7f]|\*/@', $name)
+                    ? '"' . str_replace('*/', '*\\057', (string) preg_replace_callback(
                         '/[\x00-\x1f\x7f\\\\"$]/',
                         static function (array $match): string {
                             $char = $match[0] ?? '';
@@ -1253,7 +1255,7 @@ final class TKeyedArray extends Atomic
                             };
                         },
                         $name,
-                    ) . '"'
+                    )) . '"'
                     : '\'' . strtr($name, ['\\' => '\\\\', '\'' => '\\\'']) . '\'';
             }
         }

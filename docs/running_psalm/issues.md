@@ -18,6 +18,7 @@
  - [ConstantDeclarationInTrait](issues/ConstantDeclarationInTrait.md)
  - [ConstructorSignatureMismatch](issues/ConstructorSignatureMismatch.md)
  - [ContinueOutsideLoop](issues/ContinueOutsideLoop.md)
+ - [ContinueTargetingSwitch](issues/ContinueTargetingSwitch.md)
  - [DeprecatedClass](issues/DeprecatedClass.md)
  - [DeprecatedConstant](issues/DeprecatedConstant.md)
  - [DeprecatedFunction](issues/DeprecatedFunction.md)

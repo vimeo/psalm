@@ -1918,6 +1918,39 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'moduloOfAnIntByAUnionOfLiteralInts' => [
+                'code' => '<?php
+                    function getId(): int {
+                        return 1234;
+                    }
+
+                    /** @return 16|1000 */
+                    function getSmallFirst(): int {
+                        return 1000;
+                    }
+
+                    /** @return 1000|16 */
+                    function getBigFirst(): int {
+                        return 16;
+                    }
+
+                    /** @return -1000|16 */
+                    function getNegativeBig(): int {
+                        return 16;
+                    }
+
+                    $a = getId() % getSmallFirst();
+                    $b = getId() % getBigFirst();
+                    $c = getId() % getNegativeBig();
+                    $d = getId() % (rand(0, 1) ? 1000 : 16);
+                    if ($d >= 16) {}',
+                'assertions' => [
+                    '$a===' => 'int<-999, 999>',
+                    '$b===' => 'int<-999, 999>',
+                    '$c===' => 'int<-999, 999>',
+                    '$d===' => 'int<-999, 999>',
+                ],
+            ],
             'numericAddition' => [
                 'code' => '<?php
                     $a = "5";
@@ -3556,6 +3589,37 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
                 'php_version' => '8.1',
             ],
+            'substrShorterLiteralIsPossible' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr($s, 0, 3) === "ab";
+                    }
+                    function g(string $s): bool {
+                        return substr($s, -3) !== "ab";
+                    }
+                    function h(string $s): bool {
+                        return substr($s, 1, 3) == "";
+                    }
+                    function i(string $s): bool {
+                        return substr($s, 0, 3) === "abc";
+                    }
+                    function j(string $s, bool $b): bool {
+                        $l = $b ? "ab" : "abcdef";
+                        return substr($s, 0, 3) === $l;
+                    }
+                    function k(string $s, bool $b): bool {
+                        $l = $b ? "ab" : "abcdef";
+                        return substr($s, 0, 3) !== $l;
+                    }
+                    function l(string $s): bool {
+                        return substr($s, 0, 3) == "1000";
+                    }
+                    function m(string $s): bool {
+                        return substr($s, 0, 3) != "1000";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'stringLengthCallsThatDoNotMeasureTheirFirstArgument' => [
                 'code' => '<?php
                     /** @var string $s */
@@ -4374,10 +4438,25 @@ final class BinaryOperationTest extends TestCase
                     {
                         public function sayHello(string $s): void
                         {
-                            if (substr($s, 0, 6) === "abc") {}
+                            if (substr($s, 0, 3) === "abcdef") {}
                         }
                     }',
                     'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrUnionOfLongerLiteralsImpossible' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): bool {
+                        $l = $b ? "abcd" : "abcdef";
+                        return substr($s, 0, 3) === $l;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrNegativeOffsetLongerLiteralRedundant' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr($s, -3) !== "abcd";
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'literalConcatWithStringCreatesString' => [
                 'code' => '<?php
