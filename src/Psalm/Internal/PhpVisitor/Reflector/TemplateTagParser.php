@@ -172,13 +172,6 @@ final class TemplateTagParser
                 break;
             }
 
-            if ($clause === '') {
-                $bounds[$keyword] = '';
-                $rest = '';
-
-                break;
-            }
-
             $equals = self::findDefaultSeparator($clause);
 
             if ($equals !== null) {
