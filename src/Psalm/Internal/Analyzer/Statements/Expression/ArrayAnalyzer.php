@@ -1040,6 +1040,7 @@ final class ArrayAnalyzer
         Codebase $codebase,
     ): void {
         $all_non_empty = true;
+        $string_key_reported = false;
 
         $has_possibly_undefined = false;
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
@@ -1069,7 +1070,7 @@ final class ArrayAnalyzer
                         continue;
                     }
                     if (is_string($key)) {
-                        if ($codebase->analysis_php_version_id <= 8_00_00) {
+                        if ($codebase->analysis_php_version_id <= 8_00_00 && !$string_key_reported) {
                             IssueBuffer::maybeAdd(
                                 new DuplicateArrayKey(
                                     'String keys are not supported in unpacked arrays',
@@ -1077,8 +1078,7 @@ final class ArrayAnalyzer
                                 ),
                                 $statements_analyzer->getSuppressedIssues(),
                             );
-
-                            continue 2;
+                            $string_key_reported = true;
                         }
                         $new_offset = $key;
                         $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
@@ -1127,10 +1127,8 @@ final class ArrayAnalyzer
 
             $codebase = $statements_analyzer->getCodebase();
 
+            // after an invalid operand, the array still holds what is unpacked, under keys of any type
             if (!$unpacked_atomic_type->isIterable($codebase)) {
-                $array_creation_info->can_create_objectlike = false;
-                $array_creation_info->item_key_atomic_types[] = new TArrayKey();
-                $array_creation_info->item_value_atomic_types[] = new TMixed();
                 IssueBuffer::maybeAdd(
                     new InvalidOperand(
                         "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
@@ -1138,35 +1136,29 @@ final class ArrayAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
-                continue;
-            }
+                $key_type = Type::getArrayKey();
+                $value_type = Type::getMixed();
+            } else {
+                $iterable_type = $unpacked_atomic_type->getIterable($codebase);
+                [$key_type, $value_type] = $iterable_type->type_params;
 
-            $iterable_type = $unpacked_atomic_type->getIterable($codebase);
+                if ($key_type->isNever()) {
+                    continue;
+                }
 
-            if ($iterable_type->type_params[0]->isNever()) {
-                continue;
-            }
-
-            $array_creation_info->can_create_objectlike = false;
-
-            if (!UnionTypeComparator::isContainedBy(
-                $codebase,
-                $iterable_type->type_params[0],
-                Type::getArrayKey(),
-            )) {
-                IssueBuffer::maybeAdd(
-                    new InvalidOperand(
-                        "Cannot use spread operator on iterable with key type "
-                            . $iterable_type->type_params[0]->getId(),
-                        new CodeLocation($statements_analyzer->getSource(), $item->value),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-                continue;
-            }
-
-            if ($iterable_type->type_params[0]->hasString()) {
-                if ($codebase->analysis_php_version_id <= 8_00_00) {
+                if (!UnionTypeComparator::isContainedBy($codebase, $key_type, Type::getArrayKey())) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidOperand(
+                            "Cannot use spread operator on iterable with key type " . $key_type->getId(),
+                            new CodeLocation($statements_analyzer->getSource(), $item->value),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                    $key_type = Type::getArrayKey();
+                } elseif ($key_type->hasString()
+                    && $codebase->analysis_php_version_id <= 8_00_00
+                    && !$string_key_reported
+                ) {
                     IssueBuffer::maybeAdd(
                         new DuplicateArrayKey(
                             'String keys are not supported in unpacked arrays',
@@ -1174,14 +1166,18 @@ final class ArrayAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-
-                    continue;
+                    $string_key_reported = true;
                 }
+            }
+
+            $array_creation_info->can_create_objectlike = false;
+
+            if ($key_type->hasString()) {
                 $array_creation_info->all_list = false;
             }
 
             // the integer keys of the items unpacked are renumbered, and how many there are is unknown
-            if (!$iterable_type->type_params[0]->isString()) {
+            if (!$key_type->isString()) {
                 $array_creation_info->int_offset_known = false;
                 $array_creation_info->int_key_seen = true;
             }
@@ -1195,14 +1191,14 @@ final class ArrayAnalyzer
                 $prop_key = new Union([ConstantTypeResolver::getLiteralTypeFromScalarValue($prop_key_val)]);
                 // Since $prop_key is a single literal type, the types intersect iff $prop_key is contained by the
                 // template type (ie $prop_key cannot overlap with the template type without being contained by it).
-                if (UnionTypeComparator::isContainedBy($codebase, $prop_key, $iterable_type->type_params[0])) {
-                    $new_prop_val = Type::combineUnionTypes($prop_val, $iterable_type->type_params[1]);
+                if (UnionTypeComparator::isContainedBy($codebase, $prop_key, $key_type)) {
+                    $new_prop_val = Type::combineUnionTypes($prop_val, $value_type);
                     $array_creation_info->property_types[$prop_key_val] = $new_prop_val;
                 }
             }
 
-            $array_creation_info->addItemKeyTypes($iterable_type->type_params[0]);
-            $array_creation_info->addItemValueTypes($iterable_type->type_params[1]);
+            $array_creation_info->addItemKeyTypes($key_type);
+            $array_creation_info->addItemValueTypes($value_type);
         }
 
         if ($all_non_empty) {
