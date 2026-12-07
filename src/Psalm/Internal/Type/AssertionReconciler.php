@@ -1424,14 +1424,17 @@ final class AssertionReconciler extends Reconciler
         if ($assertion instanceof IsLooselyEqual) {
             $codebase = $statements_analyzer->getCodebase();
 
+            $bound_parts = self::getJuggledBound($codebase, $new_type_part, $existing_var_type);
+
             // the value is loosely equal to one of the parts of the bound
-            foreach (self::getJuggledBound($codebase, $new_type_part, $existing_var_type) as $bound_part) {
+            foreach ($bound_parts as $bound_part) {
                 $juggled_part = self::refineLooseEquality(
                     $statements_analyzer,
                     $assertion,
                     $bound_part,
                     $existing_var_type,
                     $negated,
+                    count($bound_parts) > 1,
                 );
 
                 if ($juggled_part === null) {
@@ -1483,7 +1486,7 @@ final class AssertionReconciler extends Reconciler
     /**
      * A loose comparison keeps the parts of the type of another kind that PHP juggles into an equal value (`1.0 == 1`,
      * `"1" == 1.0`, `true == "a"`, `false == []`), and refines the others as usual.
-     * Returns null when no part of the type is juggled, and never when no part can be equal.
+     * Returns null when no part of the type is juggled, unless $always_refine, and never when no part can be equal.
      */
     private static function refineLooseEquality(
         StatementsAnalyzer $statements_analyzer,
@@ -1491,6 +1494,7 @@ final class AssertionReconciler extends Reconciler
         Atomic $new_type_part,
         Union $existing_var_type,
         bool $negated,
+        bool $always_refine = false,
     ): ?Union {
         $kept_types = [];
         $refined_types = [];
@@ -1548,7 +1552,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if (!$juggled) {
+        if (!$juggled && !$always_refine) {
             return null;
         }
 
