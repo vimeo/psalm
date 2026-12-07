@@ -440,7 +440,7 @@ final class MethodComparator
         $guide_templates = [];
 
         foreach ($guide_method_storage->template_types ?? [] as $template_name => $type_map) {
-            if (!str_starts_with($template_name, 'TGeneratedFromParam')) {
+            if (!isset($guide_method_storage->generated_templates[$template_name])) {
                 $guide_templates[] = [$template_name, array_key_first($type_map)];
             }
         }
@@ -448,7 +448,7 @@ final class MethodComparator
         $offset = 0;
 
         foreach ($implementer_method_storage->template_types ?? [] as $template_name => $type_map) {
-            if (str_starts_with($template_name, 'TGeneratedFromParam')) {
+            if (isset($implementer_method_storage->generated_templates[$template_name])) {
                 continue;
             }
 

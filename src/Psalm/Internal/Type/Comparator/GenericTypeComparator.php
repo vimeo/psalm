@@ -276,7 +276,10 @@ final class GenericTypeComparator
                     // a value of the lower bound fits the template, but an invariant argument must be the template
                     || self::hasTemplateWithLowerBound($codebase, $container_param))
             ) {
-                if ($input_param->containsAnyLiteral()) {
+                // a literal argument of a template with a lower bound must still be the template, as any other
+                if ($input_param->containsAnyLiteral()
+                    && !self::hasTemplateWithLowerBound($codebase, $container_param)
+                ) {
                     if ($atomic_comparison_result_type_params !== null) {
                         $atomic_comparison_result_type_params[$i] = $container_param;
                     }

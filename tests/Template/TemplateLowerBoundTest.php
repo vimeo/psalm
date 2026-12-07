@@ -496,6 +496,57 @@ final class TemplateLowerBoundTest extends TestCase
     }
 
     /**
+     * A stub's lower bound is kept as it is, as its upper bounds and defaults are, even when it is invalid
+     */
+    public function testStubKeepsAnInvalidLowerBound(): void
+    {
+        self::assertSame('1|StubOnlyClass', $this->analyzeWithStub(
+            'template_lower_bound_invalid.phpstub',
+            '<?php
+                $x = keepsInvalidLowerBound(1);',
+        ));
+    }
+
+    /**
+     * A function declared in two files, each conditionally, has the lower bounds of the declaration each file uses
+     */
+    public function testConditionalDeclarationsKeepTheirOwnLowerBounds(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $first_path = (string) getcwd() . '/src/first.php';
+        $second_path = (string) getcwd() . '/src/second.php';
+        $this->addFile($first_path, '<?php
+            final class Cat {}
+            if (!function_exists("dup")) {
+                /**
+                 * @template T super int
+                 * @param T $v
+                 * @return T
+                 */
+                function dup(mixed $v): mixed { return $v; }
+            }
+            $x = dup("s");');
+        $this->addFile($second_path, '<?php
+            if (!function_exists("dup")) {
+                /**
+                 * @template T super Cat
+                 * @param T $v
+                 * @return T
+                 */
+                function dup(mixed $v): mixed { return $v; }
+            }
+            $x = dup("s");');
+
+        $first_context = new Context();
+        $this->analyzeFile($first_path, $first_context);
+        $second_context = new Context();
+        $this->analyzeFile($second_path, $second_context);
+
+        self::assertSame("'s'|int", $first_context->vars_in_scope['$x']->getId());
+        self::assertSame("'s'|Cat", $second_context->vars_in_scope['$x']->getId());
+    }
+
+    /**
      * @return string the type of `$x` after the code
      */
     private function analyzeWithStub(string $stub, string $code): string
@@ -1493,6 +1544,59 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // `static` in a lower bound is the class of `$this`, final or not, at any depth
+            'staticLowerBoundOfFinalClass' => [
+                'code' => '<?php
+                    final class Keeper {
+                        /**
+                         * @template T super static
+                         * @return T
+                         */
+                        public function me(): mixed { return $this; }
+                        /**
+                         * @template T super list<static>
+                         * @return T
+                         */
+                        public function all(): mixed { return [$this]; }
+                    }
+                    /** @template T super static */
+                    abstract class Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void {}
+                    }
+                    /** @extends Sink<Good> */
+                    final class Good extends Sink {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nestedByReferenceCallableIsNoProof' => [
+                'code' => '<?php
+                    /**
+                     * @template T super list<Closure(int):void>
+                     * @param T $v
+                     * @return T
+                     */
+                    function keep(mixed $v): mixed { return $v; }
+                    $x = keep([static function (int &$i): void {}]);',
+                'assertions' => [
+                    '$x===' => 'list{0?: Closure[impure](int):void|Closure[pure](int &$_):void, ...<Closure[impure](int):void>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressedLowerBoundIssue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress InvalidDocblock
+                     * @template T of int super string
+                     * @param T $v
+                     */
+                    function f(mixed $v): void {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // a callable given to a higher-order function infers its templates with their lower bounds
             'higherOrderCallableKeepsLowerBound' => [
                 'code' => self::ANIMALS . '
@@ -2149,6 +2253,72 @@ final class TemplateLowerBoundTest extends TestCase
                     function run(callable $f): void {}
                     run([H::class, "orCat"]);',
                 'error_message' => 'expects callable[impure](int):int, but callable[impure](Cat|int):(Cat|int) provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            // a literal argument of a template with a lower bound is checked as any other
+            'literalArgumentOfFlooredTemplateIsNotTheTemplate' => [
+                'code' => '<?php
+                    /** @template E */
+                    final class Box {
+                        /** @param E $v */
+                        public function __construct(public mixed $v) {}
+                    }
+                    /** @template T super int */
+                    final class Mut {
+                        /**
+                         * @param Box<1> $one
+                         * @return Box<T>
+                         */
+                        public function alias(Box $one): Box { return $one; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'keyOfCovariantTemplateInLowerBound' => [
+                'code' => '<?php
+                    /** @template-covariant E of array */
+                    final class C {
+                        /**
+                         * @template T super key-of<E>
+                         * @param T $v
+                         */
+                        public function f(mixed $v): void {}
+                    }',
+                'error_message' => 'Template param E of C is marked covariant',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nestedUndefinedClassInLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T super list<Nope>
+                     * @param T $v
+                     */
+                    function f(mixed $v): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            // a template named as a generated one is compared all the same
+            'overrideOfTemplateNamedAsGeneratedOne' => [
+                'code' => self::ANIMALS . '
+                    class P {
+                        /**
+                         * @template TGeneratedFromParam0
+                         * @param TGeneratedFromParam0 $v
+                         */
+                        public function f(mixed $v): void {}
+                    }
+                    final class C extends P {
+                        /**
+                         * @template TGeneratedFromParam0 super Cat
+                         * @param TGeneratedFromParam0 $v
+                         */
+                        public function f(mixed $v): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

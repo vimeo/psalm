@@ -140,6 +140,8 @@ class FileAnalyzer extends SourceAnalyzer
         $codebase = $this->project_analyzer->getCodebase();
 
         $file_storage = $codebase->file_storage_provider->get($this->file_path);
+        // the lower bounds of a function declared in several files are those of the declaration this file uses
+        $codebase->type_template_lower_bounds->selectFile($file_storage);
 
         if (!$file_storage->deep_scan && !$codebase->server_mode) {
             throw new UnpreparedAnalysisException('File ' . $this->file_path . ' has not been properly scanned');

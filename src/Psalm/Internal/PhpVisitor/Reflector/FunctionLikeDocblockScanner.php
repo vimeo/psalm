@@ -939,6 +939,7 @@ final class FunctionLikeDocblockScanner
                                 $storage->template_types[$template_name] = [
                                     $template_function_id => $template_as_type,
                                 ];
+                                $storage->generated_templates[$template_name] = true;
 
                                 $function_template_types[$template_name]
                                     = $storage->template_types[$template_name];

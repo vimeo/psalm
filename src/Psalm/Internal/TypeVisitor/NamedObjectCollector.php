@@ -5,19 +5,19 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
-use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TypeNode;
 use Psalm\Type\TypeVisitor;
 
 /**
  * @internal
  */
-final class GenericObjectCollector extends TypeVisitor
+final class NamedObjectCollector extends TypeVisitor
 {
     /**
-     * @var list<TGenericObject>
+     * @var list<TNamedObject>
      */
-    private array $generic_objects = [];
+    private array $named_objects = [];
 
     /**
      * @psalm-external-mutation-free
@@ -25,19 +25,19 @@ final class GenericObjectCollector extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        if ($type instanceof TGenericObject) {
-            $this->generic_objects[] = $type;
+        if ($type instanceof TNamedObject) {
+            $this->named_objects[] = $type;
         }
 
         return null;
     }
 
     /**
-     * @return list<TGenericObject>
+     * @return list<TNamedObject>
      * @psalm-mutation-free
      */
-    public function getGenericObjects(): array
+    public function getNamedObjects(): array
     {
-        return $this->generic_objects;
+        return $this->named_objects;
     }
 }

@@ -1327,9 +1327,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             || ($i >= $written_type_arg_count
                                 && !isset($parent_storage->purity_templates[$template_name])));
 
+                    // `static` in the lower bound is the class extending it
                     $type_lower_bound = $left_to_default
                         ? null
                         : $codebase->type_template_lower_bounds->get($declaring_class, $template_name);
+                    $type_lower_bound = $type_lower_bound === null ? null : TypeExpander::expandUnion(
+                        $codebase,
+                        $type_lower_bound,
+                        $storage->name,
+                        $storage->name,
+                        $storage->parent_class,
+                        true,
+                        false,
+                        $storage->final,
+                    );
 
                     if ($type_lower_bound !== null
                         && !LowerBoundProof::isContainedBy($codebase, $type_lower_bound, $extended_type)

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
@@ -63,7 +64,6 @@ use function array_shift;
 use function array_values;
 use function assert;
 use function count;
-use function in_array;
 use function is_int;
 use function min;
 use function reset;
@@ -1672,14 +1672,16 @@ final class AtomicTypeComparator
 
         // in the method, `static` (or `self` of a trait) in the lower bound is the class of `$this`
         if ($lower_bound === null
-            || !(LowerBoundProof::isContainedBy($codebase, new Union([$input_type_part]), $lower_bound)
-                || ($input_type_part instanceof TNamedObject
-                    && $input_type_part->is_static
-                    && array_any(
-                        $lower_bound->getAtomicTypes(),
-                        static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                            && in_array(strtolower($atomic->value), ['static', 'self'], true),
-                    )))
+            || !LowerBoundProof::isContainedBy(
+                $codebase,
+                new Union([$input_type_part]),
+                TypeTemplateLowerBounds::resolveInBody(
+                    $codebase,
+                    $lower_bound,
+                    $template->defining_class,
+                    $input_type_part,
+                ),
+            )
         ) {
             return false;
         }

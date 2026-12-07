@@ -394,7 +394,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->getSuppressedIssues(),
         );
 
-        $codebase->type_template_lower_bounds->report($storage->template_types ?? [], $this->getSuppressedIssues());
+        // the function's own `@psalm-suppress` applies to its docblock
+        $codebase->type_template_lower_bounds->report(
+            $storage->template_types ?? [],
+            $storage->suppressed_issues + $this->getSuppressedIssues(),
+        );
 
         $function_information = $this->getFunctionInformation(
             $context,

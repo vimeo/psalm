@@ -163,6 +163,14 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $type_template_lower_bounds = [];
 
     /**
+     * The templates a conditional return type generates for the parameters it names (`TGeneratedFromParam0`), which
+     * no docblock declares
+     *
+     * @var array<string, true>
+     */
+    public array $generated_templates = [];
+
+    /**
      * @var array<int, Possibilities>
      */
     public array $assertions = [];

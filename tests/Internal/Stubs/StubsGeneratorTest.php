@@ -312,6 +312,23 @@ final class StubsGeneratorTest extends TestCase
         );
     }
 
+    public function testTheGeneratedStubKeepsTheLowerBoundsOfTemplates(): void
+    {
+        $stub = $this->getStub('<?php
+            final class Cat {}
+            /** @template T of object super Cat */
+            interface C {}
+            /**
+             * @template T super Cat
+             * @param T $v
+             * @return T
+             */
+            function keep(mixed $v): mixed { return $v; }');
+
+        self::assertStringContainsString('@template T as object super Cat', $stub);
+        self::assertStringContainsString('@template T as mixed super Cat', $stub);
+    }
+
     public function testAnIntIsAnIdentifier(): void
     {
         $type = StubsGenerator::getParserTypeFromPsalmType(Type::getInt());

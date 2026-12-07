@@ -353,6 +353,7 @@ final class ClassTemplateParamCollector
 
         $star_templates = [];
         $input_bounds = [];
+        $own_template_names = array_keys($static_class_storage->template_types ?? []);
 
         foreach ($class_template_params as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $_) {
@@ -372,7 +373,7 @@ final class ClassTemplateParamCollector
                         ? $lhs_type_part->type_params[$offset]
                         : $codebase->type_template_lower_bounds->get(
                             $static_class_storage->name,
-                            array_keys($static_class_storage->template_types ?? [])[$offset] ?? '',
+                            $own_template_names[$offset] ?? '',
                         );
 
                     if ($input_bound !== null) {
