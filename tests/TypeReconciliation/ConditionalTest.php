@@ -536,6 +536,38 @@ final class ConditionalTest extends TestCase
                         /** @psalm-check-type-exact $m = non-falsy-string */;
 
                         return $m;
+                    }
+
+                    function nestedIfReturns(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                return "zero";
+                            }
+                        }
+                        /** @psalm-check-type-exact $m = string */;
+
+                        return $m ?: "default";
+                    }
+
+                    function nullable(?string $m): string {
+                        if ($m !== null && $m !== "") {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        }
+                        /** @psalm-check-type-exact $m = null|string */;
+
+                        return (string) $m;
+                    }
+
+                    function intRange(int $i): int {
+                        if ($i > 0) {
+                            if ($i === 5) {
+                                throw new Exception("five");
+                            }
+                        }
+
+                        return $i < 0 ? 0 : $i;
                     }',
             ],
             'looseEqualityOfArraysOfDifferentValueTypesKeepsBoth' => [
