@@ -519,8 +519,6 @@ final class ConcatAnalyzer
                     $numeric_type,
                 );
 
-                $has_numeric_type = $left_is_numeric || $right_is_numeric;
-
                 if ($left_is_numeric) {
                     $right_uint = Type::getListKey();
                     $right_is_uint = UnionTypeComparator::isContainedBy(
@@ -564,16 +562,15 @@ final class ConcatAnalyzer
                 $has_non_empty = $left_non_empty || $right_non_empty;
                 $all_non_empty = $left_non_empty && $right_non_empty;
 
-                $has_numeric_and_non_empty = $has_numeric_type && $has_non_empty;
-
+                // 0, 0.0 and '0' become the falsy '0'
                 $non_falsy_string = $numeric_type->getBuilder()->addType(new TNonFalsyString())->freeze();
-                $left_non_falsy = UnionTypeComparator::isContainedBy(
+                $left_non_falsy = $left_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
                     $codebase,
                     $left_type,
                     $non_falsy_string,
                 );
 
-                $right_non_falsy = UnionTypeComparator::isContainedBy(
+                $right_non_falsy = $right_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
                     $codebase,
                     $right_type,
                     $non_falsy_string,
@@ -586,7 +583,7 @@ final class ConcatAnalyzer
                         $result_type = new Union([new TNonEmptyNonspecificLiteralString]);
                     } elseif ($all_lowercase) {
                         $result_type = Type::getNonEmptyLowercaseString();
-                    } elseif ($all_non_empty || $has_numeric_and_non_empty || $left_non_falsy || $right_non_falsy) {
+                    } elseif ($all_non_empty || $left_non_falsy || $right_non_falsy) {
                         $result_type = Type::getNonFalsyString();
                     } else {
                         $result_type = Type::getNonEmptyString();
