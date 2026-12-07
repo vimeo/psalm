@@ -1248,6 +1248,23 @@ final class CallSiteVarianceTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
             ],
+            'projectedArgumentForAParameterOfAConcreteTypeArgumentIsInvalid' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /** @param Coll<Animal> $c */
+                    function plain(Coll $c): void {}
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        plain($cov);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:31',
+            ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php
                     /** @template-covariant T */
