@@ -351,6 +351,7 @@ final class AssertionReconciler extends Reconciler
             $reconciled_parts = [];
             $part_failed_reconciliation = Reconciler::RECONCILIATION_OK;
 
+            // a part on its own may be redundant or impossible, the check as a whole is not: nothing is reported
             foreach ($parts as $part) {
                 $reconciled_part = self::reconcileUnion(
                     $assertion,
@@ -359,7 +360,7 @@ final class AssertionReconciler extends Reconciler
                     $statements_analyzer,
                     $inside_loop,
                     $template_type_map,
-                    $code_location,
+                    null,
                     $suppressed_issues,
                     $part_failed_reconciliation,
                     $negated,
@@ -370,11 +371,11 @@ final class AssertionReconciler extends Reconciler
                 }
             }
 
-            $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+            if ($reconciled_parts !== []) {
+                $failed_reconciliation = Reconciler::RECONCILIATION_OK;
 
-            return $reconciled_parts === []
-                ? Type::getNever()
-                : Type::combineUnionTypeArray($reconciled_parts, $statements_analyzer->getCodebase());
+                return Type::combineUnionTypeArray($reconciled_parts, $statements_analyzer->getCodebase());
+            }
         }
 
         return self::reconcileUnion(
@@ -392,7 +393,8 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The objects and the strings of a type holding both and nothing else, apart
+     * The objects and the strings of a type holding both, apart. Its other types, which `is_a()` is never true for,
+     * are left out.
      *
      * @return array{Union, Union}|null
      * @psalm-pure
@@ -407,12 +409,14 @@ final class AssertionReconciler extends Reconciler
                 $objects[] = $atomic;
             } elseif ($atomic instanceof TString) {
                 $strings[] = $atomic;
-            } else {
+            } elseif ($atomic instanceof TMixed || $atomic instanceof TTemplateParam) {
                 return null;
             }
         }
 
-        return $objects && $strings ? [new Union($objects), new Union($strings)] : null;
+        return $objects && $strings
+            ? [$type->setTypes($objects), $type->setTypes($strings)]
+            : null;
     }
 
     /**
