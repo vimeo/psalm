@@ -105,7 +105,8 @@ cache. Psalm also checks the whole project when the file inventory, global decla
 inputs change, or a usable snapshot is unavailable.
 
 The default is a full analysis. `--diff` falls back to a full analysis with taint, project-wide unused
-code checks, custom file analyzers, or custom autoloaders other than the active Composer autoloader.
+code checks, custom file analyzers, or custom autoloaders other than the active Composer autoloader. Plugins can register
+[file analysis fingerprints](plugins/authoring_plugins.md#incremental-analysis).
 
 ### Consolidating the cache
 

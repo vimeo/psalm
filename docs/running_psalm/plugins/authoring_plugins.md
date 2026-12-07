@@ -24,6 +24,18 @@ Plugins that support v7 betas can already require `0.x` versions of the package.
 
 All plugin API versions with a list of contained breaking changes will be listed in the readme of [psalm/psalm-plugin-api](https://packagist.org/packages/psalm/psalm-plugin-api).  
 
+## Incremental analysis
+
+A plugin can register fingerprints for files whose analysis depends on information computed after scanning.
+Call `$event->registerFileAnalysisFingerprints(self::class, $fingerprints)` from
+`AfterCodebasePopulatedInterface::afterCodebasePopulated()`. Pass a map of absolute project file paths to
+stable strings. Use a distinct provider name for each map.
+
+Always register the complete map, even if it is empty. Psalm compares it with the previous analysis
+snapshot. An added, changed, or removed fingerprint queues the file and its dependents for analysis,
+even when no PHP source changed. Register fingerprints for inputs used after scanning, since they do
+not invalidate cached declarations.
+
 ## Stub files
 
 Stub files provide a way to override third-party type information when you cannot add Psalm's extended docblocks to the upstream source files directly.

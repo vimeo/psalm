@@ -143,6 +143,9 @@ final class ProjectAnalyzer
 
     private ?string $analysis_storage_hash = null;
 
+    /** @var array<string, array<string, string>> */
+    private array $file_analysis_fingerprints = [];
+
     /** @var list<array{type: string, index: int, count: int}> */
     private array $analysis_issue_handlers = [];
 
@@ -541,6 +544,8 @@ final class ProjectAnalyzer
             FileReferenceProvider::clearCache();
         }
         $this->analysis_declarations = $previous['declarations'] ?? null;
+        $this->file_analysis_fingerprints = [];
+        $previous_fingerprints = $previous['file_analysis_fingerprints'] ?? [];
         $this->analysis_start_snapshot = $is_diff && $cache !== null
             ? $this->captureAnalysisInputs(array_keys($previous['external'] ?? []))
             : null;
@@ -561,6 +566,7 @@ final class ProjectAnalyzer
         }
 
         if ($reference_cache && $previous !== null && $this->analysis_start_snapshot !== null
+            && isset($previous['file_analysis_fingerprints'])
             && $external_inputs_match
             && (!$analyzer->track_issue_handler_suppressions
                 || isset($previous['issue_handlers'], $previous['file_issue_handlers']))
@@ -573,7 +579,7 @@ final class ProjectAnalyzer
             }
         }
 
-        if ($diff_files === [] && $diff_session !== null) {
+        if ($diff_files === [] && $diff_session !== null && $previous_fingerprints === []) {
             // A completed report can be replayed without scanning or rewriting the reference cache.
             $this->analysis_start_snapshot = null;
             $this->config->combineIssueHandlerSuppressions($previous['issue_handlers'] ?? []);
@@ -593,7 +599,6 @@ final class ProjectAnalyzer
         if ($diff_session !== null) {
             $this->codebase->infer_types_from_usage = true;
         }
-        $diff_no_files = false;
         $this->codebase->diff_methods = false;
 
         if ($diff_files !== null && count($diff_files) > 200) {
@@ -622,53 +627,60 @@ final class ProjectAnalyzer
 
             $this->codebase->analyzer->addFilesToShowResults($project_files);
 
-            if ($diff_files) {
-                $file_list = $this->getReferencedFilesFromDiff($diff_files);
+            $file_list = $this->getReferencedFilesFromDiff($diff_files);
+            $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+            $this->config->initializePlugins($this);
+            $this->visitAutoloadFiles();
 
-                if ($file_list) {
-                    $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-                    $this->config->initializePlugins($this);
-                    $this->visitAutoloadFiles();
+            // Changed files and fingerprint providers may use symbols from any project file.
+            $this->codebase->scanner->addFilesToShallowScan($project_files);
+            $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+            $this->checkDiffFilesWithConfig($this->config, $file_list);
 
-                    // A changed file can start using a symbol from any unchanged project file.
-                    $this->codebase->scanner->addFilesToShallowScan($project_files);
-                    $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
-                    $this->checkDiffFilesWithConfig($this->config, $file_list);
+            $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+        }
 
-                    $this->codebase->scanFiles($this->scanThreads, 'scan.project');
-                } else {
-                    $diff_no_files = true;
-                }
-            } else {
-                $diff_no_files = true;
+        if ($this->analysis_start_snapshot !== null) {
+            $previous_declarations = $this->analysis_declarations;
+            $this->analysis_declarations = $this->fingerprintDeclarations($project_files);
+
+            if ($this->codebase->diff_run && ($this->analysis_declarations === null
+                || $this->analysis_declarations !== $previous_declarations)
+            ) {
+                // An edited file can introduce a definition that previously had no edge in the dependency graph.
+                $this->codebase->diff_run = false;
+                $this->codebase->infer_types_from_usage = true;
+                $this->codebase->scanner->addFilesToDeepScan($project_files);
+                $analyzer->addFilesToAnalyze($project_files);
+                $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+                $this->analysis_declarations = $this->fingerprintDeclarations($project_files);
             }
         }
 
-        if (!$diff_no_files) {
-            if ($this->analysis_start_snapshot !== null) {
-                $previous_declarations = $this->analysis_declarations;
-                $this->analysis_declarations = $this->fingerprintDeclarations($project_files);
+        Perf\Collector::step('stubs');
+        $this->config->visitStubFiles($this->codebase, $this->progress);
 
-                if ($this->codebase->diff_run && ($this->analysis_declarations === null
-                    || $this->analysis_declarations !== $previous_declarations)
-                ) {
-                    // An edited file can introduce a definition that previously had no edge in the dependency graph.
-                    $this->codebase->diff_run = false;
-                    $this->codebase->infer_types_from_usage = true;
-                    $this->codebase->scanner->addFilesToDeepScan($project_files);
-                    $this->codebase->analyzer->addFilesToAnalyze($project_files);
-                    $this->codebase->scanFiles($this->scanThreads, 'scan.project');
-                    $this->analysis_declarations = $this->fingerprintDeclarations($project_files);
-                }
+        Perf\Collector::step('plugins.after_populated');
+        $event = new AfterCodebasePopulatedEvent($this->codebase);
+
+        $this->config->eventDispatcher->dispatchAfterCodebasePopulated($event);
+        foreach ($event->getFileAnalysisFingerprints() as $provider => $fingerprints) {
+            $this->file_analysis_fingerprints[$provider] = array_intersect_key($fingerprints, $project_files);
+        }
+
+        if ($this->codebase->diff_run) {
+            $affected = [];
+            foreach ($this->file_analysis_fingerprints + $previous_fingerprints as $provider => $_) {
+                $current = $this->file_analysis_fingerprints[$provider] ?? [];
+                $old = $previous_fingerprints[$provider] ?? [];
+                $affected += array_diff_assoc($current, $old) + array_diff_assoc($old, $current);
             }
-
-            Perf\Collector::step('stubs');
-            $this->config->visitStubFiles($this->codebase, $this->progress);
-
-            Perf\Collector::step('plugins.after_populated');
-            $event = new AfterCodebasePopulatedEvent($this->codebase);
-
-            $this->config->eventDispatcher->dispatchAfterCodebasePopulated($event);
+            if ($affected !== []) {
+                $analyzer->addFilesToAnalyze(array_intersect_key(
+                    $this->getReferencedFilesFromDiff(array_keys($affected)),
+                    $project_files,
+                ));
+            }
         }
 
         if ($this->codebase->diff_run) {
@@ -1484,6 +1496,7 @@ final class ProjectAnalyzer
         $this->file_reference_provider->cache?->setAnalysisSnapshot([
             ...$snapshot,
             'declarations' => $this->analysis_declarations,
+            'file_analysis_fingerprints' => $this->file_analysis_fingerprints,
             'issue_handlers' => $this->analysis_issue_handlers,
             'file_issue_handlers' => $this->codebase->analyzer->file_issue_handler_uses,
             ...($this->analysis_storage_hash === null ? [] : ['storage_hash' => $this->analysis_storage_hash]),
