@@ -499,6 +499,19 @@ final class ConditionalTest extends TestCase
                         return $m ?: "default";
                     }
 
+                    function elseifConditionAssignsAnotherVariable(string $m, string $o): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        } elseif ($o = (string) rand(0, 1)) {
+                            echo $o;
+                        }
+                        /** @psalm-check-type-exact $m = string */;
+
+                        return $m ?: "default";
+                    }
+
                     function elseAssigns(string $m): string {
                         if ("" !== $m) {
                             if ($m === "0") {
