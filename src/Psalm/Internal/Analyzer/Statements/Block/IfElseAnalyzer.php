@@ -499,13 +499,13 @@ final class IfElseAnalyzer
 
             foreach ($if_scope->end_contexts as $end_context) {
                 if (!isset($end_context->vars_in_scope[$var_id])) {
-                    // a call made in the condition is missing from a branch that started before it: only a change of
-                    // one of its arguments forgets it
-                    if (self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
-                        || (isset($if_scope->updated_vars[$var_id])
-                            && isset($if_context->vars_in_scope[$var_id])
-                            && !ExpressionIdentifier::isFunctionCallId($var_id))
-                    ) {
+                    if (self::isForgottenInBranch(
+                        $end_context,
+                        $var_id,
+                        $parent_remove_vars_before_if,
+                        $if_scope,
+                        $if_context,
+                    )) {
                         // what was bound to it by reference stays bound together
                         $context->removePossibleReference($var_id);
                     }
@@ -587,6 +587,27 @@ final class IfElseAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether a branch reaching the end of the if without an offset, a property or a remembered call forgot it
+     *
+     * @param array<string, int> $parent_remove_vars_before_if
+     * @psalm-mutation-free
+     */
+    private static function isForgottenInBranch(
+        Context $end_context,
+        string $var_id,
+        array $parent_remove_vars_before_if,
+        IfScope $if_scope,
+        Context $if_context,
+    ): bool {
+        // a call made in the condition is missing from a branch that started before it: only a change of one of its
+        // arguments forgets it
+        return self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
+            || (isset($if_scope->updated_vars[$var_id])
+                && isset($if_context->vars_in_scope[$var_id])
+                && !ExpressionIdentifier::isFunctionCallId($var_id));
     }
 
     /**

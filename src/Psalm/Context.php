@@ -946,8 +946,6 @@ final class Context
                 $this->forgetDescendantsOf($target_id);
             }
 
-            $this->forgetMethodResultsDependingOn($target_id);
-
             if (str_ends_with($target_id, ']')) {
                 $this->writeToArrayPossiblyHoldingItem($target_id, $type, $codebase);
             }
@@ -2184,9 +2182,8 @@ final class Context
     }
 
     /**
-     * Forgets the memoized results that can depend on what an item or a property holds, once it is written: those of
-     * the methods of the objects holding it (`$a->b->c` is held by `$a` and `$a->b`), and those of the functions
-     * given the variable holding it (`in_array('x', $a)` for `$a[0]`)
+     * Forgets the results of the methods of the objects holding a property (`$a->b->c` is held by `$a` and `$a->b`)
+     * that are memoized, which can depend on what the property holds, once it is written
      */
     public function forgetMethodResultsDependingOn(string $var_id): void
     {
@@ -2203,11 +2200,22 @@ final class Context
             );
             $offset = $arrow + 2;
         }
+    }
 
-        $root_length = strcspn($var_id, '[-');
+    /**
+     * Forgets the remembered calls given a variable that `$var_id`, or what is bound to it by reference, is or is an
+     * item or a property of
+     */
+    public function forgetFunctionCallsDependingOn(string $var_id): void
+    {
+        $written_var_ids = [
+            $var_id,
+            ...$this->getVarsBoundTo($var_id),
+            ...array_keys($this->references_possibly_bound_to[$var_id] ?? []),
+        ];
 
-        if ($root_length < strlen($var_id)) {
-            $root_var_id = substr($var_id, 0, $root_length);
+        foreach ($written_var_ids as $written_var_id) {
+            $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
             $this->forgetMemoizedResults(
                 static fn(string $id): bool => ExpressionIdentifier::isFunctionCallId($id)
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),

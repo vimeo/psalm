@@ -548,8 +548,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
-                    // the call itself is made here, whatever happened to the id in a loop or a branch
-                    $stmt_type = $context->vars_in_scope[$call_var_id]->setPossiblyUndefined(false);
+                    // both types describe the same value: the remembered one keeps what conditions told about it,
+                    // this one what they told about the arguments since, and the data flow of this call
+                    $stmt_type = (Type::intersectUnionTypes(
+                        $context->vars_in_scope[$call_var_id],
+                        $stmt_type,
+                        $codebase,
+                    ) ?? $stmt_type)
+                        ->setPossiblyUndefined(false)
+                        ->setParentNodes($stmt_type->parent_nodes);
                 } else {
                     $context->vars_in_scope[$call_var_id] = $stmt_type;
                 }
