@@ -58,6 +58,7 @@ use function array_pop;
 use function array_values;
 use function count;
 use function explode;
+use function in_array;
 use function preg_match;
 use function str_ends_with;
 use function str_starts_with;
@@ -961,21 +962,6 @@ final class MethodCallPurityAnalyzer
                     $class_storage,
                     $class_template_params,
                 );
-
-                // reading or assigning a magic property leaves the others as they were, as for declared ones
-                if (isset($class_storage->declaring_method_ids['__get'])
-                    && $method_id->method_name !== '__get'
-                    && $method_id->method_name !== '__set'
-                ) {
-                    self::resetMagicProperties(
-                        $codebase,
-                        $context,
-                        $result,
-                        $lhs_var_id,
-                        $class_storage,
-                        $this_property_mutations,
-                    );
-                }
             }
         } else {
             if (!$config->remember_property_assignments_after_call) {
@@ -1050,6 +1036,20 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         array $class_template_params,
     ): void {
+        // reading or assigning a magic property leaves the others as they were, as for declared ones
+        if (isset($class_storage->declaring_method_ids['__get'])
+            && !in_array(strtolower($method_storage->cased_name ?? ''), ['__get', '__set'], true)
+        ) {
+            self::resetMagicProperties(
+                $codebase,
+                $context,
+                $result,
+                $lhs_var_id,
+                $class_storage,
+                $this_property_mutations,
+            );
+        }
+
         foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
