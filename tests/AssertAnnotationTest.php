@@ -1011,15 +1011,15 @@ final class AssertAnnotationTest extends TestCase
                     <?php
                     function f(string $a, string $b, string $c, string $d): void {
                         if (str_contains($a, 'x')) {
-                            /** @psalm-check-type-exact $a = non-falsy-string */
+                            /** @psalm-check-type-exact $a = non-empty-string */
                         }
 
                         if (str_starts_with($b, 'x')) {
-                            /** @psalm-check-type-exact $b = non-falsy-string */
+                            /** @psalm-check-type-exact $b = non-empty-string */
                         }
 
                         if (str_ends_with($c, 'x')) {
-                            /** @psalm-check-type-exact $c = non-falsy-string */
+                            /** @psalm-check-type-exact $c = non-empty-string */
                         }
 
                         if (strpos($d, 'x') !== false) {
@@ -1141,7 +1141,7 @@ final class AssertAnnotationTest extends TestCase
 
                     function f(mixed $a): void {
                         if (str_contains($a, 'x')) {
-                            /** @psalm-check-type-exact $a = non-falsy-string */
+                            /** @psalm-check-type-exact $a = non-empty-string */
                         }
                     }
                     PHP,
