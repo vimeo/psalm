@@ -7,7 +7,6 @@ namespace Psalm\Internal\Codebase;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -72,13 +71,6 @@ final class TypeTemplateLowerBounds
     private array $issues = [];
 
     /**
-     * The issues of the invalid lower bounds of stubs, which aren't analyzed, until they are reported
-     *
-     * @var list<CodeIssue>
-     */
-    private array $stub_issues = [];
-
-    /**
      * @psalm-mutation-free
      */
     public function __construct(private readonly Codebase $codebase)
@@ -120,32 +112,22 @@ final class TypeTemplateLowerBounds
             }
 
             $entry_location = $location->setCommentLine($entry['line_number']);
+            $lower_bound = TemplateDefaults::parseTagType(
+                ['lower bound', 'super'],
+                $template_name,
+                $entry['type'],
+                $entry_location,
+                $owner,
+                $aliases,
+                $scope_template_types,
+                $type_aliases,
+                $self_fqcln,
+                $parent_fqcln,
+                $type_scanner,
+            );
 
-            if ($entry['type'] === '') {
-                $issues[] = new InvalidDocblock(
-                    'Missing lower bound after super for template ' . $template_name . ' in docblock for ' . $owner,
-                    $entry_location,
-                );
-
-                continue;
-            }
-
-            try {
-                $lower_bound = TemplateDefaults::parseTagType(
-                    $entry['type'],
-                    $aliases,
-                    $scope_template_types,
-                    $type_aliases,
-                    $self_fqcln,
-                    $parent_fqcln,
-                    $type_scanner,
-                );
-            } catch (TypeParseTreeException $e) {
-                $issues[] = new InvalidDocblock(
-                    'Invalid lower bound of template ' . $template_name . ': ' . $e->getMessage()
-                        . ' in docblock for ' . $owner,
-                    $entry_location,
-                );
+            if ($lower_bound instanceof InvalidDocblock) {
+                $issues[] = $lower_bound;
 
                 continue;
             }
@@ -153,10 +135,7 @@ final class TypeTemplateLowerBounds
             $defining_id = array_key_first($type_map);
 
             foreach ([$lower_bound, reset($type_map)] as $i => $bound) {
-                $collector = new TemplateTypeCollector(true);
-                $collector->traverseArray($bound->getAtomicTypes());
-
-                foreach ($collector->getTemplateTypes() as $used_template) {
+                foreach (TemplateDefaults::getUsedTemplates($bound) as $used_template) {
                     if ($used_template->defining_class === $defining_id) {
                         $issues[] = new InvalidDocblock(
                             ($i === 0
@@ -187,27 +166,18 @@ final class TypeTemplateLowerBounds
     {
         $this->bounds = [];
         $this->issues = [];
-        $this->stub_issues = [];
+        // each declaration with lower bounds: its storage, its name, and the class (or trait) declaring it
         $declarations = [];
 
         foreach (ClassLikeStorageProvider::getAll() as $storage) {
-            $self_class = $storage->is_trait ? null : $storage->name;
-
             if ($storage->type_template_lower_bounds !== []) {
-                $declarations[$storage->name]
-                    = [$storage, $storage->name, $self_class, $storage->parent_class, null, $storage->stubbed];
+                $declarations[$storage->name] = [$storage, $storage->name, $storage];
             }
 
             foreach ($storage->methods as $method_name_lc => $method_storage) {
                 if ($method_storage->type_template_lower_bounds !== []) {
-                    $declarations['fn-' . strtolower($storage->name) . '::' . $method_name_lc] = [
-                        $method_storage,
-                        $storage->name . '::' . $method_storage->cased_name,
-                        $self_class,
-                        $storage->parent_class,
-                        $storage,
-                        $storage->stubbed,
-                    ];
+                    $declarations['fn-' . strtolower($storage->name) . '::' . $method_name_lc]
+                        = [$method_storage, $storage->name . '::' . $method_storage->cased_name, $storage];
                 }
             }
         }
@@ -218,35 +188,41 @@ final class TypeTemplateLowerBounds
             foreach ($file_storage->functions as $function_id => $function_storage) {
                 $stub = $stubbed_functions[$function_id] ?? null;
 
-                // a stub declares the function wherever else it is declared
+                // a stub's declaration replaces the function's own
                 if ($function_storage->type_template_lower_bounds !== []
                     && ($stub === null || $stub === $function_storage)
                 ) {
-                    $declarations['fn-' . $function_id] = [
-                        $function_storage,
-                        $function_storage->cased_name ?? $function_id,
-                        null,
-                        null,
-                        null,
-                        $stub !== null,
-                    ];
+                    $declarations['fn-' . $function_id]
+                        = [$function_storage, $function_storage->cased_name ?? $function_id, null];
                 }
             }
         }
 
         // all the lower bounds first, as validating one compares it with the others; `static` stays for the called
         // class, `self` and `parent` in a trait for the class using it (see self::resolveFor())
-        foreach ($declarations as $defining_id => [$storage, , $self_class, $parent_class]) {
+        foreach ($declarations as $defining_id => [$storage, , $class_storage]) {
+            $self_class = $class_storage?->is_trait ? null : $class_storage?->name;
+
             foreach ($storage->type_template_lower_bounds as $template_name => $lower_bound) {
-                $this->bounds[$defining_id][$template_name]
-                    = TypeExpander::expandUnion($this->codebase, $lower_bound, $self_class, null, $parent_class);
+                $this->bounds[$defining_id][$template_name] = TypeExpander::expandUnion(
+                    $this->codebase,
+                    $lower_bound,
+                    $self_class,
+                    null,
+                    $class_storage?->parent_class,
+                );
             }
         }
 
-        foreach ($declarations as $defining_id => $declaration) {
-            [$storage, $owner, $self_class, $parent_class, $class_storage, $in_stub] = $declaration;
-            $expand = fn(Union $type): Union
-                => TypeExpander::expandUnion($this->codebase, $type, $self_class, $self_class, $parent_class);
+        foreach ($declarations as $defining_id => [$storage, $owner, $class_storage]) {
+            $self_class = $class_storage?->is_trait ? null : $class_storage?->name;
+            $expand = fn(Union $type): Union => TypeExpander::expandUnion(
+                $this->codebase,
+                $type,
+                $self_class,
+                $self_class,
+                $class_storage?->parent_class,
+            );
 
             foreach ($storage->type_template_lower_bounds as $template_name => $lower_bound) {
                 $upper_bound = $storage->template_types[$template_name][$defining_id] ?? null;
@@ -257,22 +233,16 @@ final class TypeTemplateLowerBounds
                         $expand($lower_bound),
                         $expand($upper_bound),
                         $default === null ? null : $expand($default),
-                        $storage instanceof ClassLikeStorage ? $storage : $class_storage,
-                        $storage instanceof ClassLikeStorage ? null : $class_storage,
+                        $class_storage,
+                        !$storage instanceof ClassLikeStorage,
                         $template_name,
                         $owner,
                         $storage->location,
                     );
 
-                if ($issue === null) {
-                    continue;
-                }
-
-                unset($this->bounds[$defining_id][$template_name]);
-
-                if ($in_stub) {
-                    $this->stub_issues[] = $issue;
-                } else {
+                // stubs are not analyzed: the issue of an invalid lower bound of a stub is not reported
+                if ($issue !== null) {
+                    unset($this->bounds[$defining_id][$template_name]);
                     $this->issues[$defining_id][$template_name] = $issue;
                 }
             }
@@ -294,18 +264,6 @@ final class TypeTemplateLowerBounds
                 IssueBuffer::maybeAdd($issue, $suppressed_issues);
             }
         }
-    }
-
-    /**
-     * Reports the invalid lower bounds of the stubs, once the codebase their names refer to is complete
-     */
-    public function reportStubIssues(): void
-    {
-        foreach ($this->stub_issues as $issue) {
-            IssueBuffer::maybeAddStubIssue($issue);
-        }
-
-        $this->stub_issues = [];
     }
 
     /**
@@ -544,8 +502,8 @@ final class TypeTemplateLowerBounds
         Union $lower_bound,
         Union $upper_bound,
         ?Union $default,
-        ?ClassLikeStorage $scope_storage,
-        ?ClassLikeStorage $method_class_storage,
+        ?ClassLikeStorage $class_storage,
+        bool $is_method,
         string $template_name,
         string $owner,
         CodeLocation $location,
@@ -555,7 +513,7 @@ final class TypeTemplateLowerBounds
 
         foreach ($lower_bound->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
-                && !($scope_storage?->is_trait
+                && !($class_storage?->is_trait
                     && in_array(strtolower($atomic_type->value), ['self', 'static', 'parent'], true))
                 && !$this->codebase->classlikes->classOrInterfaceOrEnumExists($atomic_type->value)
             ) {
@@ -577,13 +535,13 @@ final class TypeTemplateLowerBounds
             $used_templates[] = [$used_template, TemplateVariance::Invariant];
         }
 
-        $class_template_names = array_keys($method_class_storage->template_types ?? []);
+        $class_template_names = array_keys($class_storage->template_types ?? []);
 
         foreach ($used_templates as [$used_template, $allowed_variance]) {
-            $offset = $used_template->defining_class === $method_class_storage?->name
+            $offset = $is_method && $used_template->defining_class === $class_storage?->name
                 ? array_search($used_template->param_name, $class_template_names, true)
                 : false;
-            $variance = $offset === false ? null : $method_class_storage?->getTemplateVariance($offset);
+            $variance = $offset === false ? null : $class_storage?->getTemplateVariance($offset);
 
             if ($variance !== null && $variance !== TemplateVariance::Invariant && $variance !== $allowed_variance) {
                 return new InvalidTemplateParam(

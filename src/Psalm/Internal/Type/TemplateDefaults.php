@@ -310,7 +310,7 @@ final class TemplateDefaults
      * @return list<TTemplateParam>
      * @psalm-pure
      */
-    private static function getUsedTemplates(Union $default): array
+    public static function getUsedTemplates(Union $default): array
     {
         $collector = new TemplateTypeCollector(true);
         $collector->traverseArray($default->getAtomicTypes());
@@ -406,32 +406,22 @@ final class TemplateDefaults
             }
 
             $default_location = $location->setCommentLine($entry['line_number']);
+            $default = self::parseTagType(
+                ['default', '='],
+                $template_name,
+                $entry['type'],
+                $default_location,
+                $owner,
+                $aliases,
+                $scope_template_types,
+                $type_aliases,
+                $self_fqcln,
+                $parent_fqcln,
+                $type_scanner,
+            );
 
-            if ($entry['type'] === '') {
-                $issues[] = new InvalidDocblock(
-                    'Missing default after = for template ' . $template_name . ' in docblock for ' . $owner,
-                    $default_location,
-                );
-
-                continue;
-            }
-
-            try {
-                $default = self::parseTagType(
-                    $entry['type'],
-                    $aliases,
-                    $scope_template_types,
-                    $type_aliases,
-                    $self_fqcln,
-                    $parent_fqcln,
-                    $type_scanner,
-                );
-            } catch (TypeParseTreeException $e) {
-                $issues[] = new InvalidDocblock(
-                    'Invalid default of template ' . $template_name . ': ' . $e->getMessage()
-                        . ' in docblock for ' . $owner,
-                    $default_location,
-                );
+            if ($default instanceof InvalidDocblock) {
+                $issues[] = $default;
 
                 continue;
             }
@@ -460,34 +450,55 @@ final class TemplateDefaults
     }
 
     /**
-     * Parses a type written in a template tag (a default, or a lower bound) and scans the classes it names
+     * Parses a type written in a template tag (a default, or a lower bound) and scans the classes it names, or gives
+     * the issue of an empty or invalid one
      *
+     * @param array{string, string} $what what the type is, and the keyword before it
      * @param array<string, array<string, Union>> $scope_template_types the templates the type may use
      * @param array<string, TypeAlias> $type_aliases
-     * @throws TypeParseTreeException
      */
     public static function parseTagType(
+        array $what,
+        string $template_name,
         string $type,
+        CodeLocation $location,
+        string $owner,
         Aliases $aliases,
         array $scope_template_types,
         array $type_aliases,
         ?string $self_fqcln,
         ?string $parent_fqcln,
         TypeScanner $type_scanner,
-    ): Union {
-        $parsed_type = TypeParser::parseTokens(
-            TypeTokenizer::getFullyQualifiedTokens(
-                CommentAnalyzer::sanitizeDocblockType($type),
-                $aliases,
+    ): Union|InvalidDocblock {
+        if ($type === '') {
+            return new InvalidDocblock(
+                'Missing ' . $what[0] . ' after ' . $what[1] . ' for template ' . $template_name . ' in docblock for '
+                    . $owner,
+                $location,
+            );
+        }
+
+        try {
+            $parsed_type = TypeParser::parseTokens(
+                TypeTokenizer::getFullyQualifiedTokens(
+                    CommentAnalyzer::sanitizeDocblockType($type),
+                    $aliases,
+                    $scope_template_types,
+                    $type_aliases,
+                    $self_fqcln,
+                    $parent_fqcln,
+                ),
+                null,
                 $scope_template_types,
                 $type_aliases,
-                $self_fqcln,
-                $parent_fqcln,
-            ),
-            null,
-            $scope_template_types,
-            $type_aliases,
-        );
+            );
+        } catch (TypeParseTreeException $e) {
+            return new InvalidDocblock(
+                'Invalid ' . $what[0] . ' of template ' . $template_name . ': ' . $e->getMessage() . ' in docblock for '
+                    . $owner,
+                $location,
+            );
+        }
 
         $parsed_type = FromDocblockSetter::markResources($parsed_type);
 

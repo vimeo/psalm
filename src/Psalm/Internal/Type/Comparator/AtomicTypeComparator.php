@@ -128,18 +128,17 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TTemplateParam) {
-            // in a lower bound proof a template contains only itself and what its lower bound contains (whatever type
-            // it stands for, not what its upper bound allows); elsewhere a value of its lower bound fits it too
-            if (LowerBoundProof::isRunning()) {
-                return ($input_type_part instanceof TTemplateParam
-                        && $input_type_part->param_name === $container_type_part->param_name
-                        && $input_type_part->defining_class === $container_type_part->defining_class
-                        && array_diff_key($container_type_part->extra_types, $input_type_part->extra_types) === [])
-                    || self::isContainedByLowerBound($codebase, $input_type_part, $container_type_part);
-            }
-
+            // a value of its lower bound fits a template; in a lower bound proof a template contains only that and
+            // itself (whatever type it stands for, not what its upper bound allows)
             if (self::isContainedByLowerBound($codebase, $input_type_part, $container_type_part)) {
                 return true;
+            }
+
+            if (LowerBoundProof::isRunning()) {
+                return $input_type_part instanceof TTemplateParam
+                    && $input_type_part->param_name === $container_type_part->param_name
+                    && $input_type_part->defining_class === $container_type_part->defining_class
+                    && array_diff_key($container_type_part->extra_types, $input_type_part->extra_types) === [];
             }
         } elseif ($container_type_part instanceof TTemplateParamClass && LowerBoundProof::isRunning()) {
             return $input_type_part instanceof TTemplateParamClass
