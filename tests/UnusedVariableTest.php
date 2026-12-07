@@ -919,6 +919,14 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'paramUsedInAnArrayUnionOfItsItem' => [
+                'code' => '<?php
+                    /** @param array{db: array{host: string}} $config */
+                    function port(array $config): int {
+                        $db = $config["db"] + ["port" => 3306];
+                        return $db["port"];
+                    }',
+            ],
             'dummyByRefVar' => [
                 'code' => '<?php
                     function foo(string &$a = null, string $b = null): void {
