@@ -3790,12 +3790,9 @@ final class AssignmentAnalyzer
                 $assign_value,
                 $assign_value_type,
                 $context,
+                object_analyzed: !$assign_var->name instanceof PhpParser\Node\Identifier,
             );
         } else {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $assign_var->var, $context) === false) {
-                return;
-            }
-
             // a write under a name that is one of several literals (`$o->{$p}`) may change each of those properties
             $assigned_var_id = ExpressionIdentifier::getExtendedVarId(
                 $assign_var,
