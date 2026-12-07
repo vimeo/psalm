@@ -397,6 +397,7 @@ final class ArgumentsAnalyzer
                             $context,
                             $template_result ?? new TemplateResult([], []),
                         ),
+                        $method_id,
                     ),
                     $argument_offset,
                     $arg,
@@ -1756,7 +1757,11 @@ final class ArgumentsAnalyzer
         // checking the argument records. A template with a lower bound is replaced by its join with what the
         // arguments gave it, which is what the call infers
         $param_class_generic_params = [];
-        $joined_lower_bounds = TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result)->lower_bounds;
+        $joined_lower_bounds = TypeTemplateLowerBounds::withLowerBounds(
+            $codebase,
+            $template_result,
+            $method_id === null ? null : (string) $method_id,
+        )->lower_bounds;
 
         foreach ($joined_lower_bounds as $template_name => $type_map) {
             foreach ($type_map as $class => $lower_bounds) {
@@ -2637,7 +2642,7 @@ final class ArgumentsAnalyzer
                     if ($template_result->lower_bounds) {
                         $original_by_ref_out_type = TemplateInferredTypeReplacer::replace(
                             $original_by_ref_out_type,
-                            TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result),
+                            TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result, $method_id),
                             $codebase,
                         );
 

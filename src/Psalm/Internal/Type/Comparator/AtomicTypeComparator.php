@@ -63,6 +63,7 @@ use function array_shift;
 use function array_values;
 use function assert;
 use function count;
+use function in_array;
 use function is_int;
 use function min;
 use function reset;
@@ -1667,8 +1668,16 @@ final class AtomicTypeComparator
     ): bool {
         $lower_bound = $codebase->type_template_lower_bounds->get($template->defining_class, $template->param_name);
 
+        // in the method, `static` (or `self` of a trait) in the lower bound is the class of `$this`
         if ($lower_bound === null
-            || !LowerBoundProof::isContainedBy($codebase, new Union([$input_type_part]), $lower_bound)
+            || !(LowerBoundProof::isContainedBy($codebase, new Union([$input_type_part]), $lower_bound)
+                || ($input_type_part instanceof TNamedObject
+                    && $input_type_part->is_static
+                    && array_any(
+                        $lower_bound->getAtomicTypes(),
+                        static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
+                            && in_array(strtolower($atomic->value), ['static', 'self'], true),
+                    )))
         ) {
             return false;
         }

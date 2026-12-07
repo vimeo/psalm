@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Type\Comparator\LowerBoundProof;
@@ -42,6 +43,7 @@ use function array_keys;
 use function array_search;
 use function in_array;
 use function reset;
+use function str_contains;
 use function str_starts_with;
 use function strtolower;
 
@@ -233,11 +235,12 @@ final class TypeTemplateLowerBounds
             }
         }
 
-        // all the lower bounds first, as validating one compares it with the others
+        // all the lower bounds first, as validating one compares it with the others; `static` stays for the called
+        // class, `self` and `parent` in a trait for the class using it (see self::resolveFor())
         foreach ($declarations as $defining_id => [$storage, , $self_class, $parent_class]) {
             foreach ($storage->type_template_lower_bounds as $template_name => $lower_bound) {
                 $this->bounds[$defining_id][$template_name]
-                    = TypeExpander::expandUnion($this->codebase, $lower_bound, $self_class, $self_class, $parent_class);
+                    = TypeExpander::expandUnion($this->codebase, $lower_bound, $self_class, null, $parent_class);
             }
         }
 
@@ -246,13 +249,13 @@ final class TypeTemplateLowerBounds
             $expand = fn(Union $type): Union
                 => TypeExpander::expandUnion($this->codebase, $type, $self_class, $self_class, $parent_class);
 
-            foreach ($storage->type_template_lower_bounds as $template_name => $_) {
+            foreach ($storage->type_template_lower_bounds as $template_name => $lower_bound) {
                 $upper_bound = $storage->template_types[$template_name][$defining_id] ?? null;
                 $default = $storage->template_defaults[$template_name] ?? null;
                 $issue = $upper_bound === null || $storage->location === null
                     ? null
                     : $this->getIssue(
-                        $this->bounds[$defining_id][$template_name],
+                        $expand($lower_bound),
                         $expand($upper_bound),
                         $default === null ? null : $expand($default),
                         $storage instanceof ClassLikeStorage ? $storage : $class_storage,
@@ -392,6 +395,36 @@ final class TypeTemplateLowerBounds
     }
 
     /**
+     * The lower bound as a call of a method sees it: `static` is the called class, and `self` and `parent` of a trait
+     * are those of the class using it
+     */
+    public static function resolveFor(Codebase $codebase, Union $lower_bound, ?string $method_id): Union
+    {
+        if ($method_id === null || !str_contains($method_id, '::')) {
+            return $lower_bound;
+        }
+
+        $method_id = MethodIdentifier::wrap($method_id);
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id) ?? $method_id;
+
+        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            || !$codebase->classlike_storage_provider->has($appearing_method_id->fq_class_name)
+        ) {
+            return $lower_bound;
+        }
+
+        $self_storage = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $lower_bound,
+            $self_storage->name,
+            $codebase->classlike_storage_provider->get($method_id->fq_class_name)->name,
+            $self_storage->parent_class,
+        );
+    }
+
+    /**
      * The join of what the arguments give a template and its lower bound: both, unless one contains the other
      */
     public static function join(Codebase $codebase, Union $inferred, Union $lower_bound): Union
@@ -420,8 +453,11 @@ final class TypeTemplateLowerBounds
      * parameters, and what a by-reference parameter is left as (`@param-out T`). A template an invariant argument pins
      * is left as it is. The template result is returned unchanged when no template has a lower bound.
      */
-    public static function withLowerBounds(Codebase $codebase, TemplateResult $template_result): TemplateResult
-    {
+    public static function withLowerBounds(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        ?string $method_id,
+    ): TemplateResult {
         if ($codebase->type_template_lower_bounds->isEmpty()) {
             return $template_result;
         }
@@ -444,6 +480,7 @@ final class TypeTemplateLowerBounds
                     continue;
                 }
 
+                $lower_bound = self::resolveFor($codebase, $lower_bound, $method_id);
                 $joined ??= clone $template_result;
                 $joined->lower_bounds[$template_name][$defining_id] = [new TemplateBound(self::join(
                     $codebase,

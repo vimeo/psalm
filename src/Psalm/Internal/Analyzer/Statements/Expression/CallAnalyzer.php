@@ -2475,6 +2475,7 @@ abstract class CallAnalyzer
                     continue;
                 }
 
+                $lower_bound = TypeTemplateLowerBounds::resolveFor($codebase, $lower_bound, $function_id);
                 $type = TypeTemplateLowerBounds::infer(
                     $statements_analyzer,
                     $lower_bound->hasTemplate()

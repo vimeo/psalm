@@ -1101,6 +1101,36 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'traitSelfLowerBoundOfCallback' => [
+                'code' => '<?php
+                    trait Runner {
+                        /**
+                         * @template T super self
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f): void { $f($this); }
+                    }
+                    final class A { use Runner; }
+                    (new A())->run(function (A $a): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'inheritedStaticLowerBoundIsTheCalledClass' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @template T super static
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f): void { $f($this); }
+                    }
+                    final class Child extends Base {}
+                    (new Child())->run(function (Child $c): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
 
             // inference
             'keepCat' => [
