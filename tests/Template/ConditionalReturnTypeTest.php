@@ -4030,6 +4030,24 @@ final class ConditionalReturnTypeTest extends TestCase
                 'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type array-key'
                     . ' provided',
             ],
+            'untemplatedMethodArgumentOfAParamTheConditionalReturnTypeReadsIsChecked' => [
+                'code' => '<?php
+                    final class S {
+                        /**
+                         * @param string $s
+                         * @return ($s is "" ? "" : non-empty-string)
+                         */
+                        public static function ucfirst(string $s): string {
+                            return ucfirst($s);
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): string {
+                        return S::ucfirst($key);
+                    }',
+                'error_message' => 'Argument 1 of S::ucfirst expects string, but parent type array-key provided',
+            ],
             'methodArgumentOfAParamTheConditionalReturnTypeReadsIsComparedWithTheWholeParamType' => [
                 'code' => '<?php
                     /** @template T */

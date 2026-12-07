@@ -3314,9 +3314,9 @@ final class FunctionTemplateTest extends TestCase
 
                     $test = $list->sortByArr(
                         /**
-                         * @return list{0: mixed, 1: mixed}
+                         * @return list{0: int, 1: int}
                          */
-                        static fn ($item): array => [$item, $item],
+                        static fn ($item): array => [spl_object_id($item), spl_object_id($item)],
                         1,
                     );',
             ],
@@ -6594,6 +6594,46 @@ final class FunctionTemplateTest extends TestCase
                         (new Ints)->get($key);
                     }',
                 'error_message' => 'Argument 1 of Ints::get expects int, but parent type array-key provided',
+            ],
+            'methodTemplateRejectsACallerTemplateWiderThanItsBound' => [
+                'code' => '<?php
+                    final class Ints {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         * @return T
+                         */
+                        public function get($x) {
+                            return $x;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function f($u): void {
+                        (new Ints)->get($u);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'methodClassStringTemplateRejectsAClassStringWiderThanItsBound' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class Factory {
+                        /**
+                         * @template T of I
+                         * @param class-string<T> $class
+                         */
+                        public function make(string $class): void {}
+                    }
+
+                    function f(object $o): void {
+                        (new Factory)->make(get_class($o));
+                    }',
+                'error_message' => 'Argument 1 of Factory::make expects class-string<I>, but parent type'
+                    . ' class-string provided',
             ],
             'methodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
                 'code' => '<?php
