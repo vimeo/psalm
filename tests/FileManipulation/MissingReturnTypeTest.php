@@ -18,7 +18,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
-            'objectShapeWithAnIntersectionAndAMethodKeepsThemInTheReturnType' => [
+            'objectShapeKeepsItsIntersectionInTheReturnTypeAndWritesNoMethods' => [
                 'input' => '<?php
                     interface I {}
 
@@ -47,7 +47,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     }
 
                     /**
-                     * @psalm-return object{foo()}
+                     * @psalm-return object{}
                      */
                     function g(object $o): object {
                         if (method_exists($o, "foo")) {
