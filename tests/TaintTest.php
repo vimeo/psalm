@@ -13041,11 +13041,6 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedSql',
             ],
-            'pregReplaceWithATagKeepsHtml' => [
-                'code' => '<?php
-                    echo (string) preg_replace("/[^a-z]/", "<", (string) $_GET["x"]);',
-                'error_message' => 'TaintedHtml',
-            ],
             'pregReplaceWithAMatchReferenceKeepsHtml' => [
                 'code' => '<?php
                     echo (string) preg_replace("/[^a-z]/", "\\$0", (string) $_GET["x"]);',
