@@ -305,13 +305,14 @@ final class TemplateDefaults
         TClosure|TCallable $callable,
         Codebase $codebase,
     ): TClosure|TCallable {
-        $params = $callable->params;
+        $params = null;
 
-        foreach ($params ?? [] as $i => $param) {
-            $type = $param->type === null ? null : self::bindBareUsesToBounds($param->type, $codebase);
+        if ($callable->params !== null) {
+            $params = [];
 
-            if ($type !== $param->type) {
-                $params[$i] = $param->setType($type);
+            foreach ($callable->params as $param) {
+                $type = $param->type === null ? null : self::bindBareUsesToBounds($param->type, $codebase);
+                $params[] = $type === null || $type === $param->type ? $param : $param->setType($type);
             }
         }
 

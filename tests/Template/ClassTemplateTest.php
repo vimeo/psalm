@@ -8270,26 +8270,6 @@ final class ClassTemplateTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:46'
                     . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string<Foo> provided',
             ],
-            'defaultOfANativeBareTypeIsADocblockType' => [
-                'code' => '<?php
-                    /**
-                     * @psalm-immutable
-                     * @template T of \'a\'|\'b\' = \'a\'
-                     */
-                    final class Box {
-                        /** @return T */
-                        public function get(): string {
-                            throw new Exception();
-                        }
-                    }
-
-                    function f(Box $box): void {
-                        if ($box->get() === \'b\') {}
-                    }',
-                'error_message' => 'DocblockTypeContradiction',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'templateBoundByAClassTemplateOfInt' => [
                 'code' => '<?php
                     /** @template T */
@@ -9563,6 +9543,26 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:40 - $this->r with declared type \'Rel<int, \'pivot\'>\' cannot be assigned type',
+            ],
+            'defaultOfANativeBareTypeIsADocblockType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     * @template T of \'a\'|\'b\' = \'a\'
+                     */
+                    final class Box {
+                        /** @return T */
+                        public function get(): string {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Box $box): void {
+                        if ($box->get() === \'b\') {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'classTemplateDefaultOutsideItsBound' => [
                 'code' => '<?php
