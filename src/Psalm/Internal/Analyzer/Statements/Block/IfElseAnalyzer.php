@@ -488,10 +488,7 @@ final class IfElseAnalyzer
         // redefinition of a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which
         // forgets it)
         foreach ($vars_before_redefinitions + $context->vars_in_scope as $var_id => $_) {
-            if (!str_contains($var_id, '[')
-                && !str_contains($var_id, '->')
-                && !ExpressionIdentifier::isFunctionCallId($var_id)
-            ) {
+            if (!self::isOffsetPropertyOrCall($var_id)) {
                 continue;
             }
 
@@ -587,6 +584,16 @@ final class IfElseAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOffsetPropertyOrCall(string $var_id): bool
+    {
+        return str_contains($var_id, '[')
+            || str_contains($var_id, '->')
+            || ExpressionIdentifier::isFunctionCallId($var_id);
     }
 
     /**
