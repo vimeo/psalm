@@ -79,7 +79,7 @@ final class AtomicIdTest extends TestCase
         ];
         yield 'callableObjectWithSignatureAndIntersection' => [
             (new TCallableObject(false, new TCallable([], Type::getInt())))
-                ->setIntersectionTypes([new TNamedObject('Foo'), new TNamedObject('Bar')]),
+                ->setIntersectionTypes(['Foo' => new TNamedObject('Foo'), 'Bar' => new TNamedObject('Bar')]),
             '(callable-object():int)&Foo&Bar',
             '(callable-object():int)&Foo&Bar',
         ];

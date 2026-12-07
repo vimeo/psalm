@@ -446,46 +446,19 @@ final class TypeParser
                 throw new TypeParseTreeException('Invalid return type');
             }
 
-            // the templates of the callable are in scope in its return type
-            if ($parse_tree->children[0] instanceof CallableTree) {
-                return self::getTypeFromCallableTree(
-                    $parse_tree->children[0],
-                    $codebase,
-                    $template_type_map,
-                    $type_aliases,
-                    $from_docblock,
-                    $parse_tree->children[1],
-                );
+            if (!$parse_tree->children[0] instanceof CallableTree) {
+                throw new InvalidArgumentException('A callable return type should follow a callable');
             }
 
-            $callable_type = self::getTypeFromTree(
+            // the templates of the callable are in scope in its return type
+            return self::getTypeFromCallableTree(
                 $parse_tree->children[0],
                 $codebase,
-                null,
                 $template_type_map,
                 $type_aliases,
                 $from_docblock,
-            );
-
-            if (!$callable_type instanceof TCallable && !$callable_type instanceof TClosure) {
-                throw new InvalidArgumentException('Parsing callable tree node should return TCallable');
-            }
-
-            $return_type = self::getTypeFromTree(
                 $parse_tree->children[1],
-                $codebase,
-                null,
-                $template_type_map,
-                $type_aliases,
-                $from_docblock,
             );
-
-            $callable_type->return_type = $return_type instanceof Union
-                ? $return_type
-                : new Union([$return_type], ['from_docblock' => $from_docblock])
-            ;
-
-            return $callable_type;
         }
 
         if ($parse_tree instanceof CallableTree) {
@@ -2988,7 +2961,9 @@ final class TypeParser
             $callable = CallableTemplates::distinct($codebase, $callable, $callable, true);
         }
 
-        return $n === 'callable-object' ? new TCallableObject($from_docblock, $callable) : $callable;
+        return $callable instanceof TCallable && $n === 'callable-object'
+            ? new TCallableObject($from_docblock, $callable)
+            : $callable;
     }
 
     /**

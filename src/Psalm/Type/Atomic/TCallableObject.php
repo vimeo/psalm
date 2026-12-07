@@ -56,7 +56,8 @@ final class TCallableObject extends TObject
             return 'callable-object' . $this->getIntersectionTypesId($exact);
         }
 
-        $id = 'callable-object' . $this->callable->getTemplatesId($exact) . $this->callable->getParamString()
+        $id = self::getKeyword($this->callable->purity->getId($exact)) . $this->callable->getTemplatesId($exact)
+            . $this->callable->getParamString()
             . $this->callable->getReturnTypeString();
 
         // parenthesised so that the intersection doesn't read as part of the return type
@@ -88,10 +89,21 @@ final class TCallableObject extends TObject
             return 'callable-object' . $intersection_types;
         }
 
-        $type_string = 'callable-object'
-            . $this->callable->toNamespacedSignature($namespace, $aliased_classes, $this_class);
+        $type_string = self::getKeyword(
+            $this->callable->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+        ) . $this->callable->toNamespacedSignature($namespace, $aliased_classes, $this_class);
 
         return $intersection_types ? '(' . $type_string . ')' . $intersection_types : $type_string;
+    }
+
+    /**
+     * `callable-object[pure]`; an impure one is written `callable-object`
+     *
+     * @psalm-pure
+     */
+    private static function getKeyword(string $purity): string
+    {
+        return 'callable-object' . ($purity === 'impure' ? '' : '[' . $purity . ']');
     }
 
     /**

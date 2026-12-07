@@ -1406,6 +1406,12 @@ final class TypeParseTest extends TestCase
             'callable-object(int):void|callable-string',
         ];
         yield 'templates' => ['callable-object<T>(T):T', 'callable-object<T>(T):T', 'callable-object<T>(T):T'];
+        yield 'purity' => [
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](Foo):int',
+        ];
+        yield 'impure' => ['callable-object[impure](int):int', 'callable-object(int):int', 'callable-object(int):int'];
         yield 'intersection' => ['callable-object&NS\Baz', 'NS\Baz&callable-object', 'Baz&callable-object'];
         yield 'intersection with a signature' => [
             '(callable-object(NS\Foo):void)&NS\Baz',
