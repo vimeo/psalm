@@ -163,6 +163,9 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                         $result_element_type = $property;
                     }
 
+                    // array_column() skips a missing row, and a row without the value column
+                    $possibly_undefined = $property->possibly_undefined || $result_element_type->possibly_undefined;
+
                     if ($key_column_name !== null) {
                         if (isset($row_shape->properties[$key_column_name])) {
                             $result_key_type = $row_shape->properties[$key_column_name];
@@ -184,21 +187,28 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                             break;
                         }
                     } else {
+                        // after a skipped row, the following values may move to a lower offset
+                        if ($had_possibly_undefined) {
+                            $ok = false;
+                            break;
+                        }
                         /** @psalm-suppress StringIncrement Actually always an int in this branch */
                         ++$key;
                     }
 
-                    $properties[$key] = $result_element_type->setPossiblyUndefined(
-                        $property->possibly_undefined,
-                    );
+                    if ($possibly_undefined && isset($properties[$key])) {
+                        // an earlier row's value stays under this key when this row is skipped
+                        $result_element_type = Type::combineUnionTypes($properties[$key], $result_element_type);
+                        $possibly_undefined = $properties[$key]->possibly_undefined;
+                    }
 
-                    if (!$property->possibly_undefined
-                        && $had_possibly_undefined
-                    ) {
+                    $properties[$key] = $result_element_type->setPossiblyUndefined($possibly_undefined);
+
+                    if (!$possibly_undefined && $had_possibly_undefined) {
                         $is_list = false;
                     }
 
-                    $had_possibly_undefined = $had_possibly_undefined || $property->possibly_undefined;
+                    $had_possibly_undefined = $had_possibly_undefined || $possibly_undefined;
                 }
                 if ($ok) {
                     if (!$properties) {
