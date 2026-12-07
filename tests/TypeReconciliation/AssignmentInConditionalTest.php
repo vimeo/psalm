@@ -1082,6 +1082,60 @@ final class AssignmentInConditionalTest extends TestCase
                         return isset($a["k"]) && ($a = other()) !== null ? count($a) : 0;
                     }',
             ],
+            'laterOperandNarrowingAnAssignedOffsetDoesNotMakeTheFirstOperandRedundant' => [
+                'code' => '<?php
+                    function d(?array $t): bool {
+                        if ($t !== null && ($p = $t["k"]) && $p === "x") {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    /** @param array|null $t */
+                    function docblock($t): bool {
+                        if ($t !== null && ($p = $t["k"]) && $p === "x") {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    /** @param array{k: non-empty-string}|null $t */
+                    function shape(?array $t): bool {
+                        if ($t !== null && ($p = $t["k"]) && $p === "x") {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    function negated(?array $t): bool {
+                        if (!($t !== null && ($p = $t["k"]) && $p === "x")) {
+                            return false;
+                        }
+
+                        return true;
+                    }
+
+                    function orred(?array $t): bool {
+                        if ($t === null || !($p = $t["k"]) || $p !== "x") {
+                            return false;
+                        }
+
+                        return true;
+                    }
+
+                    function outsideIf(?array $t): bool {
+                        return $t !== null && ($p = $t["k"]) && $p === "x";
+                    }
+
+                    function alias(?string $t): bool {
+                        return $t !== null && ($p = $t) && $p === "x";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'elseifConditionAssigningAMixedVariableInALoopDefinesItInTheElse' => [
                 'code' => '<?php
                     /**
@@ -1594,6 +1648,14 @@ final class AssignmentInConditionalTest extends TestCase
                         return $b && check($x = 1) && takesString($x);
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'firstOperandRedundantBeforeALaterOneNarrowsAnAssignedOffsetIsReported' => [
+                'code' => '<?php
+                    function d(array $t): bool {
+                        return $t !== null && ($p = $t["k"]) && $p === "x";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - array<array-key, mixed> can never be null',
+                'error_levels' => ['MixedAssignment'],
             ],
             'variableAssignedInSkippedOperandOfOrIsPossiblyUndefinedInNextAndOperand' => [
                 'code' => '<?php
