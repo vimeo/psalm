@@ -77,12 +77,14 @@ use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_match_all;
+use function preg_quote;
 use function range;
 use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function strlen;
+use function strpbrk;
 use function strpos;
 use function strrpos;
 use function strtolower;
@@ -2301,14 +2303,21 @@ final class FunctionCallReturnTypeFetcher
                         ) {
                             $pattern = substr($pattern, 2, -1);
 
-                            if (self::simpleExclusion($pattern, $first_arg_value[0])) {
+                            $replacement = $second_stmt_type->getSingleStringLiteral()->value;
+
+                            // the replacement ends up in the result too, and `$0` or `\0` put the match back
+                            if (self::simpleExclusion($pattern, $first_arg_value[0])
+                                && strpbrk($replacement, '<>\'"`\\$') === false
+                            ) {
                                 $removed_taints |= TaintKind::INPUT_HTML;
                                 $removed_taints |= TaintKind::INPUT_HAS_QUOTES;
                                 $removed_taints |= TaintKind::INPUT_SQL;
                                 // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
                                 $removed_taints |= PatternCharacters::getTaintsRemoved(
                                     $first_arg_value[0] . '^[' . $pattern . ']*\\z' . substr($first_arg_value, -1),
-                                ) & TaintKind::INPUT_SQL_UNQUOTED;
+                                )
+                                    & PatternCharacters::getTaintsRemoved('/^' . preg_quote($replacement, '/') . '\z/')
+                                    & TaintKind::INPUT_SQL_UNQUOTED;
                             }
                         }
                     }

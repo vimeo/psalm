@@ -9862,6 +9862,24 @@ final class TaintTest extends TestCase
                         $pdo->query("SELECT id FROM users WHERE name = \'" . $name . "\'");
                     }',
             ],
+            'pregReplaceWithADashRemovesHtml' => [
+                'code' => '<?php
+                    echo (string) preg_replace("/[^a-z0-9]/", "-", (string) $_GET["x"]);',
+            ],
+            'pregReplaceWithADashRemovesSqlInQuotes' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $name = preg_replace("/[^a-z0-9]/", "-", (string) $_GET["name"]);
+                        $pdo->query("SELECT id FROM users WHERE name = \'" . $name . "\'");
+                    }',
+            ],
+            'pregReplaceWithAWordRemovesUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $name = preg_replace("/[^a-z0-9]/", "_", (string) $_GET["name"]);
+                        $pdo->query("SELECT name FROM users WHERE id = " . $name);
+                    }',
+            ],
             'taintOnPregReplaceCallRemovedInFunction' => [
                 'code' => '<?php
                     class U {
@@ -12811,6 +12829,37 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'pregReplaceWithAQuoteKeepsSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $name = preg_replace("/[^a-z0-9]/", "\'", (string) $_GET["name"]);
+                        $pdo->query("SELECT id FROM users WHERE name = \'" . $name . "\'");
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'pregReplaceWithATagCharacterKeepsHtml' => [
+                'code' => '<?php
+                    echo (string) preg_replace("/[^a-z0-9]/", "<", (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'pregReplaceWithAWholeMatchReferenceKeepsHtml' => [
+                'code' => '<?php
+                    echo (string) preg_replace("/[^a-z0-9]/", "$0", (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'pregReplaceWithABackslashReferenceKeepsHtml' => [
+                'code' => '<?php
+                    echo (string) preg_replace("/[^a-z0-9]/", "\\\\0", (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'pregReplaceWithASpaceKeepsUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $name = preg_replace("/[^a-z0-9]/", " ", (string) $_GET["name"]);
+                        $pdo->query("SELECT name FROM users WHERE id = " . $name);
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
             'pregReplaceKeepingSpacesKeepsUnquotedSql' => [
                 'code' => '<?php
                     function run(PDO $pdo): void {
