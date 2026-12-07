@@ -1,12 +1,10 @@
 //// expect: error
-//// psalm-error: InvalidReturnStatement
-//// note: mk(1) may return a Cat, so it is int|Cat, which is not an int.
+//// psalm-error: LessSpecificReturnStatement
+//// note: mk(new Kitten()) may return a Cat, so it is a Cat, which is not a Kitten.
 class Animal {}
 class Cat extends Animal {}
-final class Sink<T super Cat> {
-  public function put(T $v): void {}
-}
+final class Kitten extends Cat {}
 
 function mk<T super Cat>(T $v): T { return new Cat(); }
 
-function test(): int { return mk(1); }
+function test(): Kitten { return mk(new Kitten()); }

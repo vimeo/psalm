@@ -1754,20 +1754,13 @@ final class HackConformanceTranspiledTest extends TestCase
                 'php_version' => '8.3',
             ],
             'type_parameter_lower_bounds/lower_bound_is_part_of_the_result' => [
-                // mk(1) may return a Cat, so it is int|Cat, which is not an int.
+                // mk(new Kitten()) may return a Cat, so it is a Cat, which is not a Kitten.
                 'code' => '<?php
                     class Animal {}
 
                     class Cat extends Animal {}
 
-                    /** @template T super Cat */
-                    final class Sink {
-                        /**
-                         * @psalm-impure
-                         * @param T $v
-                         */
-                        public function put($v): void {}
-                    }
+                    final class Kitten extends Cat {}
 
                     /**
                      * @template T super Cat
@@ -1778,8 +1771,8 @@ final class HackConformanceTranspiledTest extends TestCase
                     function mk($v) { return new Cat(); }
 
                     /** @psalm-impure */
-                    function test(): int { return mk(1); }',
-                'error_message' => 'InvalidReturnStatement',
+                    function test(): Kitten { return mk(new Kitten()); }',
+                'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
