@@ -221,8 +221,8 @@ class Reconciler
 
         // make sure array keys come after base keys
         ksort($new_types);
-        $new_types = self::moveNestedAssertionsLast($new_types);
         $new_types = self::moveOffsetsAfterTheirIndexVars($new_types);
+        $new_types = self::moveNestedAssertionsLast($new_types);
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -1383,7 +1383,8 @@ class Reconciler
 
     /**
      * The nested assertions of a variable assigned in the condition (`($p = $t['k']) && ...`) narrow other variables,
-     * so they come last: a direct assertion on those variables is checked against their type before the condition.
+     * so they come last: a direct assertion on those variables is checked against their type before the condition. An
+     * offset whose index is such a variable still comes after it.
      *
      * @param array<string, array<array<int, Assertion>>> $new_types
      * @return array<string, array<array<int, Assertion>>>
@@ -1405,7 +1406,23 @@ class Reconciler
             }
         }
 
-        return $new_types + $nested;
+        $offsets = [];
+
+        foreach ($new_types as $key => $type) {
+            if (!str_contains($key, '[$')) {
+                continue;
+            }
+
+            foreach ($nested as $index_var => $_) {
+                if (str_contains($key, '[' . $index_var . ']')) {
+                    $offsets[$key] = $type;
+                    unset($new_types[$key]);
+                    break;
+                }
+            }
+        }
+
+        return $new_types + $nested + $offsets;
     }
 
     /**

@@ -1137,6 +1137,16 @@ final class AssignmentInConditionalTest extends TestCase
                     /** @param array{k: string|null}|null $t */
                     function checkedOffset(?array $t): bool {
                         return $t !== null && $t["k"] !== null && ($p = $t["k"]) && $p === "x";
+                    }
+
+                    /** @param array<int, string|null> $t */
+                    function checkedIndex(array $t, int $i): bool {
+                        return $i > 0 && $t[$i] !== null && ($p = $t[$i]) && $p === "x";
+                    }
+
+                    /** @param array<int, string|null> $t */
+                    function checkedIndexLaterName(array $t, int $i): bool {
+                        return $i > 0 && $t[$i] !== null && ($z = $t[$i]) && $z === "x";
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
