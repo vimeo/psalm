@@ -1245,12 +1245,13 @@ final class AssertionReconciler extends Reconciler
                 && !$redundant_comparison_result->type_variable_lower_bounds
                 && !$redundant_comparison_result->type_variable_upper_bounds
             ) {
+                // never is contained by every type, but is no object either: the check of it can't be true
                 self::triggerIssueForImpossible(
                     $existing_var_type,
                     $old_var_type_string,
                     $key,
                     $assertion,
-                    true,
+                    !$existing_var_type->isNever(),
                     $negated,
                     $code_location,
                     $suppressed_issues,
