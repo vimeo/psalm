@@ -107,6 +107,39 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * @return array<string, array<string, int>>
+     * @psalm-pure
+     */
+    private static function countLowerBounds(TemplateResult $template_result): array
+    {
+        return array_map(
+            static fn(array $bounds_by_class): array => array_map('count', $bounds_by_class),
+            $template_result->lower_bounds,
+        );
+    }
+
+    /**
+     * Gives the lower bounds recorded after $bound_counts was taken the depth $depth
+     *
+     * @param array<string, array<string, int>> $bound_counts
+     */
+    private static function setDepthOfBoundsAddedSince(
+        TemplateResult $template_result,
+        array $bound_counts,
+        int $depth,
+    ): void {
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                foreach ($bounds as $offset => $bound) {
+                    if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)) {
+                        $bound->appearance_depth = $depth;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * @psalm-pure
      */
     private static function holdsATemplate(Atomic $atomic_type): bool
@@ -243,10 +276,7 @@ final class TemplateStandinTypeReplacer
                 && self::holdsATemplate($atomic_type)
             ) {
                 $atomic_input_type = $matched_input_type;
-                $bound_counts = array_map(
-                    static fn(array $bounds_by_class): array => array_map('count', $bounds_by_class),
-                    $template_result->lower_bounds,
-                );
+                $bound_counts = self::countLowerBounds($template_result);
             }
 
             if ($atomic_input_type
@@ -323,15 +353,7 @@ final class TemplateStandinTypeReplacer
             )];
 
             if ($bound_counts !== null) {
-                foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
-                    foreach ($bounds_by_class as $defining_class => $bounds) {
-                        foreach ($bounds as $offset => $bound) {
-                            if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)) {
-                                $bound->appearance_depth = $depth;
-                            }
-                        }
-                    }
-                }
+                self::setDepthOfBoundsAddedSince($template_result, $bound_counts, $depth);
             }
         }
 
