@@ -25,6 +25,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -38,6 +39,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -115,12 +117,22 @@ final class TaintStore
         }
 
         if ($flow->kind === TaintFlowAnnotation::STORE_READ) {
+            // `Store::$data[$key] -> $callback()`: what the callables given to the parameter are called with
+            $callable_param = null;
+            if ($flow->callable_param !== null) {
+                $callable_param = self::getParamOffset($storage, $flow->callable_param);
+                if ($callable_param === null) {
+                    return;
+                }
+            }
+
             $storage->taint_store_reads[] = [
                 'store' => $store,
                 'key' => $key,
                 'is_list' => $flow->store_key_is_list,
                 'path_type' => $flow->path_type,
                 'is_late_bound' => $is_late_bound,
+                'callable_param' => $callable_param,
             ];
 
             return;
@@ -196,7 +208,7 @@ final class TaintStore
             foreach ($write['params'] as $offset) {
                 foreach ($args[$offset] ?? [] as $arg) {
                     $arg_type = $statements_analyzer->node_data->getType($arg->value);
-                    foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
+                    foreach ($arg_type->parent_nodes ?? [] as $parent_node) {
                         $graph->addPath($parent_node, $write_node, $write['path_type']);
                         $has_value = true;
                     }
@@ -235,10 +247,26 @@ final class TaintStore
         }
 
         foreach ($storage->taint_store_reads as $read) {
-            $read_node = DataFlowNode::getForAssignment(
-                'store read ' . $read['store'],
-                $call_location,
-            );
+            if ($read['callable_param'] !== null) {
+                // into the arguments the callables given to the parameter are called with (see
+                // FunctionCallReturnTypeFetcher::getCallableArgumentSourceNodes()), when the call follows them
+                if ($cased_function_id === null || !isset($args[$read['callable_param']])) {
+                    continue;
+                }
+
+                $read_node = DataFlowNode::getForCallableParamStoreRead(
+                    $method_id
+                        ? FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->getCodebase(), $method_id)
+                        : $cased_function_id,
+                    $read['callable_param'],
+                    $specialization_location,
+                );
+            } else {
+                $read_node = DataFlowNode::getForAssignment(
+                    'store read ' . $read['store'],
+                    $call_location,
+                );
+            }
             $graph->addNode($read_node);
 
             $names = self::getKeyNames($statements_analyzer, $read['key'], $read['is_list'], $args);
@@ -246,7 +274,9 @@ final class TaintStore
                 self::addRead($graph, $store, $names, $read_node, $read['path_type']);
             }
 
-            $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
+            if ($read['callable_param'] === null) {
+                $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
+            }
         }
 
         return $return_type;
@@ -514,7 +544,7 @@ final class TaintStore
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name && !$expr->isFirstClassCallable()) {
-            $function = $expr->name->toLowerString();
+            $function = self::getCalledFunctionId($statements_analyzer, $expr->name);
             if ($function === 'sprintf') {
                 return self::getKnownStartOfSprintf($statements_analyzer, $expr->getArgs());
             }
@@ -523,7 +553,7 @@ final class TaintStore
                 return self::getKnownStartOfImplode($statements_analyzer, $expr->getArgs());
             }
 
-            return self::getKnownStartOfFunctionCall($statements_analyzer, $expr->name);
+            return self::getKnownStartOfFunctionCall($statements_analyzer, $function);
         }
 
         // a list of names: what they all start with
@@ -790,37 +820,57 @@ final class TaintStore
 
     /**
      * What the function of the project called returns starts with, as the scan recorded it (see StringStartScanner)
+     *
+     * @param non-empty-lowercase-string $function_id
      */
-    private static function getKnownStartOfFunctionCall(StatementsAnalyzer $statements_analyzer, Name $name): ?string
-    {
+    private static function getKnownStartOfFunctionCall(
+        StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+    ): ?string {
         $codebase = $statements_analyzer->getCodebase();
-        $declaring_function_ids = $codebase->file_storage_provider->get($statements_analyzer->getRootFilePath())
-            ->declaring_function_ids;
 
-        // those declared in the files the file includes, and those registered globally (autoloaded files, ...)
-        $has_storage = static fn(string $function_id): bool => isset($declaring_function_ids[$function_id])
-            || $codebase->functions->hasStubbedFunction($function_id);
-
-        $function_id = strtolower(
-            $name instanceof FullyQualified
-                ? $name->toString()
-                : $codebase->functions->getFullyQualifiedFunctionNameFromString(
-                    $name->toString(),
-                    $statements_analyzer,
-                ),
-        );
-
-        // a function not found in the namespace is the global one
-        if (!$has_storage($function_id) && !$name instanceof FullyQualified) {
-            $function_id = strtolower($name->toString());
-        }
-
-        return $has_storage($function_id)
+        return self::hasFunctionStorage($statements_analyzer, $function_id)
             ? StringStartScanner::getFunctionStart(
                 $codebase,
                 $codebase->functions->getStorage($statements_analyzer, $function_id),
             )
             : null;
+    }
+
+    /**
+     * The lowercase id of the function a call of $name calls: the function of the namespace, or the global one if the
+     * namespace has none
+     *
+     * @return non-empty-lowercase-string
+     */
+    public static function getCalledFunctionId(StatementsAnalyzer $statements_analyzer, Name $name): string
+    {
+        if ($name instanceof FullyQualified) {
+            return strtolower($name->toString());
+        }
+
+        $function_id = strtolower(
+            $statements_analyzer->getCodebase()->functions->getFullyQualifiedFunctionNameFromString(
+                $name->toString(),
+                $statements_analyzer,
+            ),
+        );
+
+        return self::hasFunctionStorage($statements_analyzer, $function_id)
+            ? $function_id
+            : strtolower($name->toString());
+    }
+
+    /**
+     * Whether the function is declared in the files the file includes, or registered globally (autoloaded files, ...)
+     */
+    private static function hasFunctionStorage(StatementsAnalyzer $statements_analyzer, string $function_id): bool
+    {
+        $codebase = $statements_analyzer->getCodebase();
+
+        return isset($codebase->file_storage_provider->get($statements_analyzer->getRootFilePath())
+                ->declaring_function_ids[$function_id])
+            || $codebase->functions->hasStubbedFunction($function_id);
     }
 
     /**
@@ -906,8 +956,8 @@ final class TaintStore
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->value, $atomic->definite_class);
             } elseif ($atomic instanceof TClassString && $atomic->as_type instanceof TNamedObject) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->as_type->value, false);
-            } elseif ($atomic instanceof TLiteralString) {
-                $atomic_names = [$atomic->value];
+            } elseif ($atomic instanceof TLiteralString || $atomic instanceof TLiteralInt) {
+                $atomic_names = [(string) $atomic->value];
             } else {
                 return null;
             }

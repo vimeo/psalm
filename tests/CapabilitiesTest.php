@@ -37,6 +37,619 @@ final class CapabilitiesTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeCachesFunctionWritesGlobalStateCalledWhereGlobalsMayBeWritten' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key, string $value): string {
+                            return self::$values[$key] ??= $value;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-globals|write-globals */
+                    function caller(): string {
+                        return Memo::remember("k", "v");
+                    }',
+            ],
+            'writeCachesMethodWritesPropertiesCalledWhereNoObjectMayBeWritten' => [
+                'code' => '<?php
+                    final class Connection {
+                        public int $queries = 0;
+                    }
+
+                    final class Mapper {
+                        private ?Connection $connection = null;
+
+                        /** @var array<string, string> */
+                        private array $rows = [];
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function find(string $id): string {
+                            $this->connection ??= new Connection();
+                            $this->connection->queries++;
+                            return $this->rows[$id] ??= "row " . $id;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-caches */
+                    function caller(Mapper $mapper): string {
+                        return $mapper->find("1");
+                    }',
+            ],
+            'writeCachesOverrideOfWriteGlobalsMethod' => [
+                'code' => '<?php
+                    interface Store {
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public function put(string $value): void;
+                    }
+
+                    final class Cache implements Store {
+                        /** @var list<string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        #[Override]
+                        public function put(string $value): void {
+                            self::$values[] = $value;
+                        }
+                    }',
+            ],
+            'conditionalCapabilitiesOfAParameterWithADocblockType' => [
+                'code' => '<?php
+                    final class Shower {
+                        /**
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         * @param scalar|object|null $value
+                         */
+                        public function show($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @return ($value is scalar|null ? 1 : 2)
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public static function showStatic($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                                return 2;
+                            }
+                            return 1;
+                        }
+                    }
+
+                    final class Shown {
+                        public int $n = 1;
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function __construct($value = null) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function show($value = null): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function caller(int $i): int {
+                        $shower = new Shower();
+                        $shown = new Shown($i);
+                        return show() + show($i) + show(value: $i) + show(...["value" => $i]) + $shower->show($i)
+                            + Shower::showStatic($i) + $shown->n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesWithTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $other
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function unrelated($other, $value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return $other === null ? 1 : 2;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function own($value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $values
+                     * @psalm-capabilities (T is scalar|null ? pure : io)
+                     */
+                    function inside(array $values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function show($value): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Box<mixed> $mixed
+                     */
+                    function caller(int $i, Box $mixed): int {
+                        $box = new Box($i);
+                        return unrelated($i, $i) + unrelated(new stdClass(), $i) + own($i) + inside([$i]) + $box->show($i)
+                            + $mixed->show($i);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAVariadicParameter' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null ...$values
+                     * @psalm-capabilities ($values is scalar|null ? pure : io)
+                     */
+                    function show(...$values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    final class Shower {
+                        /** @psalm-capabilities ($values is scalar|null ? pure : io) */
+                        public function show(mixed ...$values): int {
+                            foreach ($values as $value) {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                            }
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $ints
+                     */
+                    function caller(array $ints): int {
+                        $shower = new Shower();
+                        return show() + show(1, "a") + show(...$ints) + $shower->show() + $shower->show(1, null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnUnpackedNonEmptyList' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? io : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param non-empty-list<int> $seeds
+                     * @param array{seed: int} $named
+                     */
+                    function caller(array $seeds, array $named): int {
+                        return makeId(...$seeds) + makeId(...$named);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverride' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @psalm-capabilities (T is null ? pure : io)
+                         */
+                        abstract public function showOwn($value): int;
+
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function showNever(mixed $value): int;
+
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function showLess(mixed $value): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            if ($value !== null) {
+                                echo "value";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @psalm-capabilities (T is null ? pure : io)
+                         */
+                        #[Override]
+                        public function showOwn($value): int {
+                            if ($value !== null) {
+                                echo "value";
+                            }
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        #[Override]
+                        public function showNever(mixed $value): int {
+                            return $value === null ? 1 : 2;
+                        }
+
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        #[Override]
+                        public function showLess(mixed $value): int {
+                            if (!is_scalar($value) && $value !== null) {
+                                echo "value";
+                            }
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOnAClassTemplateTheOverrideBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Shower {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is scalar ? read-props : read-props|io) */
+                        abstract public function show(): int;
+                    }
+
+                    /** @extends Shower<stdClass> */
+                    final class ObjectShower extends Shower {
+                        /** @psalm-capabilities read-props|io */
+                        #[Override]
+                        public function show(): int {
+                            echo $this->value::class;
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Shower<U>
+                     */
+                    final class AnyShower extends Shower {
+                        /** @psalm-capabilities (U is scalar ? read-props : read-props|io) */
+                        #[Override]
+                        public function show(): int {
+                            if (is_object($this->value)) {
+                                echo $this->value::class;
+                            }
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAClosure' => [
+                'code' => '<?php
+                    function caller(): int {
+                        $show = /**
+                            * @param scalar|object|null $value
+                            * @return ($value is scalar|null ? int : positive-int)
+                            * @psalm-capabilities ($value is scalar|null ? pure : io)
+                            */
+                            function ($value = null): int {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                                return 1;
+                            };
+                        return $show(1) + $show(new stdClass());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'readersOfTheClassicDomClassesOnlyReadTheirObject' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(
+                            private DOMDocument $doc,
+                            private DOMElement $el,
+                            private DOMNodeList $list,
+                            private DOMNamedNodeMap $map,
+                            private DOMText $text,
+                            private DOMAttr $attr,
+                        ) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function read(): string {
+                            $found = $this->doc->getElementsByTagName("a");
+                            $byId = $this->doc->getElementById("x");
+                            $s = $this->el->getAttribute("x") . $found->length;
+                            $s .= $this->el->hasAttribute("y") ? "y" : "n";
+                            $s .= $this->el->getAttributeNS("ns", "x");
+                            $s .= $this->el->hasChildNodes() ? "1" : "0";
+                            $s .= $this->el->isSameNode($this->el) ? "1" : "0";
+                            $s .= (string) $this->el->getNodePath() . $this->el->getLineNo();
+                            $s .= (string) $this->el->lookupPrefix("ns");
+                            $s .= count($this->list) . ($this->list->item(0)?->nodeName ?? "");
+                            $s .= count($this->map) . ($this->map->getNamedItem("a")?->nodeName ?? "");
+                            $s .= $this->text->isElementContentWhitespace() ? "1" : "0";
+                            $s .= $this->attr->isId() ? "1" : "0";
+                            $s .= $this->text->substringData(0, 1);
+                            $s .= (string) $this->doc->saveXML() . (string) $this->doc->saveHTML();
+
+                            return $s . ($byId?->nodeName ?? "") . $this->el->cloneNode(true)->nodeName;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheBranch' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @psalm-capabilities ($seed is null ? io : pure) */
+                        public static function make(?int $seed = null): int {
+                            return $seed ?? random_int(0, 10);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): int $make
+                     */
+                    function call(Closure $make): int {
+                        return $make();
+                    }
+
+                    /** @psalm-pure */
+                    function caller(): int {
+                        return call(static fn(): int => Ids::make(1));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfMethodWritingItsObjectKeepsUnaffectedGetterOfThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Owner {
+                        public ?string $name = null;
+                        /** @psalm-external-mutation-free */
+                        public function reset(): void { $this->name = null; }
+                    }
+                    final class Counter {
+                        private ?int $count = null;
+                        /** @psalm-mutation-free */
+                        public function getCount(): ?int { return $this->count; }
+                        public function f(Owner $owner): int {
+                            if ($this->getCount() === null) {
+                                return 0;
+                            }
+                            [$owner, 'reset']();
+                            return $this->getCount();
+                        }
+                    }
+                    PHP,
+            ],
+            'closureCallingMethodOfThisKeepsMemoizedGetterOfAnotherObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Counter {
+                        private int $n = 0;
+                        private function bump(): void { $this->n++; }
+                        public function f(Owner $owner): Child {
+                            $bump = function (): void { $this->bump(); };
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $bump();
+                            return $owner->getChild();
+                        }
+                        public function g(Owner $owner): Child {
+                            $bump = fn(): null => $this->bump();
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $bump();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+            ],
+            'closureCallingNamedFunctionKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function increment(int $i): int { return $i + 1; }
+                    function f(Owner $owner): Child {
+                        $next = fn(): int => increment(1);
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $next();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureWritingLocalVariableByReferenceKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function clear(?Child &$c): void { $c = null; }
+                    function f(Owner $owner): Child {
+                        $c = function (): void {
+                            $local = null;
+                            clear($local);
+                            $items = [null];
+                            clear($items[0]);
+                        };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $c();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureWritingThisKeepsMemoizedGetterOfAnotherObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Counter {
+                        private int $n = 0;
+                        public function f(Owner $owner): Child {
+                            $count = function (): void { $this->n++; };
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $count();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+            ],
+            'pureClosureCallKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param pure-Closure():void $f */
+                    function f(Owner $owner, Closure $f): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $f();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureWritingCapturedReferenceKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function f(Owner $owner): Child {
+                        $calls = 0;
+                        $count = function () use (&$calls): void { $calls++; };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $count();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureCallArgumentKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param Closure(Child):void $use */
+                    function f(Owner $owner, Closure $use): void {
+                        if ($owner->getChild() === null) {
+                            return;
+                        }
+                        $use($owner->getChild());
+                    }
+                    PHP,
+            ],
             'decodingAWaitStatusIsPure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -837,6 +1450,7 @@ final class CapabilitiesTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'callsWritingNothingKeepGetterResults' => [
                 'code' => <<<'PHP'
@@ -1252,7 +1866,7 @@ final class CapabilitiesTest extends TestCase
                     }
 
                     /** @psalm-capabilities time */
-                    function today(): DateTimeImmutable|false {
+                    function today(): DateTimeImmutable {
                         return date_create_immutable("today");
                     }
 
@@ -1276,6 +1890,44 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'dateTimeConstructorsOnlyNeedTime' => [
+                'code' => '<?php
+                    /** @psalm-capabilities time */
+                    function tomorrow(): DateTimeImmutable {
+                        return new DateTimeImmutable("tomorrow");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function mutableNow(): DateTime {
+                        return new DateTime();
+                    }
+
+                    final class MyDate extends DateTimeImmutable {}
+
+                    /** @psalm-capabilities time */
+                    function inherited(): MyDate {
+                        return new MyDate();
+                    }
+
+                    final class MyDate2 extends DateTimeImmutable {
+                        /** @psalm-capabilities time */
+                        public function __construct() {
+                            parent::__construct("now");
+                        }
+                    }
+
+                    /** @psalm-capabilities time */
+                    function nextDay(): DateTimeImmutable {
+                        return (new DateTimeImmutable())->add(new DateInterval("P1D"));
+                    }',
+            ],
+            'dateIntervalConstructorIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function interval(): DateInterval {
+                        return new DateInterval("P1D");
+                    }',
             ],
             'datesOfAGivenTimestampArePure' => [
                 'code' => '<?php
@@ -1522,6 +2174,42 @@ final class CapabilitiesTest extends TestCase
                             && max($some_names) !== min($some_names[0], $some_names[0]);
                     }',
             ],
+            'noToStringInArrayMultisortWithAnOrderChosenAtRuntime' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<Name> $names
+                     */
+                    function f(array $names, bool $desc): array {
+                        $order = $desc ? SORT_DESC : SORT_ASC;
+                        array_multisort($names, $order);
+
+                        return $names;
+                    }',
+            ],
+            'noToStringOfValuesArrayMultisortAndStrtrDoNotCompareAsStrings' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<Name> $names
+                     * @param list<int> $ints
+                     * @param array{string, list<int>} $args
+                     */
+                    function f(array $names, array $ints, array $args, string $s): string {
+                        array_multisort($names, SORT_DESC, SORT_NUMERIC);
+                        array_multisort($ints, SORT_STRING, $names);
+
+                        return strtr($s, "a", "b") . implode(...$args);
+                    }',
+            ],
             'noToStringOfCallbackInArrayDiffUassoc' => [
                 'code' => '<?php
                     final class Comparer {
@@ -1617,6 +2305,9 @@ final class CapabilitiesTest extends TestCase
                     function withDefault(Options $o = new Options()): int {
                         return $o->n;
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'globalStateMayBeReadAndFreshObjectsMutated' => [
                 'code' => '<?php
@@ -1714,6 +2405,95 @@ final class CapabilitiesTest extends TestCase
                             return $b;
                         };
                         return $f();
+                    }',
+            ],
+            'callingAClosureWritingThisForgetsItsProperties' => [
+                'code' => '<?php
+                    final class Holder {
+                        public int $limit = 10;
+                    }
+
+                    final class Strategy {
+                        private int $limit = 10;
+
+                        public function run(int $n, Holder $holder): void {
+                            $decrement = function (int $by): void {
+                                $this->limit -= $by;
+                            };
+
+                            if ($this->limit <= 0 || $holder->limit <= 0) {
+                                return;
+                            }
+
+                            $decrement($n);
+
+                            $limit = $this->limit;
+                            /** @psalm-check-type-exact $limit = int */;
+                            $holderLimit = $holder->limit;
+                            /** @psalm-check-type-exact $holderLimit = int<1, max> */;
+                        }
+
+                        public function runAtOnce(int $n): void {
+                            if ($this->limit <= 0) {
+                                return;
+                            }
+
+                            (function (int $by): void {
+                                $this->limit -= $by;
+                            })($n);
+
+                            $limit = $this->limit;
+                            /** @psalm-check-type-exact $limit = int */;
+                        }
+                    }',
+            ],
+            'callingAStaticClosureWritingByRefCapturesKeepsThisProperties' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @var resource|null */
+                        private $lock = null;
+
+                        /** @param resource $lock */
+                        public function run($lock): int {
+                            $this->lock = $lock;
+                            $total = 0;
+
+                            $add = static function (int $n) use (&$total): void {
+                                $total += $n;
+                            };
+                            $append = static function (int $n) use ($add): void {
+                                $add($n);
+                            };
+
+                            $add(1);
+                            $append(2);
+
+                            $lock = $this->lock;
+                            /** @psalm-check-type-exact $lock = resource */;
+
+                            return $total;
+                        }
+                    }',
+            ],
+            'callingAClosureReadingThisKeepsItsProperties' => [
+                'code' => '<?php
+                    final class Strategy {
+                        private int $limit = 10;
+
+                        public function run(): void {
+                            $read = function (): int {
+                                return $this->limit;
+                            };
+
+                            if ($this->limit <= 0) {
+                                return;
+                            }
+
+                            $read();
+
+                            $limit = $this->limit;
+                            /** @psalm-check-type-exact $limit = int<1, max> */;
+                        }
                     }',
             ],
             'closureMayWriteTheObjectsItCapturedFromTheScopeCreatingThem' => [
@@ -2023,6 +2803,9 @@ final class CapabilitiesTest extends TestCase
                             return $total;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'closureWritingByRefParamNeedsWriteRefsFromTheEnclosingScope' => [
                 'code' => '<?php
@@ -2182,6 +2965,117 @@ final class CapabilitiesTest extends TestCase
                             $s += $x;
                         }
                         return $s;
+                    }',
+            ],
+            'foreachOverAnIteratorAFreshReturningCallProducedIsPure' => [
+                'code' => '<?php
+                    /** @implements Iterator<int, int> */
+                    final class It implements Iterator {
+                        private int $i = 0;
+
+                        /** @var list<int> */
+                        private array $values;
+
+                        /** @param list<int> $values */
+                        public function __construct(array $values) {
+                            $this->values = $values;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function current(): int {
+                            return $this->values[$this->i];
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function key(): int {
+                            return $this->i;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function next(): void {
+                            $this->i++;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function rewind(): void {
+                            $this->i = 0;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function valid(): bool {
+                            return isset($this->values[$this->i]);
+                        }
+                    }
+
+                    final class Finder {
+                        /**
+                         * @param list<int> $ids
+                         * @psalm-return-fresh
+                         * @psalm-pure
+                         */
+                        public static function find(array $ids): It {
+                            return new It($ids);
+                        }
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-pure
+                         */
+                        public static function findAll(): It {
+                            return self::find([1, 2]);
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function sum(): int {
+                        $s = 0;
+                        foreach (Finder::find([1, 2]) as $v) {
+                            $s += $v;
+                        }
+                        $all = Finder::findAll();
+                        $all->next();
+                        return $s + $all->current();
+                    }',
+            ],
+            'returnFreshMayReturnANewObjectOrNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    /** @psalm-return-fresh */
+                    function maybe(bool $c): ?Box {
+                        return $c ? new Box() : null;
+                    }
+
+                    /** @psalm-return-fresh */
+                    function described(): Box {
+                        /** @var Box */
+                        return new Box();
+                    }
+
+                    /**
+                     * @psalm-return-fresh
+                     * @return Generator<int, int, mixed, Box>
+                     */
+                    function generate(Box $held): Generator {
+                        yield 1;
+                        return $held;
+                    }',
+            ],
+            'newObjectOrNullMayBeMutatedLikeANewObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function make(bool $c): int {
+                        $b = $c ? new Box() : null;
+                        if ($b !== null) {
+                            $b->n = 1;
+                        }
+                        return 0;
                     }',
             ],
             'paramDefaultsMayUseTheGlobalsOfAWriteGlobalsFunction' => [
@@ -2749,6 +3643,297 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'functionGivingBackItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param (callable(T): mixed)|null $callback
+                     * @return T
+                     */
+                    function tap($value, $callback = null) {
+                        if ($callback !== null) {
+                            $callback($value);
+                        }
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure() {
+                            return tap($this, function (self $_a): void {});
+                        }
+                    }',
+            ],
+            'functionGivingBackItsNamedThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param (callable(T): mixed)|null $callback
+                     * @return T
+                     */
+                    function tap($value, $callback = null) {
+                        if ($callback !== null) {
+                            $callback($value);
+                        }
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(): static {
+                            return tap(callback: null, value: $this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionWithAConditionalReturnGivingBackItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class HigherOrderTapProxy {
+                        /** @var T */
+                        public $target;
+
+                        /** @param T $target */
+                        public function __construct($target) {
+                            $this->target = $target;
+                        }
+                    }
+
+                    /**
+                     * @template TValue
+                     * @param TValue $value
+                     * @param (callable(TValue): mixed)|null $callback
+                     * @return ($callback is null ? HigherOrderTapProxy<TValue> : TValue)
+                     */
+                    function tap($value, $callback = null) {
+                        if ($callback === null) {
+                            return new HigherOrderTapProxy($value);
+                        }
+                        $callback($value);
+                        return $value;
+                    }
+
+                    final class Request {
+                        /** @return $this */
+                        public function merge(): static {
+                            return tap($this, function (Request $_request): void {});
+                        }
+                    }',
+            ],
+            'functionWithAConditionalReturnSelectingItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T $a
+                     * @param U $b
+                     * @return ($first is true ? T : U)
+                     */
+                    function choose(bool $first, $a, $b) {
+                        return $first ? $a : $b;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function self(): static {
+                            return choose(true, $this, clone $this);
+                        }
+                    }',
+            ],
+            'functionGivingBackItsFluentThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function a(): static {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function b(): static {
+                            return same($this->a());
+                        }
+                    }',
+            ],
+            'staticMethodGivingBackItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    final class Helper {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(): static {
+                            return Helper::same($this);
+                        }
+                    }',
+            ],
+            'methodGivingBackItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    final class Helper {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    final class A {
+                        private Helper $helper;
+
+                        public function __construct() {
+                            $this->helper = new Helper();
+                        }
+
+                        /** @return $this */
+                        public function configure(): static {
+                            return $this->helper->same($this);
+                        }
+                    }',
+            ],
+            'staticMethodWithAConditionalReturnGivingBackItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Proxy {
+                        /** @param T $target */
+                        public function __construct(public $target) {}
+                    }
+
+                    final class Helper {
+                        /**
+                         * @template TValue
+                         * @param TValue $value
+                         * @param (callable(TValue): mixed)|null $callback
+                         * @return ($callback is null ? Proxy<TValue> : TValue)
+                         */
+                        public static function tap($value, $callback = null) {
+                            if ($callback === null) {
+                                return new Proxy($value);
+                            }
+                            $callback($value);
+                            return $value;
+                        }
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(): static {
+                            return Helper::tap($this, function (A $_a): void {});
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackItsVariadicThisArgumentsReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function pick($first, ...$rest) {
+                        return $rest ? $rest[array_key_last($rest)] : $first;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(): static {
+                            return pick($this, $this, $this);
+                        }
+                    }',
+            ],
+            'functionGivingBackItsTernaryOfThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function a(): static {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function configure(bool $v): static {
+                            return same($v ? $this : $this->a());
+                        }
+                    }',
+            ],
+            'functionGivingBackItsMatchOfThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(int $v): static {
+                            return same(match ($v) {
+                                0 => $this,
+                                default => throw new Exception(),
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assigningToAPropertyOfACallGivingBackItsThisArgumentOnlyMutatesThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     * @psalm-pure
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class Counter {
+                        public int $n = 0;
+
+                        /** @psalm-external-mutation-free */
+                        public function reset(): void {
+                            same($this)->n = 0;
+                        }
+                    }',
+            ],
             'assigningToAPropertyOfATernaryOfThisOnlyMutatesThis' => [
                 'code' => '<?php
                     final class Counter {
@@ -3255,6 +4440,21 @@ final class CapabilitiesTest extends TestCase
                         return $copy;
                     }',
             ],
+            'aBuiltinMethodMayWriteAnyPropertyOfItsReceiver' => [
+                'code' => '<?php
+                    function appendTo(DOMElement $node, DOMElement $other, DOMText $child): void {
+                        if ($node->textContent !== "" || $other->textContent !== "") {
+                            throw new UnexpectedValueException("not empty");
+                        }
+
+                        $node->appendChild($child);
+
+                        $text = $node->textContent;
+                        /** @psalm-check-type-exact $text = string */;
+                        $otherText = $other->textContent;
+                        /** @psalm-check-type-exact $otherText = "" */;
+                    }',
+            ],
             'anElementOfAnArrayAccessPropertyIsWrittenByItsOffsetMethodsOnly' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, int> */
@@ -3578,6 +4778,783 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'iteratingAnIteratorACallReturnedWithoutReturnFreshNeedsWriteProps' => [
+                'code' => '<?php
+                    /** @implements Iterator<int, int> */
+                    final class It implements Iterator {
+                        private int $i = 0;
+
+                        /** @var list<int> */
+                        private array $values;
+
+                        /** @param list<int> $values */
+                        public function __construct(array $values) {
+                            $this->values = $values;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function current(): int {
+                            return $this->values[$this->i];
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function key(): int {
+                            return $this->i;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function next(): void {
+                            $this->i++;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function rewind(): void {
+                            $this->i = 0;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function valid(): bool {
+                            return isset($this->values[$this->i]);
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $ids
+                     * @psalm-pure
+                     */
+                    function find(array $ids): It {
+                        return new It($ids);
+                    }
+
+                    /** @psalm-pure */
+                    function sum(): int {
+                        $s = 0;
+                        foreach (find([1, 2]) as $v) {
+                            $s += $v;
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'The context is pure but iterating over It requires write-props',
+            ],
+            'returnFreshCannotReturnAHeldObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    final class Holder {
+                        private Box $box;
+
+                        public function __construct(Box $box) {
+                            $this->box = $box;
+                        }
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-mutation-free
+                         */
+                        public function get(): Box {
+                            return $this->box;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:36 - Holder::get declares @psalm-return-fresh, but this may return an object that something else holds',
+            ],
+            'returnFreshCannotReturnAHeldObjectUnderAVarDocblock' => [
+                'code' => '<?php
+                    final class Box {}
+
+                    final class Holder {
+                        private ?Box $last = null;
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-mutation-free
+                         */
+                        public function get(): Box {
+                            /** @var Box */
+                            return $this->last ?? new Box();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - Holder::get declares @psalm-return-fresh',
+            ],
+            'returnFreshTraitMethodCannotReturnAHeldObject' => [
+                'code' => '<?php
+                    final class Box {}
+
+                    trait Holds {
+                        private ?Box $last = null;
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-mutation-free
+                         */
+                        public function get(): Box {
+                            return $this->last ?? new Box();
+                        }
+                    }
+
+                    final class Holder {
+                        use Holds;
+                    }',
+                'error_message' => 'Holder::get declares @psalm-return-fresh, but this may return an object that something else holds',
+            ],
+            'overrideOfAReturnFreshMethodMustDeclareIt' => [
+                'code' => '<?php
+                    class Box {}
+
+                    class Factory {
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-pure
+                         */
+                        public function make(): Box {
+                            return new Box();
+                        }
+                    }
+
+                    final class SubFactory extends Factory {
+                        /** @psalm-pure */
+                        #[Override]
+                        public function make(): Box {
+                            return new Box();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
+            ],
+            'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities write-caches */
+                        public static function put(string $key, string $value): void {
+                            self::$values[$key] = $value;
+                        }
+                    }
+
+                    /** @psalm-mutation-free */
+                    function caller(): void {
+                        Memo::put("k", "v");
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'specializedMethodCannotCallAPropertyWriter' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function fill(Box $box): void {
+                        $box->value = "x";
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private Box $box;
+
+                        public function __construct(Box $box) {
+                            $this->box = $box;
+                        }
+
+                        public function run(): void {
+                            fill($this->box);
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'specializedMethodDeclaringWriteCachesCannotChangeItsInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private string $city;
+
+                        public function __construct(string $city) {
+                            $this->city = $city;
+                        }
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function rename(string $city): void {
+                            $this->city = $city;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'writeGlobalsMethodCannotWriteProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    final class Holder {
+                        /** @psalm-capabilities read-props|write-globals */
+                        public function fill(Box $box): void {
+                            $box->value = "x";
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'functionWithoutWriteCachesCannotWriteProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    final class Holder {
+                        /** @psalm-capabilities read-props|read-globals */
+                        public function fill(Box $box): void {
+                            $box->value = "x";
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'writeGlobalsOverrideOfWriteCachesMethod' => [
+                'code' => '<?php
+                    interface Store {
+                        /** @psalm-capabilities write-caches */
+                        public function put(string $value): void;
+                    }
+
+                    final class Registry implements Store {
+                        /** @psalm-capabilities write-globals */
+                        #[Override]
+                        public function put(string $value): void {}
+                    }',
+                'error_message' => 'Store::put is write-caches, but Registry::put additionally requires write-globals',
+            ],
+            'conditionalCapabilitiesOfAParameterWithADocblockTypeTakingAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function show($value = null): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfANamedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function show($value = null): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show(value: new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAMethodParameterWithADocblockType' => [
+                'code' => '<?php
+                    final class Shower {
+                        /**
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         * @param scalar|object|null $value
+                         */
+                        public function show($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @return ($value is scalar|null ? 1 : 2)
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public static function showStatic($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                                return 2;
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return (new Shower())->show(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Shower::show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAStaticMethodWithAConditionalReturnType' => [
+                'code' => '<?php
+                    final class Shower {
+                        /**
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         * @param scalar|object|null $value
+                         */
+                        public function show($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @return ($value is scalar|null ? 1 : 2)
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public static function showStatic($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                                return 2;
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return Shower::showStatic(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Shower::showStatic requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAConstructorParameterWithADocblockType' => [
+                'code' => '<?php
+                    final class Shown {
+                        public int $n = 1;
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function __construct($value = null) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                    }
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return (new Shown(new stdClass()))->n;
+                    }',
+                'error_message' => 'The context is pure but constructor Shown::__construct requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesWithAnUnrelatedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $other
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function unrelated($other, $value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return $other === null ? 1 : 2;
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return unrelated(1, new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on unrelated requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfATemplatedParameter' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function own($value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return own(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on own requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfATemplateInsideAParameter' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $values
+                     * @psalm-capabilities (T is scalar|null ? pure : io)
+                     */
+                    function inside(array $values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return inside([1, new stdClass()]);
+                    }',
+                'error_message' => 'The context is pure but function call on inside requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAClassTemplateParameter' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function show($value): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     * @param Box<mixed> $box
+                     */
+                    function caller(Box $box): int {
+                        return $box->show(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Box::show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAVariadicParameterTakingAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null ...$values
+                     * @psalm-capabilities ($values is scalar|null ? pure : io)
+                     */
+                    function show(...$values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    final class Shower {
+                        /** @psalm-capabilities ($values is scalar|null ? pure : io) */
+                        public function show(mixed ...$values): int {
+                            foreach ($values as $value) {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show(1, new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAVariadicMethodParameterTakingAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null ...$values
+                     * @psalm-capabilities ($values is scalar|null ? pure : io)
+                     */
+                    function show(...$values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    final class Shower {
+                        /** @psalm-capabilities ($values is scalar|null ? pure : io) */
+                        public function show(mixed ...$values): int {
+                            foreach ($values as $value) {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return (new Shower())->show(1, new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Shower::show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfATemplateNoArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-capabilities (T is scalar ? pure : io)
+                     */
+                    function show(): int {
+                        echo "x";
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show();
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnUnpackedListThatMayBeEmpty' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? io : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $seeds
+                     */
+                    function caller(array $seeds): int {
+                        return makeId(...$seeds);
+                    }',
+                'error_message' => 'The context is pure but function call on makeid requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnUnpackedShapeWithAnOptionalKey' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? io : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     * @param array{seed?: int} $seeds
+                     */
+                    function caller(array $seeds): int {
+                        return makeId(...$seeds);
+                    }',
+                'error_message' => 'The context is pure but function call on makeid requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideRequiringThemAlways' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities io */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideSwappingThem' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? io : pure) */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideRequiringThemForMoreArguments' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideWithAnotherDefault' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        #[Override]
+                        public function show(mixed $value = 1): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOnAClassTemplateTheOverrideBindsToAnotherType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Shower {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is scalar ? read-props : read-props|io) */
+                        abstract public function show(): int;
+                    }
+
+                    /** @extends Shower<int> */
+                    final class ObjectShower extends Shower {
+                        /** @psalm-capabilities read-props|io */
+                        #[Override]
+                        public function show(): int {
+                            echo $this->value;
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Shower::show is read-props for some arguments, but ObjectShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'writersOfTheClassicDomClassesStayImpure' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(private DOMElement $el) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function write(): void {
+                            $this->el->setAttribute("a", "b");
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheOtherBranch' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @psalm-capabilities ($seed is null ? io : pure) */
+                        public static function make(?int $seed = null): int {
+                            return $seed ?? random_int(0, 10);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): int $make
+                     */
+                    function call(Closure $make): int {
+                        return $make();
+                    }
+
+                    /** @psalm-pure */
+                    function caller(): int {
+                        return call(static fn(): int => Ids::make());
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'parsingTheRequestBodyIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -3834,6 +5811,286 @@ final class CapabilitiesTest extends TestCase
                     PHP,
                 'error_message' => 'LessSpecificReturnStatement',
             ],
+            'closureCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function f(Owner $owner, Closure $clear): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $clear();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:12',
+            ],
+            'callableCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param callable():void $clear */
+                    function f(Owner $owner, callable $clear): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $clear();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'closureWritingThisForgetsMemoizedGetterOfThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        private ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function f(): Child {
+                            $clear = function (): void { $this->child = null; };
+                            if ($this->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $this->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:16',
+            ],
+            'callableArrayCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        [$owner, 'reset']();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'callableArrayOfExternalMutationFreeMethodForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        /** @psalm-external-mutation-free */
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function viaArray(Owner $owner): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        [$owner, 'reset']();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'closureBoundToAnotherObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Clearer {
+                        private ?Child $child = null;
+                        public function run(Owner $owner): Child {
+                            $clear = Closure::bind(function (): void { $this->child = null; }, $owner, Owner::class);
+                            assert($clear !== null);
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:16',
+            ],
+            'closureCallingUnannotatedMethodOfCapturedObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        $reset = function () use ($owner): void { $owner->reset(); };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $reset();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'closureCallingMethodOfThisWritingAnotherObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Clearer {
+                        private function clear(Owner $owner): void { $owner->child = null; }
+                        public function f(Owner $owner): Child {
+                            $clear = function () use ($owner): void { $this->clear($owner); };
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:16',
+            ],
+            'closureWritingPropertyByReferenceForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function clear(?Child &$c): void { $c = null; }
+                    function viaClosure(Owner $owner): Child {
+                        $c = function () use ($owner): void { clear($owner->child); };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $c();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'closureWritingPropertyItemByReferenceForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        /** @var array<string, ?Child> */
+                        public array $children = [];
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->children['a'] ?? null; }
+                    }
+                    function clear(?Child &$c): void { $c = null; }
+                    function f(Owner $owner): Child {
+                        $c = fn(): null => clear($owner->children['a']);
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $c();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:12',
+            ],
+            'closureReboundWithBindToForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Clearer {
+                        private ?Child $child = null;
+                        public function run(Owner $owner): Child {
+                            $clear = (function (): void { $this->child = null; })->bindTo($owner, Owner::class);
+                            assert($clear instanceof Closure);
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:16',
+            ],
+            'callableArrayOfMethodWritingItsObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        [$owner, 'reset']();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'firstClassCallableOfMethodWritingItsObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        $reset = $owner->reset(...);
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $reset();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:12',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'unsetScalarPropertyCanDispatchToMagicSetter' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3862,6 +6119,8 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'magicOwnerGetterMayReadMutatedState' => [
                 'code' => <<<'PHP'
@@ -3892,6 +6151,8 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inheritedSetterCanDispatchToSubclassPropertyHook' => [
                 'code' => <<<'PHP'
@@ -4010,6 +6271,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterReadingMoreThanItsPropertyMustBeForgotten' => [
                 'code' => '<?php
@@ -4032,6 +6295,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterOnWhatTheReceiverHoldsMustBeForgotten' => [
                 'code' => '<?php
@@ -4135,6 +6400,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'overriddenMethodWritingNothingMustNotKeepGetter' => [
                 'code' => '<?php
@@ -4325,6 +6592,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inheritedGetterOfAPropertyRedeclaredWithAHookMustBeForgotten' => [
                 'code' => '<?php
@@ -5958,6 +8227,34 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'impureToStringOfATemplateIntersectedWithStringableInACast' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Stringable $n
+                     * @psalm-pure
+                     */
+                    function cast($n): string {
+                        return (string) $n;
+                    }',
+                'error_message' => 'possibly-mutating method Stringable::__toString',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'impureToStringOfATemplateIntersectedWithStringableInALooseComparison' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Stringable $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'possibly-mutating method Stringable::__toString',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'impureToStringInStrval' => [
                 'code' => '<?php
                     final class Name {
@@ -5982,6 +8279,88 @@ final class CapabilitiesTest extends TestCase
                      */
                     function f(array $names): string {
                         return implode(",", $names);
+                    }',
+                'error_message' => 'possibly-mutating method Name::__toString',
+            ],
+            'impureToStringInStrtrReplacements' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /** @psalm-pure */
+                    function f(Name $name): string {
+                        return strtr("abc", ["a" => $name]);
+                    }',
+                'error_message' => 'possibly-mutating method Name::__toString',
+            ],
+            'impureToStringInArrayMultisortWithAnOrderOrStringFlagsChosenAtRuntime' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<Name> $names
+                     */
+                    function f(array $names, bool $b): array {
+                        $flag = $b ? SORT_DESC : SORT_STRING;
+                        array_multisort($names, $flag);
+
+                        return $names;
+                    }',
+                'error_message' => 'possibly-mutating method Name::__toString',
+            ],
+            'impureToStringInArrayMultisortWithFlagsNotKnown' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<Name> $names
+                     */
+                    function f(array $names, int $n): array {
+                        $flag = $n + 1;
+                        array_multisort($names, $flag);
+
+                        return $names;
+                    }',
+                'error_message' => 'possibly-mutating method Name::__toString',
+                'error_levels' => ['ImpureFunctionCall'],
+            ],
+            'impureToStringInArrayMultisortWithStringFlags' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $ints
+                     * @param list<Name> $names
+                     */
+                    function f(array $ints, array $names): array {
+                        array_multisort($ints, $names, SORT_DESC, SORT_STRING);
+
+                        return $names;
+                    }',
+                'error_message' => 'possibly-mutating method Name::__toString',
+            ],
+            'impureToStringInUnpackedImplodeArguments' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{string, list<Name>} $args
+                     */
+                    function f(array $args): string {
+                        return implode(...$args);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -6684,6 +9063,24 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'globalObjectReadThroughAnUnknownKeyCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(array $data, string $key): void {
+                        $data["global"] = Box::$g;
+                        $b = $data[$key];
+                        if ($b instanceof Box) {
+                            $b->x = 1;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => ['MixedAssignment'],
             ],
             'passingGlobalObjectToMutatorNeedsWriteGlobals' => [
                 'code' => '<?php
@@ -7550,6 +9947,255 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'functionGivingBackAnArgumentThatIsNotThisIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(): static {
+                            return same(clone $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+            ],
+            'functionGivingBackOneOfTwoArgumentsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function either($a, $b) {
+                        return rand(0, 1) ? $a : $b;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copyMaybe(): static {
+                            return either($this, clone $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+            ],
+            'functionGivingBackWhatItsCallbackReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param callable(): T $make
+                     * @return T
+                     */
+                    function orMake($value, callable $make) {
+                        return rand(0, 1) ? $value : $make();
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copyMaybe(): static {
+                            return orMake($this, fn() => clone $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+            ],
+            'methodGivingBackAClassTemplateIsNotThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        private $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @param T $_other
+                         * @return T
+                         */
+                        public function get($_other) {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(): static {
+                            return (new Box(clone $this))->get($this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+            ],
+            'functionWithAConditionalReturnSelectingAnotherArgumentIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T $a
+                     * @param U $b
+                     * @return ($first is true ? T : U)
+                     */
+                    function choose(bool $first, $a, $b) {
+                        return $first ? $a : $b;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(): static {
+                            return choose(false, $this, clone $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+            ],
+            'staticCallOnSeveralClassesGivingBackThisOnlyInOneIsNotThis' => [
+                'code' => '<?php
+                    final class Fresh {
+                        /** @param mixed $_value */
+                        public static function get($_value): Counter {
+                            return new Counter();
+                        }
+                    }
+
+                    final class Same {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function get($value) {
+                            return $value;
+                        }
+                    }
+
+                    final class Counter {
+                        /**
+                         * @param class-string<Fresh>|class-string<Same> $helper
+                         * @return $this
+                         */
+                        public function via(string $helper): static {
+                            return $helper::get($this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:36 - The declared return type \'$this\' for Counter::via requires returning $this, but this may return another object',
+            ],
+            'functionGivingBackANamedVariadicArgumentIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function pick($first, ...$rest) {
+                        return $rest ? $rest[array_key_last($rest)] : $first;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copyMaybe(): static {
+                            return pick($this, $this, other: clone $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackAnUnpackedThisArgumentIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function pick($first, ...$rest) {
+                        return $rest ? $rest[array_key_last($rest)] : $first;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copyMaybe(): static {
+                            return pick($this, ...[clone $this]);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+            ],
+            'functionWithAConditionalReturnGivingBackAnArgumentThatIsNotThisIsNotThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Proxy {
+                        /** @param T $target */
+                        public function __construct(public $target) {}
+                    }
+
+                    /**
+                     * @template TValue
+                     * @param TValue $value
+                     * @param (callable(TValue): mixed)|null $callback
+                     * @return ($callback is null ? Proxy<TValue> : TValue)
+                     */
+                    function tap($value, $callback = null) {
+                        if ($callback === null) {
+                            return new Proxy($value);
+                        }
+                        $callback($value);
+                        return $value;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(): static {
+                            return tap(clone $this, function (Counter $_c): void {});
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnGivingBackAnotherArgumentThanThisIsNotThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Proxy {
+                        /** @param T $target */
+                        public function __construct(public $target) {}
+                    }
+
+                    final class Helper {
+                        /**
+                         * @template TValue
+                         * @param object $_context
+                         * @param TValue $value
+                         * @param (callable(TValue): mixed)|null $callback
+                         * @return ($callback is null ? Proxy<TValue> : TValue)
+                         */
+                        public function tap(object $_context, $value, $callback = null) {
+                            if ($callback === null) {
+                                return new Proxy($value);
+                            }
+                            $callback($value);
+                            return $value;
+                        }
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(Helper $helper): static {
+                            return $helper->tap($this, clone $this, function (Counter $_c): void {});
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assigningToAPropertyOfATernaryOfThisWritesThisProps' => [
                 'code' => '<?php
                     final class Counter {
@@ -7694,6 +10340,8 @@ final class CapabilitiesTest extends TestCase
                         $box->get()->inner->items[] = 5;
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - The context is read-props but property assignment requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'appendingToAPropertyOfAnotherObjectFromThisWritesProps' => [
                 'code' => '<?php
@@ -7716,6 +10364,8 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - The context is read-props|write-this-props|write-refs but property assignment requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'unsettingAnElementOfAPropertyOfACallResultWritesProps' => [
                 'code' => '<?php
@@ -8106,6 +10756,8 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - The context is write-this-props but accessing a property on a mutable object requires read-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'pureFunctionCannotReadNestedPropertiesOfAContractedParameter' => [
                 'code' => '<?php
@@ -8124,6 +10776,8 @@ final class CapabilitiesTest extends TestCase
                         return $holder->counter->n;
                     }',
                 'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'objectWhoseConstructorStoresItInGlobalStateIsNotFresh' => [
                 'code' => '<?php
@@ -8294,6 +10948,22 @@ final class CapabilitiesTest extends TestCase
                         return new Linked($sink);
                     }',
                 'error_message' => 'constructor Linked::__construct requires',
+            ],
+            'dateTimeImmutableConstructorRequiresTime' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): DateTimeImmutable {
+                        return new DateTimeImmutable();
+                    }',
+                'error_message' => 'constructor DateTimeImmutable::__construct requires time',
+            ],
+            'dateTimeConstructorRequiresTime' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): DateTime {
+                        return new DateTime("2020-01-01");
+                    }',
+                'error_message' => 'constructor DateTime::__construct requires time',
             ],
             'inheritedTrivialConstructorRunsTheSetHookOfARedeclaredProperty' => [
                 'code' => '<?php
@@ -8871,6 +11541,29 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testWithoutRememberedPropertiesAClosureCallForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:9:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, Closure $clear): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $clear();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testWithoutRememberedPropertiesAWriteToAnotherObjectForgetsDirectGetters(): void
     {
         $this->expectException(CodeException::class);
@@ -8937,6 +11630,37 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCallToAWriteCachesMethodWithoutBodyForgetsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                }
+                interface Warmer {
+                    /** @psalm-capabilities read-props|write-caches */
+                    public function warm(Owner $owner): void;
+                }
+
+                function afterWarm(Owner $owner, Warmer $warmer): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    $warmer->warm($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testItemOfAnArrayObjectPassedByReferenceForgetsPropertyRefinements(): void
     {
         $this->expectException(CodeException::class);
@@ -8981,6 +11705,58 @@ final class CapabilitiesTest extends TestCase
                     }
                     touchGlobals();
                     return A::$x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWriteCachesCallForgetsStaticPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public static ?int $x = null; }
+
+                /** @psalm-capabilities write-caches */
+                function touchCaches(): void { A::$x = null; }
+
+                function forget(): int {
+                    if (A::$x === null) {
+                        return 0;
+                    }
+                    touchCaches();
+                    return A::$x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWriteCachesCallForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public ?int $x = null; }
+
+                /** @psalm-capabilities write-caches */
+                function touchCaches(A $a): void { $a->x = null; }
+
+                function forget(A $a): int {
+                    if ($a->x === null) {
+                        return 0;
+                    }
+                    touchCaches($a);
+                    return $a->x;
                 }',
         );
 
@@ -9225,6 +12001,8 @@ final class CapabilitiesTest extends TestCase
 
     public function testPureClassMethodCallsAreRememberedLikeImmutableOnes(): void
     {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
         // without this setting, only the results of the mutation-free methods of immutable
         // classes are remembered: a pure class, which cannot have state at all, is one
         Config::getInstance()->remember_property_assignments_after_call = false;

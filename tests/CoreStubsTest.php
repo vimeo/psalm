@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -12,6 +15,74 @@ final class CoreStubsTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testDateIntervalCreateFromDateStringThrowsFromPhp83(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'MissingThrowsDocblock - somefile.php:3:28 - DateMalformedIntervalStringException is thrown',
+        );
+
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(string $s): DateInterval {
+                    return DateInterval::createFromDateString($s);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testDateIntervalCreateFromDateStringExceptionIsADateException(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws DateMalformedIntervalStringException */
+                function a(string $s): DateInterval {
+                    return DateInterval::createFromDateString($s);
+                }
+
+                /** @throws Exception */
+                function b(string $s): DateInterval {
+                    return DateInterval::createFromDateString($s);
+                }
+
+                function c(string $s): ?DateInterval {
+                    try {
+                        return DateInterval::createFromDateString($s);
+                    } catch (DateException $e) {
+                        return null;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testDateIntervalCreateFromDateStringDoesNotThrowBeforePhp83(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @return DateInterval|false */
+                function f(string $s) {
+                    return DateInterval::createFromDateString($s);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
 
     /**
      * @psalm-pure
@@ -23,6 +94,32 @@ final class CoreStubsTest extends TestCase
             'code' => '<?php
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
+        ];
+        yield 'MultipleIterator iterates over the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @return MultipleIterator<string, int> */
+            function multiple(): MultipleIterator {
+                $multiple = new MultipleIterator();
+                $multiple->attachIterator(new ArrayIterator(["a" => 1]));
+                return $multiple;
+            }
+
+            $keys = multiple()->key();
+            $values = multiple()->current();
+            $wrapped = new IteratorIterator(multiple());
+            $wrappedKeys = $wrapped->key();',
+            'assertions' => [
+                '$keys===' => 'array<array-key, null|string>',
+                '$values===' => 'array<array-key, int|null>',
+                '$wrappedKeys===' => 'array<array-key, null|string>|null',
+            ],
+        ];
+        yield 'RecursiveRegexIterator accepts each of its modes' => [
+            'code' => '<?php
+            $iterator = new RecursiveArrayIterator(["a"]);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::GET_MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::REPLACE);',
         ];
         yield 'proc_open() named arguments' => [
             'code' => '<?php
@@ -142,6 +239,16 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.2',
         ];
+        yield 'DateInterval::createFromDateString returns DateInterval|false on PHP 8.2' => [
+            'code' => '<?php
+
+            $i = DateInterval::createFromDateString("42 days");',
+            'assertions' => [
+                '$i' => 'DateInterval|false',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
         yield 'DatePeriod getIterator returns correctly typed Iterator' => [
             'code' => '<?php
 
@@ -167,6 +274,28 @@ final class CoreStubsTest extends TestCase
             ],
             'ignored_issues' => ['DeprecatedMethod'],
             'php_version' => '8.2',
+        ];
+        yield 'DateInterval::createFromDateString returns DateInterval on PHP 8.3' => [
+            'code' => '<?php
+
+            $i = DateInterval::createFromDateString("42 days");
+            echo $i->format("%d");',
+            'assertions' => [
+                '$i' => 'DateInterval',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.3',
+        ];
+        yield 'DateInterval::createFromDateString returns DateInterval on PHP 8.4' => [
+            'code' => '<?php
+
+            $i = DateInterval::createFromDateString("42 days");
+            echo $i->format("%d");',
+            'assertions' => [
+                '$i' => 'DateInterval',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
         ];
         yield 'sprintf yields a non-empty-string for non-empty-string value' => [
             'code' => '<?php
@@ -558,6 +687,17 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @param Iterator<string, int> $iterator */
+            function takesIterator(Iterator $iterator): void {}
+
+            /** @param MultipleIterator<string, int> $multiple */
+            function f(MultipleIterator $multiple): void {
+                takesIterator($multiple);
+            }',
+            'error_message' => 'InvalidArgument',
+        ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
                 json_decode("true", depth: -1);

@@ -219,7 +219,7 @@ $users->save(2, new DateTime()); // InvalidArgument
 
 ## Template constraints
 
-`@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type.
+`@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type, except for a function template without default: its constraint is the native type of its `@param T` parameters if they all have the same one, or else the native return type if the function has `@return T`.
 
 ```php
 <?php
@@ -246,6 +246,30 @@ interface Repository {}
 
 /** @param Repository<DateTime> $dates */ // InvalidTemplateParam
 function f(Repository $dates): void {}
+
+/**
+ * @template T
+ * @param T $value
+ * @return T
+ */
+function id(int|string $value): int|string {
+    return $value;
+}
+
+$a = id(5); // 5
+id(1.5); // InvalidScalarArgument
+
+/**
+ * @template T
+ * @param class-string<T> $class
+ * @return T
+ */
+function load(string $class, int $id): Model {
+    throw new RuntimeException("No $class with id $id");
+}
+
+$user = load(User::class, 1); // User
+load(DateTime::class, 1); // InvalidArgument
 ```
 
 A templated class written without type arguments stands for its constraints: `Repository` is `Repository<Model>`, and a `Repository<User>` is not a `Repository<Model>` (see [Template covariance](#template-covariance)). Only a template without a constraint accepts every type argument there. To accept every `Repository`, use a [star projection](#star-projection).
@@ -808,6 +832,66 @@ function f(Box $box, Reader $reader, Pair $pair, string $class, array $list): vo
 ```
 
 Psalm reports [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md) for `*` in `@extends`, `@implements` or `@use`.
+
+## Call-site variance
+
+`Box<covariant Animal>` is a `Box` of `Animal` or of any subtype, for reading. `Box<contravariant Cat>` is a `Box` of `Cat` or of any supertype, for writing. Kotlin calls them [type projections](https://kotlinlang.org/docs/generics.html#type-projections) (`Box<out Animal>`, `Box<in Cat>`), Java [bounded wildcards](https://docs.oracle.com/javase/tutorial/java/generics/wildcards.html) (`Box<? extends Animal>`, `Box<? super Cat>`), Scala [wildcard arguments](https://docs.scala-lang.org/scala3/reference/changed-features/wildcards.html) (`Box[? <: Animal]`, `Box[? >: Cat]`).
+
+```php
+<?php
+class Animal {}
+final class Cat extends Animal {}
+
+/** @template T of object */
+interface Box {
+    /** @return T */
+    public function get(): object;
+
+    /** @param T $value */
+    public function set(object $value): void;
+}
+
+/** @param Box<Animal> $box */
+function exact(Box $box): void {}
+
+/** @param Box<covariant Animal> $box */
+function read(Box $box): void {
+    $box->get(); // Animal
+    $box->set(new Cat()); // InvalidArgument
+}
+
+/** @param Box<contravariant Cat> $box */
+function write(Box $box): void {
+    $box->set(new Cat()); // no issue
+    $box->get(); // object
+}
+
+/**
+ * @param Box<Cat> $cats
+ * @param Box<Animal> $animals
+ */
+function f(Box $cats, Box $animals): void {
+    exact($cats); // InvalidArgument
+    read($cats); // no issue
+    write($animals); // no issue
+}
+```
+
+Both fit a `Box<*>` parameter. A keyword that contradicts `@template-covariant` or `@template-contravariant` is reported as [InvalidTemplateParam](../running_psalm/issues/InvalidTemplateParam.md), and one in `@extends`, `@implements` or `@use` as [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md).
+
+The keyword comes once, before a type argument of a class:
+
+```php
+<?php
+/** @param list<covariant Animal> $a */
+function a(array $a): void {} // InvalidDocblock: list is not a class
+
+/** @param Box<object|covariant Animal> $b */
+function b(Box $b): void {} // InvalidDocblock: not before the argument
+
+/** @param Box<covariant Animal|stdClass> $c */
+function c(Box $c): void {} // no issue
+```
 
 ## Builtin templated classes and interfaces
 

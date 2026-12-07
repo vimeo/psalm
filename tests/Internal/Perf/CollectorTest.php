@@ -8,15 +8,17 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use PhpParser\Node\Stmt\Nop;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Perf\Collector;
+use Psalm\Internal\Type\IntMask;
 use Psalm\StatementsSource;
 
 use function array_column;
 use function array_map;
 use function getenv;
-use function hrtime;
 use function putenv;
-use function usleep;
+use function range;
+use function strval;
 
 /**
  * @psalm-import-type WorkerPerf from Collector
@@ -26,11 +28,30 @@ use function usleep;
  */
 final class CollectorTest extends TestCase
 {
+    /** The nanoseconds Collector reads as the time; a test moves it with advance() instead of waiting */
+    private int $now_ns = 1_000_000_000;
+
+    #[Override]
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Collector::setClock(fn(): int => $this->now_ns);
+    }
+
     #[Override]
     protected function tearDown(): void
     {
         Collector::reset();
+        Collector::setClock(null);
         parent::tearDown();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function advance(int $microseconds): void
+    {
+        $this->now_ns += $microseconds * 1_000;
     }
 
     public function testExecutionsOfOneStatementAreOneHotItemWithTheirPasses(): void
@@ -107,12 +128,12 @@ final class CollectorTest extends TestCase
         $source->method('getFileName')->willReturn('src/N.php');
 
         // as StatementsAnalyzer does: the outer statement starts, and its child is analysed inside it
-        $outer_start = (int) hrtime(true);
+        $outer_start = Collector::nowNs();
         Collector::$child_ns = 0;
-        $inner_start = (int) hrtime(true);
-        usleep(5_000);
+        $inner_start = Collector::nowNs();
+        $this->advance(5_000);
         Collector::statementEnd($source, new Nop(['startLine' => 11]), $inner_start, 0);
-        usleep(5_000);
+        $this->advance(5_000);
         Collector::statementEnd($source, new Nop(['startLine' => 10]), $outer_start, 0);
 
         $result = Collector::finish(0, 0);
@@ -121,21 +142,22 @@ final class CollectorTest extends TestCase
         $wall = array_column($result['hot']['statements'], 'wall_us', 'line');
         $self = array_column($result['hot']['statements'], 'self_us', 'line');
 
-        // the outer one took about 10 ms with the inner one, and about 5 ms of its own
-        $this->assertGreaterThanOrEqual(10_000, $wall[10]);
-        $this->assertLessThan($wall[10] - 4_000, $self[10]);
-        $this->assertGreaterThanOrEqual(5_000, $self[11]);
+        // the outer one took 10 ms with the inner one, and 5 ms of its own
+        $this->assertSame(10_000, $wall[10]);
+        $this->assertSame(5_000, $self[10]);
+        $this->assertSame(5_000, $wall[11]);
+        $this->assertSame(5_000, $self[11]);
     }
 
     public function testFunctionLikePassesAreRankedByTheirOwnTime(): void
     {
         Collector::start(null, []);
 
-        // an outer pass of about 100 ms, with an inner pass of 60 ms in it
+        // an outer pass of 100 ms, with an inner pass of 60 ms in it
         $outer = Collector::functionStart();
-        usleep(40_000);
+        $this->advance(40_000);
         $inner = Collector::functionStart();
-        usleep(60_000);
+        $this->advance(60_000);
         Collector::functionEnd('/p/src/F.php', 'src/F.php', 20, 'inner', false, $inner);
         Collector::functionEnd('/p/src/F.php', 'src/F.php', 10, 'outer', false, $outer);
 
@@ -144,11 +166,93 @@ final class CollectorTest extends TestCase
         $this->assertNotNull($result);
         // the inner pass took more of its own time than the outer one, though the outer one took longer in all
         $this->assertSame(['inner', 'outer'], array_column($result['hot']['functions'], 'id'));
-        $self = array_column($result['hot']['functions'], 'self_us', 'id');
-        $wall = array_column($result['hot']['functions'], 'wall_us', 'id');
-        $this->assertSame($self['inner'], $wall['inner']);
-        $this->assertGreaterThanOrEqual(100_000, $wall['outer']);
-        $this->assertEqualsWithDelta($wall['outer'] - $wall['inner'], $self['outer'], 1_000);
+        $this->assertSame(
+            ['inner' => 60_000, 'outer' => 40_000],
+            array_column($result['hot']['functions'], 'self_us', 'id'),
+        );
+        $this->assertSame(
+            ['inner' => 60_000, 'outer' => 100_000],
+            array_column($result['hot']['functions'], 'wall_us', 'id'),
+        );
+    }
+
+    public function testCapsAreCountedByTheFileTheyAreHitInAndMergedFromTheWorkers(): void
+    {
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        Collector::start(null, []);
+        Collector::cap('taint.filters');
+
+        $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        $scan = Collector::fileStart('/proj/src/Lazy.php', 'src/Lazy.php');
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        Collector::scanEnd('/proj/src/Lazy.php', 'src/Lazy.php', $scan, false);
+        // back in the analysis of the file that the scan happened in
+        Collector::cap('algebra.simplify_cnf.too_many_clauses');
+        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+        Collector::cap('taint.filters');
+
+        $worker_places = ['src/B.php' => 5, 'src/C.php' => 3, 'src/D.php' => 1, 'src/E.php' => 1, 'src/F.php' => 1];
+        Collector::addWorkerData(self::workerPerf(101, [], caps: [
+            'algebra.simplify_cnf.too_many_clauses' => $worker_places,
+            'taint.filters' => ['' => 4],
+        ]));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [
+                [
+                    'name' => 'algebra.simplify_cnf.too_many_clauses',
+                    'count' => 14,
+                    // the files where it was hit most, then by path
+                    'places' => [
+                        ['path' => 'src/B.php', 'count' => 5],
+                        ['path' => 'src/C.php', 'count' => 3],
+                        ['path' => 'src/A.php', 'count' => 2],
+                        ['path' => 'src/D.php', 'count' => 1],
+                        ['path' => 'src/E.php', 'count' => 1],
+                    ],
+                ],
+                // hit outside of any file
+                ['name' => 'taint.filters', 'count' => 6, 'places' => []],
+            ],
+            $result['caps'],
+        );
+    }
+
+    public function testAWorkerReportsOnlyTheCapsItHit(): void
+    {
+        Collector::start(null, []);
+        Collector::cap('taint.filters');
+        Collector::workerStart('analysis');
+
+        $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
+        Collector::cap('if.too_many_clauses');
+        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+
+        $this->assertSame(['if.too_many_clauses' => ['src/A.php' => 1]], Collector::workerData()['caps'] ?? null);
+    }
+
+    public function testAThresholdCountsOnlyWhenItCutsTheAnalysisShort(): void
+    {
+        Collector::start(null, []);
+
+        $this->assertNotSame('int', IntMask::getType(0b1_1111_1111)->getId());
+        $this->assertSame('int', IntMask::getType(0b11_1111_1111)->getId());
+        $this->assertSame(['ac', 'ad', 'bc', 'bd'], ConcatAnalyzer::concatLiterals(['a', 'b'], ['c', 'd']));
+        $this->assertNull(
+            ConcatAnalyzer::concatLiterals(array_map(strval(...), range(1, 9)), array_map(strval(...), range(1, 8))),
+        );
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            ['concat.literal_combinations' => 1, 'int_mask.literal_bits' => 1],
+            array_column($result['caps'], 'count', 'name'),
+        );
     }
 
     public function testDisabledCollectorRecordsNothing(): void
@@ -242,16 +346,22 @@ final class CollectorTest extends TestCase
      * @param list<FileRecord> $files
      * @param list<StatementRecord> $statements
      * @param list<FunctionRecord> $functions
+     * @param array<string, array<string, int>> $caps
      * @return WorkerPerf
      * @psalm-pure
      */
-    private static function workerPerf(int $pid, array $files, array $statements = [], array $functions = []): array
-    {
+    private static function workerPerf(
+        int $pid,
+        array $files,
+        array $statements = [],
+        array $functions = [],
+        array $caps = [],
+    ): array {
         return [
             'pid' => $pid, 'role' => 'analysis', 'start_us' => 10, 'end_us' => 10_000, 'cpu_us' => 5_000,
             'cpu_sys_us' => 100, 'php_start_bytes' => 1_000, 'peak_growth_bytes' => 2_000, 'max_rss_bytes' => 3_000,
             'files' => $files, 'statements' => $statements, 'functions' => $functions, 'hooks' => [],
-            'parser' => ['parses' => 2, 'cache_hits' => 3],
+            'parser' => ['parses' => 2, 'cache_hits' => 3], 'caps' => $caps,
         ];
     }
 }

@@ -16,13 +16,16 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Reflection;
+use Psalm\Internal\Codebase\TaintFlowAnnotation;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNamedObject;
 use ReflectionException;
 use ReflectionFunction;
 use ReflectionFunctionAbstract;
@@ -173,18 +176,8 @@ final class InternalCallMapHandlerTest extends TestCase
      * @var array<int|string, string|list<string>>
      */
     private static array $ignoredReturnTypeOnlyFunctions = [
-        'datetime::add' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::modify' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::createfromformat' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::createfromimmutable' => ['8.1'],
-        'datetime::createfrominterface' => ['8.1', '8.2', '8.3', '8.4', '8.5'],
-        'datetimeimmutable::createfrominterface' => ['8.1', '8.2', '8.3', '8.4', '8.5'],
-        'datetime::setdate' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::setisodate' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::settime' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::settimestamp' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::settimezone' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::sub' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
+        // false|static: the false is not in the tentative return type DateTime of PHP 8.4
+        'datetime::modify' => ['8.4', '8.5', '8.6'],
     ];
 
     /**
@@ -274,6 +267,34 @@ final class InternalCallMapHandlerTest extends TestCase
             }
             foreach (array_diff_key($signature, [-2 => true]) as $type) {
                 self::assertStringIsParsableType($type, "Function " . $function . " in returned CallMap contains invalid type declaration " . $type);
+            }
+        }
+    }
+
+    public function testCallableTaintFlowsNameParametersOfTheirBuiltins(): void
+    {
+        /** @var array<lowercase-string, non-empty-list<non-empty-string>> $flows */
+        $flows = require dirname(__DIR__, 3) . '/dictionaries/InternalTaintCallableFlowMap.php';
+
+        foreach ($flows as $function_id => $annotations) {
+            $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
+            $this->assertNotNull($callables, $function_id);
+
+            // the parameters of all its variants: a flow naming one a variant lacks is skipped for it
+            $names = [];
+            foreach ($callables as $callable) {
+                foreach ($callable->params ?? [] as $param) {
+                    $names[] = $param->name;
+                }
+            }
+
+            foreach ($annotations as $annotation) {
+                $flow = TaintFlowAnnotation::parse($annotation);
+                $this->assertInstanceOf(TaintFlowAnnotation::class, $flow, $function_id . ': ' . $annotation);
+
+                foreach ($flow->getParamNames() as $name) {
+                    $this->assertContains($name, $names, $function_id . ': ' . $annotation);
+                }
             }
         }
     }
@@ -432,6 +453,15 @@ final class InternalCallMapHandlerTest extends TestCase
                     "$version: RedisCluster::__construct accepts the $type auth",
                 );
             }
+        }
+    }
+
+    public function testSqlite3ResultColumnNameMayReturnFalse(): void
+    {
+        foreach (['7.0', '7.4', '8.0', '8.5', '8.6'] as $php_version) {
+            $this->project_analyzer->setPhpVersion($php_version, 'tests');
+            $entry = InternalCallMapHandler::getCallMap()['sqlite3result::columnname'];
+            $this->assertSame('false|string', $entry[0] ?? $entry[-1], "PHP $php_version");
         }
     }
 
@@ -755,17 +785,46 @@ final class InternalCallMapHandlerTest extends TestCase
 
         $this->assertNotEmpty($entryReturnType, 'CallMap entry has empty return type');
         if ($expectedType !== null) {
-            $this->assertTypeValidity($expectedType, $entryReturnType, 'Return');
+            $this->assertTypeValidity(
+                $expectedType,
+                $entryReturnType,
+                'Return',
+                $function instanceof ReflectionMethod ? $function->class : null,
+            );
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasStatic(Type\Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject && $atomic_type->value === 'static') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
      * Since string equality is too strict, we do some extra checking here
      */
-    private function assertTypeValidity(ReflectionType $reflected, string $specified, string $msgPrefix): void
-    {
+    private function assertTypeValidity(
+        ReflectionType $reflected,
+        string $specified,
+        string $msgPrefix,
+        ?string $className = null,
+    ): void {
         $expectedType = Reflection::getPsalmTypeFromReflectionType($reflected);
         $callMapType = Type::parseString($specified);
+
+        // `static` of a method is the class it is reflected in, or one extending it: it fits a reflected type that
+        // names the class
+        if ($className !== null && self::hasStatic($callMapType) && !self::hasStatic($expectedType)) {
+            $callMapType = TypeExpander::expandUnion(self::$codebase, $callMapType, $className, $className, null);
+        }
 
         try {
             $this->assertTrue(UnionTypeComparator::isContainedBy(self::$codebase, $callMapType, $expectedType, false, false, null, false, false), "{$msgPrefix} type '{$specified}' is not contained by reflected type '{$reflected}'");

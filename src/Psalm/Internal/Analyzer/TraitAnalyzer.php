@@ -12,6 +12,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Type;
+use Psalm\Type\Union;
 
 use function assert;
 
@@ -20,7 +21,12 @@ use function assert;
  */
 final class TraitAnalyzer extends ClassLikeAnalyzer
 {
+    /** @var array<string, array<string, Union>> */
+    private array $using_class_template_types = [];
+
     /**
+     * @param ?string $parent_fq_class_name the parent of the class using the trait, which `parent` stands for in it
+     * @param ?string $using_fq_class_name the class using the trait, whose templates are in scope in it
      * @psalm-mutation-free
      */
     public function __construct(
@@ -28,13 +34,32 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         SourceAnalyzer $source,
         string $fq_class_name,
         private readonly Aliases $aliases,
+        ?string $parent_fq_class_name = null,
+        ?string $using_fq_class_name = null,
     ) {
+        $this->parent_fq_class_name = $parent_fq_class_name;
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->class = $class;
         $this->fq_class_name = $fq_class_name;
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        if ($using_fq_class_name !== null) {
+            $this->using_class_template_types
+                = $codebase->classlike_storage_provider->get($using_fq_class_name)->template_types ?? [];
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     * @return array<string, array<string, Union>>
+     */
+    public function getUsingClassTemplateTypes(): array
+    {
+        return $this->using_class_template_types;
     }
 
     /** @psalm-mutation-free */
@@ -83,6 +108,10 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         }
 
         $storage = $codebase->classlike_storage_provider->get($fq_trait_name);
+
+        if (!ClassLikeAnalyzer::isStorageDeclaration($storage, $stmt, $statements_analyzer->getFilePath())) {
+            return;
+        }
 
         ClassLikeAnalyzer::registerDocblockSuppressions($storage, $statements_analyzer->getFilePath(), $codebase);
 

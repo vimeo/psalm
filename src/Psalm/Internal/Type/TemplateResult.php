@@ -48,10 +48,19 @@ final class TemplateResult
     public ?Union $conditional_return_context = null;
 
     /**
-     * The bindings are the type arguments of the receiver of a call, which replace the templates of the declared
-     * parameter types, even in code of the receiver's class. The argument types stay rigid.
+     * The bindings are in the caller's terms (the type arguments of the receiver of a call, or bounds inferred from
+     * the arguments): they replace the templates of the declared parameter types, even in code of the receiver's
+     * class, and their own templates are not replaced again. The argument types stay rigid.
      */
     public bool $of_receiver = false;
+
+    /**
+     * The templates whose `as` type in $template_types has the receiver's bindings already: the class templates it
+     * names are the caller's
+     *
+     * @var array<string, array<string, true>>
+     */
+    public array $receiver_bound_template_types = [];
 
     /**
      * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
@@ -65,17 +74,19 @@ final class TemplateResult
     public array $upper_bounds_unintersectable_types = [];
 
     /**
-     * The class templates the receiver bound to a `*` (template name => defining class => `true`), see
-     * markStarBindings(). A template of a class the receiver extends that stands for a type wrapping them
-     * (`Getter<Box<T>>`) has that type as it is read from the receiver, with the `*`, as the value.
+     * The class templates the receiver bound to a `*`, a `covariant` or a `contravariant` argument (template name =>
+     * defining class => `true`, or TypeArgumentProjection::Covariant for a `covariant` one, which is read as the type
+     * it holds), see markStarBindings(). A template of a class the receiver extends that stands for a type wrapping
+     * them (`Getter<Box<T>>`) has that type as it is read from the receiver, with the `*`, as the value.
      *
-     * @var array<string, array<string, true|Union>>
+     * @var array<string, array<string, true|TypeArgumentProjection|Union>>
      */
     public array $star_bindings = [];
 
     /**
-     * What a template of star_bindings that stands for a type wrapping a template bound to a `*` is where the types
-     * are replaced as inputs (a parameter, an assigned value): that type with `never` for the `*`
+     * What a template of star_bindings is where the types are replaced as inputs (a parameter, an assigned value),
+     * when not `never`: the `X` of a `contravariant X`, or a type wrapping a template bound to a `*` with `never` for
+     * the `*`
      *
      * @var array<string, array<string, Union>>
      */
@@ -88,12 +99,24 @@ final class TemplateResult
     public bool $star_input = false;
 
     /**
+     * Whether the types are replaced for a receiver (a bound mixin) rather than for what is read from one: a covariant
+     * argument filled by a template bound to a `*` stays a `*`, as the methods of the receiver take arguments too
+     */
+    public bool $star_receiver = false;
+
+    /**
      * `static` of the call when it is known before the arguments are analyzed (a template receiver or a forwarding call
      * has none) and whether it is final: the arguments are checked, and the return type is expanded, with them
      */
     public string|TNamedObject|null $static_class_type = null;
 
     public bool $static_class_is_final = false;
+
+    /**
+     * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
+     * bounds, which is not the class of the caller
+     */
+    public ?string $self_class = null;
 
     /**
      * @param array<string, array<string, Union>> $template_types
@@ -121,16 +144,36 @@ final class TemplateResult
     }
 
     /**
-     * Marks the class templates the receiver bound to a `*`, for what is read from and written to the receiver
+     * Marks the class templates the receiver bound to a `*`, a `covariant` or a `contravariant` argument, for what is
+     * read from and written to the receiver
      *
-     * @param array<string, array<string, true|Union>> $star_templates template name => defining class => mark
-     * @param array<string, array<string, Union>> $input_bounds what the marks that are types are as inputs
+     * @param array<string, array<string, true|TypeArgumentProjection|Union>> $star_templates see star_bindings
+     * @param array<string, array<string, Union>> $input_bounds see star_input_bounds
      * @psalm-capabilities read-props|write-this-props
      */
     public function markStarBindings(array $star_templates, array $input_bounds = []): void
     {
         $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
         $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Puts back upper bounds saved before a replacement, unsetting those that were absent (null)
+     *
+     * @param array<string, array<string, ?TemplateBound>> $upper_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function restoreUpperBounds(array $upper_bounds): void
+    {
+        foreach ($upper_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $upper_bound) {
+                if ($upper_bound === null) {
+                    unset($this->upper_bounds[$template_name][$defining_class]);
+                } else {
+                    $this->upper_bounds[$template_name][$defining_class] = $upper_bound;
+                }
+            }
+        }
     }
 
     /**
@@ -244,6 +287,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->self_class = $result->self_class;
 
         return $instance;
     }

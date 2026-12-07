@@ -41,8 +41,10 @@ use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
 use Psalm\Issue\DuplicateClass;
@@ -79,8 +81,11 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_column;
+use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_pop;
 use function array_shift;
@@ -88,12 +93,14 @@ use function array_values;
 use function assert;
 use function count;
 use function end;
+use function explode;
 use function implode;
 use function in_array;
 use function is_array;
 use function ltrim;
 use function pathinfo;
 use function preg_match;
+use function preg_quote;
 use function preg_split;
 use function reset;
 use function sprintf;
@@ -212,21 +219,38 @@ final class ClassLikeNodeScanner
                         || $duplicate_storage->stmt_location->file_path !== $this->file_path
                         || $class_location->getHash() !== $duplicate_storage->stmt_location->getHash())
                     ) {
-                        IssueBuffer::maybeAdd(
-                            new DuplicateClass(
-                                'Class ' . $fq_classlike_name . ' has already been defined'
-                                . ($duplicate_storage->location
-                                    ? ' in ' . $duplicate_storage->location->file_path
-                                    : ''),
-                                $name_location,
-                            ),
-                        );
+                        // the declarations of a dependency are alternatives, one per PHP or dependency version
+                        // (`if (!class_exists(...))`): the project's declaration replaces them, else the first one is
+                        // kept. A dependency file dropped here is not cached, so that it declares the class again if
+                        // the other file goes.
+                        $analyzer = $this->codebase->analyzer;
 
-                        $this->file_storage->has_visitor_issues = true;
+                        if (!$analyzer->isOwnCodeFile($this->file_path)) {
+                            $this->file_storage->has_visitor_issues = true;
 
-                        $duplicate_storage->has_visitor_issues = true;
+                            return false;
+                        }
 
-                        return false;
+                        if ($duplicate_storage->stubbed
+                            || !$duplicate_storage->location
+                            || $analyzer->isOwnCodeFile($duplicate_storage->location->file_path)
+                        ) {
+                            IssueBuffer::maybeAdd(
+                                new DuplicateClass(
+                                    'Class ' . $fq_classlike_name . ' has already been defined'
+                                    . ($duplicate_storage->location
+                                        ? ' in ' . $duplicate_storage->location->file_path
+                                        : ''),
+                                    $name_location,
+                                ),
+                            );
+
+                            $this->file_storage->has_visitor_issues = true;
+
+                            $duplicate_storage->has_visitor_issues = true;
+
+                            return false;
+                        }
                     }
                 } elseif (!$duplicate_storage->location
                     || $duplicate_storage->location->file_path !== $this->file_path
@@ -243,14 +267,28 @@ final class ClassLikeNodeScanner
                     $storage->stubbed = true;
                     $storage->aliases = $this->aliases;
 
-                    foreach ($storage->dependent_classlikes as $dependent_name_lc => $_) {
-                        try {
-                            $dependent_storage = $this->codebase->classlike_storage_provider->get($dependent_name_lc);
-                        } catch (InvalidArgumentException) {
-                            continue;
+                    // all the descendants: without the taint analysis, dependent_classlikes only lists the direct ones
+                    $dependents = $storage->dependent_classlikes;
+                    $level = $dependents;
+
+                    while ($level !== []) {
+                        $next_level = [];
+
+                        foreach ($level as $dependent_name_lc => $_) {
+                            try {
+                                $dependent_storage = $this->codebase->classlike_storage_provider->get(
+                                    $dependent_name_lc,
+                                );
+                            } catch (InvalidArgumentException) {
+                                continue;
+                            }
+                            $dependent_storage->populated = false;
+                            $this->codebase->classlike_storage_provider->makeNew($dependent_name_lc);
+                            $next_level += $dependent_storage->dependent_classlikes;
                         }
-                        $dependent_storage->populated = false;
-                        $this->codebase->classlike_storage_provider->makeNew($dependent_name_lc);
+
+                        $level = array_diff_key($next_level, $dependents);
+                        $dependents += $level;
                     }
                 }
             }
@@ -529,10 +567,32 @@ final class ClassLikeNodeScanner
                     }
                 }
 
+                // a bound may name a template declared after it
+                $declared_template_types = [];
+
+                foreach ($docblock_info->templates as $template_map) {
+                    $declared_template_types[$template_map[0]] = [$fq_classlike_name => Type::getMixed()];
+                }
+
+                $dependent_bounds = [];
+
                 foreach ($docblock_info->templates as $i => $template_map) {
                     $template_name = $template_map[0];
 
+                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+
+                    if ($template_map[3] === TemplateVariance::Contravariant) {
+                        $storage->template_contravariants[$i] = true;
+                    }
+
                     if ($template_map[1] !== null && $template_map[2] !== null) {
+                        // an invalid bound is reported, and the template stays declared with its default bound
+                        $storage->template_types[$template_name] = [
+                            $fq_classlike_name => in_array($template_name, $purity_templates, true)
+                                ? Type::parseString('impure')
+                                : Type::getMixed(),
+                        ];
+
                         if (trim($template_map[2])) {
                             $type_string = $template_map[2];
                             try {
@@ -550,11 +610,11 @@ final class ClassLikeNodeScanner
                                     TypeTokenizer::getFullyQualifiedTokens(
                                         $type_string,
                                         $this->aliases,
-                                        $storage->template_types + $purity_template_types,
+                                        $storage->template_types + $purity_template_types + $declared_template_types,
                                         $this->type_aliases,
                                     ),
                                     null,
-                                    $storage->template_types + $purity_template_types,
+                                    $storage->template_types + $purity_template_types + $declared_template_types,
                                     $this->type_aliases,
                                 );
                             } catch (TypeParseTreeException $e) {
@@ -564,6 +624,19 @@ final class ClassLikeNodeScanner
                                 );
 
                                 continue;
+                            }
+
+                            $template_type = FromDocblockSetter::markResources($template_type);
+
+                            $other_templates = array_map(
+                                preg_quote(...),
+                                array_diff(array_column($docblock_info->templates, 0), [$template_name]),
+                            );
+
+                            if ($other_templates !== []
+                                && preg_match('/\\b(?:' . implode('|', $other_templates) . ')\\b/', $type_string)
+                            ) {
+                                $dependent_bounds[$template_name] = $type_string;
                             }
 
                             // a class named only in the bound (`@template TArr of array{a: stdClass}`) is read where
@@ -584,14 +657,43 @@ final class ClassLikeNodeScanner
                             );
                         }
                     } else {
-                        /** @psalm-suppress PropertyTypeCoercion due to a Psalm bug */
                         $storage->template_types[$template_name][$fq_classlike_name] = Type::getMixed();
                     }
+                }
 
-                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+                // a bound read another template before that template's own bound was final
+                for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
+                    $settled = true;
 
-                    if ($template_map[3] === TemplateVariance::Contravariant) {
-                        $storage->template_contravariants[$i] = true;
+                    foreach ($dependent_bounds as $template_name => $type_string) {
+                        $known_template_types = $storage->template_types + $purity_template_types;
+
+                        try {
+                            $bound = TypeParser::parseTokens(
+                                TypeTokenizer::getFullyQualifiedTokens(
+                                    $type_string,
+                                    $this->aliases,
+                                    $known_template_types,
+                                    $this->type_aliases,
+                                ),
+                                null,
+                                $known_template_types,
+                                $this->type_aliases,
+                            );
+                        } catch (TypeParseTreeException) {
+                            continue;
+                        }
+
+                        $bound = FromDocblockSetter::markResources($bound);
+
+                        if ($bound->getId() !== $storage->template_types[$template_name][$fq_classlike_name]->getId()) {
+                            $storage->template_types[$template_name] = [$fq_classlike_name => $bound];
+                            $settled = false;
+                        }
+                    }
+
+                    if ($settled) {
+                        break;
                     }
                 }
 
@@ -764,7 +866,9 @@ final class ClassLikeNodeScanner
             if ($docblock_info->extension_requirement !== null) {
                 try {
                     $requirement_type = $this->parseRequirement($docblock_info->extension_requirement);
-                    $requirement_atomic = $requirement_type->isSingle() ? $requirement_type->getSingleAtomic() : null;
+                    $requirement_atomic = $requirement_type->isSingleAtomic()
+                        ? $requirement_type->getSingleAtomic()
+                        : null;
 
                     $storage->extension_requirement = $this->getRequirementName($docblock_info->extension_requirement);
                     $storage->extension_requirement_type = $requirement_atomic instanceof TGenericObject
@@ -782,7 +886,9 @@ final class ClassLikeNodeScanner
                 try {
                     $requirement_name = $this->getRequirementName($implementation_requirement);
                     $requirement_type = $this->parseRequirement($implementation_requirement);
-                    $requirement_atomic = $requirement_type->isSingle() ? $requirement_type->getSingleAtomic() : null;
+                    $requirement_atomic = $requirement_type->isSingleAtomic()
+                        ? $requirement_type->getSingleAtomic()
+                        : null;
 
                     $storage->implementation_requirements[] = $requirement_name;
 
@@ -853,10 +959,12 @@ final class ClassLikeNodeScanner
 
                         if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
                             $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
+                            $storage->declared_pseudo_property_set_names[$property['name']] = true;
                         }
 
                         if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
                             $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
+                            $storage->declared_pseudo_property_get_names[$property['name']] = true;
                         }
                     } catch (TypeParseTreeException $e) {
                         $storage->docblock_issues[] = new InvalidDocblock(
@@ -994,7 +1102,7 @@ final class ClassLikeNodeScanner
                     $storage->template_types ?: [],
                 );
 
-                if ($mixin_type->isSingle()) {
+                if ($mixin_type->isSingleAtomic()) {
                     $mixin_type = $mixin_type->getSingleAtomic();
 
                     if ($mixin_type instanceof TNamedObject) {
@@ -1338,7 +1446,7 @@ final class ClassLikeNodeScanner
         }
 
         if ($node_comment = $node->getDocComment()) {
-            $comments = DocComment::parsePreservingLength($node_comment);
+            $comments = DocComment::parsePreservingLength($node_comment, true);
 
             if (isset($comments->combined_tags['use'])) {
                 foreach ($comments->combined_tags['use'] as $template_line) {
@@ -1471,7 +1579,7 @@ final class ClassLikeNodeScanner
         }
 
         // a union is still read member by member, so the parents it names don't also miss their arguments
-        if (!$union_type->isSingle()) {
+        if (!$union_type->isSingleAtomic()) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 $tag . ' cannot be a union type',
                 new CodeLocation($this->file_scanner, $node, null, true),
@@ -1510,9 +1618,8 @@ final class ClassLikeNodeScanner
 
             $generic_class_lc = strtolower($atomic_type->value);
 
-            if ($this->reportStarArgument($storage, $node, $atomic_type, $tag)) {
-                continue;
-            }
+            // the argument is still the one the author gave, so the template is not missing
+            $this->reportStarArgument($storage, $node, $atomic_type, $tag);
 
             $type_parameters = [];
 
@@ -1521,6 +1628,15 @@ final class ClassLikeNodeScanner
             }
 
             $storage->template_extended_offsets[$generic_class_lc] = $type_parameters;
+
+            $star_offsets = array_keys($atomic_type->getProjections(), TypeArgumentProjection::Star, true);
+
+            if ($star_offsets !== []) {
+                $storage->template_extended_star_offsets[$generic_class_lc] = $star_offsets;
+            } else {
+                unset($storage->template_extended_star_offsets[$generic_class_lc]);
+            }
+
             $counts[$generic_class_lc] = count($atomic_type->type_params);
         }
 
@@ -1528,24 +1644,24 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * Reports a `*` argument, which cannot bind a template of the parent (`@extends Box<*>`), as PHPStan does
+     * Reports a `*`, `covariant` or `contravariant` argument, which cannot bind a template of the parent
+     * (`@extends Box<*>`), as PHPStan does
      */
     private function reportStarArgument(
         ClassLikeStorage $storage,
         PhpParser\Node $node,
         TGenericObject $atomic_type,
         string $tag,
-    ): bool {
-        if (!$atomic_type->hasStarProjection()) {
-            return false;
+    ): void {
+        if (!$atomic_type->hasUnknownArgument()) {
+            return;
         }
 
         $storage->docblock_issues[] = new InvalidDocblock(
-            'The * type argument of ' . $atomic_type->getId() . ' is not allowed in ' . $tag,
+            ($atomic_type->hasStarProjection() ? 'The * type argument' : 'The variance of a type argument')
+                . ' of ' . $atomic_type->getId() . ' is not allowed in ' . $tag,
             new CodeLocation($this->file_scanner, $node, null, true),
         );
-
-        return true;
     }
 
     private static function registerEmptyConstructor(ClassLikeStorage $class_storage): void
@@ -1604,6 +1720,79 @@ final class ClassLikeNodeScanner
         return null;
     }
 
+    /**
+     * The taints of `@psalm-taint-source` of a constant or an enum case
+     */
+    private function getTaintSources(
+        ParsedDocblock $docblock,
+        ClassLikeStorage $storage,
+        CodeLocation $location,
+    ): int {
+        $taints = 0;
+
+        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
+            $taint_type = explode(' ', trim($source))[0];
+
+            if ($taint_type === '' || $taint_type[0] === '(') {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a constant expects a taint',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $taints |= FunctionLikeDocblockParser::registerTaint(
+                $this->codebase,
+                $taint_type,
+                $location,
+                $this->file_storage->scan_issues,
+            ) ?? 0;
+        }
+
+        return $taints;
+    }
+
+    /**
+     * The class constants the value of a constant is made of, as classes and names
+     *
+     * @return list<array{string, string}>
+     */
+    private function getValueConstants(
+        PhpParser\Node\Expr $value,
+        string $fq_classlike_name,
+        ?string $parent_class,
+    ): array {
+        if ($value instanceof PhpParser\Node\Scalar) {
+            return [];
+        }
+
+        $constants = [];
+
+        $fetches = (new PhpParser\NodeFinder())->findInstanceOf([$value], PhpParser\Node\Expr\ClassConstFetch::class);
+
+        foreach ($fetches as $fetch) {
+            if (!$fetch->class instanceof Name
+                || !$fetch->name instanceof Identifier
+                || $fetch->name->toLowerString() === 'class'
+            ) {
+                continue;
+            }
+
+            $class = match ($fetch->class->toLowerString()) {
+                'self', 'static' => $fq_classlike_name,
+                'parent' => $parent_class,
+                default => ClassLikeAnalyzer::getFQCLNFromNameObject($fetch->class, $this->aliases),
+            };
+
+            if ($class !== null) {
+                $constants[] = [$class, $fetch->name->name];
+            }
+        }
+
+        return $constants;
+    }
+
     private function visitClassConstDeclaration(
         PhpParser\Node\Stmt\ClassConst $stmt,
         ClassLikeStorage $storage,
@@ -1624,6 +1813,7 @@ final class ClassLikeNodeScanner
         $deprecated = false;
         $description = null;
         $since_php_version_id = null;
+        $taint_source_types = 0;
         $config = $this->config;
 
         if ($comment && $comment->getText() && ($config->use_docblock_types || $config->use_docblock_property_types)) {
@@ -1637,6 +1827,12 @@ final class ClassLikeNodeScanner
             $since_php_version_id = $this->parseSincePhpVersionId($comments);
 
             $description = $comments->description;
+
+            $taint_source_types = $this->getTaintSources(
+                $comments,
+                $storage,
+                new CodeLocation($this->file_scanner, $stmt, null, true),
+            );
 
             try {
                 $var_comments = CommentAnalyzer::getTypeFromComment(
@@ -1728,7 +1924,7 @@ final class ClassLikeNodeScanner
             if ($inferred_type
                 && !(
                     $const->value instanceof Concat
-                    && $inferred_type->isSingle()
+                    && $inferred_type->isSingleAtomic()
                     && $inferred_type->getSingleAtomic()::class === TString::class
                 )
             ) {
@@ -1783,12 +1979,16 @@ final class ClassLikeNodeScanner
                     $this->aliases,
                     $this->codebase->analysis_php_version_id,
                 ),
+                $taint_source_types,
+                $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
 
+            // a docblock type is declared too: an override is checked against it
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
                 && !$stmt->isFinal()
                 && $stmt->type === null
+                && !($var_comment && $var_comment->type !== null)
             ) {
                 $missing_type_issue = new MissingClassConstType(
                     sprintf(
@@ -1884,6 +2084,7 @@ final class ClassLikeNodeScanner
 
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
+            $taint_source_types = 0;
 
             $attrs = $this->getAttributeStorageFromStatement(
                 $this->codebase,
@@ -1912,6 +2113,8 @@ final class ClassLikeNodeScanner
                     if (isset($comments->tags['deprecated'])) {
                         $deprecated = true;
                     }
+
+                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location);
                 } catch (DocblockParseException $e) {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         $e->getMessage(),
@@ -1924,6 +2127,7 @@ final class ClassLikeNodeScanner
                 $case_location,
                 $deprecated,
                 $attrs,
+                $taint_source_types,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(
@@ -2081,10 +2285,16 @@ final class ClassLikeNodeScanner
                 : null;
             $property_storage->suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
             $property_storage->internal = $var_comment ? $var_comment->psalm_internal : [];
-            if (count($property_storage->internal) === 0 && $var_comment && $var_comment->internal) {
+            // the classes using a trait of the global namespace are outside it
+            if (count($property_storage->internal) === 0
+                && $var_comment
+                && $var_comment->internal
+                && !($storage->is_trait && !str_contains($fq_classlike_name, '\\'))
+            ) {
                 $property_storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($fq_classlike_name)];
             }
             $property_storage->native_readonly = $storage->readonly || $stmt->isReadonly();
+            $property_storage->is_abstract = $stmt->isAbstract();
             $property_storage->readonly = $property_storage->native_readonly
                 || ($var_comment && $var_comment->readonly);
             $property_storage->readonly_default = $property_storage->native_readonly
@@ -2186,7 +2396,9 @@ final class ClassLikeNodeScanner
             $storage->declaring_property_ids[$property->name->name] = $fq_classlike_name;
             $storage->appearing_property_ids[$property->name->name] = $property_id;
 
-            if ($property_is_initialized || self::isVirtualProperty($stmt, $property->name->name)) {
+            $property_storage->is_virtual = self::isVirtualProperty($stmt, $property->name->name);
+
+            if ($property_is_initialized || $property_storage->is_virtual) {
                 $storage->initialized_properties[$property->name->name] = true;
             }
 
@@ -2463,6 +2675,13 @@ final class ClassLikeNodeScanner
         ?array $type_aliases,
         ?string $self_fqcln,
     ): array {
+        $text = $comment->getText();
+
+        // neither an alias nor an unrecognised @psalm- tag to report
+        if (!str_contains($text, '@psalm-') && !str_contains($text, '@phpstan-type')) {
+            return [];
+        }
+
         $parsed_docblock = DocComment::parsePreservingLength($comment);
 
         if (!isset($parsed_docblock->tags['psalm-type']) && !isset($parsed_docblock->tags['phpstan-type'])) {
@@ -2817,7 +3036,7 @@ final class ClassLikeNodeScanner
     {
         $type = $this->parseRequirement($docblock_type);
 
-        $atomic_type = $type->isSingle() ? $type->getSingleAtomic() : null;
+        $atomic_type = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
         return $atomic_type instanceof TNamedObject ? $atomic_type->value : (string) $type;
     }

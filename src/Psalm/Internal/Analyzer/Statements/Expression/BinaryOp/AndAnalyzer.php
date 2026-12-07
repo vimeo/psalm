@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -21,6 +22,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -45,6 +47,8 @@ final class AndAnalyzer
         Context $context,
         bool $from_stmt = false,
     ): bool {
+        $statements_analyzer->node_data->forgetFormula($stmt);
+
         if ($from_stmt) {
             $fake_if_stmt = new VirtualIf(
                 $stmt->left,
@@ -120,7 +124,6 @@ final class AndAnalyzer
         // the left side always runs, so the offsets it read are read after the expression too
         $context->null_array_offsets_read = $left_context->null_array_offsets_read;
 
-        /** @var array<string, bool> */
         $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
         $context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $left_referenced_var_ids);
 
@@ -130,6 +133,15 @@ final class AndAnalyzer
         ];
 
         $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
+
+        // the left side always runs, so what its assignments made stale is stale after it too
+        $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
+
+        self::forgetWhatAssignmentsMadeStale(
+            $context,
+            $left_context->vars_in_scope,
+            [...$left_assigned_var_ids, ...$left_removed_vars],
+        );
 
         $context_clauses = array_merge($left_context->clauses, $left_clauses);
 
@@ -173,19 +185,21 @@ final class AndAnalyzer
             $right_context->phantom_functions += $left_context->phantom_functions;
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
-            [$right_context->vars_in_scope, $right_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $left_type_assertions,
-                $active_left_assertions,
-                $right_context->vars_in_scope,
-                $context->references_in_scope,
-                $changed_var_ids,
-                $left_referenced_var_ids,
-                $statements_analyzer,
-                $statements_analyzer->getTemplateTypeMap() ?: [],
-                $context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->left),
-                $context->inside_negation,
-            );
+            [$right_context->vars_in_scope, $right_context->references_in_scope] =
+                Reconciler::reconcileKeyedTypes(
+                    $left_type_assertions,
+                    // the types of the variables the condition assigns already assume the part before it
+                    self::removeAssignedVarIds($active_left_assertions, $left_assigned_var_ids),
+                    $right_context->vars_in_scope,
+                    $context->references_in_scope,
+                    $changed_var_ids,
+                    $left_referenced_var_ids,
+                    $statements_analyzer,
+                    $statements_analyzer->getTemplateTypeMap() ?: [],
+                    $context->inside_loop,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    $context->inside_negation,
+                );
         } else {
             $right_context = clone $left_context;
 
@@ -284,6 +298,16 @@ final class AndAnalyzer
 
             $if_body_context = $context->if_body_context;
             $context->vars_in_scope = $right_context->vars_in_scope;
+            self::forgetWhatAssignmentsMadeStale(
+                $if_body_context,
+                $context->vars_in_scope,
+                [
+                    ...$left_assigned_var_ids,
+                    ...$right_assigned_var_ids,
+                    ...$left_removed_vars,
+                    ...array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars),
+                ],
+            );
             $if_body_context->vars_in_scope = [
                 ...$if_body_context->vars_in_scope,
                 ...$context->vars_in_scope,
@@ -443,11 +467,35 @@ final class AndAnalyzer
     }
 
     /**
+     * Removes what an operand forgot because an assignment made it stale, an offset or property named by an assigned
+     * variable (`$a[$k]` for `$k`, see Context::removeDescendents()), from a context the operand was not analysed in
+     *
+     * @param array<string, Union> $vars_in_scope_after the variables left after the operand
+     * @param array<string, int> $assigned_var_ids
+     */
+    private static function forgetWhatAssignmentsMadeStale(
+        Context $context,
+        array $vars_in_scope_after,
+        array $assigned_var_ids,
+    ): void {
+        foreach ($assigned_var_ids as $assigned_var_id => $_) {
+            foreach ($context->vars_in_scope as $var_id => $_) {
+                if (!isset($vars_in_scope_after[$var_id])
+                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
+                ) {
+                    $context->remove($var_id, false);
+                }
+            }
+        }
+    }
+
+    /**
      * Drops the assigned variables and the keys nested in them, which the left side already narrowed.
      *
-     * @param array<string, bool> $referenced_var_ids
+     * @template TValue
+     * @param array<string, TValue> $referenced_var_ids
      * @param array<string, int> $assigned_var_ids
-     * @return array<string, bool>
+     * @return array<string, TValue>
      * @psalm-pure
      */
     public static function removeAssignedVarIds(array $referenced_var_ids, array $assigned_var_ids): array

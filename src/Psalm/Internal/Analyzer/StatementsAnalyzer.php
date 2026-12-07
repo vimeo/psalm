@@ -44,6 +44,7 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
+use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
@@ -52,6 +53,7 @@ use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\Type\TypeVariableTracker;
@@ -75,6 +77,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
+use Throwable;
 use UnexpectedValueException;
 
 use function array_change_key_case;
@@ -87,8 +90,9 @@ use function assert;
 use function count;
 use function explode;
 use function fwrite;
-use function hrtime;
+use function in_array;
 use function is_string;
+use function preg_match;
 use function preg_replace;
 use function preg_split;
 use function reset;
@@ -185,8 +189,22 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private int $depth = 0;
 
     /**
-     * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, which has to
-     * leave the SAPI narrowed to the command line (see CliOutput::checkInstanceGuard())
+     * Where the statements being analysed start: the code before them may not run them
+     */
+    private int $block_start = 0;
+
+    /**
+     * The assignments made before the statements being analysed that a check in them typed, by offset: the variable,
+     * and whether to remove what the enclosing loops recorded too
+     *
+     * @var array<int, array{string, bool}>
+     */
+    private array $outer_mixed_assignments = [];
+
+    /**
+     * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, or of a
+     * method only running from the command line that overrides one that may not, which has to leave the SAPI narrowed
+     * to the command line (see CliOutput::checkInstanceGuard() and CliOutput::checkGuardedOverride())
      */
     public ?PhpParser\Node\Stmt $cli_instance_guard = null;
 
@@ -199,7 +217,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * (when there is one) so that constraints recorded in nested
      * function-likes reconcile with the outermost function-like's variables.
      */
-    public TypeVariableTracker $type_variable_tracker;
+    public readonly TypeVariableTracker $type_variable_tracker;
+
+    /**
+     * The view getNodeTypeProvider() hands out while `$this->node_data` is
+     * the provider this analyzer was built with.
+     */
+    private readonly TypeVariableResolvingNodeTypeProvider $node_type_view;
 
     /**
      * Whether this analyzer minted its own tracker (and so is responsible for
@@ -215,6 +239,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         public NodeDataProvider $node_data,
         private readonly bool $root_scope,
     ) {
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->codebase = $source->getCodebase();
 
@@ -229,6 +255,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->type_variable_tracker = new TypeVariableTracker();
             $this->owns_type_variable_tracker = true;
         }
+
+        $this->node_type_view = new TypeVariableResolvingNodeTypeProvider(
+            $node_data,
+            $this->type_variable_tracker,
+            $this->codebase,
+        );
 
         if ($this->codebase->taint_flow_graph
             && $root_scope
@@ -274,17 +306,28 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * Checks an array of statements for validity
      *
      * @param  array<PhpParser\Node\Stmt>   $stmts
+     * @param  ?int $block_start where the code that runs before every run of the statements starts, if before them
      * @return null|false
      */
     public function analyze(
         array $stmts,
         Context $context,
         ?Context $global_context = null,
+        ?int $block_start = null,
     ): ?bool {
         if (!$stmts) {
             return null;
         }
         $this->depth++;
+        $outer_block_start = $this->block_start;
+        $first_stmt_start = reset($stmts)->getStartFilePos();
+
+        if ($block_start !== null) {
+            $this->block_start = $block_start;
+        } elseif ($first_stmt_start >= 0) {
+            $this->block_start = $first_stmt_start;
+        }
+
         try {
             // hoist functions to the top
             $this->hoistFunctions($stmts, $context);
@@ -296,18 +339,27 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             foreach ($stmts as $stmt) {
-                if (Perf\Collector::$enabled) {
-                    $perf_outer_child_ns = Perf\Collector::$child_ns;
-                    Perf\Collector::$child_ns = 0;
-                    $perf_start_ns = (int) hrtime(true);
-                    $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
-                    Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+                try {
+                    if (Perf\Collector::$enabled) {
+                        $perf_outer_child_ns = Perf\Collector::$child_ns;
+                        Perf\Collector::$child_ns = 0;
+                        $perf_start_ns = Perf\Collector::nowNs();
+                        $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                        Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
 
-                    if ($analysis_result === false) {
+                        if ($analysis_result === false) {
+                            return false;
+                        }
+                    } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
                         return false;
                     }
-                } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
-                    return false;
+                } catch (Throwable $e) {
+                    CrashContext::recordStatement($e, $this, $stmt);
+                    throw $e;
+                }
+
+                if ($this->outer_mixed_assignments) {
+                    $this->removeOuterMixedAssignments($context);
                 }
 
                 if ($stmt === $this->cli_instance_guard) {
@@ -343,6 +395,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         } finally {
             $this->depth--;
+            $this->block_start = $outer_block_start;
+
+            if ($this->depth === 0) {
+                $this->outer_mixed_assignments = [];
+            }
         }
     }
 
@@ -406,7 +463,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
                 foreach ($stmt->consts as $const) {
-                    ConstFetchAnalyzer::setConstType(
+                    ConstFetchAnalyzer::setDeclaredConstType(
                         $statements_analyzer,
                         $const->name->name,
                         SimpleTypeInferer::infer(
@@ -449,6 +506,67 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The type of a static property a trace names (`self::$items`, `Foo::$items`): what the context knows of it, or
+     * its declared type
+     */
+    private static function getStaticPropertyTraceType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $traced_variable,
+    ): ?Union {
+        if (preg_match('/^([\\w\\\\]+)::\\$(\\w+)$/D', $traced_variable, $matches) !== 1) {
+            return null;
+        }
+
+        [, $class_name, $property_name] = $matches;
+        $codebase = $statements_analyzer->getCodebase();
+
+        $fq_class_name = match (strtolower($class_name)) {
+            'self', 'static' => $context->self,
+            'parent' => $statements_analyzer->getParentFQCLN(),
+            default => Type::getFQCLNFromString($class_name, $statements_analyzer->getAliases()),
+        };
+
+        if ($fq_class_name === null || !$codebase->classOrInterfaceOrEnumExists($fq_class_name)) {
+            return null;
+        }
+
+        $property_id = $fq_class_name . '::$' . $property_name;
+
+        // `static::$x` is kept under its own key, which the caller has already looked up
+        if (strtolower($class_name) !== 'static' && isset($context->vars_in_scope[$property_id])) {
+            return $context->vars_in_scope[$property_id];
+        }
+
+        $declaring_class = $codebase->properties->getDeclaringClassForProperty(
+            $property_id,
+            true,
+            $statements_analyzer,
+        );
+
+        if ($declaring_class === null) {
+            return null;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($declaring_class);
+        $property = $class_storage->properties[$property_name];
+
+        if (!$property->is_static) {
+            return null;
+        }
+
+        return $property->type
+            ? TypeExpander::expandUnion(
+                $codebase,
+                $property->type,
+                $class_storage->name,
+                $class_storage->name,
+                $class_storage->parent_class,
+            )
+            : Type::getMixed();
     }
 
     /**
@@ -495,7 +613,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     try {
                         $checked_type = $context->vars_in_scope[$checked_var_id];
 
-                        $path = $statements_analyzer->getRootFilePath();
+                        $path = $statements_analyzer->getFilePath();
                         $file_storage = $codebase->file_storage_provider->get($path);
 
                         $check_tokens = TypeTokenizer::getFullyQualifiedTokens(
@@ -561,14 +679,19 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt\ClassLike $stmt,
         ?Context $global_context,
     ): void {
+        // the storage is keyed by the name in the namespace the class is declared in
+        $fq_class_name = $stmt->name !== null
+            ? Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases())
+            : null;
+
         try {
-            if ($stmt instanceof PhpParser\Node\Stmt\Interface_ && $stmt->name !== null) {
-                (new InterfaceAnalyzer($stmt, $statements_analyzer->source, $stmt->name->name))->analyze();
+            if ($stmt instanceof PhpParser\Node\Stmt\Interface_ && $fq_class_name !== null) {
+                (new InterfaceAnalyzer($stmt, $statements_analyzer->source, $fq_class_name))->analyze();
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
                 $class_analyzer = new ClassAnalyzer(
                     $stmt,
                     $statements_analyzer->source,
-                    $stmt->name->name ?? null,
+                    $fq_class_name,
                 );
 
                 $class_analyzer->analyze(null, $global_context);
@@ -709,7 +832,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !$stmt instanceof PhpParser\Node\Stmt\Return_
                 && !$stmt instanceof PhpParser\Node\Stmt\Property
             ) {
-                $file_path = $statements_analyzer->getRootFilePath();
+                $file_path = $statements_analyzer->getFilePath();
 
                 $file_storage_provider = $codebase->file_storage_provider;
 
@@ -758,11 +881,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $context,
                     );
 
-                    if ($var_comment->var_id === '$this'
-                        && $var_comment->type
-                        && $codebase->classExists((string)$var_comment->type, null, $context)
+                    $this_type = $var_comment->var_id === '$this' && $var_comment->type?->isSingleAtomic()
+                        ? $var_comment->type->getSingleAtomic()
+                        : null;
+
+                    if ($this_type instanceof TNamedObject
+                        && $codebase->classExists($this_type->value, null, $context)
                     ) {
-                        $statements_analyzer->setFQCLN((string)$var_comment->type);
+                        $statements_analyzer->setFQCLN($this_type->value);
                     }
                 }
             }
@@ -892,10 +1018,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         foreach ($traced_variables as $traced_variable) {
-            if (isset($context->vars_in_scope[$traced_variable])) {
+            $traced_type = $context->vars_in_scope[$traced_variable]
+                ?? self::getStaticPropertyTraceType($statements_analyzer, $context, $traced_variable);
+
+            if ($traced_type !== null) {
                 IssueBuffer::maybeAdd(
                     new Trace(
-                        $traced_variable . ': ' . $context->vars_in_scope[$traced_variable]->getId(),
+                        $traced_variable . ': ' . $traced_type->getId(),
                         new CodeLocation($statements_analyzer->source, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1157,6 +1286,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         array_combine($var_list, $loc_list),
                         $var_id,
                         $original_location,
+                        fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),
                     );
                 }
 
@@ -1167,6 +1297,25 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Whether the value a write gives the variable is read afterwards, as for an assignment checked above
+     */
+    private function isUsedWrite(PhpParser\Node\Expr\Variable $var, Context $context): bool
+    {
+        if (!is_string($var->name) || !$this->variable_use_graph) {
+            return true;
+        }
+
+        $var_id = '$' . $var->name;
+
+        return isset($this->byref_uses[$var_id])
+            || isset($context->referenced_globals[$var_id])
+            || VariableFetchAnalyzer::isSuperGlobal($var_id)
+            || $this->variable_use_graph->isVariableUsed(
+                DataFlowNode::getForAssignment($var_id, new CodeLocation($this->getSource(), $var)),
+            );
     }
 
     /**
@@ -1339,6 +1488,78 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The offsets of the assignments whose value the variable may hold
+     *
+     * @return list<int>
+     * @psalm-mutation-free
+     */
+    public static function getAssignmentOffsets(Context $context, string $var_id): array
+    {
+        if (!isset($context->assigned_var_ids[$var_id])) {
+            return [];
+        }
+
+        [$assignment_after_branches, $offsets] = $context->branch_assigned_var_offsets[$var_id] ?? [null, []];
+
+        return $assignment_after_branches === $context->assigned_var_ids[$var_id]
+            ? $offsets
+            : [$context->assigned_var_ids[$var_id]];
+    }
+
+    /**
+     * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
+     * the statements being analysed may reach the code after them another way: it is only not reported if it does not
+     * leave the variable mixed after the statement around them
+     *
+     * @param bool $enclosing_loops see IssueBuffer::remove()
+     */
+    public function removeMixedAssignments(Context $context, string $var_id, bool $enclosing_loops = true): void
+    {
+        $first_appearance = $this->getFirstAppearance($var_id);
+
+        if (!$first_appearance) {
+            return;
+        }
+
+        foreach (self::getAssignmentOffsets($context, $var_id) ?: [$first_appearance->raw_file_start] as $offset) {
+            if ($offset >= $this->block_start) {
+                $this->removeMixedAssignment($context, $offset, $enclosing_loops);
+            } else {
+                $this->outer_mixed_assignments[$offset] = [$var_id, $enclosing_loops];
+            }
+        }
+    }
+
+    private function removeOuterMixedAssignments(Context $context): void
+    {
+        foreach ($this->outer_mixed_assignments as $offset => [$var_id, $enclosing_loops]) {
+            if ($offset < $this->block_start) {
+                continue;
+            }
+
+            unset($this->outer_mixed_assignments[$offset]);
+
+            // still reported if it is one of the assignments leaving the variable mixed after the statement
+            if ($context->has_returned
+                || !isset($context->vars_in_scope[$var_id])
+                || !$context->vars_in_scope[$var_id]->hasMixed()
+                || !in_array($offset, self::getAssignmentOffsets($context, $var_id), true)
+            ) {
+                $this->removeMixedAssignment($context, $offset, $enclosing_loops);
+            }
+        }
+    }
+
+    private function removeMixedAssignment(Context $context, int $offset, bool $enclosing_loops): void
+    {
+        if ($this->shouldCountMixed($context)) {
+            $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
+        }
+
+        IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset, $enclosing_loops);
+    }
+
+    /**
      * Whether the mixed and non-mixed counts (the inferred-type percentage) include
      * the expressions analysed here: not in initialization passes, included files,
      * or trait methods (they are analysed once per using class).
@@ -1490,6 +1711,30 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The templates the analysed code can name, and also, in a trait method, those of the class using the trait
+     *
+     * @psalm-mutation-free
+     * @return array<string, array<string, Union>>
+     */
+    public function getTemplateTypeMapInScope(): array
+    {
+        $template_types = $this->getTemplateTypeMap() ?? [];
+
+        $source = $this->source;
+        while ($source instanceof FunctionLikeAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        if ($source instanceof TraitAnalyzer) {
+            foreach ($source->getUsingClassTemplateTypes() as $param_name => $type_map) {
+                $template_types[$param_name] = ($template_types[$param_name] ?? []) + $type_map;
+            }
+        }
+
+        return $template_types;
+    }
+
+    /**
      * The node types as seen from outside the analysis of this function-like
      * (plugins, return type providers): the same types as `$this->node_data`,
      * with every class-template type variable resolved to the shape inferred
@@ -1497,14 +1742,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * objects. The analysis itself keeps reading `$this->node_data`, where the
      * variables stay live so later calls can still constrain them.
      *
-     * The view is built afresh on every call rather than cached, since
-     * `$this->node_data` is swapped out (and back) around speculative analyses.
+     * When `$this->node_data` is replaced, a view of the current provider is
+     * built on every call.
      *
      * @psalm-mutation-free
      */
     #[Override]
     public function getNodeTypeProvider(): NodeTypeProvider
     {
+        if ($this->node_type_view->isViewOf($this->node_data)) {
+            return $this->node_type_view;
+        }
+
         return new TypeVariableResolvingNodeTypeProvider(
             $this->node_data,
             $this->type_variable_tracker,

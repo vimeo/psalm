@@ -450,6 +450,210 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(ExactI $o)
+                     */
+                    interface ExactI {}
+
+                    function f(ExactI $i): void {
+                        $p = $i->pick($i);
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
+            'staticReturnOfAStaticMethodTagForwardedBySelfStaysLate' => [
+                'code' => '<?php
+                    /**
+                     * @method static static make()
+                     */
+                    class W {
+                        public static function __callStatic(string $name, array $args) {
+                            throw new Exception();
+                        }
+
+                        public static function copy(): static {
+                            return self::make();
+                        }
+                    }',
+            ],
+            'staticInTheConditionOfAMethodTagStaysLateOnAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @method ($other is static ? int : string) check(object $other)
+                     */
+                    class Magic {
+                        public function __call(string $name, array $args) {
+                            return 1;
+                        }
+                    }
+
+                    /** @var Magic */
+                    $m = null;
+                    /** @var Magic */
+                    $o = null;
+                    $r = $m->check($o);',
+                'assertions' => [
+                    '$r===' => 'int|string',
+                ],
+            ],
+            'staticReturnOfAMethodTagIsTheClassOfTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @method static magic()
+                     */
+                    class M {
+                        public function __call(string $name, array $args) {
+                            return $this;
+                        }
+                    }
+
+                    /** @var M */
+                    $m = null;
+                    $r = $m->magic();',
+                'assertions' => [
+                    '$r===' => 'M',
+                ],
+            ],
+            'methodParamsWithAClosedGenericShapeOrParenthesisBeforeTheMarker' => [
+                'code' => '<?php
+                    /**
+                     * @method void generic(array<int> &$x)
+                     * @method void shape(array{a: int} &$x)
+                     * @method void parenthesized((int|string) &$x)
+                     * @method void genericVariadic(array<int>...$x)
+                     * @method void shapeVariadic(array{a: int}...$x)
+                     * @method void callableParam(callable(array<int> &$y): void $x)
+                     * @method void unsealedShape(array{a: int, ...} $x)
+                     * @method void unsealedList(list{int, ...<string>} $x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    function f(C $c): void {
+                        $a = [1];
+                        $c->generic($a);
+                        $s = ["a" => 1];
+                        $c->shape($s);
+                        $i = 1;
+                        $c->parenthesized($i);
+                        $c->genericVariadic([1], [2]);
+                        $c->shapeVariadic(["a" => 1], ["a" => 2]);
+                        $c->callableParam(function (array &$y): void {});
+                        $c->unsealedShape(["a" => 1, "b" => 2]);
+                        $c->unsealedList([1, "a"]);
+                    }',
+            ],
+            'methodParamsWithNoSpaceBeforeTheEllipsis' => [
+                'code' => '<?php
+                    interface I1 {}
+
+                    /**
+                     * @method void byRef(I1 &$x)
+                     * @method void variadic(I1...$x)
+                     * @method void spacedVariadic(I1 ...$x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    function f(C $c, I1 $i): void {
+                        $c->byRef($i);
+                        $c->variadic($i, $i, $i);
+                        $c->spacedVariadic($i, $i);
+                    }',
+            ],
+            'methodParamWithAUnionType' => [
+                'code' => '<?php
+                    /** @method void handle(int|string $value) */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAStaticMethodTagOrOfAMixinMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method static ($other is null ? int : string) make(static|null $other = null)
+                     * @method ($other is null ? int : string) compare(static|null $other = null)
+                     */
+                    class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @method ($other is null ? int : string) compare(static|null $other = null)
+                     */
+                    final class FinalMagic {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin FinalMagic */
+                    final class Holder {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function made(Magic $m): string {
+                        return Magic::make($m);
+                    }
+
+                    function viaMixin(Holder $h, FinalMagic $m): string {
+                        return $h->compare($m);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticParamOfAMixinMethodTagIsTheMixinAndItsThisReturnTheCaller' => [
+                'code' => '<?php
+                    /**
+                     * @method $this with(static $other)
+                     * @method ($other is null ? $this : int) pick(static|null $other = null)
+                     */
+                    final class MixedIn {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin MixedIn */
+                    final class Caller {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    $result = (new Caller)->with(new MixedIn);
+                    $picked = (new Caller)->pick();
+                    $number = (new Caller)->pick(new MixedIn);',
+                'assertions' => [
+                    '$result' => 'Caller',
+                    '$picked' => 'Caller',
+                    '$number===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'shapeReturnTypesOfAMethod' => [
                 'code' => <<<'PHP'
                     <?php
@@ -485,6 +689,121 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$nonEmptyList===' => 'non-empty-list<int>',
                     '$callableArray===' => 'callable-list{object, string}',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAMethodTagOfAnInterfaceIsTheObjectItIsCalledOn' => [
+                'code' => '<?php
+                    /**
+                     * @method ($o is null ? int : string) cmp(static|null $o = null)
+                     */
+                    interface Box {}
+
+                    function getBox(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $b = getBox();
+                    $r = $b->cmp($b);',
+                'assertions' => [
+                    '$r===' => 'string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAStaticMethodTagIsTheNamedClass' => [
+                'code' => '<?php
+                    /** @method static int make(static $o) */
+                    class SM {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    final class SMB extends SM {}
+
+                    function f(SMB $smb): void {
+                        SM::make($smb);
+                        SMB::make($smb);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfOverloadedMethodTagsIsResolvedBeforeTheOverloadIsChosen' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     * @method static int spick(static $o)
+                     * @method static string spick(int $o)
+                     */
+                    final class OBox {
+                        public function __call(string $name, array $args): mixed { throw new RuntimeException(); }
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function ov(OBox $b): void {
+                        $b->pick($b);
+                        OBox::spick($b);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamIsChosenForAnObjectOfANonFinalReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    class PickC {
+                        public function __call(string $name, array $args): mixed { throw new RuntimeException(); }
+                    }
+
+                    /** @var PickI $i */
+                    $i = null;
+                    /** @var PickC $c */
+                    $c = null;
+                    $fromInterface = $i->pick($i);
+                    $fromClass = $c->pick($c);
+                    $other = $c->pick(5);',
+                'assertions' => [
+                    '$fromInterface===' => 'int',
+                    '$fromClass===' => 'int',
+                    '$other===' => 'string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAMethodTagIsTheClassItIsCalledOn' => [
+                'code' => '<?php
+                    /**
+                     * @method ($other is null ? int : string) compare(static|null $other = null)
+                     * @method ($callback is null ? int : string) tap((callable(static): mixed)|null $callback = null)
+                     */
+                    final class MagicBox {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function compared(MagicBox $box): string {
+                        return $box->compare($box);
+                    }
+
+                    function tapped(MagicBox $box): string {
+                        return $box->tap(fn (MagicBox $_x): int => 1);
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -637,6 +956,21 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$paged===' => 'PagedResult',
                     '$plain===' => 'PlainResult',
                 ],
+            ],
+            'firstClassCallableOfAnOverloadedMethodTagOfAnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @method int search(string $q)
+                     * @method string search(int $q)
+                     */
+                    interface Searcher {}
+
+                    function f(Searcher $searcher): Closure {
+                        return $searcher->search(...);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'magicMethodOverloadsAreChosenByTheNumberOfArguments' => [
                 'code' => '<?php
@@ -1717,8 +2051,8 @@ final class MagicMethodAnnotationTest extends TestCase
                     /** @var I<B> $i */
                     $c = $i->foo();',
                 'assertions' => [
-                    '$b' => 'A<B>&static',
-                    '$c' => 'I<B>&static',
+                    '$b' => 'A<B>',
+                    '$c' => 'I<B>',
                 ],
             ],
             'genericsOfInheritedMethodsShouldBeResolved' => [
@@ -2527,6 +2861,111 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
+                'code' => '<?php
+                    interface I1 {}
+
+                    /**
+                     * @method void byRef(I1 &$x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    function f(C $c): void {
+                        $c->byRef(new class implements I1 {});
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'staticInTheParamsOfAMethodTagRejectsAnotherClass' => [
+                'code' => '<?php
+                    /**
+                     * @method ($other is null ? int : string) compare(static|null $other = null)
+                     * @method ($callback is null ? int : string) tap((callable(static): mixed)|null $callback = null)
+                     */
+                    final class MagicBox {
+                        public function __call(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    final class Other {}
+
+                    function compared(MagicBox $box): void {
+                        $box->compare(new Other());
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAMethodTagOfAnInterfaceMayBeAnotherImplementation' => [
+                'code' => '<?php
+                    /** @method ($o is null ? int : string) cmp(static|null $o = null) */
+                    interface MBox {}
+
+                    final class MBoxB implements MBox {}
+
+                    function f(MBox $b, MBoxB $other): void {
+                        $b->cmp($other);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAStaticMethodTagCalledOnAnObjectMayBeASubclass' => [
+                'code' => '<?php
+                    /** @method static int make(static $o) */
+                    class SM {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    final class SMB extends SM {}
+
+                    function f(SM $o, SMB $smb): void {
+                        $o::make($smb);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAStaticMethodTagCalledThroughSelfMayBeASubclass' => [
+                'code' => '<?php
+                    /** @method static int make(static $o) */
+                    class SM {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        public static function viaSelf(SM $o): void {
+                            self::make($o);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticInTheParamsOfAStaticMethodTagCalledThroughParentMayBeASubclass' => [
+                'code' => '<?php
+                    /** @method static int make(static $o) */
+                    class SM {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    class SMC extends SM {
+                        public static function viaParent(SM $o): void {
+                            parent::make($o);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'intersectionTypeOfAMethodParamIsEnforced' => [
                 'code' => '<?php
                     interface I1 {}
@@ -2605,6 +3044,38 @@ final class MagicMethodAnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'overloadWithAStaticParamReportsTheCoercionForAnObjectOfANonFinalReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    function f(PickI $i): void {
+                        $i->pick($i);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - '
+                    . 'Argument 1 of pick expects PickI&static, but parent type PickI provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamIsNotChosenForAnUnrelatedObject' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    function f(PickI $i): void {
+                        $i->pick(new stdClass());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - '
+                    . 'Argument 1 of pick expects int, but stdClass provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'magicMethodOverloadReportsAMethodOfAnotherResult' => [
                 'code' => '<?php
                     final class PagedResult {
@@ -2638,6 +3109,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     /**
                      * @method int pick(string $a)
                      * @method string pick(int $a)
+                     * @method float pick(bool $a)
                      */
                     final class Many {
                         public function __call(string $name, array $args): mixed {
@@ -2646,7 +3118,29 @@ final class MagicMethodAnnotationTest extends TestCase
                     }
 
                     (new Many())->pick(1.5);',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:40',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40 - '
+                    . 'Argument 1 of pick expects bool, but float(1.5) provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMagicMethodOverloadWithoutAMatchingOneReportsTheLastDeclared' => [
+                'code' => '<?php
+                    /**
+                     * @method static int load(string $id)
+                     * @method static string load(int $id)
+                     * @method static float load(bool $id)
+                     */
+                    final class Repository {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    Repository::load(1.5);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - '
+                    . 'Argument 1 of Repository::load expects bool, but float(1.5) provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'invalidMagicMethodKeepsItsNameInTheMessage' => [
                 'code' => '<?php
@@ -3073,6 +3567,66 @@ final class MagicMethodAnnotationTest extends TestCase
                 'code' => '<?php
                     /**
                      * @method void alloc(string & $result)
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamFollowedByAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @method void handle(int $value|string)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamOfTypeThis' => [
+                'code' => '<?php
+                    /**
+                     * @method void accept($this $value)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamWithAnEllipsisInAnUnclosedGeneric' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array<int...$x>)
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamWithAnEllipsisInAnUnclosedShape' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array{a: int...$x})
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamWithAByReferenceMarkerInAnUnclosedGeneric' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array<int &$x>)
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamWithAByReferenceMarkerInAnUnclosedShape' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array{a: int &$x})
                      */
                     class Foo {}',
                 'error_message' => 'InvalidDocblock',

@@ -122,6 +122,107 @@ final class EnumTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringOfAnEnumCaseIsTheClassStringOfTheEnum' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param class-string<Suit> $class */
+                    function takes(string $class): void {}
+
+                    $from_function = get_class(Suit::Hearts);
+                    $case = Suit::Hearts;
+                    $from_keyword = $case::class;
+                    $either = rand(0, 1) ? Suit::Hearts : Suit::Spades;
+                    $of_either = get_class($either);
+
+                    takes($from_function);
+                    takes($from_keyword);
+                    takes($of_either);',
+                'assertions' => [
+                    '$from_function===' => 'class-string<Suit>',
+                    '$from_keyword===' => 'class-string<Suit>',
+                    '$of_either===' => 'class-string<Suit>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getClassOfAnEnumCaseVariableBindsTheEnumToAClassStringTemplate' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    enum Zone {
+                        case One;
+                    }
+
+                    enum Area {
+                        case One;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $c
+                     * @return T|null
+                     */
+                    function find(string $c): ?object {
+                        return null;
+                    }
+
+                    $case = Suit::Hearts;
+                    $from_variable = find(get_class($case));
+                    $from_case = find(get_class(Suit::Hearts));
+                    $zone_first = rand(0, 1) ? Zone::One : Area::One;
+                    $of_zone_first = get_class($zone_first);
+                    $area_first = rand(0, 1) ? Area::One : Zone::One;
+                    $of_area_first = get_class($area_first);',
+                'assertions' => [
+                    '$from_variable===' => 'Suit|null',
+                    '$from_case===' => 'Suit|null',
+                    '$of_zone_first===' => 'class-string<Area|Zone>',
+                    '$of_area_first===' => 'class-string<Area|Zone>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofAnEnumInterfaceExcludesClasses' => [
+                'code' => '<?php
+                    interface Labeled {}
+                    interface Coded extends BackedEnum {}
+
+                    function toString(BackedEnum|DateTime $x): string {
+                        if ($x instanceof BackedEnum) {
+                            /** @psalm-check-type-exact $x = BackedEnum */
+                            return (string) $x->value;
+                        }
+
+                        return $x->format(DateTime::ATOM);
+                    }
+
+                    function unit(UnitEnum|ArrayObject $x): void {
+                        if ($x instanceof UnitEnum) {
+                            /** @psalm-check-type-exact $x = UnitEnum */
+                        }
+                    }
+
+                    function custom(Coded|DateTime $x): void {
+                        if ($x instanceof Coded) {
+                            /** @psalm-check-type-exact $x = Coded */
+                        }
+                    }
+
+                    function otherInterface(Labeled $x): void {
+                        if ($x instanceof BackedEnum) {
+                            /** @psalm-check-type-exact $x = Labeled&BackedEnum */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'matchOnTheValueOfAUnionOfEnums' => [
                 'code' => '<?php
                     enum Foo1: string {

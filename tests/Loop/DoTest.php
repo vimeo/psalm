@@ -30,6 +30,99 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableAssignedBeforeEveryBreakOfADoWhileInsideALoopIsDefinedAfterIt' => [
+                'code' => '<?php
+                    function pick(): void {
+                        foreach ([1, 2] as $_) {
+                            do {
+                                $picked = rand(0, 5);
+                                if ($picked > 2) {
+                                    break;
+                                }
+                            } while (rand(0, 1));
+                            /** @psalm-check-type-exact $picked = int<0, 5> */;
+                        }
+                    }',
+            ],
+            'doWhileConditionSeesWhatTheBodyNarrowed' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            if ($a === null) {
+                                return;
+                            }
+                        } while ($a->n < 5);
+                    }',
+            ],
+            'doWhileConditionAfterAContinueThroughAFinallySeesWhatTheFinallyAssigned' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            try {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                            } finally {
+                                $a = new A();
+                            }
+                        } while ($a->n < 5);
+                    }',
+            ],
+            'doWhileInsideADoWhileKeepsWhatItsVariablesEndWith' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            do {
+                                $previous = rand(0, 1);
+                                $count = ($count ?? 0) + 1;
+                            } while ($previous);
+                            /** @psalm-check-type-exact $previous = 0 */;
+                            /** @psalm-check-type-exact $count = int<1, max> */;
+                        } while (rand(0, 1));
+                    }',
+            ],
+            'doWhileConditionAssigningAVariableKeepsItsValueAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            do {
+                                $n = rand(0, 1);
+                            } while ($x = $n);
+                            /** @psalm-check-type-exact $x = 0 */;
+                        }
+                    }',
+            ],
+            'doWhileConditionOnAnOffsetOfAMixedVariableDoesNotHoldAfterTheLoop' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        do {
+                            echo "";
+                        } while ($m["x"]);
+
+                        if ($m["x"]) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+                'php_version' => '8.0',
+            ],
+            'doWhileOffsetOfAMixedVariableAssignedByTheBodyKeepsItsTypeAfterTheLoop' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        do {
+                            $m["x"] = rand(0, 1);
+                        } while ($m["x"]);
+
+                        $z = $m["x"];
+                        /** @psalm-check-type-exact $z = int<0, 1> */
+                        echo $z;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArrayAccess'],
+                'php_version' => '8.0',
+            ],
             'doWhileBarePostDecrementConditionIsMinusOneAfterTheLoop' => [
                 'code' => '<?php
                     $c = 3;
@@ -63,7 +156,7 @@ final class DoTest extends TestCase
                         do {
                             echo "a";
                         } while (($r += rand(1, 3)) < 100);
-                        /** @psalm-check-type-exact $i = int<1, max> */;
+                        /** @psalm-check-type-exact $i = int<100, 102> */;
                     }
                     PHP,
             ],
@@ -1254,6 +1347,39 @@ final class DoTest extends TestCase
         }
         PHP;
 
+    public function testAVariableDefinedOnlyAtABreakKeepsItsType(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $i): void {
+                    do {
+                        if ($i === 5) {
+                            $found = "a";
+                            break;
+                        }
+                        $i--;
+                    } while ($i > 0);
+                    /** @psalm-check-type-exact $found? = "a" */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testDoWhileFirstIterationIssuesAreDefinite(): void
     {
         $this->testConfig->throw_exception = false;
@@ -1411,6 +1537,20 @@ final class DoTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'doWhileConditionOnAnOffsetOfATypedArrayStillHoldsAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $m */
+                    function f(array $m): void {
+                        do {
+                            echo "";
+                        } while ($m["x"]);
+
+                        if ($m["x"]) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'varAssignedRightOfLogicalAndInTheConditionIsPossiblyUndefinedAfterTheLoop' => [
                 'code' => '<?php
                     /** @return int|false */
@@ -1435,6 +1575,19 @@ final class DoTest extends TestCase
                             $x = 1;
                         } while (rand(0, 1));
                         echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'doWhileConditionReadingAVariableUnsetBeforeAContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        do {
+                            if (rand(0, 1)) {
+                                unset($x);
+                                continue;
+                            }
+                        } while ($x < 5);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
@@ -1617,6 +1770,38 @@ final class DoTest extends TestCase
 
                     echo $worked;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'doWhileConditionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        } while ($a->n < 5);
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'doWhileConditionAfterAContinueTheBodyDidNotNarrowAPropertyBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public ?string $s = null; }
+                    function f(A $a, int $i): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a->s === null) {
+                                return;
+                            }
+                        } while (strlen($a->s) > $i);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'possiblyUndefinedArrayInDo' => [
                 'code' => '<?php

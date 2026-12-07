@@ -20,6 +20,7 @@ use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -54,6 +55,7 @@ use function chdir;
 use function count;
 use function ctype_digit;
 use function defined;
+use function dirname;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -64,6 +66,7 @@ use function gc_collect_cycles;
 use function gc_disable;
 use function getenv;
 use function implode;
+use function in_array;
 use function ini_get;
 use function is_array;
 use function is_dir;
@@ -105,6 +108,7 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/../Perf/Collector.php';
+require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
 /**
  * @internal
@@ -133,6 +137,7 @@ final class Psalm
         'debug-emitted-issues',
         'diff',
         'disable-extension:',
+        'explain:',
         'find-dead-code::',
         'find-unused-code::',
         'find-unused-variables',
@@ -171,6 +176,7 @@ final class Psalm
         'alter',
         'review',
         'language-server',
+        'mcp',
         'refactor',
         'shepherd::',
         'no-progress',
@@ -180,6 +186,7 @@ final class Psalm
         'pretty-print', // used for JSON reports
         'track-tainted-input',
         'taint-analysis',
+        'no-taint-analysis',
         'security-analysis',
         'dump-taint-graph:',
         'find-unused-psalm-suppress',
@@ -188,10 +195,10 @@ final class Psalm
 
     /**
      * @param array<int,string> $argv
-     * @psalm-suppress ComplexMethod Maybe some of the option handling could be moved to its own function...
      */
     public static function run(array $argv): void
     {
+        ProcessGroup::enter();
         CliUtils::checkRuntimeRequirements();
         $argv = CliUtils::chosenByOperator($argv);
         gc_collect_cycles();
@@ -248,6 +255,12 @@ final class Psalm
             exit;
         }
 
+        if (array_key_exists('explain', $options)) {
+            // the docs belong to Psalm, so only its own autoloader: not the composer.json or vendor/ of the cwd
+            CliUtils::requireAutoloaders(dirname(__DIR__, 4), false, 'vendor', false);
+            self::explainIssue($options['explain']);
+        }
+
         $current_dir = CliUtils::getCurrentDir($options);
 
         if (array_key_exists('init-ci', $options)) {
@@ -301,11 +314,7 @@ final class Psalm
 
         $config->setIncludeCollector($include_collector);
 
-        $in_ci = CliUtils::runningInCI();        // disable progressbar on CI
-
-        if ($in_ci) {
-            $options['long-progress'] = true;
-        }
+        $in_ci = CliUtils::runningInCI();
 
         $threads = self::getThreads($options, $config, false);
         $scanThreads = self::getThreads($options, $config, true);
@@ -386,6 +395,12 @@ final class Psalm
             self::clearCache($config);
         }
 
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
+
         if (isset($options['consolidate-cache'])) {
             self::consolidateCache($config, $current_dir);
         }
@@ -419,7 +434,6 @@ final class Psalm
             $threads,
             $scanThreads,
             $progress,
-            $plugins,
             $find_references_to,
             $run_taint_analysis,
         );
@@ -592,7 +606,7 @@ final class Psalm
     }
 
     /**
-     * @psalm-capabilities read-globals
+     * @psalm-capabilities read-globals|io
      */
     private static function initOutputFormat(array $options): string
     {
@@ -603,10 +617,16 @@ final class Psalm
 
     /**
      * @return Report::TYPE_*
-     * @psalm-capabilities read-globals
+     * @psalm-capabilities read-globals|io
      */
-    private static function findDefaultOutputFormat(): string
+    public static function findDefaultOutputFormat(): string
     {
+        // An AI agent beats the PhpStorm and GitHub Actions guesses: those are guesses about the terminal,
+        // the agent is the one reading the output.
+        if (CliUtils::runningUnderAiAgent()) {
+            return Report::TYPE_COMPACT;
+        }
+
         if (IdeDetector::detect() === IdeDetector::IDE_PHPSTORM) {
             return Report::TYPE_PHP_STORM;
         }
@@ -700,7 +720,7 @@ final class Psalm
             }
 
             echo 'Created psalm.xml with errorLevel ' . $init_level . ' (1 is the strictest, 8 the most lenient)'
-                . PHP_EOL . 'Run Psalm again to analyze the project' . PHP_EOL;
+                . PHP_EOL . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
             exit(0);
         }
     }
@@ -739,17 +759,9 @@ final class Psalm
 
         $show_info = self::initShowInfo($options);
 
-        // CI takes precedence over AI detection: persistent CI logs still want
-        // per-phase breadcrumbs for humans reviewing the build. Agents that
-        // need the CI log quieted can pass --no-progress explicitly.
-        $no_progress = isset($options['no-progress'])
-            || (!$in_ci
-                && !isset($options['long-progress'])
-                && CliUtils::runningUnderAiAgent());
-
         if ($debug) {
             $progress = new DebugProgress();
-        } elseif ($no_progress) {
+        } elseif (CliUtils::progressIsSuppressed($options)) {
             $progress = new VoidProgress();
         } else {
             $show_errors = !$config->error_baseline || isset($options['ignore-baseline']);
@@ -951,8 +963,27 @@ final class Psalm
         echo 'Created psalm.xml with errorLevel ' . $init_level
             . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
+            . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";
         exit(0);
+    }
+
+    /**
+     * A level above 1 is where a project starts, not where it stays: it only downgrades the issues of the stricter
+     * levels, which are bugs too
+     *
+     * @psalm-pure
+     */
+    public static function getInitLevelNote(int $level): string
+    {
+        if ($level <= 1) {
+            return '';
+        }
+
+        return 'errorLevel ' . $level . ' is where the project starts, not where it should stay: the issues of the'
+            . ' stricter levels are only reported as info (--show-info=true) or not at all, though they are bugs and'
+            . ' possible vulnerabilities too. Fix them, and lower errorLevel by one each time the project passes, until'
+            . ' it is 1.' . PHP_EOL;
     }
 
     private static function initStdoutReportOptions(
@@ -972,6 +1003,9 @@ final class Psalm
         $stdout_report_options->show_snippet = !isset($options['show-snippet']) || $options['show-snippet'] !== "false";
         $stdout_report_options->pretty = isset($options['pretty-print']) && $options['pretty-print'] !== "false";
         $stdout_report_options->in_ci = $in_ci;
+        // only the console and compact reports have an agent form
+        $stdout_report_options->agent_output = CliUtils::runningUnderAiAgent()
+            && in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_COMPACT], true);
 
         return $stdout_report_options;
     }
@@ -1098,7 +1132,24 @@ final class Psalm
         }
 
         Perf\Collector::step('preload');
-        Preloader::preload($progress, $hasJit);
+        Preloader::preload($threads, $scanThreads, $progress, $hasJit);
+    }
+
+    private static function explainIssue(mixed $query): never
+    {
+        $docs = is_string($query) ? IssueDocs::read($query) : null;
+
+        if ($docs === null) {
+            fwrite(
+                STDERR,
+                'Unknown issue: ' . (is_string($query) ? $query : '')
+                    . '. See https://psalm.dev/docs/running_psalm/issues/' . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        echo $docs;
+        exit;
     }
 
     /** @param array<int, string> $argv */
@@ -1128,6 +1179,12 @@ final class Psalm
             exit;
         }
 
+        if (isset($options['mcp'])) {
+            require_once __DIR__ . '/Mcp.php';
+            Mcp::run($argv);
+            exit;
+        }
+
         if (isset($options['refactor'])) {
             require_once __DIR__ . '/Refactor.php';
             Refactor::run($argv);
@@ -1150,6 +1207,16 @@ final class Psalm
         bool $run_taint_analysis,
         array $options,
     ): array {
+        $skip_taint_analysis = isset($options['no-taint-analysis']);
+        if ($skip_taint_analysis && ($run_taint_analysis || isset($options['dump-taint-graph']))) {
+            fwrite(
+                STDERR,
+                '--no-taint-analysis cannot be combined with --taint-analysis, --track-tainted-input,'
+                    . ' --security-analysis or --dump-taint-graph' . PHP_EOL,
+            );
+            exit(1);
+        }
+
         $init_source_dir = null;
         if (isset($options['i'])) {
             self::generateConfig($current_dir, $args);
@@ -1166,6 +1233,7 @@ final class Psalm
 
             $config = Config::getInstance();
             $config->setComposerClassLoader($autoloaders);
+            CliUtils::initCachePhpVersion($options, $config);
         } else {
             $config = ProjectBootstrap::loadConfig(
                 $path_to_config,
@@ -1175,6 +1243,10 @@ final class Psalm
                 $run_taint_analysis,
                 $options,
             );
+        }
+
+        if ($skip_taint_analysis) {
+            $config->run_taint_analysis = false;
         }
         return [$config, $init_source_dir];
     }
@@ -1388,6 +1460,10 @@ final class Psalm
             --taint-analysis, --track-tainted-input, --security-analysis
                 Run Psalm in taint analysis mode – see https://psalm.dev/docs/security_analysis for more info
 
+            --no-taint-analysis
+                Skip taint analysis for this run, even if runTaintAnalysis is true. Some type issues
+                are only reported with taint analysis on, so finish with a run without this flag.
+
             --dump-taint-graph=OUTPUT_PATH
                 Output the taint graph using the DOT language – requires --taint-analysis
 
@@ -1422,7 +1498,8 @@ final class Psalm
                 FORCE_COLOR set to a non-empty value forces colors on instead.
 
             --output-format=console
-                Changes the output format.
+                Changes the output format. Defaults to console, to compact when an AI coding agent is
+                driving the shell.
                 Available formats:
                     $outputFormats
 
@@ -1431,12 +1508,13 @@ final class Psalm
 
             --no-progress
                 Disable the progress indicator.
-                Auto-enabled when an AI coding agent is driving the shell
-                (CI always keeps its phase breadcrumbs).
+                Auto-enabled when an AI coding agent is driving the shell,
+                even if CI is set too.
 
             --long-progress
                 Use a progress indicator suitable for Continuous Integration logs.
                 Auto-enabled in CI and when stderr is not attached to a terminal.
+                Also brings the progress back under an AI coding agent.
 
             --stats
                 Shows a breakdown of Psalm’s ability to infer types in the codebase
@@ -1483,6 +1561,11 @@ final class Psalm
         Miscellaneous:
             -h, --help
                 Display this help message
+
+            --explain=ISSUE
+                Print the documentation of an issue: what it means, an example and how to fix it.
+                ISSUE is an issue type (PossiblyNullReference), a shortcode (83) or a link (https://psalm.dev/083).
+                Needs no config file. Exits with 1 when the issue is unknown.
 
             -v, --version
                 Display the Psalm version
@@ -1537,6 +1620,9 @@ final class Psalm
 
             --language-server
                 Run Psalm Language Server
+
+            --mcp
+                Run the MCP server for AI agents (see psalm-mcp --help)
 
         HELP;
         // phpcs:enable

@@ -13,13 +13,16 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -62,19 +65,25 @@ use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_merge;
 use function array_pop;
+use function array_shift;
 use function array_values;
 use function count;
+use function preg_match;
 use function range;
+use function strlen;
 use function strtolower;
 
 /**
@@ -89,6 +98,11 @@ final class CastAnalyzer
         'GMP',
         'Decimal\Decimal',
     ];
+
+    /**
+     * The widest bounded int range a cast turns into one literal per value
+     */
+    private const MAX_RANGE_LITERALS = 128;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -296,6 +310,20 @@ final class CastAnalyzer
 
             if ($statements_analyzer->data_flow_graph) {
                 $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
+
+                // an object gives its properties
+                $properties_node = $stmt_expr_type === null
+                    ? null
+                    : ReceiverPropertyTaints::readAsArray(
+                        $statements_analyzer,
+                        $stmt_expr_type,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
+                    );
+
+                if ($properties_node !== null) {
+                    $type = $type->addParentNodes([$properties_node->id => $properties_node]);
+                }
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -351,6 +379,41 @@ final class CastAnalyzer
         );
 
         return false;
+    }
+
+    /**
+     * The types a value of a template is, as it is one of its bound and every type it is intersected with
+     * (`T&Stringable` of a `T as object` is a `Stringable`)
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    public static function getTemplateBoundAtomics(TTemplateParam $template): array
+    {
+        $bound_atomics = array_values($template->as->getAtomicTypes());
+
+        if (!$template->extra_types) {
+            return $bound_atomics;
+        }
+
+        $intersected_types = [];
+
+        foreach ($bound_atomics as $bound_atomic) {
+            if ($bound_atomic instanceof TNamedObject || $bound_atomic instanceof TTemplateParam) {
+                $intersected_types[] = $bound_atomic->setIntersectionTypes(
+                    [...$bound_atomic->extra_types, ...$template->extra_types],
+                );
+            } elseif ($bound_atomic instanceof TObject || $bound_atomic instanceof TMixed) {
+                // an object or anything that is also each of the intersected types is the first of them and the others
+                $extra_types = $template->extra_types;
+                $first_type = array_shift($extra_types);
+                $intersected_types[] = $first_type->setIntersectionTypes($extra_types);
+            } else {
+                $intersected_types[] = $bound_atomic;
+            }
+        }
+
+        return $intersected_types;
     }
 
     /**
@@ -496,15 +559,18 @@ final class CastAnalyzer
         if ($atomic_type instanceof TIntRange
             && $atomic_type->min_bound !== null
             && $atomic_type->max_bound !== null
-            && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
         ) {
-            $floats = [];
+            if (($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS) {
+                $floats = [];
 
-            foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                $floats[] = new TLiteralFloat((float) $literal_int_value);
+                foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
+                    $floats[] = new TLiteralFloat((float) $literal_int_value);
+                }
+
+                return $floats;
             }
 
-            return $floats;
+            Perf\Collector::cap('literals.cast_int_range');
         }
 
         if ($atomic_type instanceof TInt) {
@@ -744,7 +810,7 @@ final class CastAnalyzer
             }
 
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = array_merge($atomic_types, $atomic_type->as->getAtomicTypes());
+                $atomic_types = array_merge($atomic_types, self::getTemplateBoundAtomics($atomic_type));
 
                 continue;
             }
@@ -841,14 +907,17 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
             ) {
-                $strings = [];
-                foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                    $strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
+                if (($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS) {
+                    $strings = [];
+                    foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
+                        $strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
+                    }
+
+                    return $strings;
                 }
 
-                return $strings;
+                Perf\Collector::cap('literals.cast_int_range');
             }
 
             // an int is cast to its canonical decimal form
@@ -967,7 +1036,7 @@ final class CastAnalyzer
             $atomic_type = array_pop($atomic_types);
 
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = [...$atomic_types, ...array_values($atomic_type->as->getAtomicTypes())];
+                $atomic_types = [...$atomic_types, ...self::getTemplateBoundAtomics($atomic_type)];
 
                 continue;
             }
@@ -1153,7 +1222,16 @@ final class CastAnalyzer
             return $result_type;
         }
 
-        $removed_taints = $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+        $removed_taints = 0;
+
+        if ($cast_type !== 'string') {
+            $result_type = $result_type->setFromTypeVariable(false);
+        } elseif ($cast_value_type?->isFromTypeVariable() === true) {
+            $result_type = $result_type->setFromTypeVariable(true);
+            $removed_taints = TaintKind::ARRAY_ONLY;
+        }
+
+        $removed_taints |= $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
 
         if ($removed_taints !== 0 && $parent_nodes) {
             $cast_node = DataFlowNode::getForAssignment(
@@ -1174,6 +1252,7 @@ final class CastAnalyzer
 
             if ($statements_analyzer->taint_flow_graph && $cast_type === 'string') {
                 UrlHosts::recordCast($statements_analyzer->taint_flow_graph, $parent_nodes, $cast_node);
+                CanonicalPaths::recordFlow($statements_analyzer->taint_flow_graph, $parent_nodes, $cast_node);
             }
 
             $parent_nodes = [$cast_node->id => $cast_node];
@@ -1257,10 +1336,34 @@ final class CastAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
+        $cast = match (true) {
+            $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Double => 'float',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Bool_ => 'bool',
+            $stmt instanceof PhpParser\Node\Expr\Cast\String_ => 'string',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Object_ => 'object',
+            $stmt instanceof PhpParser\Node\Expr\Cast\Array_ => 'array',
+            default => throw new UnexpectedValueException('Unexpected redundant cast ' . $stmt::class),
+        };
+        $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
+
         $file_manipulation = null;
+        $cast_start = (int) $stmt->getAttribute('startFilePos');
+        $cast_end = $cast_start;
+        if ($codebase->alter_code) {
+            preg_match(
+                '/\G\(\s*\w+\s*\)\s*/',
+                $codebase->getFileContents($statements_analyzer->getFilePath()),
+                $cast_token,
+                0,
+                $cast_start,
+            );
+            $cast_end += strlen($cast_token[0] ?? '');
+        }
+
         if ($maybe_type->from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
-                'Redundant cast to ' . $maybe_type->getKey() . ' given docblock-provided type',
+                $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
@@ -1268,14 +1371,14 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }
         } else {
             $issue = new RedundantCast(
-                'Redundant cast to ' . $maybe_type->getKey(),
+                $message,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
@@ -1283,8 +1386,8 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }

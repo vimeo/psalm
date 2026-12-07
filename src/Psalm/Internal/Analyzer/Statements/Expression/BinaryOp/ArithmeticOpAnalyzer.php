@@ -13,7 +13,9 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
@@ -40,6 +42,7 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -148,12 +151,21 @@ final class ArithmeticOpAnalyzer
             $right_type_parts = self::expandNumericTemplates($right_type);
             $left_type_parts = self::expandNumericTemplates($left_type);
 
+            // the shapes kept apart in an array are each added to each shape of the other
+            if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+                $right_type_parts = self::expandDisjointShapes($right_type_parts);
+                $left_type_parts = self::expandDisjointShapes($left_type_parts);
+            }
+
             if ($context !== null
                 && $context->inside_loop
                 && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)
+                && self::isChangeableByLoop($left, $context)
             ) {
                 $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
             }
+
+            $literal_results = [];
 
             foreach ($left_type_parts as $left_type_part) {
                 foreach ($right_type_parts as $right_type_part) {
@@ -172,6 +184,7 @@ final class ArithmeticOpAnalyzer
                         $has_valid_left_operand,
                         $has_valid_right_operand,
                         $string_increment_message,
+                        $literal_results,
                         $result_type,
                     );
 
@@ -180,6 +193,17 @@ final class ArithmeticOpAnalyzer
                         return;
                     }
                 }
+            }
+
+            self::combineLiteralResults($literal_results, $result_type);
+
+            // an operand that may already be a float from an overflow stays one after another int operation
+            if ($int_operation === null
+                && ($left_type->from_calculation || $right_type->from_calculation)
+                && $result_type !== null
+                && $result_type->isInt()
+            ) {
+                $result_type = $result_type->setProperties(['from_calculation' => true]);
             }
 
             if ($invalid_left_messages && $statements_source) {
@@ -262,6 +286,28 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function expandDisjointShapes(array $parts): array
+    {
+        $expanded_parts = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TKeyedArray && $part->disjoint_shapes !== null) {
+                foreach ($part->disjoint_shapes as $shape) {
+                    $expanded_parts[] = $shape;
+                }
+            } else {
+                $expanded_parts[] = $part;
+            }
+        }
+
+        return $expanded_parts;
+    }
+
+    /**
      * In a loop, `++`, `--`, `+=` and `-=` make a single literal an unbounded range, as the next iterations go further.
      * Several literals are the values the passes over the loop combined: they are shifted as the range they span,
      * which the loop analysis widens if the iterations keep shifting it.
@@ -295,6 +341,24 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @param array<string, Atomic> $literal_results
+     */
+    private static function combineLiteralResults(array &$literal_results, ?Union &$result_type): void
+    {
+        if ($literal_results === []) {
+            return;
+        }
+
+        // the result comes first, as when each literal is combined into it: past the literal limit, the literals it
+        // widens by are the ones seen first
+        $result_type = $result_type === null
+            ? TypeCombiner::combine(array_values($literal_results))
+            : Type::combineUnionTypes($result_type, new Union(array_values($literal_results)));
+        $literal_results = [];
+    }
+
+    /**
      * @psalm-pure
      */
     private static function isNumeric(Union $type): bool
@@ -323,6 +387,7 @@ final class ArithmeticOpAnalyzer
     /**
      * @param string[] $invalid_left_messages
      * @param string[] $invalid_right_messages
+     * @param array<string, Atomic> $literal_results the results of pairs of literals not combined into the result yet
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */
     private static function analyzeOperands(
@@ -340,6 +405,7 @@ final class ArithmeticOpAnalyzer
         bool &$has_valid_left_operand,
         bool &$has_valid_right_operand,
         ?string &$string_increment_message,
+        array &$literal_results,
         ?Union &$result_type = null,
     ): ?Union {
         if (($left_type_part instanceof TLiteralInt || $left_type_part instanceof TLiteralFloat)
@@ -376,10 +442,16 @@ final class ArithmeticOpAnalyzer
             );
 
             if ($calculated_type) {
-                $result_type = Type::combineUnionTypes(
-                    $calculated_type,
-                    $result_type,
-                );
+                // combined into the result once for all the pairs of literals: combining each one into the result
+                // collected so far goes through all of it every time
+                foreach ($calculated_type->getAtomicTypes() as $key => $calculated_type_part) {
+                    $literal_results[$key] = $calculated_type_part;
+                }
+
+                // the result keeps no more literals than the literal limit of the combination
+                if (count($literal_results) >= TypeCombiner::LITERAL_LIMIT) {
+                    self::combineLiteralResults($literal_results, $result_type);
+                }
 
                 $has_valid_left_operand = true;
                 $has_valid_right_operand = true;
@@ -387,6 +459,9 @@ final class ArithmeticOpAnalyzer
                 return null;
             }
         }
+
+        // the other cases may replace the result collected so far rather than add to it
+        self::combineLiteralResults($literal_results, $result_type);
 
         if ($left_type_part instanceof TTypeVariable || $right_type_part instanceof TTypeVariable) {
             // a type-variable operand flows through to the result and is
@@ -633,15 +708,23 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 $type->possibly_undefined,
                             );
                         }
                     }
 
+                    // a key only the right shape has may also be one the rest of the left shape holds
                     if ($left_type_part->fallback_params !== null) {
                         foreach ($definitely_existing_mixed_right_properties as $key => $type) {
-                            $properties[$key] = Type::combineUnionTypes(Type::getMixed(), $type);
+                            $properties[$key] = self::mayHaveKey(
+                                $codebase,
+                                $left_type_part->fallback_params[0],
+                                $key,
+                                isset($right_type_part->class_strings[$key]),
+                            )
+                                ? Type::combineUnionTypes($left_type_part->fallback_params[1], $type)
+                                : $type;
                         }
                     }
 
@@ -672,6 +755,77 @@ final class ArithmeticOpAnalyzer
                         $fallback_params,
                     );
                     $result_type_member = new Union([$new_keyed_array]);
+                } elseif ($left_type_part instanceof TArray
+                    && !$left_type_part->isEmptyArray()
+                    && $right_type_part instanceof TKeyedArray
+                    && !$right_type_part->isGenericList()
+                ) {
+                    [$left_key_type, $left_value_type] = $left_type_part->type_params;
+
+                    // the result has every key the shape has, under it what the array had if it had it
+                    $properties = [];
+
+                    foreach ($right_type_part->properties as $key => $type) {
+                        $is_class_string = isset($right_type_part->class_strings[$key]);
+                        $properties[$key] = self::mayHaveKey($codebase, $left_key_type, $key, $is_class_string)
+                            ? Type::combineUnionTypes(
+                                $left_value_type,
+                                $type,
+                                $codebase,
+                                false,
+                                true,
+                                TypeCombiner::LITERAL_LIMIT,
+                                $type->possibly_undefined,
+                            )
+                            : $type;
+                    }
+
+                    $result_type_member = new Union([TKeyedArray::make(
+                        $properties,
+                        $right_type_part->class_strings,
+                        $right_type_part->fallback_params === null
+                            ? [$left_key_type, $left_value_type]
+                            : [
+                                Type::combineUnionTypes($left_key_type, $right_type_part->fallback_params[0]),
+                                Type::combineUnionTypes($left_value_type, $right_type_part->fallback_params[1]),
+                            ],
+                    )]);
+                } elseif ($left_type_part instanceof TKeyedArray
+                    && !$left_type_part->isGenericList()
+                    && $right_type_part instanceof TArray
+                    && !$right_type_part->isEmptyArray()
+                ) {
+                    [$right_key_type, $right_value_type] = $right_type_part->type_params;
+
+                    // the shape's keys win, the array can only fill in those the shape may lack
+                    $properties = [];
+
+                    foreach ($left_type_part->properties as $key => $type) {
+                        $is_class_string = isset($left_type_part->class_strings[$key]);
+                        $properties[$key] = $type->possibly_undefined
+                            && self::mayHaveKey($codebase, $right_key_type, $key, $is_class_string)
+                            ? Type::combineUnionTypes(
+                                $type,
+                                $right_value_type,
+                                $codebase,
+                                false,
+                                true,
+                                TypeCombiner::LITERAL_LIMIT,
+                                true,
+                            )
+                            : $type;
+                    }
+
+                    $result_type_member = new Union([TKeyedArray::make(
+                        $properties,
+                        $left_type_part->class_strings,
+                        $left_type_part->fallback_params === null
+                            ? [$right_key_type, $right_value_type]
+                            : [
+                                Type::combineUnionTypes($left_type_part->fallback_params[0], $right_key_type),
+                                Type::combineUnionTypes($left_type_part->fallback_params[1], $right_value_type),
+                            ],
+                    )]);
                 } else {
                     $result_type_member = TypeCombiner::combine(
                         [$left_type_part, $right_type_part],
@@ -680,7 +834,7 @@ final class ArithmeticOpAnalyzer
                     );
                 }
 
-                $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase, true);
+                $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase);
 
                 if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
                     && $context
@@ -864,7 +1018,17 @@ final class ArithmeticOpAnalyzer
             }
 
             if ($left_type_part instanceof TInt && $right_type_part instanceof TInt) {
-                if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Div) {
+                $bitwise_and_result = $parent instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+                    ? self::getBitwiseResultOfNonNegativeRanges(
+                        $parent,
+                        TIntRange::convertToIntRange($left_type_part),
+                        TIntRange::convertToIntRange($right_type_part),
+                    )
+                    : null;
+
+                if ($bitwise_and_result !== null) {
+                    $result_type = Type::combineUnionTypes($bitwise_and_result, $result_type);
+                } elseif ($parent instanceof PhpParser\Node\Expr\BinaryOp\Div) {
                     $result_type = new Union([new TInt(), new TFloat()]);
                 } elseif ($parent instanceof PhpParser\Node\Expr\BinaryOp\Pow
                     && $right_type_part instanceof TLiteralInt
@@ -915,37 +1079,53 @@ final class ArithmeticOpAnalyzer
                                 ? PHP_INT_MAX
                                 : abs($right_type_part->value) - 1;
                             if ($always_positive) {
-                                $result_type = Type::getIntRange(0, $literal_value_max);
+                                $result_type = Type::combineUnionTypes(
+                                    Type::getIntRange(0, $literal_value_max),
+                                    $result_type,
+                                );
                             } else {
-                                $result_type = Type::getIntRange(-$literal_value_max, $literal_value_max);
+                                $result_type = Type::combineUnionTypes(
+                                    Type::getIntRange(-$literal_value_max, $literal_value_max),
+                                    $result_type,
+                                );
                             }
                         } else {
                             if ($always_positive) {
-                                $result_type = Type::getListKey();
+                                $result_type = Type::combineUnionTypes(Type::getListKey(), $result_type);
                             } else {
-                                $result_type = Type::getInt();
+                                $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                             }
                         }
                     } elseif ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus) {
-                        // This seems arbitrary defined as 1/-1, to facilitate loops
-                        // and may need a better handling if there's issues
-                        $sum = $parent instanceof VirtualPlus ? 1 : -1;
-                        if ($context && $context->inside_loop && $left_type_part instanceof TLiteralInt) {
-                            if ($parent instanceof VirtualPlus) {
-                                $new_type = new TIntRange($left_type_part->value + $sum, null);
+                        // a literal the loop changes moves further every pass in the direction of the right operand,
+                        // if that operand is a literal the loop leaves alone
+                        $step = null;
+                        if ($right_type_part instanceof TLiteralInt
+                            && !self::isChangeableByLoop($right, $context, false)
+                        ) {
+                            $step = $parent instanceof VirtualPlus
+                                ? $right_type_part->value
+                                : ($right_type_part->value === PHP_INT_MIN ? null : -$right_type_part->value);
+                        }
+
+                        if ($context
+                            && $context->inside_loop
+                            && $left_type_part instanceof TLiteralInt
+                            && $step !== null
+                            && $step !== 0
+                            && self::isChangeableByLoop($left, $context)
+                        ) {
+                            $bound = $left_type_part->value + $step;
+
+                            if (!is_int($bound)) {
+                                $new_type = new TFloat();
+                            } elseif ($step > 0) {
+                                $new_type = new TIntRange($bound, null);
                             } else {
-                                $new_type = new TIntRange(null, $left_type_part->value + $sum);
+                                $new_type = new TIntRange(null, $bound);
                             }
-                        } elseif ($left_type_part instanceof TLiteralInt) {
-                            if ($context && $context->inside_assignment) {
-                                $new_type = new TInt();
-                            } else {
-                                $new_type = new TLiteralInt($left_type_part->value + $sum);
-                            }
-                        } elseif ($left_type_part instanceof TIntRange) {
-                            $start = $left_type_part->min_bound === null ? null : $left_type_part->min_bound + $sum;
-                            $end = $left_type_part->max_bound === null ? null : $left_type_part->max_bound + $sum;
-                            $new_type = new TIntRange($start, $end);
+                        } elseif ($left_type_part instanceof TLiteralInt && $step === 0) {
+                            $new_type = $left_type_part;
                         } else {
                             $new_type = new TInt();
                         }
@@ -1271,9 +1451,19 @@ final class ArithmeticOpAnalyzer
      * passes to a call, and what is computed from those or from a variable the loop assigns (`$a ?? 0`,
      * `max($a, 0)`). What only selects between values (the condition of `$a ? 1 : 2`) doesn't count.
      */
-    private static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
+    public static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
     {
         if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            // a variable still holding what this pass assigned it, of a value the loop doesn't change
+            if (is_string($expr->name)
+                && $context?->loop_scope !== null
+                && isset($context->loop_scope->pass_assigned_types['$' . $expr->name])
+                && ($context->vars_in_scope['$' . $expr->name] ?? null)
+                    === $context->loop_scope->pass_assigned_types['$' . $expr->name]
+            ) {
+                return false;
+            }
+
             return $is_operand
                 || !is_string($expr->name)
                 || $context?->loop_scope === null
@@ -1375,7 +1565,9 @@ final class ArithmeticOpAnalyzer
         }
 
         // as many literals as Type::combineUnionTypes() keeps: beyond that, the operation gives an int
-        if (count($values) > 500) {
+        if (count($values) > TypeCombiner::LITERAL_LIMIT) {
+            Perf\Collector::cap('literals.bitwise');
+
             return null;
         }
 
@@ -1416,12 +1608,29 @@ final class ArithmeticOpAnalyzer
         TIntRange $left_type_part,
         TIntRange $right_type_part,
     ): ?Union {
+        $left_max = $left_type_part->max_bound;
+        $right_max = $right_type_part->max_bound;
+
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd) {
+            // the result has only bits of a non-negative operand, so neither the sign bit nor more than its maximum
+            if (!$left_type_part->isPositiveOrZero()) {
+                if (!$right_type_part->isPositiveOrZero()) {
+                    return null;
+                }
+
+                $max = $right_max;
+            } elseif (!$right_type_part->isPositiveOrZero() || $right_max === null) {
+                $max = $left_max;
+            } else {
+                $max = $left_max === null ? $right_max : min($left_max, $right_max);
+            }
+
+            return $max === 0 ? Type::getInt(false, 0) : Type::getIntRange(0, $max);
+        }
+
         if (!$left_type_part->isPositiveOrZero() || !$right_type_part->isPositiveOrZero()) {
             return null;
         }
-
-        $left_max = $left_type_part->max_bound;
-        $right_max = $right_type_part->max_bound;
 
         if ($parent instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft) {
             // shifting by 63 or more gives 0 or overflows into the sign bit
@@ -1433,13 +1642,6 @@ final class ArithmeticOpAnalyzer
                 $left_type_part->min_bound << $right_type_part->min_bound,
                 $left_max << $right_max,
             );
-        }
-
-        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd) {
-            // the result has only bits of the operand with fewer of them
-            $max = $left_max === null ? $right_max : ($right_max === null ? $left_max : min($left_max, $right_max));
-
-            return Type::getIntRange(0, $max);
         }
 
         if ($left_max === null || $right_max === null) {
@@ -1552,9 +1754,19 @@ final class ArithmeticOpAnalyzer
         $min_value = $calculated_min_type !== null ? $calculated_min_type->getSingleIntLiteral()->value : null;
         $max_value = $calculated_max_type !== null ? $calculated_max_type->getSingleIntLiteral()->value : null;
 
-        $new_result_type = Type::getIntRange($min_value, $max_value);
+        // an unbounded operand side is at most PHP_INT_MAX or at least PHP_INT_MIN
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Minus) {
+            $extreme_min = ($min_operand1 ?? PHP_INT_MIN) - ($min_operand2 ?? PHP_INT_MAX);
+            $extreme_max = ($max_operand1 ?? PHP_INT_MAX) - ($max_operand2 ?? PHP_INT_MIN);
+        } else {
+            $extreme_min = ($min_operand1 ?? PHP_INT_MIN) + ($min_operand2 ?? PHP_INT_MIN);
+            $extreme_max = ($max_operand1 ?? PHP_INT_MAX) + ($max_operand2 ?? PHP_INT_MAX);
+        }
 
-        $result_type = Type::combineUnionTypes($new_result_type, $result_type);
+        $result_type = Type::combineUnionTypes(
+            self::getCalculatedIntRange($min_value, $max_value, !is_int($extreme_min) || !is_int($extreme_max)),
+            $result_type,
+        );
     }
 
     /**
@@ -1600,13 +1812,52 @@ final class ArithmeticOpAnalyzer
         $min_bound = is_int($min_value) ? $min_value : null;
         $max_bound = is_int($max_value) ? $max_value : null;
 
-        // an unbounded side may overflow to a float
-        $new_result_type = new Union(
-            [$min_bound === null && $max_bound === null ? new TInt() : new TIntRange($min_bound, $max_bound)],
-            ['from_calculation' => $min_bound === null || $max_bound === null],
-        );
+        // an unbounded operand side is at most PHP_INT_MAX or at least PHP_INT_MIN; the extremes are at the corners
+        $left_min = $left_type_part->min_bound ?? PHP_INT_MIN;
+        $left_max = $left_type_part->max_bound ?? PHP_INT_MAX;
+        $right_min = $right_type_part->min_bound ?? PHP_INT_MIN;
+        $right_max = $right_type_part->max_bound ?? PHP_INT_MAX;
+        $may_overflow = !is_int(self::multiplyBounds($left_min, -1, $right_min, -1))
+            || !is_int(self::multiplyBounds($left_min, -1, $right_max, 1))
+            || !is_int(self::multiplyBounds($left_max, 1, $right_min, -1))
+            || !is_int(self::multiplyBounds($left_max, 1, $right_max, 1));
 
-        $result_type = Type::combineUnionTypes($new_result_type, $result_type);
+        $result_type = Type::combineUnionTypes(
+            self::getCalculatedIntRange($min_bound, $max_bound, $may_overflow),
+            $result_type,
+        );
+    }
+
+    /**
+     * @param bool $may_overflow whether the result may leave the int range and be a float
+     * @psalm-pure
+     */
+    private static function getCalculatedIntRange(?int $min_bound, ?int $max_bound, bool $may_overflow): Union
+    {
+        return new Union(
+            [$min_bound === null && $max_bound === null ? new TInt() : new TIntRange($min_bound, $max_bound)],
+            ['from_calculation' => $may_overflow],
+        );
+    }
+
+    /**
+     * Whether a power of ints in these ranges may leave the int range and be a float
+     *
+     * @psalm-pure
+     */
+    public static function powOfIntRangesMayOverflow(TIntRange $base, TIntRange $exponent): bool
+    {
+        // a positive power is the furthest from zero at a bound of the base, for the highest exponent; an unbounded
+        // operand side is at most PHP_INT_MAX or at least PHP_INT_MIN
+        $max_exponent = $exponent->max_bound ?? PHP_INT_MAX;
+        if ($max_exponent <= 0) {
+            return false;
+        }
+
+        $min_bound_power = ($base->min_bound ?? PHP_INT_MIN) ** $max_exponent;
+        $max_bound_power = ($base->max_bound ?? PHP_INT_MAX) ** $max_exponent;
+
+        return !is_int($min_bound_power) || !is_int($max_bound_power);
     }
 
     /**
@@ -1649,9 +1900,12 @@ final class ArithmeticOpAnalyzer
     ): void {
         //If Pow first operand is negative, the result could be positive or negative, else it will be positive
         //If Pow second operand is negative, the result will be float, if it's 0, it will be 1, else positive
+
+        $may_overflow = self::powOfIntRangesMayOverflow($left_type_part, $right_type_part);
+
         if ($left_type_part->isPositive()) {
             if ($right_type_part->isPositive()) {
-                $new_result_type = Type::getIntRange(1, null);
+                $new_result_type = self::getCalculatedIntRange(1, null, $may_overflow);
             } elseif ($right_type_part->isNegative()) {
                 $new_result_type = Type::getFloat();
             } elseif ($right_type_part->min_bound === 0 && $right_type_part->max_bound === 0) {
@@ -1664,9 +1918,9 @@ final class ArithmeticOpAnalyzer
             if ($right_type_part->isPositive()) {
                 if ($right_type_part->min_bound === $right_type_part->max_bound) {
                     if ($right_type_part->max_bound % 2 === 0) {
-                        $new_result_type = Type::getIntRange(1, null);
+                        $new_result_type = self::getCalculatedIntRange(1, null, $may_overflow);
                     } else {
-                        $new_result_type = Type::getIntRange(null, -1);
+                        $new_result_type = self::getCalculatedIntRange(null, -1, $may_overflow);
                     }
                 } else {
                     $new_result_type = Type::getInt(true);
@@ -1698,7 +1952,8 @@ final class ArithmeticOpAnalyzer
                 if ($right_type_part->min_bound === $right_type_part->max_bound
                     && $right_type_part->max_bound % 2 === 0
                 ) {
-                    $new_result_type = Type::getIntRange(1, null);
+                    // an even power is never negative, and is 0 when the left operand is
+                    $new_result_type = self::getCalculatedIntRange(0, null, $may_overflow);
                 } else {
                     $new_result_type = Type::getInt(true);
                 }
@@ -1805,5 +2060,30 @@ final class ArithmeticOpAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * Whether an array of the key type may have the key of a shape: `array<string, V>` has no int key `0`
+     */
+    private static function mayHaveKey(
+        ?Codebase $codebase,
+        Union $key_type,
+        int|string $key,
+        bool $is_class_string = false,
+    ): bool {
+        // a template key stands for values not known yet
+        if ($codebase === null || $key_type->hasTemplate()) {
+            return true;
+        }
+
+        return UnionTypeComparator::canBeContainedBy(
+            $codebase,
+            new Union([
+                is_int($key)
+                    ? new TLiteralInt($key)
+                    : ($is_class_string ? new TLiteralClassString($key) : TLiteralString::make($key)),
+            ]),
+            $key_type,
+        );
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scope;
 
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\Internal\Clause;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Assertion;
@@ -29,6 +30,14 @@ final class IfScope
      * @var array<string, true>
      */
     public array $unknown_offsets = [];
+
+    /**
+     * Variables a branch rebinds: their constraints are merged by mergeConstraintsOfReferencesReboundIn(), not by the
+     * merge of the constraints the branches add
+     *
+     * @var array<string, true>
+     */
+    public array $references_rebound_in_blocks = [];
 
     /**
      * Types of the variables some branches define but not all, combined over the branches that define them
@@ -56,6 +65,14 @@ final class IfScope
     public ?array $redefined_vars = null;
 
     /**
+     * The redefined variables a branch gave only another data flow, not another type (e.g. the negation of an
+     * `isset()` removing an offset from the taints of an array)
+     *
+     * @var array<string, true>
+     */
+    public array $data_flow_only_redefined_vars = [];
+
+    /**
      * @var array<string, int>|null
      */
     public ?array $assigned_var_ids = null;
@@ -64,13 +81,6 @@ final class IfScope
      * @var array<string, bool>
      */
     public array $possibly_assigned_var_ids = [];
-
-    /**
-     * The variables a branch assigned as a whole (not only an offset or a property of them)
-     *
-     * @var array<string, bool>
-     */
-    public array $reassigned_var_ids = [];
 
     /**
      * The variables the conditions of the elseifs assigned, which the else runs after
@@ -116,6 +126,31 @@ final class IfScope
      * @var list<Clause>
      */
     public array $negated_clauses = [];
+
+    /**
+     * The last clauses the negated clauses were added to, and the simplified result
+     *
+     * @var array{list<Clause>, list<Clause>}|null
+     */
+    private ?array $clauses_with_negated_clauses = null;
+
+    /**
+     * The negated types reconciled into the context after the condition, before the if is analysed: those types, the
+     * variables, references, inside_loop and check_variables of that context, then the reconciled variables,
+     * references and changed var ids
+     *
+     * @var array{
+     *     array<string, list<array<int, Assertion>>>,
+     *     array<string, Union>,
+     *     array<string, string>,
+     *     bool,
+     *     bool,
+     *     array<string, Union>,
+     *     array<string, string>,
+     *     array<string, bool>,
+     * }|null
+     */
+    public ?array $negated_types_reconciliation = null;
 
     /**
      * These are the set of clauses that could be applied after the `if`
@@ -164,6 +199,25 @@ final class IfScope
      * @var list<Context>
      */
     public array $end_contexts = [];
+
+    /**
+     * The clauses with the negated clauses, simplified: the condition and the else of an if usually ask it of the
+     * same clauses
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addNegatedClauses(array $clauses): array
+    {
+        $input = [...$clauses, ...$this->negated_clauses];
+
+        if ($this->clauses_with_negated_clauses === null || $this->clauses_with_negated_clauses[0] !== $input) {
+            $this->clauses_with_negated_clauses = [$input, Algebra::simplifyCNF($input)];
+        }
+
+        return $this->clauses_with_negated_clauses[1];
+    }
 
     /**
      * @psalm-external-mutation-free

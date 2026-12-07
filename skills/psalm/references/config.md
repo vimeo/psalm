@@ -13,6 +13,10 @@ propose one and explain it.
 | `<extraFiles>` | scanned for classes and functions, never reported (e.g. a plugin directory) |
 | Composer `autoload` and `vendor/` | scanned on demand, never reported |
 
+Paths in `<projectFiles>`, `<extraFiles>`, `<ignoreFiles>` and an issue handler's `<errorLevel>` accept `*` and `**`
+(`<directory name="src/**/cache"/>`). A path that doesn't exist fails the config load unless the element has
+`allowMissingFiles="true"`.
+
 A class Psalm can't find (`UndefinedClass` for code that exists) is usually outside both: check the Composer
 autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
@@ -20,18 +24,20 @@ autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
 Code using a function or class of an extension `composer.json` doesn't declare is
 `MissingExtensionRequirement`. Add the extension to `require` (`"ext-mbstring": "*"`), or to `suggest` when the
-code checks `extension_loaded()` first.
+code checks `extension_loaded()` first. An extension a declared one requires (`libxml` for `dom`, `pdo` for
+`pdo_mysql`) needs no declaration.
+In a monorepo, a file of a package takes the nearest `composer.json` above it: declare the extension in that one.
 
-Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagick`, …) only when
-`composer.json` requires it or `psalm.xml` enables it; without them its methods may return `mixed`:
+Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagick`, …) when the code uses one
+of its classes, functions or constants, whether or not `composer.json` requires it. `<enableExtensions>` declares
+an extension `composer.json` doesn't, but `ext-*` in `composer.json` is the better fix: it is true for the project
+anyway.
 
 ```xml
 <enableExtensions>
     <extension name="redis"/>
 </enableExtensions>
 ```
-
-`ext-*` in `composer.json` is the better fix: it is true for the project anyway.
 
 ## Stubs and plugins
 
@@ -41,6 +47,27 @@ Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagi
   and webmozart/assert and enables each when the project depends on its library (`loadLibraryPlugins`);
   `--debug` prints `Loaded plugin …` for each. Others: install with Composer, enable with
   `vendor/bin/psalm-plugin enable <package>`.
+
+## Globals
+
+`<globals><var name="x" type="int|null"/></globals>` declares the type of a global variable. In a function,
+`global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
+the function wins over it. At file scope, `$x` keeps the type it was assigned.
+
+## Forbidden functions and methods
+
+`<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written
+`Class::method`; it matches calls on that class and on subclasses that inherit the method, `new` for
+`Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. `message`
+replaces the default issue message. Calls Psalm cannot resolve to a declared method (`__call`, `call_user_func()`,
+`[$object, 'method']()`) are not reported.
+
+```xml
+<forbiddenFunctions>
+    <function name="dd" message="Remove debugging calls."/>
+    <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead."/>
+</forbiddenFunctions>
+```
 
 ## Notable attributes of `<psalm>`
 
@@ -52,5 +79,7 @@ Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagi
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
+| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type |
+| `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).

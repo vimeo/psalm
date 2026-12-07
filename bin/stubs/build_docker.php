@@ -33,15 +33,22 @@ const BASE_IMAGE_PACKAGES = [];
 
 /** Extensions installed in every image. */
 const EXTENSIONS = [
-    'memcached', 'grpc', 'soap', 'swoole', 'zookeeper',
+    'memcached', 'grpc', 'soap', 'swoole', 'zookeeper', 'ssh2',
     'amqp', 'apcu', 'zmq', 'ds', 'event', 'ev', 'redis', 'mongodb', 'imagick', 'pcntl',
     'pgsql', 'intl', 'gmp', 'mbstring', 'mysqli', 'pdo_mysql', 'pdo_pgsql',
     'snmp', 'tidy', 'xsl', 'xml', 'dom', 'iconv', 'zip', 'igbinary', 'gd', 'bcmath',
+    'bz2', 'calendar', 'dba', 'enchant', 'exif', 'gettext', 'ldap', 'odbc', 'pdo_dblib', 'pdo_firebird', 'pdo_odbc',
+    'shmop', 'sockets', 'sysvmsg', 'sysvsem', 'sysvshm', 'imap', 'pspell', 'oci8',
 ];
 
 /** Extensions added on top of EXTENSIONS for specific versions. */
 const INCLUDES = [
-    '7.4' => ['ffi'],
+    // PHP 8.0 removed xmlrpc
+    '7.0' => ['xmlrpc'],
+    '7.1' => ['xmlrpc'],
+    '7.2' => ['xmlrpc'],
+    '7.3' => ['xmlrpc'],
+    '7.4' => ['ffi', 'xmlrpc'],
     '8.0' => ['uv-beta', 'ffi'],
     '8.1' => ['uv-beta', 'ffi'],
     '8.2' => ['uv-beta', 'ffi'],
@@ -56,14 +63,20 @@ const EXCLUDES = [
     // php-zmq does not build on PHP 8.5 (it calls zend_exception_get_default(), removed in 8.5).
     '8.5' => ['zmq'],
     // php-zmq still calls zend_exception_get_default(); redis, memcached, amqp, apcu and ds use APIs 8.6 removed;
-    // swoole and zookeeper require PHP <= 8.5
-    '8.6' => ['zmq', 'redis', 'memcached', 'amqp', 'apcu', 'ds', 'swoole', 'zookeeper'],
+    // swoole and zookeeper require PHP <= 8.5, and install-php-extensions doesn't support imap and pspell on 8.6
+    '8.6' => ['zmq', 'redis', 'memcached', 'amqp', 'apcu', 'ds', 'swoole', 'zookeeper', 'imap', 'pspell'],
 ];
 
 /** Extension versions pinned for specific versions, by base extension name. */
 const PINS = [
+    // event 4 requires PHP 8.1
+    '7.0' => ['event' => '3.2.0'],
     // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image
-    '7.1' => ['grpc' => '1.84.0'],
+    '7.1' => ['grpc' => '1.84.0', 'event' => '3.2.0'],
+    '7.2' => ['event' => '3.2.0'],
+    '7.3' => ['event' => '3.2.0'],
+    '7.4' => ['event' => '3.2.0'],
+    '8.0' => ['event' => '3.2.0'],
 ];
 
 /**
@@ -98,10 +111,11 @@ const PIE_PACKAGES = [
     ],
     'swoole' => [
         'package' => 'swoole/swoole',
-        'apk' => ['openssl-dev', 'curl-dev', 'postgresql-dev', 'linux-headers', 'c-ares-dev', 'brotli-dev', 'sqlite-dev', 'zstd-dev', 'ncurses-dev', 'libssh2-dev', 'liburing-dev'],
+        'apk' => ['openssl-dev', 'curl-dev', 'postgresql-dev', 'linux-headers', 'c-ares-dev', 'brotli-dev', 'sqlite-dev', 'zstd-dev', 'ncurses-dev', 'liburing-dev'],
+        // no --with-swoole-ssh2: it defines the ssh2_* functions of the ssh2 extension, which the images build
         'options' => [
             '--with-openssl-dir=yes', '--enable-mysqlnd', '--enable-swoole-curl', '--enable-cares', '--enable-brotli', '--enable-zstd',
-            '--enable-swoole-pgsql', '--enable-swoole-sqlite', '--enable-iouring', '--enable-uring-socket', '--with-swoole-ssh2=yes',
+            '--enable-swoole-pgsql', '--enable-swoole-sqlite', '--enable-iouring', '--enable-uring-socket',
         ],
     ],
     'amqp' => [
@@ -163,6 +177,7 @@ const SOURCES = [
     'grpc' => 'pecl',
     'swoole' => 'pecl',
     'zookeeper' => 'pecl',
+    'ssh2' => 'pecl',
     'amqp' => 'pecl',
     'apcu' => 'pecl',
     'ds' => 'pecl',
@@ -174,6 +189,10 @@ const SOURCES = [
     'igbinary' => 'pecl',
     'uv' => 'pecl',
     'zmq' => 'git:zeromq/php-zmq@master',
+    // bundled until PHP 8.3, released on PECL since
+    'imap' => 'pecl',
+    'pspell' => 'pecl',
+    'oci8' => 'pecl',
     'soap' => 'php',
     'pcntl' => 'php',
     'pgsql' => 'php',
@@ -193,6 +212,23 @@ const SOURCES = [
     'gd' => 'php',
     'bcmath' => 'php',
     'ffi' => 'php',
+    'bz2' => 'php',
+    'calendar' => 'php',
+    'dba' => 'php',
+    'enchant' => 'php',
+    'exif' => 'php',
+    'gettext' => 'php',
+    'ldap' => 'php',
+    'odbc' => 'php',
+    'pdo_dblib' => 'php',
+    'pdo_firebird' => 'php',
+    'pdo_odbc' => 'php',
+    'shmop' => 'php',
+    'sockets' => 'php',
+    'sysvmsg' => 'php',
+    'sysvsem' => 'php',
+    'sysvshm' => 'php',
+    'xmlrpc' => 'php',
 ];
 
 const INSTALLER_URL = 'https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions';
@@ -220,15 +256,20 @@ function run(string $cmd, int $attempts = 3): void
     }
 }
 
-/** Run a command capturing stdout; abort on failure. */
-function capture(string $cmd): string
+/** Run a command capturing stdout; retry a failure (a registry can fail for a moment), abort if all fail. */
+function capture(string $cmd, int $attempts = 3): string
 {
-    $out = [];
-    exec($cmd . ' 2>/dev/null', $out, $exit);
-    if ($exit !== 0) {
-        fail("Command failed ($exit): $cmd");
+    for ($attempt = 1;; $attempt++) {
+        $out = [];
+        exec($cmd . ' 2>/dev/null', $out, $exit);
+        if ($exit === 0) {
+            return implode("\n", $out);
+        }
+        if ($attempt === $attempts) {
+            fail("Command failed ($exit): $cmd");
+        }
+        sleep(10);
     }
-    return implode("\n", $out);
 }
 
 /** Fetch a URL as a string (with retries), aborting on persistent failure. */

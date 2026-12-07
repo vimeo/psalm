@@ -105,6 +105,11 @@ final class PurityWildcardInference
         string $receiver_class,
         array $class_template_params,
     ): ?array {
+        // no class template param to mark
+        if ($class_template_params === []) {
+            return null;
+        }
+
         $found = self::getParamPath($statements_analyzer, $receiver);
 
         if ($found === null || !$codebase->classlike_storage_provider->has($receiver_class)) {
@@ -205,7 +210,7 @@ final class PurityWildcardInference
 
             foreach ($storage->template_extended_params ?? [] as $ancestor => $extended_params) {
                 foreach ($extended_params as $ancestor_template_name => $type) {
-                    $atomic = $type->isSingle() ? $type->getSingleAtomic() : null;
+                    $atomic = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
                     if ($atomic instanceof TTemplateParam
                         && isset($templates[$atomic->param_name . '@' . strtolower($atomic->defining_class)])

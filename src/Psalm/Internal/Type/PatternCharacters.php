@@ -48,6 +48,7 @@ final class PatternCharacters
         TaintKind::INPUT_LDAP => "*()\\,+\"<>;=\0",
         // whitespace makes an unquoted predicate `1 or 1`
         TaintKind::INPUT_XPATH => "'\"[]()=|*@/:<>!$, \t\n\r\x0B\x0C",
+        TaintKind::INPUT_XPATH_LITERAL => '\'"',
         // `..` is the parent directory wherever the path puts it
         TaintKind::INPUT_FILE => "/\\.\0",
         TaintKind::INPUT_INCLUDE => "/\\.\0",
@@ -163,6 +164,11 @@ final class PatternCharacters
             return 0;
         }
 
+        // `^a|b` is `(^a)|b`: only its first alternative is anchored
+        if (self::hasTopLevelAlternative($body)) {
+            return 0;
+        }
+
         $starts = [''];
 
         if (($body[$offset] ?? '') === '(') {
@@ -204,6 +210,44 @@ final class PatternCharacters
         }
 
         return TaintKind::INPUT_URL_SCHEME;
+    }
+
+    /**
+     * Whether $body has a `|` outside any group or class; `\Q...\E` isn't understood, so it counts as one
+     *
+     * @psalm-pure
+     */
+    private static function hasTopLevelAlternative(string $body): bool
+    {
+        $depth = 0;
+
+        for ($offset = 0, $length = strlen($body); $offset < $length; $offset++) {
+            $char = $body[$offset];
+
+            if ($char === '\\') {
+                if (($body[$offset + 1] ?? '') === 'Q') {
+                    return true;
+                }
+
+                $offset++;
+            } elseif ($char === '[') {
+                // a `]` right after `[` or `[^` is a literal
+                $offset += ($body[$offset + 1] ?? '') === '^' ? 2 : 1;
+                $offset += ($body[$offset] ?? '') === ']' ? 1 : 0;
+
+                while ($offset < $length && $body[$offset] !== ']') {
+                    $offset += $body[$offset] === '\\' ? 2 : 1;
+                }
+            } elseif ($char === '(') {
+                $depth++;
+            } elseif ($char === ')') {
+                $depth--;
+            } elseif ($char === '|' && $depth === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

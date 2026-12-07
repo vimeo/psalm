@@ -11,6 +11,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -81,8 +82,9 @@ final class MatchAnalyzer
 
         $match_condition = $stmt->cond;
 
-        $is_match_true = $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
-            && $stmt->cond->name->toString() === 'true';
+        // the conditions of `match (true)` and `match (false)` are assertions on their own
+        $is_match_on_a_bool = $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
+            && in_array($stmt->cond->name->toString(), ['true', 'false'], true);
 
         if (!$switch_var_id) {
             if ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
@@ -125,7 +127,7 @@ final class MatchAnalyzer
                 && $stmt->cond->name->toString() === 'class'
             ) {
                 // do nothing
-            } elseif ($is_match_true) {
+            } elseif ($is_match_on_a_bool) {
                 // do nothing
             } else {
                 $switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
@@ -138,6 +140,17 @@ final class MatchAnalyzer
                     substr($switch_var_id, 1),
                     $stmt->cond->getAttributes(),
                 );
+
+                // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
+                if ($condition_type->isBool()) {
+                    AssignmentAnalyzer::addClausesOfBoolCondition(
+                        $statements_analyzer,
+                        $context,
+                        $switch_var_id,
+                        spl_object_id($match_condition),
+                        $stmt->cond,
+                    );
+                }
             }
         }
 
@@ -152,7 +165,7 @@ final class MatchAnalyzer
             }
 
             // analysed once per condition, the body would see only that condition's narrowing
-            if ($is_match_true) {
+            if ($is_match_on_a_bool) {
                 $flattened_arms[] = $arm;
                 continue;
             }
@@ -184,10 +197,6 @@ final class MatchAnalyzer
             return false;
         }
 
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         if ($last_arm->conds === null || $last_arm->conds === []) {
             $ternary = $last_arm->body;
         } else {
@@ -196,7 +205,7 @@ final class MatchAnalyzer
                     $last_arm->conds,
                     $match_condition,
                     $last_arm->getAttributes(),
-                    $is_match_true,
+                    $is_match_on_a_bool,
                 ),
                 $last_arm->body,
                 new VirtualThrow(
@@ -219,7 +228,12 @@ final class MatchAnalyzer
             }
 
             $ternary = new VirtualTernary(
-                self::convertCondsToConditional($arm->conds, $match_condition, $arm->getAttributes(), $is_match_true),
+                self::convertCondsToConditional(
+                    $arm->conds,
+                    $match_condition,
+                    $arm->getAttributes(),
+                    $is_match_on_a_bool,
+                ),
                 $arm->body,
                 $ternary,
                 $arm->getAttributes(),
@@ -271,6 +285,12 @@ final class MatchAnalyzer
             $all_match_condition_is_a_chain = count($all_conds) > $codebase->config->max_shaped_array_size;
 
             if ($all_match_condition_is_a_chain) {
+                Perf\Collector::cap('match.chain');
+            }
+
+            $chained_conditions = [];
+
+            if ($all_match_condition_is_a_chain) {
                 $all_match_condition = null;
 
                 foreach ($all_conds as $all_cond) {
@@ -279,6 +299,8 @@ final class MatchAnalyzer
                         $all_cond,
                         $match_condition->getAttributes(),
                     );
+
+                    $chained_conditions[] = $cond_identical;
 
                     $all_match_condition = $all_match_condition
                         ? new VirtualBooleanOr(
@@ -315,7 +337,14 @@ final class MatchAnalyzer
 
             $statements_analyzer->addSuppressedIssues($analysis_suppressions);
 
-            ExpressionAnalyzer::analyze($statements_analyzer, $all_match_condition, $context);
+            if ($all_match_condition_is_a_chain) {
+                // analysed as a whole, each `||` of the chain would narrow the subject by every value before it
+                foreach ($chained_conditions as $chained_condition) {
+                    ExpressionAnalyzer::analyze($statements_analyzer, $chained_condition, $context);
+                }
+            } else {
+                ExpressionAnalyzer::analyze($statements_analyzer, $all_match_condition, $context);
+            }
 
             $clauses = FormulaGenerator::getFormula(
                 spl_object_id($all_match_condition),
@@ -418,9 +447,7 @@ final class MatchAnalyzer
 
         $stmt_expr_type = $statements_analyzer->node_data->getType($ternary);
 
-        $old_node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
-
-        $statements_analyzer->node_data = $old_node_data;
+        $statements_analyzer->node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
 
         $context->inside_call = $was_inside_call;
 
@@ -435,11 +462,11 @@ final class MatchAnalyzer
         array $conds,
         PhpParser\Node\Expr $match_condition,
         array $attributes,
-        bool $is_match_true,
+        bool $is_match_on_a_bool,
     ): PhpParser\Node\Expr {
-        // in_array() narrows only its needle, and the needle of `match (true)` is a constant: its conditions narrow
-        // only in an `||` chain, where each keeps its own location and clause key
-        if ($is_match_true) {
+        // in_array() narrows only its needle, and the needle of `match (true)` or `match (false)` is a constant: its
+        // conditions narrow only in an `||` chain, where each keeps its own location and clause key
+        if ($is_match_on_a_bool) {
             $conditional = null;
 
             foreach ($conds as $cond) {

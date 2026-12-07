@@ -84,6 +84,37 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'traitMethodMayReturnItsTemplatedParamInAClassGivingTheTemplate' => [
+                'code' => '<?php
+                    interface a {}
+                    final class b implements a {}
+
+                    /** @template T of a */
+                    trait e {
+                        /**
+                         * @param T $p
+                         * @return T
+                         */
+                        public function id($p): a { return $p; }
+
+                        /** @return T */
+                        public function made(): a { return $this->make(); }
+
+                        /** @return T */
+                        abstract public function make(): a;
+                    }
+
+                    final class f {
+                        /** @use e<b> */
+                        use e;
+
+                        #[\Override]
+                        public function make(): b { return new b; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'traitMethodNarrowsItsTemplateWhateverTheUseTypeIs' => [
                 'code' => '<?php
                     function takesString(string $s): void {
@@ -1252,6 +1283,9 @@ final class TraitTemplateTest extends TestCase
                             return $this->value;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'insteadofTraitMethodWithoutDocblockBindsTheMethodTemplateOfTheParent' => [
                 'code' => '<?php
@@ -1311,6 +1345,63 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'traitMethodReturningNeitherItsTemplateNorTheUseTypeIsStillReported' => [
+                'code' => '<?php
+                    interface a {}
+                    final class b implements a {}
+                    final class c implements a {}
+
+                    /** @template T of a */
+                    trait e {
+                        /**
+                         * @param T $p
+                         * @return T
+                         */
+                        public function id($p): a { return new c; }
+                    }
+
+                    final class f {
+                        /** @use e<b> */
+                        use e;
+                    }',
+                'error_message' => 'InvalidReturnType',
+            ],
+            'traitMethodReturningNullForItsTemplateIsReportedInAClassGivingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Tr {
+                        /** @return T */
+                        public function nullDirect() { return null; }
+                    }
+
+                    final class C {
+                        /** @use Tr<stdClass> */
+                        use Tr;
+                    }',
+                'error_message' => 'InvalidNullableReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - The declared return type \'stdClass\' for Tr::nullDirect is not nullable, but \'null\' contains null',
+            ],
+            'traitMethodReturningANullableResultForItsTemplateIsReportedInAClassGivingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    trait Tr {
+                        /** @return T */
+                        public function sole() { return $this->firstOrNull(); }
+
+                        /** @return T|null */
+                        abstract public function firstOrNull();
+                    }
+
+                    final class C {
+                        /** @use Tr<stdClass> */
+                        use Tr;
+
+                        #[\Override]
+                        public function firstOrNull(): ?stdClass { return null; }
+                    }',
+                'error_message' => 'InvalidNullableReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - The declared return type \'stdClass\' for Tr::sole is not nullable, but \'null|stdClass\' contains null',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'traitMethodParamIsNotAcceptedWhereTheUseTypeDoesNotFit' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -1699,6 +1790,24 @@ final class TraitTemplateTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'UndefinedDocblockClass',
+            ],
+            'traitBodyCannotNameATemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    trait NoTemplates {
+                        public function a(mixed $x): void {
+                            /** @var TKey $k */
+                            $k = $x;
+                            echo $k;
+                        }
+                    }
+
+                    /** @template TKey of array-key */
+                    final class GenA {
+                        use NoTemplates;
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'badTemplateUseBadFormat' => [
                 'code' => '<?php

@@ -380,6 +380,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $documenting_method_ids = [];
 
     /**
+     * The methods the class-like takes from its traits that take parameter types from the methods they override in
+     * it: a copy of the trait's method (see MethodSignatureInheritor)
+     *
+     * @var array<lowercase-string, MethodStorage>
+     */
+    public array $inheriting_trait_methods = [];
+
+    /**
      * @var array<lowercase-string, MethodIdentifier>
      */
     public array $inheritable_method_ids = [];
@@ -403,6 +411,22 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, Union>
      */
     public array $pseudo_property_get_types = [];
+
+    /**
+     * The names (`$name`) of the `@property` and `@property-write` tags in the docblock of the class itself, not
+     * inherited or used
+     *
+     * @var array<string, true>
+     */
+    public array $declared_pseudo_property_set_names = [];
+
+    /**
+     * The names (`$name`) of the `@property` and `@property-read` tags in the docblock of the class itself, not
+     * inherited or used
+     *
+     * @var array<string, true>
+     */
+    public array $declared_pseudo_property_get_names = [];
 
     /**
      * @var array<string, string>
@@ -499,6 +523,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?array $template_extended_offsets = null;
 
     /**
+     * The offsets of the `*` arguments in $template_extended_offsets, which stand for the bound of the template
+     *
+     * @internal
+     * @var array<lowercase-string, non-empty-list<int>>
+     */
+    public array $template_extended_star_offsets = [];
+
+    /**
      * A map of which generic classlikes are extended or implemented by this class or interface.
      *
      * The annotation "@extends Traversable<SomeClass, SomeOtherClass>" would generate an entry of
@@ -545,6 +577,9 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $invalid_dependencies = [];
 
     /**
+     * The classes that extend or implement it directly, or all its descendants once populated for a codebase that
+     * may run the taint analysis (Codebase::mayRunTaintAnalysis())
+     *
      * @var array<lowercase-string, bool>
      */
     public array $dependent_classlikes = [];

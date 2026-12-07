@@ -18,7 +18,6 @@ use Psalm\Issue\NullArgument;
 use Psalm\Issue\PossiblyFalseArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\PossiblyNullArgument;
-use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
 use function implode;
@@ -190,7 +189,8 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     protected function falseIssue(): ?CodeIssue
     {
         return new InvalidArgument(
-            $this->argument . ' cannot be false, ' . $this->expected_type->getId() . ' value expected',
+            $this->argument . ' cannot be false, false value provided to parameter with type '
+                . $this->expected_type->getId(),
             $this->location,
             $this->cased_method_id,
         );
@@ -203,7 +203,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     protected function possiblyFalseIssue(): ?CodeIssue
     {
         return new PossiblyFalseArgument(
-            $this->argument . ' cannot be false, possibly ' . $this->expected_type->getId() . ' value expected',
+            $this->argument . ' cannot be false, possibly false value provided',
             $this->location,
             $this->cased_method_id,
         );
@@ -212,18 +212,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function acceptsNull(): bool
     {
-        if ($this->casts_to_string || parent::acceptsNull()) {
-            return true;
-        }
-
-        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTypeVariable) {
-                // a null argument against a type variable records a bound like any other value
-                return true;
-            }
-        }
-
-        return false;
+        return $this->casts_to_string || parent::acceptsNull();
     }
 
     #[Override]

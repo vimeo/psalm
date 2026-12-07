@@ -136,6 +136,100 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    final class Shapes {
+                        public const U = [Foo::class => 1];
+                    }
+
+                    /** @param array<class-string, int>&Shapes::U $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{Foo::class: 1, ...<class-string, int>} */;
+                    }
+
+                    /** @param array<string, int>&Shapes::U $b */
+                    function g(array $b): void {
+                        /** @psalm-check-type-exact $b = array{Foo::class: 1, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassConstantValueInAParamDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        public const K = 3;
+
+                        /** @param array<string, int>&array{k: self::K} $a */
+                        public function a(array $a): void {
+                            echo $a["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAValueOfEnumInAParamDocblock' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case H = "h";
+                    }
+
+                    /** @param array<string, string>&array{s: value-of<Suit>} $b */
+                    function b(array $b): void {
+                        echo $b["s"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<class-string, int>&array{Foo::class: int} $c */
+                    function c(array $c): void {
+                        echo $c[Foo::class];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonEmptyGenericArrayAndAShapeThatMayBeEmptyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int>&array{a?: int} $d */
+                    function d(array $d): void {
+                        echo count($d);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeInAParamDocblockAreIntersectedByKeysAndValues' => [
+                'code' => '<?php
+                    /** @param array<string, int>&array{id: int} $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{id: int, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfDocblockForStaticSignatureOfAFinalClass' => [
+                'code' => '<?php
+                    abstract class AB {
+                        abstract public function ret(): static;
+                    }
+
+                    final class Impl extends AB {
+                        /** @return self */
+                        public function ret(): static {
+                            return $this;
+                        }
+                    }',
+            ],
             'returnTypeIsInheritedWhenTheImplementationDocumentsOnlyItsParams' => [
                 'code' => '<?php
                     interface Node {}
@@ -436,6 +530,30 @@ final class ReturnTypeTest extends TestCase
                     /** @return \'\\\\\\\\\' */
                     function twoBackslashesSingleQuoted(): string {
                         return \'\\\\\\\\\';
+                    }',
+            ],
+            'thisOfAFinalClassIsAnInterfaceItImplementsIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class A implements I {
+                        /** @return I&static */
+                        public function get(): I {
+                            return $this;
+                        }
+                    }',
+            ],
+            'thisOfAFinalClassIsAGenericInterfaceItImplementsIntersectedWithStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        /** @return I<int>&static */
+                        public function get(): I {
+                            return $this;
+                        }
                     }',
             ],
             'docblockStringLiteralWithAUnicodeEscapeWithLeadingZeros' => [
@@ -798,6 +916,29 @@ final class ReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'voidNeverDeclaredWithAnExitPathAndAnExplicitReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+
+                        return;
+                    }',
+            ],
+            'voidNeverDeclaredOnAFunctionThatAlwaysExits' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        echo "bye";
+                        exit;
+                    }',
             ],
             'nullableDocblockReturnWithoutReturnStatements' => [
                 'code' => '<?php
@@ -2589,6 +2730,34 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'mixedAndShapeIntersection' => [
+                'code' => '<?php
+                    /** @return mixed&array{a: int} */
+                    function shape(): array {
+                        throw new RuntimeException();
+                    }
+
+                    $a = shape();',
+                'assertions' => [
+                    '$a===' => 'array{a: int, ...<array-key, mixed>}',
+                ],
+            ],
+            'genericArrayAndClassConstantShapeIntersection' => [
+                'code' => '<?php
+                    /** @return array<string, int>&Shapes::USER */
+                    function user(): array {
+                        throw new RuntimeException();
+                    }
+
+                    final class Shapes {
+                        const USER = ["id" => 1];
+                    }
+
+                    $a = user();',
+                'assertions' => [
+                    '$a===' => 'array{id: 1, ...<string, int>}',
+                ],
+            ],
             'invalidClassConstantIntersectionIsIgnored' => [
                 'code' => '<?php
                     /** @return Names::FOO&class-string */
@@ -2987,6 +3156,49 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
+                'code' => '<?php
+                    class Impl {
+                        /** @return self */
+                        final public function ret(): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'narrowerSelfDocblockForStaticSignatureOfAFinalClassStillChecksTheBody' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @return self<int> */
+                        public function f(): static {
+                            return new self("a");
+                        }
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Type \'a\''
+                    . ' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyArrayReturnedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @return list{int, int} */
+                    function ret(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'emptyArrayPassedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @param array{int, int} $x */
+                    function arg(array $x): void {}
+
+                    arg([]);',
+                'error_message' => 'InvalidArgument',
+            ],
             'returnTypeDocumentedByTheImplementationIsStillCheckedAgainstTheParent' => [
                 'code' => '<?php
                     final class Message {}
@@ -3126,6 +3338,32 @@ final class ReturnTypeTest extends TestCase
                         end:
                     }',
                 'error_message' => 'Not all code paths of f end in a return statement',
+            ],
+            'thisOfAFinalClassIsNotAnInterfaceItDoesNotImplementIntersectedWithStatic' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class A {
+                        /** @return I&static */
+                        public function get(): object {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'thisOfAFinalClassIsNotAGenericInterfaceWithOtherTypeArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        /** @return I<string>&static */
+                        public function get(): I {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'doWhileLeftByGoto' => [
                 'code' => '<?php
@@ -3347,6 +3585,18 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MoreSpecificReturnType',
             ],
+            'voidNeverDeclaredWithOnlyAnExplicitReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 10) > 5) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType',
+            ],
             'nativeArrayReturnTypeMustRespectTheInheritedIterableDocblock' => [
                 'code' => '<?php
                     abstract class Base {
@@ -3426,6 +3676,36 @@ final class ReturnTypeTest extends TestCase
                     function f(string $s): void {}
                     f("0");',
                 'error_message' => 'InvalidArgument',
+            ],
+            'genericArrayAndAShapeWithAKeyItDoesNotAllowInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param array<int, string>&array{user_id: int} $b */
+                    function b($b): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
+            'genericListAndAShapeWithAStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param list<int>&array{user_id: int} $a */
+                    function a($a): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
+            'emptyGenericArrayAndClassConstantShapeIntersection' => [
+                'code' => '<?php
+                    /** @return array<int, int>&Shapes::USER */
+                    function user(): array {
+                        throw new RuntimeException();
+                    }
+
+                    final class Shapes {
+                        const USER = ["id" => 1];
+                    }',
+                'error_message' => 'No value has all the types of the intersection',
             ],
             'emptyClassConstantIntersection' => [
                 'code' => '<?php
@@ -4289,7 +4569,7 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnType',
-                'error_levels' => ['UnusedVariable'],
+                'error_levels' => ['UnusedVariable', 'InvalidArrayOffset'],
             ],
             'codeAfterExhaustiveTypeChecksIsAnalyzed' => [
                 'code' => '<?php

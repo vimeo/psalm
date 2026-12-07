@@ -17,12 +17,18 @@ use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
 use Psalm\Internal\Fork\PsalmRestarter;
+use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
+use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
+use Psalm\Internal\Provider\Providers;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
 use Psalm\Progress\LongProgress;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Report;
+use Psalm\Report\ReportOptions;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -31,8 +37,10 @@ use function array_key_exists;
 use function array_slice;
 use function assert;
 use function count;
+use function ctype_digit;
 use function define;
 use function dirname;
+use function explode;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -369,12 +377,14 @@ final class CliUtils
     }
 
     /**
-     * Exits with code 1 when $args hold an option that isn't in $short_options or $long_options
+     * Exits with code 1 when $args hold an option that isn't in $short_options or $long_options, or a long
+     * option that requires a value but was given an empty one, like "--threads="
      *
      * @param list<string> $args the arguments, without the script name
      * @param list<string> $short_options
      * @param list<string> $long_options
-     * @param list<string> $ignored_options options of the psalm command that forwarded the call, like "--alter"
+     * @param list<string> $ignored_options options of the psalm command that forwarded the call, like "--alter",
+     *      and those the command validates itself
      */
     public static function rejectUnrecognisedOptions(
         array $args,
@@ -382,7 +392,9 @@ final class CliUtils
         array $long_options,
         array $ignored_options = [],
     ): void {
-        foreach (self::parseOptions($args, $short_options, $long_options)[1] as $option) {
+        [, $unrecognised, $empty] = self::parseOptions($args, $short_options, $long_options);
+
+        foreach ($unrecognised as $option) {
             if (in_array($option, $ignored_options, true)) {
                 continue;
             }
@@ -394,20 +406,36 @@ final class CliUtils
             );
             exit(1);
         }
+
+        foreach ($empty as $option) {
+            if (in_array($option, $ignored_options, true)) {
+                continue;
+            }
+
+            fwrite(
+                STDERR,
+                'Argument "' . $option . '" requires a value' . PHP_EOL
+                . 'Type --help to see a list of supported arguments' . PHP_EOL,
+            );
+            exit(1);
+        }
     }
 
     /**
      * @param list<string> $args
      * @param list<string> $short_options
      * @param list<string> $long_options
-     * @return array{array<string, false|list<false|string>|string>, list<string>} the options like getopt()
-     *      returns them, and the options that aren't in $short_options and $long_options, like "-z"
+     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>} the options like
+     *      getopt() returns them, the options that aren't in $short_options and $long_options, like "-z", and
+     *      the options that require a value but were given an empty one or none, like "--threads=" or a
+     *      trailing "--threads"
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function parseOptions(array $args, array $short_options, array $long_options): array
     {
         $options = [];
         $unrecognised = [];
+        $empty = [];
 
         for ($i = 0, $count = count($args); $i < $count; ++$i) {
             $arg = $args[$i];
@@ -436,6 +464,10 @@ final class CliUtils
                     $unrecognised[] = '--' . $name;
                 } elseif ($value === '') {
                     // getopt() drops an option given as --name=
+                    if ($arity === ':') {
+                        $empty[] = '--' . $name;
+                    }
+
                     continue;
                 } elseif ($arity === '') {
                     self::addOption($options, $name, false);
@@ -445,6 +477,8 @@ final class CliUtils
                     self::addOption($options, $name, $value);
                 } elseif (isset($args[$i + 1])) {
                     self::addOption($options, $name, $args[++$i]);
+                } else {
+                    $empty[] = '--' . $name;
                 }
 
                 continue;
@@ -471,13 +505,15 @@ final class CliUtils
                     self::addOption($options, $name, $value[0] === '=' ? substr($value, 1) : $value);
                 } elseif ($arity === ':' && isset($args[$i + 1])) {
                     self::addOption($options, $name, $args[++$i]);
+                } elseif ($arity === ':') {
+                    $empty[] = '-' . $name;
                 }
 
                 break;
             }
         }
 
-        return [$options, $unrecognised];
+        return [$options, $unrecognised, $empty];
     }
 
     /**
@@ -762,7 +798,10 @@ final class CliUtils
                     $config = Config::getConfigForPath($current_dir, $current_dir);
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])) {
+                        // compact is also the default format under an AI agent, which needs the hint as much
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                            || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
+                        ) {
                             fwrite(
                                 STDERR,
                                 'Could not locate a config XML file in path ' . $current_dir
@@ -886,22 +925,25 @@ final class CliUtils
         }
     }
 
+    /**
+     * Sets the PHP version that the cache hash is computed with: call it before the cache providers are built
+     */
+    public static function initCachePhpVersion(array $options, Config $config): void
+    {
+        $version = self::getPhpVersion($options, $config)[0] ?? null;
+
+        if ($version !== null) {
+            $parts = explode('.', $version);
+
+            if (isset($parts[1]) && ctype_digit($parts[0]) && ctype_digit($parts[1])) {
+                $config->analysis_php_version = (int) $parts[0] . '.' . (int) $parts[1];
+            }
+        }
+    }
+
     public static function initPhpVersion(array $options, Config $config, ProjectAnalyzer $project_analyzer): void
     {
-        $source = null;
-
-        if (isset($options['php-version'])) {
-            if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
-            }
-            $version = $options['php-version'];
-            $source = 'cli';
-        } elseif ($version = $config->getPhpVersionFromConfig()) {
-            $source = 'config';
-        } elseif ($version = $config->getPHPVersionFromComposerJson()) {
-            $source = 'composer';
-        }
+        [$version, $source] = self::getPhpVersion($options, $config) ?? [null, null];
 
         if ($version !== null && $source !== null) {
             try {
@@ -917,6 +959,92 @@ final class CliUtils
     }
 
     /**
+     * The PHP version of the `--php-version` option, else of the config file, else of composer.json
+     *
+     * @return array{string, 'cli'|'config'|'composer'}|null
+     */
+    private static function getPhpVersion(array $options, Config $config): ?array
+    {
+        if (isset($options['php-version'])) {
+            if (!is_string($options['php-version'])) {
+                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
+                exit(1);
+            }
+
+            return [$options['php-version'], 'cli'];
+        }
+
+        if ($version = $config->getPhpVersionFromConfig()) {
+            return [$version, 'config'];
+        }
+
+        if ($version = $config->getPHPVersionFromComposerJson()) {
+            return [$version, 'composer'];
+        }
+
+        return null;
+    }
+
+    /**
+     * The project analyzer of the commands that alter code: psalter and psalm-refactor. Add the plugins of
+     * `--plugin` to the config before calling it, the caches are keyed on them
+     */
+    public static function createAlterProjectAnalyzer(
+        Config $config,
+        array $options,
+        string $current_dir,
+        bool $in_ci,
+    ): ProjectAnalyzer {
+        self::initCachePhpVersion($options, $config);
+
+        if ($config->cache_directory === null) {
+            $providers = new Providers(
+                new FileProvider(),
+            );
+        } else {
+            $providers = new Providers(
+                new FileProvider(),
+                null,
+                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                null,
+                new ProjectCacheProvider(),
+            );
+        }
+
+        $report_options = new ReportOptions();
+        $report_options->use_color = self::useColor($options, true);
+        $report_options->in_ci = $in_ci;
+
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        Preloader::preload($threads, $scan_threads);
+
+        $project_analyzer = new ProjectAnalyzer(
+            $config,
+            $providers,
+            $report_options,
+            [],
+            $threads,
+            $scan_threads,
+            self::getAlterProgress($options, $in_ci),
+        );
+
+        if (array_key_exists('debug-by-line', $options)) {
+            $project_analyzer->debug_lines = true;
+        }
+
+        if (array_key_exists('debug-emitted-issues', $options)) {
+            $config->debug_emitted_issues = true;
+        }
+
+        self::initPhpVersion($options, $config, $project_analyzer);
+
+        return $project_analyzer;
+    }
+
+    /**
      * The progress of the commands that alter code: psalter and psalm-refactor
      */
     public static function getAlterProgress(array $options, bool $in_ci): Progress
@@ -925,9 +1053,7 @@ final class CliUtils
             return new DebugProgress();
         }
 
-        // CI takes precedence over AI detection: persistent CI logs still want
-        // per-phase breadcrumbs for humans reviewing the build.
-        if (isset($options['no-progress']) || (!$in_ci && self::runningUnderAiAgent())) {
+        if (self::progressIsSuppressed($options)) {
             return new VoidProgress();
         }
 
@@ -938,6 +1064,21 @@ final class CliUtils
         }
 
         return new DefaultProgress();
+    }
+
+    /**
+     * Whether the progress indicator is replaced by silence: `--no-progress`, or an AI agent
+     * driving the shell unless `--long-progress` asks for the breadcrumbs.
+     *
+     * An agent marker wins over CI: some harnesses (Cursor, others) set `CI` for the commands
+     * an agent runs, and an agent has no use for a log of phase transitions.
+     *
+     * @param array<array-key, mixed> $options parsed command line options
+     */
+    public static function progressIsSuppressed(array $options): bool
+    {
+        return isset($options['no-progress'])
+            || (!isset($options['long-progress']) && self::runningUnderAiAgent());
     }
 
     public static function runningInCI(): bool
@@ -964,6 +1105,8 @@ final class CliUtils
      * variable on its own is too generic to trust (it collides with shell
      * rc files and unrelated tooling), so we only match it when paired
      * with a known agent name.
+     *
+     * @psalm-capabilities read-globals|io
      */
     public static function runningUnderAiAgent(): bool
     {
@@ -1010,6 +1153,9 @@ final class CliUtils
         return false;
     }
 
+    /**
+     * @psalm-capabilities read-globals
+     */
     private static function envVarLooksTruthy(string $name): bool
     {
         $value = getenv($name);

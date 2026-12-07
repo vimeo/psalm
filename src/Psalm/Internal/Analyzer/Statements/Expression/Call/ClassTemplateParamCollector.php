@@ -8,9 +8,11 @@ use AssertionError;
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\PurityArguments;
+use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\ClassLikeStorage;
@@ -74,6 +76,8 @@ final class ClassTemplateParamCollector
         $e = $static_class_storage->template_extended_params;
 
         if ($lhs_type_part instanceof TGenericObject) {
+            $lhs_type_part = StarProjection::resolveReads($lhs_type_part, $codebase);
+
             if ($class_storage === $static_class_storage && $class_storage->template_types) {
                 $class_template_params = self::getOwnTemplateParams($codebase, $class_storage, $lhs_type_part);
             }
@@ -214,7 +218,7 @@ final class ClassTemplateParamCollector
         TGenericObject $lhs_type_part,
     ): array {
         $lhs_type_params = TemplateDefaults::fillTypeArguments(
-            $lhs_type_part->type_params,
+            TemplateStandinTypeReplacer::readGeneratorReturn($lhs_type_part->value, $lhs_type_part->type_params),
             $class_storage,
             $codebase,
             $lhs_type_part->from_docblock,
@@ -321,11 +325,14 @@ final class ClassTemplateParamCollector
     }
 
     /**
-     * Marks the templates, by name and defining class, that the receiver binds to one of its `*` arguments: its own
-     * template of that argument, and those of the classes it extends that stand for exactly that template (`true`).
+     * Marks the templates, by name and defining class, that the receiver binds to one of its `*`, `covariant` or
+     * `contravariant` arguments: its own template of that argument, and those of the classes it extends that stand
+     * for exactly that template (see TemplateResult::$star_bindings; the `X` of a `contravariant X` is what is
+     * written to it).
      * A template of a class it extends that stands for a type wrapping one of them (`@implements Getter<Box<T>>`)
-     * is marked with that type, with the `*` in it, as that is what is read from the receiver (and with `never` in
-     * it as what is written to it): the type that its parameters take stays the one with the bound.
+     * is marked with that type as it is read from the receiver (`Box<*>`), and with what it is as an input (`never`,
+     * or the `X` of a `contravariant X`, in place of the template): the type that its parameters take stays the one
+     * with the bound.
      *
      * @param array<string, array<string, Union>>|null $class_template_params what collect() gave
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -338,38 +345,60 @@ final class ClassTemplateParamCollector
         ?array $class_template_params,
     ): void {
         if (!$lhs_type_part instanceof TGenericObject
-            || !$lhs_type_part->hasStarProjection()
+            || !$lhs_type_part->hasUnknownArgument()
             || $class_template_params === null
         ) {
             return;
         }
 
         $star_templates = [];
+        $input_bounds = [];
 
         foreach ($class_template_params as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $_) {
                 $offset = self::getOwnTemplateOffset($static_class_storage, $defining_class, $template_name);
+                $projection = $offset === null
+                    ? null
+                    : self::getProjection($static_class_storage, $lhs_type_part, $offset);
 
-                if ($offset !== null && $lhs_type_part->getProjection($offset) === TypeArgumentProjection::Star) {
-                    $star_templates[$template_name][$defining_class] = true;
+                if ($offset !== null && $projection?->isUnknown()) {
+                    $star_templates[$template_name][$defining_class]
+                        = $projection === TypeArgumentProjection::Covariant ? $projection : true;
+
+                    // what is written to a `contravariant X` argument is `X`, what is read from it is the bound
+                    if ($projection === TypeArgumentProjection::Contravariant) {
+                        $input_bounds[$template_name][$defining_class] = $lhs_type_part->type_params[$offset];
+                    }
                 }
             }
         }
 
         $own_stars = [];
+        $own_input_bounds = [];
 
         foreach (array_keys($static_class_storage->template_types ?? []) as $offset => $template_name) {
-            if ($lhs_type_part->getProjection($offset) === TypeArgumentProjection::Star) {
-                $own_stars[$template_name][$static_class_storage->name] = true;
+            $projection = self::getProjection($static_class_storage, $lhs_type_part, $offset);
+
+            if ($projection?->isUnknown()) {
+                $own_stars[$template_name][$static_class_storage->name]
+                    = $projection === TypeArgumentProjection::Covariant ? $projection : true;
+
+                if ($projection === TypeArgumentProjection::Contravariant) {
+                    $own_input_bounds[$template_name][$static_class_storage->name]
+                        = $lhs_type_part->type_params[$offset];
+                }
             }
         }
 
-        $own_params = self::getOwnTemplateParams($codebase, $static_class_storage, $lhs_type_part);
+        $own_params = self::getOwnTemplateParams(
+            $codebase,
+            $static_class_storage,
+            StarProjection::resolveReads($lhs_type_part, $codebase),
+        );
         $bound_result = new TemplateResult($static_class_storage->template_types ?? [], $own_params);
         $star_result = new TemplateResult($static_class_storage->template_types ?? [], $own_params);
-        $star_result->markStarBindings($own_stars);
+        $star_result->markStarBindings($own_stars, $own_input_bounds);
         $input_result = $star_result->withStarPosition(true);
-        $input_bounds = [];
 
         foreach ($class_template_params as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $_) {
@@ -395,6 +424,33 @@ final class ClassTemplateParamCollector
     }
 
     /**
+     * The projection of a type argument of the receiver: a `contravariant X` whose `X` is the bound of the template
+     * is exactly `X`, as no type between them is left
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getProjection(
+        ClassLikeStorage $static_class_storage,
+        TGenericObject $lhs_type_part,
+        int $offset,
+    ): ?TypeArgumentProjection {
+        $projection = $lhs_type_part->getProjection($offset);
+
+        if ($projection !== TypeArgumentProjection::Contravariant || !isset($lhs_type_part->type_params[$offset])) {
+            return $projection;
+        }
+
+        $template_name = array_keys($static_class_storage->template_types ?? [])[$offset] ?? null;
+        $bound = $template_name !== null
+            ? $static_class_storage->template_types[$template_name][$static_class_storage->name] ?? null
+            : null;
+
+        return $bound !== null && $bound->getId() === $lhs_type_part->type_params[$offset]->getId()
+            ? null
+            : $projection;
+    }
+
+    /**
      * The offset of the template of the class that a template of a class it extends stands for exactly, through the
      * classes in between (`ParentBox::T` is `Middle::U`, which is `Child::V`)
      *
@@ -414,7 +470,7 @@ final class ClassTemplateParamCollector
 
             $seen[$defining_class . '::' . $template_name] = true;
             $extended_type = $static_class_storage->template_extended_params[$defining_class][$template_name] ?? null;
-            $extended_atomic = $extended_type?->isSingle() ? $extended_type->getSingleAtomic() : null;
+            $extended_atomic = $extended_type?->isSingleAtomic() ? $extended_type->getSingleAtomic() : null;
 
             if (!$extended_atomic instanceof TTemplateParam) {
                 return null;

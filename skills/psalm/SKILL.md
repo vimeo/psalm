@@ -26,13 +26,31 @@ of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with
    Its first line, `N issues (…) in M files`, picks the path. Before any edit, read and follow the phases of:
    - [references/cleanup.md](references/cleanup.md) when N is over 100 or M over 10, or for a request to
      clean up a codebase;
-   - [references/strictness.md](references/strictness.md) for a request to lower `errorLevel`, turn on a
-     stricter option, or tighten the types of code that already passes.
+   - [references/strictness.md](references/strictness.md) for a request to lower `errorLevel`, reach
+     level `1`, turn on a stricter option or tighten the types of code that already passes, or for the
+     climb to level `1` that the user agreed to (see Gate).
+
+   INFO issues are not minor: they are bugs and possible vulnerabilities that the `errorLevel` of
+   `psalm.xml` only downgrades (`psalm --init` picks a lenient one for a messy project). Fix those of the
+   files you change like errors.
 2. **Fix** by the rules in [Fixing issues](#fixing-issues), rerunning Psalm on the files you changed.
-3. **Gate.** Run the whole project after your last edit. Done when it exits `0`, and every change to
-   `psalm.xml`, the baseline or a `@psalm-suppress` in the diff is one the user agreed to.
+3. **Gate.** Run the whole project after your last edit. Done when it exits `0`, the files you changed
+   have no INFO issue left, and every change to `psalm.xml`, the baseline or a `@psalm-suppress` in the
+   diff, other than a lower `errorLevel` of an agreed climb, is one the user agreed to.
+
+   Then, if `errorLevel` isn't `1` or INFO issues are left elsewhere, say so in your summary, with the level
+   and the count, and offer to bring the project to `errorLevel="1"`
+   ([references/strictness.md](references/strictness.md)). Start that climb yourself only when the request
+   is about Psalm, a cleanup or strictness; a narrow task doesn't grow into it unasked.
 
 ## Running
+
+With the Psalm MCP tools (from the Psalm plugin of Claude Code or OpenCode, or `vendor/bin/psalm-mcp`), use them
+for the steps below: `psalm_check` on the files you changed for the runs on single files, and without paths for a
+full run; `psalm_inspect` for an inferred type; `psalm_references` for the uses of a symbol; `psalm_symbols`,
+`psalm_members` and `psalm_implementations` to find a symbol, what a type offers and what overrides it; `psalm_trace`
+for the steps of a taint issue; `psalm_explain` for an issue's documentation. `psalm_fix`, `psalm_rename` and
+`psalm_move` return a diff: read it, then write it with `psalm_apply`. Setup for each agent: `docs/running_psalm/ai_agents.md`.
 
 ```bash
 vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
@@ -40,17 +58,23 @@ vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
 
 - A run on single files is for iterating: only a full run reports unused code (`UnusedClass`,
   `PossiblyUnusedMethod`, …) and taint paths that cross files.
+  `--no-taint-analysis` speeds up these runs; the final run goes without it.
 - Exit code `0`: no issues. `2`: issues found. `1`: Psalm itself failed (bad config, crash): read the
   message, it says nothing about the code. Judge a run by its exit code, read straight after the command:
-  `compact` and `count` print nothing both on success and when PHP crashes, and a pipe such as `| tail`
-  reports its own exit code instead.
+  `count` prints nothing on success, `compact` prints nothing too unless Psalm detects an AI agent (then it
+  prints `0 issues`), both print nothing when PHP crashes, and a pipe such as `| tail` reports its own exit
+  code instead.
+- Run by an agent, `compact` (and `console`) end with a result line (`3 issues`), then, when there are
+  fixable issues, `[*] 2 fixable with --alter --issues=<types> (add --dry-run to preview)`. A `[*]` after an
+  issue type marks an issue `--alter` can fix.
 - Many issues: `--report=psalm.json` writes a JSON report next to the normal output, then
   `php scripts/summary.php psalm.json` prints counts per type and file; `--type=…`, `--file=…`,
   `--changed` narrow it down (see `--help`).
-- `php scripts/explain.php IssueType` prints the issue's documentation: what it means and how to fix it.
+- `vendor/bin/psalm --explain=IssueType` prints the issue's documentation: what it means and how to fix it.
+  It also takes a shortcode (`--explain=83`) and needs no `psalm.xml`.
 - `SECURITY` lines come in the same run as type errors: taint findings (`Tainted*`, a source → sink path:
   [references/taint.md](references/taint.md)) and unsafe calls (`WeakHash`, `InsecureCookie`, …, fixed as
-  `explain.php` says).
+  `--explain` says).
 - After changing `psalm.xml`, stubs or `composer.json`, add `--no-cache` once.
 - Other output formats (`count`, `json-summary`, `by-issue-level`), cache and threads, `--stats`,
   `--show-info`, `--find-references-to`: [references/cli.md](references/cli.md).
@@ -58,7 +82,7 @@ vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php
 ## Fixing issues
 
 Fix the place where the type comes from, not the line that reports it. When the cause is unclear, ask Psalm
-for the inferred type with `@psalm-check-type` before editing: [references/debugging.md](references/debugging.md).
+for the inferred type with `psalm_inspect` or `@psalm-check-type` before editing: [references/debugging.md](references/debugging.md).
 
 - **Outside data** (`json_decode`, `$_GET`, `unserialize`, DB rows, `file_get_contents`): narrow `mixed` with
   runtime checks (`is_array`, `is_string`, `isset`, `instanceof`) and throw on invalid input. Check array
@@ -89,7 +113,7 @@ for the inferred type with `@psalm-check-type` before editing: [references/debug
   and kept inside an allowed directory, a project's own escaping function), declare it with
   `@psalm-taint-escape` for exactly the taint kinds the check removes. Output of command-line code:
   `@psalm-cli-only`. More sinks and sanitisers: [references/taint.md](references/taint.md).
-- **Suppression is the user's call.** `@psalm-suppress`, `issueHandlers`, `errorLevel`,
+- **Suppression is the user's call.** `@psalm-suppress`, `issueHandlers`, a higher `errorLevel`,
   `runTaintAnalysis="false"` and baseline changes hide issues; propose one with the reason and wait for a yes
   unless the user already asked for it. Scope an agreed suppression to one statement:
   `/** @psalm-suppress IssueType reason */`.

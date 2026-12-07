@@ -28,6 +28,138 @@ final class InternalAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAnInternalMethodFromItsOwnNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+
+                            /** @internal */
+                            public static function make(): void {}
+
+                            public function again(): void {
+                                $f = $this->run(...);
+                                $g = self::make(...);
+                                $g();
+                                $f();
+                            }
+                        }
+
+                        $f = (new M())->run(...);
+                        $g = M::make(...);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInternalMethodUnderSuppress' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+                        }
+                    }
+
+                    namespace B {
+                        /** @psalm-suppress InternalMethod */
+                        $f = (new \\A\\M())->run(...);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitReachesTheInternalPropertiesOfTheClassUsingIt' => [
+                'code' => '<?php
+                    namespace App\\Greeting {
+                        trait HasGreeting {
+                            public function greet(): string {
+                                $this->count = $this->count + 1;
+                                return $this->name;
+                            }
+                        }
+                    }
+
+                    namespace App\\Internal {
+                        /** @psalm-internal App\\Internal */
+                        final class Greeter {
+                            use \\App\\Greeting\\HasGreeting;
+
+                            public string $name = "x";
+                            public int $count = 0;
+                        }
+                    }',
+            ],
+            'traitReachesTheInternalStaticPropertyOfTheClassUsingIt' => [
+                'code' => '<?php
+                    namespace App\\Greeting {
+                        trait HasGreeting {
+                            public function greet(): string {
+                                return self::$name;
+                            }
+                        }
+                    }
+
+                    namespace App\\Internal {
+                        /** @psalm-internal App\\Internal */
+                        final class Greeter {
+                            use \\App\\Greeting\\HasGreeting;
+
+                            public static string $name = "x";
+                        }
+                    }',
+            ],
+            'traitReachesTheInternalMembersOfTheClassUsingIt' => [
+                'code' => '<?php
+                    namespace App {
+                        trait HasGreeting {
+                            public function greet(): string {
+                                return self::PREFIX . $this->name() . static::suffix() . (new self())->name();
+                            }
+                        }
+                    }
+
+                    namespace Tests {
+                        /** @psalm-internal Tests */
+                        final class Greeter {
+                            use \App\HasGreeting;
+
+                            public const PREFIX = "Hi ";
+
+                            public function name(): string {
+                                return "x";
+                            }
+
+                            public static function suffix(): string {
+                                return "!";
+                            }
+                        }
+                    }',
+            ],
+            'traitInstantiatesTheInternalClassUsingItThroughItsConstructor' => [
+                'code' => '<?php
+                    namespace App {
+                        trait MakesSelf {
+                            public static function makeStatic(): static {
+                                return new static();
+                            }
+
+                            public static function makeSelf(): self {
+                                return new self();
+                            }
+                        }
+                    }
+
+                    namespace Tests {
+                        /** @psalm-internal Tests */
+                        final class Greeter {
+                            use \App\MakesSelf;
+
+                            public function __construct() {}
+                        }
+                    }',
+            ],
             'instancePropertyReadAsStaticIsOnlyUndefined' => [
                 'code' => '<?php
                     namespace A\B {
@@ -529,6 +661,33 @@ final class InternalAnnotationTest extends TestCase
                         class Bar extends Foo {}
                     }',
             ],
+            'internalPromotedPropertyIsUsableInsideItsNamespace' => [
+                'code' => '<?php
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                /** @internal */
+                                public int $promoted = 0,
+                                /** @psalm-internal NsA */
+                                public int $promotedNs = 0,
+                                public int $plain = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsA\Sub {
+                        $a = new \NsA\A();
+                        echo $a->promoted . $a->promotedNs . $a->plain;
+                    }
+
+                    namespace NsB {
+                        $a = new \NsA\A();
+                        echo $a->plain;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'psalmInternalPropertyGet' => [
                 'code' => '<?php
                     namespace A\B {
@@ -743,6 +902,9 @@ final class InternalAnnotationTest extends TestCase
                     }
                 };
                 PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'internalSymbolsUsedFromFunctionAndTopLevelCodeInSameNamespace' => [
                 'code' => '<?php
@@ -900,6 +1062,67 @@ final class InternalAnnotationTest extends TestCase
                         echo \A\Inner::C;
                     }',
             ],
+            'internalFunctionCalledFromSameRootNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function foo(): void {}
+
+                        foo();
+                    }
+
+                    namespace A\B {
+                        function f(): void {
+                            \A\foo();
+                        }
+
+                        final class C {
+                            public function run(): void {
+                                \A\foo();
+                            }
+                        }
+                    }',
+            ],
+            'psalmInternalFunctionCalledFromItsNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @internal
+                         * @psalm-internal A\B
+                         */
+                        function foo(): void {}
+                    }
+
+                    namespace A\B\C {
+                        \A\foo();
+                    }',
+            ],
+            'internalFunctionOfGlobalNamespaceIsNotRestricted' => [
+                'code' => '<?php
+                    namespace {
+                        /** @internal */
+                        function foo(): void {}
+                    }
+
+                    namespace B {
+                        \foo();
+                    }',
+            ],
+            'internalPropertyOfGlobalTraitUsedByItsClass' => [
+                'code' => '<?php
+                    trait T {
+                        /** @internal */
+                        public int $p = 0;
+                    }
+
+                    final class C {
+                        use T;
+
+                        public function other(): int {
+                            return $this->p;
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -910,6 +1133,114 @@ final class InternalAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAnInternalFunction' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function inter(): void {}
+                    }
+
+                    namespace B {
+                        $f = \\A\\inter(...);
+                    }',
+                'error_message' => 'InternalFunction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInternalMethod' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+                        }
+                    }
+
+                    namespace B {
+                        $f = (new \\A\\M())->run(...);
+                    }',
+                'error_message' => 'InternalMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'traitInstantiatesTheClassUsingItThroughAnInternalConstructorOfItsParent' => [
+                'code' => '<?php
+                    namespace App {
+                        trait MakesSelf {
+                            public static function make(): static {
+                                return new static();
+                            }
+                        }
+                    }
+
+                    namespace Tests {
+                        class Base {
+                            /** @psalm-internal Tests */
+                            public function __construct() {}
+                        }
+
+                        final class Greeter extends Base {
+                            use \App\MakesSelf;
+                        }
+                    }',
+                'error_message' => 'InternalMethod',
+            ],
+            'internalStaticPropertyReadFromAnotherClass' => [
+                'code' => '<?php
+                    namespace A\\B {
+                        class Foo {
+                            /** @psalm-internal A\\B */
+                            public static int $foo = 0;
+                        }
+                    }
+
+                    namespace A\\C {
+                        final class Bar {
+                            public function f(): int {
+                                return \\A\\B\\Foo::$foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'InternalProperty',
+            ],
+            'internalMethodOfAParentCalledOnThisFromAnotherNamespaceIsReported' => [
+                'code' => '<?php
+                    namespace Lib {
+                        abstract class Base {
+                            /** @psalm-internal Lib */
+                            public function secret(): int {
+                                return 1;
+                            }
+                        }
+                    }
+
+                    namespace App {
+                        final class Child extends \\Lib\\Base {
+                            public function reveal(): int {
+                                return $this->secret();
+                            }
+                        }
+                    }',
+                'error_message' => 'InternalMethod',
+            ],
+            'internalMembersOfAClassReachedFromAnotherNamespaceAreStillReported' => [
+                'code' => '<?php
+                    namespace Tests {
+                        /** @psalm-internal Tests */
+                        final class Greeter {
+                            public function name(): string {
+                                return "x";
+                            }
+                        }
+                    }
+
+                    namespace Other {
+                        function greet(\Tests\Greeter $greeter): string {
+                            return $greeter->name();
+                        }
+                    }',
+                'error_message' => 'InternalMethod',
+            ],
             'internalConstructorCalledFromNamespacedFunction' => [
                 'code' => '<?php
                     namespace A\B {
@@ -1361,6 +1692,65 @@ final class InternalAnnotationTest extends TestCase
                         class Bar extends \A\B\Foo {}
                     }',
                 'error_message' => 'A\B\Foo is internal to A\B',
+            ],
+            'internalOnAPromotedProperty' => [
+                'code' => '<?php
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                /** @internal */
+                                public int $promoted = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsB {
+                        echo (new \NsA\A())->promoted;
+                    }',
+                'error_message' => 'InternalProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'psalmInternalOnAPromotedProperty' => [
+                'code' => '<?php
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                /** @psalm-internal NsA\Sub */
+                                public int $promoted = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsA\Other {
+                        echo (new \NsA\A())->promoted;
+                    }',
+                'error_message' => 'InternalProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'psalmInternalAttributeOnAPromotedProperty' => [
+                'code' => '<?php
+                    namespace Psalm {
+                        #[\Attribute]
+                        final class Internal {}
+                    }
+
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                #[\Psalm\Internal]
+                                public int $promoted = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsB {
+                        echo (new \NsA\A())->promoted;
+                    }',
+                'error_message' => 'InternalProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'psalmInternalPropertyGet' => [
                 'code' => '<?php
@@ -1848,7 +2238,115 @@ final class InternalAnnotationTest extends TestCase
                     }',
                 'error_message' => 'A\Inner is internal to A but called from Other\T::t',
             ],
+            'internalFunctionCalledFromTopLevelCode' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function foo(): void {}
+                    }
+
+                    namespace Other {
+                        \A\foo();
+                    }',
+                'error_message' => 'InternalFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - The function a\foo is internal to A but called from Other',
+            ],
+            'internalFunctionCalledFromRootNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function foo(): void {}
+                    }
+
+                    namespace {
+                        \A\foo();
+                    }',
+                'error_message' => 'The function a\foo is internal to A but called from root namespace',
+            ],
+            'internalFunctionCalledFromFunction' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function foo(): void {}
+                    }
+
+                    namespace Other {
+                        function f(): void {
+                            \A\foo();
+                        }
+                    }',
+                'error_message' => 'The function a\foo is internal to A but called from Other\f',
+            ],
+            'internalFunctionCalledFromMethod' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function foo(): void {}
+                    }
+
+                    namespace Other {
+                        final class C {
+                            public function run(): void {
+                                \A\foo();
+                            }
+                        }
+                    }',
+                'error_message' => 'The function a\foo is internal to A but called from Other\C::run',
+            ],
+            'internalFunctionCalledThroughCallableString' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function foo(): void {}
+                    }
+
+                    namespace Other {
+                        $f = "A\\\\foo";
+                        $f();
+                    }',
+                'error_message' => 'The function a\foo is internal to A but called from Other',
+            ],
+            'psalmInternalFunctionCalledFromParentNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @internal
+                         * @psalm-internal A\B
+                         */
+                        function foo(): void {}
+
+                        function f(): void {
+                            foo();
+                        }
+                    }',
+                'error_message' => 'The function a\foo is internal to A\B but called from A\f',
+            ],
         ];
+    }
+
+    /**
+     * Taint analysis initializes a promoted property by a write in the constructor, which is no use of it.
+     */
+    public function testPromotedPropertyInternalToAnotherNamespaceWithTaintAnalysis(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->testValidCode(
+            '<?php
+                namespace NsA {
+                    final class A {
+                        public function __construct(
+                            /** @psalm-internal NsA\Sub */
+                            public string $promoted = "",
+                        ) {}
+                    }
+                }
+
+                namespace NsA\Sub {
+                    echo (new \NsA\A("a"))->promoted;
+                }',
+            [],
+            [],
+            '8.1',
+        );
     }
 
     public function testCodeTheProjectDoesNotShipIsInternal(): void
@@ -1929,6 +2427,154 @@ final class InternalAnnotationTest extends TestCase
             array_map(
                 static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
                 IssueBuffer::getIssuesDataForFile($src_file_path),
+            ),
+        );
+    }
+
+    public function testDeprecatedInternalClassIsReportedOnEveryReference(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace A {
+                    /**
+                     * @deprecated
+                     * @internal
+                     */
+                    class Foo {
+                        public static int $p = 0;
+                        public const C = 1;
+                        public static function m(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @deprecated
+                     */
+                    interface DeprecatedInterface {
+                        public const C = 1;
+                    }
+                }
+
+                namespace B {
+                    use A\DeprecatedInterface;
+                    use A\Foo;
+
+                    echo Foo::$p;
+                    echo Foo::C;
+                    echo Foo::class;
+                    Foo::m();
+                    new Foo();
+                    echo DeprecatedInterface::C;
+                    echo DeprecatedInterface::class;
+
+                    final class Bar {
+                        private int $i;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->i = Foo::m();
+                        }
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $deprecated = 'Class A\Foo is marked as deprecated';
+        $internal = 'A\Foo is internal to A but called from B';
+        $deprecated_interface = 'Interface A\DeprecatedInterface is marked as deprecated';
+
+        $this->assertSame(
+            [
+                ['DeprecatedClass', 27, $deprecated],
+                ['InternalClass', 27, $internal],
+                ['InternalProperty', 27, 'A\Foo::$p is internal to A but called from B'],
+                ['DeprecatedClass', 28, $deprecated],
+                ['InternalClass', 28, $internal],
+                // naming the class does not use it, as in a type
+                ['DeprecatedClass', 29, $deprecated],
+                ['DeprecatedClass', 30, $deprecated],
+                ['InternalClass', 30, $internal],
+                ['InternalMethod', 30, 'The method A\Foo::m is internal to A but called from B'],
+                ['DeprecatedClass', 31, $deprecated],
+                ['InternalClass', 31, $internal],
+                ['DeprecatedInterface', 32, $deprecated_interface],
+                ['DeprecatedInterface', 33, $deprecated_interface],
+                // once, though the initialization pass analyzes init() again
+                ['DeprecatedClass', 43, $deprecated],
+                ['InternalClass', 43, $internal . '\Bar::init'],
+                ['InternalMethod', 43, 'The method A\Foo::m is internal to A but called from B\Bar::init'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testDeprecatedInternalClassIsReportedThroughAnAliasAndParent(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $foo_file_path = self::$src_dir_path . 'foo.php';
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $foo_file_path,
+            '<?php
+                namespace A;
+
+                /**
+                 * @deprecated
+                 * @internal
+                 */
+                class Foo {
+                    public static int $p = 0;
+                }
+
+                \class_alias(Foo::class, \'A\FooAlias\');',
+        );
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace B;
+
+                use A\Foo;
+                use A\FooAlias;
+
+                echo FooAlias::$p;
+
+                final class Child extends Foo {
+                    public function f(): int {
+                        return parent::$p;
+                    }
+                }',
+        );
+        $this->analyzeFile($foo_file_path, new Context(), false);
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $deprecated = 'Class A\Foo is marked as deprecated';
+
+        $this->assertSame(
+            [
+                ['DeprecatedClass', 7, $deprecated],
+                ['InternalClass', 7, 'A\Foo is internal to A but called from B'],
+                ['InternalProperty', 7, 'A\FooAlias::$p is internal to A but called from B'],
+                ['DeprecatedClass', 9, $deprecated],
+                ['InternalClass', 9, 'A\Foo is internal to A but called from B\Child'],
+                ['DeprecatedClass', 11, $deprecated],
+                ['InternalClass', 11, 'A\Foo is internal to A but called from B\Child::f'],
+                ['InternalProperty', 11, 'A\Foo::$p is internal to A but called from B\Child::f'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
     }

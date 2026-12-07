@@ -21,6 +21,8 @@ use function unlink;
 use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 
 /**
  * Tests the psalter and psalm-refactor commands, and psalm --alter,
@@ -28,6 +30,11 @@ use const PHP_EOL;
  */
 final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 {
+    private const A_F_CALLED_IN_MATCH = "function match(int \$a): int\n{\n    return \$a;\n}\n\n"
+        . "final class A\n{\n    public static function f(): int\n    {\n        return 1;\n    }\n}\n\n"
+        . "final class B\n{\n}\n\n"
+        . "function g(): int\n{\n    return match(A::f());\n}\n";
+
     public function testAlter(): void
     {
         $this->runPsalmInit();
@@ -128,6 +135,16 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['--refactor', '--move', 'Ns\A::foo', '--into', 'Ns\B'],
         ];
 
+        yield 'an option value after a space' => [
+            false,
+            ['--no-cache', '--threads', '1', '--move', 'Ns\A::foo', '--into', 'Ns\B'],
+        ];
+
+        yield 'psalm --refactor with an option value after a space' => [
+            true,
+            ['--refactor', '--threads', '1', '--move', 'Ns\A::foo', '--into', 'Ns\B'],
+        ];
+
         yield 'leading backslash on --move source' => [
             false,
             ['--no-cache', '--move', '\Ns\A::foo', '--into', 'Ns\B'],
@@ -221,8 +238,8 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             'Destination class Ns\C already exists',
         ];
         yield 'valid mapping followed by a malformed one' => [
-            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', 'Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
+            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', '1Foo'],
+            'Destination for Ns\B must be a class name like Foo\Bar, got 1Foo',
         ];
         yield '--into value that is also a directory' => [
             ['--move', 'Ns\A::foo', '--into', 'src'],
@@ -355,25 +372,9 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['--rename', 'Ns\A::foo', '--to', 'src'],
             'Destination for Ns\A::foo must be of the form Foo\Bar::baz, got src',
         ];
-        yield 'namespaced class renamed to a directory name' => [
-            ['--rename', 'Ns\A', '--to', 'src'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
-        yield 'namespaced class renamed into the global namespace' => [
-            ['--rename', 'Ns\A', '--to', 'Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
-        yield 'namespaced class renamed to a directory name with --to=' => [
-            ['--rename', 'Ns\A', '--to=src'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
-        yield 'namespaced class renamed into the global namespace with --to=' => [
-            ['--rename', 'Ns\A', '--to=Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
         yield 'valid mapping followed by a malformed one' => [
-            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', 'Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
+            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', '1Foo'],
+            'Destination for Ns\B must be a class name like Foo\Bar, got 1Foo',
         ];
         yield 'keyword as class name' => [
             ['--rename', 'Ns\A', '--to', 'Ns\class'],
@@ -382,6 +383,14 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         yield 'reserved type name as class name' => [
             ['--rename', 'Ns\A', '--to', 'Ns\Int'],
             'Cannot use Int as a class name as it is reserved',
+        ];
+        yield 'reserved class name as the class of a renamed member' => [
+            ['--rename', 'Ns\A::foo', '--to', 'Ns\List::foo'],
+            'Cannot use List as a class name as it is reserved',
+        ];
+        yield 'reserved class name as the class a member is moved into' => [
+            ['--move', 'Ns\A::foo', '--into', 'Ns\List'],
+            'Cannot use List as a class name as it is reserved',
         ];
     }
 
@@ -450,6 +459,14 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 
         yield 'namespace wildcard' => [['--rename', 'Ns\*', '--to', 'Other\*'], $into_other, []];
         yield 'namespace wildcard with --move' => [['--move', 'Ns\*', '--into', 'Other'], $into_other, []];
+        yield 'class renamed into the global namespace' => [
+            ['--rename', 'Ns\A', '--to', 'Foo'],
+            [
+                'A.php' => ['class Foo'],
+                'f.php' => ['use Foo;', 'Foo::foo();'],
+            ],
+            ['A.php' => ['namespace']],
+        ];
         yield 'partial wildcard' => [
             ['--rename', 'Ns\A*', '--to', 'Other\B*'],
             [
@@ -612,6 +629,52 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         );
     }
 
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideCommandsWithAnEmptyOptionValue')]
+    public function testAnEmptyValueOfAnOptionThatRequiresOneIsRejected(
+        string $script,
+        array $args,
+        string $option,
+    ): void {
+        $this->runPsalmInit();
+
+        $process = self::newProcess([PHP_BINARY, $script, ...$args], self::$tmpDir, self::agentEnvVarsToUnset());
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString('Argument "' . $option . '" requires a value', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsWithAnEmptyOptionValue(): iterable
+    {
+        yield 'psalm' => [__DIR__ . '/../../psalm', ['--threads='], '--threads'];
+        yield 'psalm php-version' => [__DIR__ . '/../../psalm', ['--php-version='], '--php-version'];
+        yield 'psalter' => [__DIR__ . '/../../psalter', ['--issues=', '--dry-run'], '--issues'];
+        yield 'psalm-refactor' => [__DIR__ . '/../../psalm-refactor', ['--move=', '--into', 'C'], '--move'];
+        yield 'psalm-language-server' => [__DIR__ . '/../../psalm-language-server', ['--config='], '--config'];
+        yield 'psalm missing value' => [__DIR__ . '/../../psalm', ['--threads'], '--threads'];
+        yield 'psalm missing short value' => [__DIR__ . '/../../psalm', ['-c'], '-c'];
+        yield 'psalm missing php-version value' => [__DIR__ . '/../../psalm', ['--php-version'], '--php-version'];
+    }
+
+    public function testAnOptionalOptionValueMayStayEmpty(): void
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm', '--version', '--find-dead-code='],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+    }
+
     public function testAValidOptionAfterLanguageServerIsAccepted(): void
     {
         $process = self::newProcess(
@@ -772,5 +835,154 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
                 (string) file_get_contents(self::$tmpDir . '/src/' . $file . '.php'),
             );
         }
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideProjectPhpVersions')]
+    public function testPsalterAltersCodeForTheProjectPhpVersion(?string $php_version, array $args): void
+    {
+        $this->writeAProjectForPhp7($php_version, "function match(int \$a) { return \$a; }\n");
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalter, '--no-progress', '--issues=MissingReturnType', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString(
+            'function match(int $a): int',
+            (string) file_get_contents(self::$tmpDir . '/src/A.php'),
+            $process->getOutput() . $process->getErrorOutput(),
+        );
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideProjectPhpVersions')]
+    public function testRefactorMovesCodeForTheProjectPhpVersion(?string $php_version, array $args): void
+    {
+        $this->writeAProjectForPhp7($php_version, self::A_F_CALLED_IN_MATCH);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalmRefactor, '--no-progress', '--move', 'App\A::f', '--into', 'App\B', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFMovedIntoBWithItsCall();
+    }
+
+    /**
+     * @return iterable<string, array{?string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideProjectPhpVersions(): iterable
+    {
+        yield 'phpVersion of the config' => ['7.4', ['--no-cache']];
+        yield 'phpVersion of the config, with the cache' => ['7.4', []];
+        yield 'require.php of composer.json' => [null, ['--no-cache']];
+        yield '--php-version over the config' => ['8.0', ['--no-cache', '--php-version=7.4']];
+        yield '--php-version after a space' => ['8.0', ['--no-cache', '--php-version', '7.4']];
+    }
+
+    public function testPsalmRefactorMovesCodeForTheProjectPhpVersion(): void
+    {
+        $this->writeAProjectForPhp7('7.4', self::A_F_CALLED_IN_MATCH);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--refactor', '--move', 'App\A::f', '--into', 'App\B'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFMovedIntoBWithItsCall();
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideCommandsThatAlterCode')]
+    public function testTheCacheOfTheRuntimePhpVersionIsNotReused(
+        bool $refactor,
+        array $args,
+        string $return_type,
+        string $expected,
+    ): void {
+        $this->writeAProjectForPhp7(
+            '7.4',
+            "class match\n{\n}\n\n"
+                . "final class A extends match\n{\n    public static function f()$return_type\n    {\n        return 1;\n"
+                . "    }\n}\n\nfinal class B\n{\n}\n",
+        );
+
+        // the cache of the runtime PHP version, where match is a keyword, has no class A
+        self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-progress', '--php-version=' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        )->run();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $refactor ? $this->psalmRefactor : $this->psalter, '--no-progress', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString($expected, (string) file_get_contents(self::$tmpDir . '/src/A.php'));
+    }
+
+    /**
+     * @return iterable<string, array{bool, list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsThatAlterCode(): iterable
+    {
+        yield 'psalter' => [false, ['--issues=MissingReturnType'], '', 'public static function f(): int'];
+        yield 'psalm-refactor' => [
+            true,
+            ['--move', 'App\A::f', '--into', 'App\B'],
+            ': int',
+            "final class B\n{\n\n    public static function f(): int",
+        ];
+    }
+
+    /**
+     * Writes src/A.php, which parses only for PHP 7: match is a keyword since PHP 8.0. Without $php_version, the
+     * project is for PHP 7.1, the require.php of its composer.json
+     */
+    private function writeAProjectForPhp7(?string $php_version, string $declarations): void
+    {
+        $this->runPsalmInit(null, $php_version);
+        $psalm_xml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm runTaintAnalysis="false"', $psalm_xml),
+        );
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/src/A.php', "<?php\n\nnamespace App;\n\n" . $declarations);
+    }
+
+    private function assertFMovedIntoBWithItsCall(): void
+    {
+        $contents = (string) file_get_contents(self::$tmpDir . '/src/A.php');
+
+        $this->assertSame(1, substr_count($contents, 'function f()'), $contents);
+        $this->assertGreaterThan(
+            (int) strpos($contents, 'final class B'),
+            (int) strpos($contents, 'function f()'),
+            $contents,
+        );
+        $this->assertStringContainsString('return match(B::f());', $contents);
     }
 }
