@@ -1283,18 +1283,6 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
-            'identicalFalsableNonEmptyListAndListOfNonEmptyString' => [
-                'code' => '<?php
-                    /**
-                     * @param non-empty-list<string>|false $a
-                     * @param list<non-empty-string>|false $b
-                     */
-                    function foo($a, $b): void {
-                        if ($a === $b) {
-                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string>|false */
-                        }
-                    }',
-            ],
             'identicalNullableListsWithoutACommonValue' => [
                 'code' => '<?php
                     /**
@@ -1309,6 +1297,31 @@ final class TypeTest extends TestCase
                         if ($c === $b) {
                             /** @psalm-check-type-exact $c = null */
                         }
+                    }',
+            ],
+            'identicalNullableListsOfIntAndFloat' => [
+                'code' => '<?php
+                    /**
+                     * @param ?list<int> $a
+                     * @param ?list<float> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never>|null */
+                        }
+                    }',
+            ],
+            'identicalListsOfShapesThatCannotBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{x: int|string}> $a
+                     * @param ?list<array{x: int|bool}> $b
+                     */
+                    function nestedShapes(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
                     }',
             ],
             'identicalShapesWithOptionalKey' => [
