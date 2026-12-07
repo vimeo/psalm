@@ -1444,6 +1444,53 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // the lower bound is in what the call gives a by-reference argument and a closure's parameters
+            'paramOutJoinsLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @param T $v
+                     * @param-out T $v
+                     */
+                    function fill(mixed &$v): void { $v = new Cat(); }
+                    $x = 1;
+                    fill($x);',
+                'assertions' => [
+                    '$x===' => '1|Cat',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamJoinsLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @param T $v
+                     * @param callable(T): void $cb
+                     */
+                    function each(mixed $v, callable $cb): void { $cb(new Cat()); }
+                    each(1, function ($v): void {
+                        /** @psalm-check-type-exact $v = 1|Cat */
+                        echo 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callbackOfLowerBoundForSubtypeValue' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @param T $v
+                     * @param callable(T): void $cb
+                     */
+                    function each(mixed $v, callable $cb): void { $cb(new Cat()); }
+                    each(new Kitten(), function (Cat $c): void {});
+                    each(new Kitten(), function (mixed $c): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
 
             // construction
             'holderOfInt' => [
@@ -2016,6 +2063,21 @@ final class TemplateLowerBoundTest extends TestCase
                         $b->v->purr();
                     }',
                 'error_message' => 'Cat::purr does not exist',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodCallbackBelowLowerBound' => [
+                'code' => self::ANIMALS . '
+                    final class Each {
+                        /**
+                         * @template T super Cat
+                         * @param T $v
+                         * @param callable(T): void $cb
+                         */
+                        public function each(mixed $v, callable $cb): void { $cb(new Cat()); }
+                    }
+                    (new Each())->each(1, function (int $i): void {});',
+                'error_message' => 'expects callable[impure](1|Cat):void, but Closure[pure](int):void provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

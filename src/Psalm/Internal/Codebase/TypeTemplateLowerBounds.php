@@ -14,6 +14,8 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
@@ -40,6 +42,7 @@ use function array_keys;
 use function array_search;
 use function in_array;
 use function reset;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -381,8 +384,18 @@ final class TypeTemplateLowerBounds
             return $default_applies ? null : $lower_bound;
         }
 
-        $inferred = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($argument_bounds, $codebase);
+        return self::join(
+            $codebase,
+            TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($argument_bounds, $codebase),
+            $lower_bound,
+        );
+    }
 
+    /**
+     * The join of what the arguments give a template and its lower bound: both, unless one contains the other
+     */
+    public static function join(Codebase $codebase, Union $inferred, Union $lower_bound): Union
+    {
         // a type variable the lower bound stands for (of a class created without type arguments) is compared only by
         // taking a bound, which these comparisons do not record: the join keeps both
         if (!array_any(
@@ -399,6 +412,50 @@ final class TypeTemplateLowerBounds
         }
 
         return Type::combineUnionTypes($inferred, $lower_bound, $codebase);
+    }
+
+    /**
+     * The template result with the lower bound of each template of the called function-like joined into what the
+     * arguments gave it so far, for the types the arguments get from the call before it is checked: a closure's
+     * parameters, and what a by-reference parameter is left as (`@param-out T`). A template an invariant argument pins
+     * is left as it is. The template result is returned unchanged when no template has a lower bound.
+     */
+    public static function withLowerBounds(Codebase $codebase, TemplateResult $template_result): TemplateResult
+    {
+        if ($codebase->type_template_lower_bounds->isEmpty()) {
+            return $template_result;
+        }
+
+        $joined = null;
+
+        foreach ($template_result->lower_bounds as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $bounds) {
+                $lower_bound = str_starts_with($defining_id, 'fn-')
+                    ? $codebase->type_template_lower_bounds->get($defining_id, $template_name)
+                    : null;
+
+                if ($lower_bound === null
+                    || array_any(
+                        $bounds,
+                        static fn(TemplateBound $bound): bool => $bound->equality_bound_classlike !== null
+                            || $bound->from_constraint_fallback,
+                    )
+                ) {
+                    continue;
+                }
+
+                $joined ??= clone $template_result;
+                $joined->lower_bounds[$template_name][$defining_id] = [new TemplateBound(self::join(
+                    $codebase,
+                    TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase),
+                    $lower_bound->hasTemplate()
+                        ? TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase)
+                        : $lower_bound,
+                ))];
+            }
+        }
+
+        return $joined ?? $template_result;
     }
 
     /**
