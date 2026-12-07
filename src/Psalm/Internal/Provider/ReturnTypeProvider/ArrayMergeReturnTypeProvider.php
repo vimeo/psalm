@@ -258,7 +258,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 continue;
                             }
 
-                            if (isset($unpacked_type_part->class_strings[$key])) {
+                            if (is_string($key) && isset($unpacked_type_part->class_strings[$key])) {
                                 $class_strings[$key] = true;
                             }
 
@@ -402,6 +402,19 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             );
 
             return new Union([$objectlike]);
+        }
+
+        // a shape too big to keep goes into the generic array
+        if ($generic_properties) {
+            $shape = TKeyedArray::make($generic_properties, $class_strings ?: null);
+            [$shape_key_type, $shape_value_type] = $shape instanceof TKeyedArray
+                ? [$shape->getGenericKeyType(), $shape->getGenericValueType()]
+                : $shape->type_params;
+            $inner_key_types = array_merge($inner_key_types, array_values($shape_key_type->getAtomicTypes()));
+            $inner_value_types = array_merge($inner_value_types, array_values($shape_value_type->getAtomicTypes()));
+
+            $inner_key_type = TypeCombiner::combine($inner_key_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
         }
 
         if ($all_empty) {
