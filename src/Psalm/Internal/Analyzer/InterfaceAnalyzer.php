@@ -76,10 +76,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         $class_context = new Context($fq_interface_name);
 
-        if ($global_context) {
-            $class_context->phantom_classes = $global_context->phantom_classes;
-            $class_context->negated_phantom_classes = $global_context->negated_phantom_classes;
-        }
+        $this->inheritPhantomClasses($global_context, $class_context);
 
         if ($this->class->extends) {
             foreach ($this->class->extends as $extended_interface) {

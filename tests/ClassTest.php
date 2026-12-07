@@ -1524,6 +1524,40 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'methodCallOnAClassAFileLevelClassExistsNamesKeepsItsReturnType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface TranslatorInterface {
+                        public function trans(string $id): string;
+                    }
+
+                    class_exists(TranslatorInterface::class);
+
+                    final class Ext {
+                        public function __construct(private TranslatorInterface $translator) {}
+
+                        public function trans(string $m): string {
+                            return $this->translator->trans($m);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOfAClassAfterAReturnGuardUsesTheMissingClass' => [
+                'code' => '<?php
+                    if (!class_exists(\\Missing\\Dep::class)) {
+                        return;
+                    }
+
+                    final class UsesDep {
+                        public function make(): void {
+                            \\Missing\\Dep::create();
+                            new \\Missing\\Dep();
+                        }
+                    }',
+            ],
             'classImplementingAMissingInterfaceAfterAReturnOfTheFileInANamespace' => [
                 'code' => '<?php
                     namespace App;

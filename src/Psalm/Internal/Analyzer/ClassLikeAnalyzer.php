@@ -451,6 +451,32 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Passes the classes an existence check of the file vouches for on to the context of a class-like declared in
+     * it, but only those the codebase doesn't have: a check of one it has (`class_exists(Foo::class);` to preload
+     * it) must not make calls on it mixed
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    protected function inheritPhantomClasses(?Context $global_context, Context $class_context): void
+    {
+        if (!$global_context) {
+            return;
+        }
+
+        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
+
+        foreach ($global_context->phantom_classes as $class_name => $_) {
+            if (!$classlike_storage_provider->has($class_name)) {
+                $class_context->phantom_classes[$class_name] = true;
+
+                if (isset($global_context->negated_phantom_classes[$class_name])) {
+                    $class_context->negated_phantom_classes[$class_name] = true;
+                }
+            }
+        }
+    }
+
+    /**
      * Reports a class-like named after a keyword PHP adds
      *
      * @param array<array-key, string> $suppressed_issues
