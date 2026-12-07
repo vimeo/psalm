@@ -290,6 +290,17 @@ final class ValueTest extends TestCase
                         if ($v == $s) {
                             /** @psalm-check-type-exact $s = string */
                         }
+                    }
+
+                    /**
+                     * @template T of array<string, int|list<int>>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function intOrList($a, $v, string $s): void {
+                        if ($v == $s) {
+                            /** @psalm-check-type-exact $s = numeric-string */
+                        }
                     }',
             ],
             'strictEqualityWithAStringDropsAStringableObject' => [
