@@ -1692,6 +1692,24 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'overrideOfConditionalReturnHasNoParentTemplate' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @return ($flag is true ? 1 : 0) */
+                        abstract public function f(bool $flag, mixed $x): int;
+                    }
+                    final class Child extends Base {
+                        /**
+                         * @template T super string
+                         * @param T $x
+                         * @return ($flag is true ? 1 : 0)
+                         */
+                        public function f(bool $flag, mixed $x): int { return $flag ? 1 : 0; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'traitOverrideLowerBoundThroughUseBinding' => [
                 'code' => self::ANIMALS . '
                     /** @template T */
@@ -2342,7 +2360,7 @@ final class TemplateLowerBoundTest extends TestCase
                          */
                         public function run(callable $f): void { $f(new Cat()); }
                     }',
-                'error_message' => 'which is not within the lower bound never of the corresponding template of parent method',
+                'error_message' => 'but the corresponding template of parent method Runner::run has no lower bound',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

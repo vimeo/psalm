@@ -404,7 +404,7 @@ final class MethodComparator
 
     /**
      * An override may lower or drop the lower bound of a method template (`@template U super Cat`), but not raise it
-     * or add one (a template without one has the lower bound `never`): wherever the template appears, the override
+     * or add one: wherever the template appears, the override
      * must take each type the parent method's template may be. The templates of the two methods correspond by
      * position; one the parent method lacks is not compared. The lower bounds may name the templates of the classes
      * declaring the methods, which the implementer's class (the one using a trait) binds.
@@ -436,15 +436,22 @@ final class MethodComparator
 
             return $type;
         };
+        // the templates written in the docblocks, not those a conditional return type generates, by position
         $guide_templates = [];
 
         foreach ($guide_method_storage->template_types ?? [] as $template_name => $type_map) {
-            $guide_templates[] = [$template_name, array_key_first($type_map)];
+            if (!str_starts_with($template_name, 'TGeneratedFromParam')) {
+                $guide_templates[] = [$template_name, array_key_first($type_map)];
+            }
         }
 
         $offset = 0;
 
         foreach ($implementer_method_storage->template_types ?? [] as $template_name => $type_map) {
+            if (str_starts_with($template_name, 'TGeneratedFromParam')) {
+                continue;
+            }
+
             $guide_template = $guide_templates[$offset++] ?? null;
             $lower_bound = $codebase->type_template_lower_bounds->get(array_key_first($type_map), $template_name);
 
@@ -453,23 +460,29 @@ final class MethodComparator
             }
 
             $lower_bound = $bind($implementer_class_name, $lower_bound);
-            $guide_lower_bound = $bind(
-                $guide_classlike_storage->name,
-                $codebase->type_template_lower_bounds->get($guide_template[1], $guide_template[0]) ?? Type::getNever(),
-            );
+            $guide_lower_bound = $codebase->type_template_lower_bounds->get($guide_template[1], $guide_template[0]);
 
-            if (!LowerBoundProof::isContainedBy($codebase, $lower_bound, $guide_lower_bound)) {
-                IssueBuffer::maybeAdd(
-                    new MethodSignatureMismatch(
-                        'Template ' . $template_name . ' of method ' . $cased_implementer_method_id
-                            . ' has the lower bound ' . $lower_bound->getId() . ', which is not within the lower bound '
-                            . $guide_lower_bound->getId() . ' of the corresponding template of parent method '
-                            . $cased_guide_method_id,
-                        $code_location,
-                    ),
-                    $suppressed_issues + $implementer_scope_storage->suppressed_issues,
-                );
+            if ($guide_lower_bound !== null) {
+                $guide_lower_bound = $bind($guide_classlike_storage->name, $guide_lower_bound);
+
+                if (LowerBoundProof::isContainedBy($codebase, $lower_bound, $guide_lower_bound)) {
+                    continue;
+                }
             }
+
+            IssueBuffer::maybeAdd(
+                new MethodSignatureMismatch(
+                    'Template ' . $template_name . ' of method ' . $cased_implementer_method_id
+                        . ' has the lower bound ' . $lower_bound->getId() . ', '
+                        . ($guide_lower_bound === null
+                            ? 'but the corresponding template of parent method ' . $cased_guide_method_id
+                                . ' has no lower bound'
+                            : 'which is not within the lower bound ' . $guide_lower_bound->getId()
+                                . ' of the corresponding template of parent method ' . $cased_guide_method_id),
+                    $code_location,
+                ),
+                $suppressed_issues + $implementer_scope_storage->suppressed_issues,
+            );
         }
     }
 
