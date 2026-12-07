@@ -152,7 +152,11 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
 
         $array_atomic_type = $array_type->getSingleAtomic();
 
-        if (!$array_atomic_type instanceof TKeyedArray || $array_atomic_type->fallback_params !== null) {
+        // only the keys of a list tell the order of the pieces: a shape keeps no order (`ksort()`, merged branches)
+        if (!$array_atomic_type instanceof TKeyedArray
+            || !$array_atomic_type->is_list
+            || $array_atomic_type->fallback_params !== null
+        ) {
             return null;
         }
 

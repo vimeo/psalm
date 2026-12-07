@@ -3274,6 +3274,38 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'non-falsy-string',
                 ],
             ],
+            'implodeOfAShapeThatIsNotAListIsNotOneLiteral' => [
+                'code' => '<?php
+                    $name = rand(0, 1)
+                        ? ["last" => "Doe", "first" => "John"]
+                        : ["first" => "John", "last" => "Doe"];
+                    $full_name = implode(" ", $name);
+
+                    $params = ["page" => "2", "filter" => "new"];
+                    ksort($params);
+                    $key = implode("-", $params);
+
+                    $list = implode(",", ["x", "y"]);',
+                'assertions' => [
+                    '$full_name===' => 'non-empty-literal-string',
+                    '$key===' => 'non-empty-literal-string',
+                    '$list===' => '\'x,y\'',
+                ],
+            ],
+            'implodeOfASortedShapeMayBeAnyOrderOfItsPieces' => [
+                'code' => '<?php
+                    function cacheKey(): string {
+                        $params = ["page" => "2", "filter" => "new"];
+                        ksort($params);
+
+                        $key = implode("-", $params);
+                        if ($key === "new-2") {
+                            return "sorted";
+                        }
+
+                        return $key;
+                    }',
+            ],
             'implodeNonFalsyPieceOrSeparator' => [
                 'code' => '<?php
                     /** @return non-falsy-string */
