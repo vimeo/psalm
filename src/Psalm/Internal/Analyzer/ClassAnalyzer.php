@@ -234,6 +234,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $class_context = null,
         ?Context $global_context = null,
     ): void {
+        $class_context ??= $this->createClassLikeContext($global_context);
+
         // an anonymous class using a trait whose method creates it again is analysed while it already is
         if (!$this->class instanceof PhpParser\Node\Stmt\Class_ || $this->class->name !== null) {
             $this->analyzeClass($class_context, $global_context);
@@ -288,7 +290,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     private function analyzeClass(
-        ?Context $class_context,
+        Context $class_context,
         ?Context $global_context,
     ): void {
         $class = $this->class;
@@ -297,7 +299,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             throw new LogicException('Something went badly wrong');
         }
 
-        $fq_class_name = $class_context && $class_context->self ? $class_context->self : $this->fq_class_name;
+        $fq_class_name = $class_context->self ?? $this->fq_class_name;
 
         $storage = $this->storage;
 
@@ -377,13 +379,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         self::reportDocblockIssues($this, $storage, $storage->suppressed_issues + $this->getSuppressedIssues());
 
         $parent_fq_class_name = $this->parent_fq_class_name;
-
-        if (!$class_context) {
-            $class_context = new Context($this->fq_class_name);
-            $class_context->parent = $parent_fq_class_name;
-
-            $this->inheritPhantomClasses($global_context, $class_context);
-        }
 
         if ($class instanceof PhpParser\Node\Stmt\Class_ && $class->extends && $parent_fq_class_name) {
             $this->checkParentClass(

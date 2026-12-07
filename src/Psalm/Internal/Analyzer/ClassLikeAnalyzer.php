@@ -452,16 +452,19 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Passes the classes an existence check of the file vouches for on to the context of a class-like declared in
-     * it, but only those the codebase doesn't have: a check of one it has (`class_exists(Foo::class);` to preload
+     * A new context of the class-like. It inherits the classes an existence check of the file vouches
+     * for, but only those the codebase doesn't have: a check of one it has (`class_exists(Foo::class);` to preload
      * it) must not make calls on it mixed
      *
-     * @psalm-capabilities read-props|write-props
+     * @psalm-capabilities read-props
      */
-    protected function inheritPhantomClasses(?Context $global_context, Context $class_context): void
+    protected function createClassLikeContext(?Context $global_context): Context
     {
+        $class_context = new Context($this->fq_class_name);
+        $class_context->parent = $this->parent_fq_class_name;
+
         if (!$global_context) {
-            return;
+            return $class_context;
         }
 
         $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
@@ -475,6 +478,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 }
             }
         }
+
+        return $class_context;
     }
 
     /**
