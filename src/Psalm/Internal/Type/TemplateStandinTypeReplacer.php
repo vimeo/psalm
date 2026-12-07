@@ -1312,13 +1312,17 @@ final class TemplateStandinTypeReplacer
             }
         }
 
-        if ($base_type instanceof TCallable) {
-            $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
-                $codebase,
-                $atomic_input_type,
-                null,
-                $statements_analyzer,
-            );
+        if ($base_type instanceof TCallable
+            || ($base_type instanceof TCallableObject && $base_type->callable !== null)
+        ) {
+            $matching_atomic_type = $atomic_input_type instanceof TCallableObject
+                ? $atomic_input_type->callable
+                : CallableTypeComparator::getCallableFromAtomic(
+                    $codebase,
+                    $atomic_input_type,
+                    null,
+                    $statements_analyzer,
+                );
 
             if ($matching_atomic_type) {
                 $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
