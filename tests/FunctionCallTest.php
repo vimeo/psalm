@@ -993,6 +993,91 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['DeprecatedConstant'],
                 'php_version' => '8.0',
             ],
+            'filterVarSanitizeNumberKeepsOnlyAnIntANumber' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric-string $numeric */
+                    function f(string $s, int $i, float $f, string $numeric, mixed $m): void {
+                        $string = filter_var($s, FILTER_SANITIZE_NUMBER_INT);
+                        $int = filter_var($i, FILTER_SANITIZE_NUMBER_INT);
+                        $float = filter_var($f, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                        $numeric_int = filter_var($numeric, FILTER_SANITIZE_NUMBER_INT);
+                        $mixed = filter_var($m, FILTER_SANITIZE_NUMBER_INT);
+                        $all_of_a_numeric = filter_var(
+                            $numeric,
+                            FILTER_SANITIZE_NUMBER_FLOAT,
+                            FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_SCIENTIFIC,
+                        );
+                        $all_of_a_float = filter_var(
+                            $f,
+                            FILTER_SANITIZE_NUMBER_FLOAT,
+                            FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_SCIENTIFIC,
+                        );
+
+                        /** @psalm-check-type-exact $string = string */
+                        /** @psalm-check-type-exact $int = numeric-string */
+                        /** @psalm-check-type-exact $float = string */
+                        /** @psalm-check-type-exact $numeric_int = non-empty-string */
+                        /** @psalm-check-type-exact $mixed = false|string */
+                        /** @psalm-check-type-exact $all_of_a_numeric = numeric-string */
+                        /** @psalm-check-type-exact $all_of_a_float = ''|numeric-string */
+                    }
+
+                    function digits(string $phone): int {
+                        $clean = filter_var($phone, FILTER_SANITIZE_NUMBER_INT);
+                        if ($clean === '') {
+                            return 0;
+                        }
+
+                        if (!is_numeric($clean)) {
+                            throw new InvalidArgumentException('not a number: ' . $clean);
+                        }
+
+                        return (int) $clean;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarSanitizeNumberOfALiteralUsesTheFlags' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $fraction = filter_var('1.5', FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $thousands = filter_var('1,500', FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $int = filter_var('1.5', FILTER_SANITIZE_NUMBER_INT);
+                    $forced = filter_var('1.5', FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION | FILTER_FORCE_ARRAY);
+
+                    /** @psalm-check-type-exact $fraction = '1.5' */
+                    /** @psalm-check-type-exact $thousands = '1,500' */
+                    /** @psalm-check-type-exact $int = '15' */
+                    /** @psalm-check-type-exact $forced = list{'1.5'} */
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarSanitizeFullSpecialCharsMayEmptyAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-string $s
+                     * @param numeric-string $numeric
+                     */
+                    function f(string $s, string $numeric): void {
+                        $full = filter_var($s, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $full_numeric = filter_var($numeric, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $special = filter_var($s, FILTER_SANITIZE_SPECIAL_CHARS);
+
+                        /** @psalm-check-type-exact $full = string */
+                        /** @psalm-check-type-exact $full_numeric = numeric-string */
+                        /** @psalm-check-type-exact $special = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classExistsComparedWithTrueGuardsTheRightOperandOfAnd' => [
                 'code' => '<?php
                     function check(): bool {
@@ -5773,6 +5858,19 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'filterVarSanitizeNumberOfAStringIsNotANumericString' => [
+                'code' => '<?php
+                    /** @param numeric-string $n */
+                    function takesNumeric(string $n): void {}
+
+                    function pass(string $s): void {
+                        $clean = filter_var($s, FILTER_SANITIZE_NUMBER_INT);
+                        if ($clean !== "") {
+                            takesNumeric($clean);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'falseArgumentMessageNamesTheFalseValue' => [
                 'code' => '<?php
