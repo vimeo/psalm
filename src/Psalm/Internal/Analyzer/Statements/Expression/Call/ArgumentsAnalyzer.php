@@ -1666,7 +1666,6 @@ final class ArgumentsAnalyzer
                     )
                         && !$bound_comparison->type_variable_lower_bounds
                         && !$bound_comparison->type_variable_upper_bounds)
-                    || $bound_comparison->type_coerced
                 ) {
                     $param_class_generic_params[$template_name][$class] = $lower_bound_type;
                 }

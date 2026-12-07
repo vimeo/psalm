@@ -3984,6 +3984,74 @@ final class ConditionalReturnTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'methodArgumentOfAParamTheConditionalReturnTypeReadsIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ObjectType {}
+
+                    final class Type {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string ? ObjectType<T> : null)
+                         */
+                        public function object(?string $className = null): ?ObjectType {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key, Type $t): void {
+                        $t->object($key);
+                    }',
+                'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type array-key'
+                    . ' provided',
+            ],
+            'staticMethodArgumentOfAParamTheConditionalReturnTypeReadsIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ObjectType {}
+
+                    final class Type {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string ? ObjectType<T> : null)
+                         */
+                        public static function object(?string $className = null): ?ObjectType {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): void {
+                        Type::object($key);
+                    }',
+                'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type array-key'
+                    . ' provided',
+            ],
+            'methodArgumentOfAParamTheConditionalReturnTypeReadsIsComparedWithTheWholeParamType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ObjectType {}
+
+                    final class Type {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string ? ObjectType<T> : null)
+                         */
+                        public function object(?string $className = null): ?ObjectType {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function f(string $s, Type $t): void {
+                        $t->object($s);
+                    }',
+                'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type string'
+                    . ' provided',
+            ],
             'conditionalElseBranchKeepsABoundMemberContainedOnlyByAStringCast' => [
                 'code' => '<?php
                     /** @template T of int */

@@ -6576,6 +6576,25 @@ final class FunctionTemplateTest extends TestCase
                     (new Garage)->find(Countable::class);',
                 'error_message' => 'InvalidArgument',
             ],
+            'methodTemplateRejectsAnArgumentWiderThanItsBound' => [
+                'code' => '<?php
+                    final class Ints {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         * @return T
+                         */
+                        public function get($x) {
+                            return $x;
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): void {
+                        (new Ints)->get($key);
+                    }',
+                'error_message' => 'Argument 1 of Ints::get expects int, but parent type array-key provided',
+            ],
             'methodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
                 'code' => '<?php
                     /** @template T */
