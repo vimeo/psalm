@@ -1504,6 +1504,40 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // a callable given to a higher-order function infers its templates with their lower bounds
+            'higherOrderCallableKeepsLowerBound' => [
+                'code' => self::ANIMALS . '
+                    final class OrCat {
+                        /**
+                         * @template T super Cat
+                         * @param T $v
+                         * @return T
+                         */
+                        public static function orCat(mixed $v): mixed { return new Cat(); }
+                    }
+                    /** @template T */
+                    final class Lst {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                        /**
+                         * @template B
+                         * @param callable(T): B $f
+                         * @return Lst<B>
+                         */
+                        public function map(callable $f): Lst { return new Lst(array_map($f, $this->items)); }
+                    }
+                    $l = new Lst([1, 2]);
+                    $a = $l->map("OrCat::orCat");
+                    $b = $l->map(OrCat::orCat(...));
+                    $c = array_map(OrCat::orCat(...), [1, 2]);',
+                'assertions' => [
+                    '$a===' => 'Lst<1|2|Cat>',
+                    '$b===' => 'Lst<1|2|Cat>',
+                    '$c===' => 'list{mixed, mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // the lower bound is in what the call gives a by-reference argument and a closure's parameters
             'paramOutJoinsLowerBound' => [
                 'code' => self::ANIMALS . '
