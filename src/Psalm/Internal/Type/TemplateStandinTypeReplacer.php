@@ -57,6 +57,7 @@ use function array_map;
 use function array_search;
 use function array_slice;
 use function array_values;
+use function assert;
 use function count;
 use function in_array;
 use function reset;
@@ -2407,6 +2408,8 @@ final class TemplateStandinTypeReplacer
             $shape->is_list,
             $shape->from_docblock,
         );
+        // make() only gives a TArray for a lone `never`, which has no `static` to replace
+        assert($replaced instanceof TKeyedArray);
         $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
 
         if ($shape->disjoint_shapes !== null) {
