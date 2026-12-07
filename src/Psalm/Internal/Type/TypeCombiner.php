@@ -1822,7 +1822,7 @@ final class TypeCombiner
         $result_keys = [];
         foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
             if ($object_atomic_type instanceof TNamedObject) {
-                $kind_key = $object_atomic_type->value;
+                $kind_key = self::getClassStringBoundKey($object_atomic_type);
             } elseif ($object_atomic_type instanceof TObject) {
                 $kind_key = 'object';
             } else {
@@ -1876,6 +1876,17 @@ final class TypeCombiner
     private static function getFirstClassOfBound(string $key): string
     {
         return explode('&', $key, 2)[0];
+    }
+
+    /**
+     * The key of a class-string bound in TypeCombination::$class_string_types and $class_string_kinds: the class, or
+     * the whole intersection
+     *
+     * @psalm-mutation-free
+     */
+    private static function getClassStringBoundKey(TNamedObject $bound): string
+    {
+        return $bound->extra_types === [] ? $bound->value : $bound->getKey();
     }
 
     /**
@@ -1938,7 +1949,7 @@ final class TypeCombiner
         if ($type instanceof TTemplateParamClass) {
             $combination->value_types[$type_key] = $type;
         } elseif ($type instanceof TClassString) {
-            $kind_key = $type->as_type ? $type->as : 'object';
+            $kind_key = $type->as_type ? self::getClassStringBoundKey($type->as_type) : 'object';
 
             // only non-plain kinds are recorded; an absent key is a plain class-string
             if (!$type->is_interface && !$type->is_enum) {
@@ -1971,7 +1982,7 @@ final class TypeCombiner
                 );
             } else {
                 // intersections that differ in their other types are kept apart
-                $combination->class_string_types[$type->as_type->getKey()] = $type->as_type;
+                $combination->class_string_types[$kind_key] = $type->as_type;
             }
         } elseif ($type instanceof TLiteralString) {
             $string_type = $combination->value_types['string'] ?? null;

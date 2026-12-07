@@ -568,6 +568,45 @@ final class ClassLikeStringTest extends TestCase
                     '$h===' => 'class-string<A>',
                 ],
             ],
+            'enumStringsOfIntersectionsSharingTheirFirstClassKeepTheirKind' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    enum E: string implements I, J {
+                        case A = "a";
+                    }
+
+                    /** @return enum-string<E&I> */
+                    function i(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return enum-string<E&J> */
+                    function j(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<E&J> */
+                    function cj(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<E> */
+                    function ce(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $d = rand(0, 1) ? i() : j();
+                    $g = rand(0, 1) ? i() : cj();
+                    $h = rand(0, 1) ? i() : ce();',
+                'assertions' => [
+                    '$d===' => 'enum-string<E&I>|enum-string<E&J>',
+                    '$g===' => 'class-string<E&J>|enum-string<E&I>',
+                    '$h===' => 'class-string<E>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getClassCombinedWithOtherStringsIsNonFalsy' => [
                 'code' => '<?php
                     interface Shape {}
