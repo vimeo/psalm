@@ -1512,6 +1512,7 @@ final class PreloaderList {
         \Psalm\Issue\RedundantFunctionCall::class,
         \Psalm\Issue\RedundantFunctionCallGivenDocblockType::class,
         \Psalm\Issue\RedundantIdentityWithTrue::class,
+        \Psalm\Issue\RedundantNullsafeOperator::class,
         \Psalm\Issue\RedundantPropertyInitializationCheck::class,
         \Psalm\Issue\ReferenceConstraintViolation::class,
         \Psalm\Issue\ReferenceReusedFromConfusingScope::class,

@@ -162,7 +162,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         foreach ([...$storage->parent_classes, ...$storage->class_implements] as $ancestor) {
-            $inherited = $codebase->classlikes->getStorageFor($ancestor)?->properties[$property_name] ?? null;
+            $inherited = $codebase->classlikes->getStorageFor($ancestor)->properties[$property_name] ?? null;
 
             if ($inherited !== null && $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
                 return true;

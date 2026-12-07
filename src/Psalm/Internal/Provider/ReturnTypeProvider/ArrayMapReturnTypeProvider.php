@@ -112,7 +112,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // without a callback, it returns the elements of the arrays
             $array_nodes = [];
             foreach ($call_args as $call_arg) {
-                $array_nodes += $statements_source->node_data->getType($call_arg->value)?->parent_nodes ?? [];
+                $array_nodes += $statements_source->node_data->getType($call_arg->value)->parent_nodes ?? [];
             }
 
             $call_arg_types = [];
@@ -700,8 +700,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             : null;
 
         return implode(':', [
-            $function_location?->raw_file_start ?? $callback->getStartFilePos(),
-            $function_location?->raw_file_end ?? $array->getEndFilePos(),
+            $function_location->raw_file_start ?? $callback->getStartFilePos(),
+            $function_location->raw_file_end ?? $array->getEndFilePos(),
             $callback->getStartFilePos(),
             $array->getEndFilePos(),
             // no variable of the body of a loop: one of a call of the closure isn't seen by the next one

@@ -356,7 +356,7 @@ final class ExpressionScanner
             }
 
             foreach ($callee_ids as $callee_id) {
-                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name?->name ?? $offset];
+                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name->name ?? $offset];
             }
         }
     }

@@ -150,7 +150,7 @@ final class ClassLikeStorageProvider
                         // a single process keeps what it scanned before (a worker may have rescanned that file),
                         // then the declaration in the smaller path: it takes its files in path order
                         $earlier_storage = $earlier[$k] ?? null;
-                        $earlier_location = $earlier_storage?->location ?? $earlier_storage?->stmt_location;
+                        $earlier_location = $earlier_storage->location ?? $earlier_storage?->stmt_location;
                         $new_is_kept = $duplicate_location->file_path !== $earlier_location?->file_path
                             && strcmp($location->file_path, $duplicate_location->file_path) < 0;
                     }

@@ -1650,7 +1650,7 @@ abstract class CallAnalyzer
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
         // `self` in the assertions of a method of a trait is the class using the trait, where it appears
-        $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name
+        $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
             ?? $class_storage->name;
 
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);

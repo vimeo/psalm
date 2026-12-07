@@ -157,7 +157,7 @@ final class DynamicPropertyTaints
                     '__get',
                     $name_args,
                     $context,
-                )?->parent_nodes ?? [];
+                )->parent_nodes ?? [];
             }
         }
 
