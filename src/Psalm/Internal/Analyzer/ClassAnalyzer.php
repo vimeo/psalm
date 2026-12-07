@@ -2966,17 +2966,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $fq_interface_name_lc = strtolower($fq_interface_name);
 
-            $codebase->analyzer->addNodeReference(
-                $this->getFilePath(),
-                $interface_name,
-                $codebase->classlikes->interfaceExists($fq_interface_name, null, $class_context)
-                    ? $fq_interface_name
-                    : '*'
-                        . ($interface_name instanceof PhpParser\Node\Name\FullyQualified
-                            ? '\\'
-                            : $this->getNamespace() . '-')
-                        . $interface_name->toString(),
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $this->getFilePath(),
+                    $interface_name,
+                    $codebase->classlikes->interfaceExists($fq_interface_name, null, $class_context)
+                        ? $fq_interface_name
+                        : '*'
+                            . ($interface_name instanceof PhpParser\Node\Name\FullyQualified
+                                ? '\\'
+                                : $this->getNamespace() . '-')
+                            . $interface_name->toString(),
+                );
+            }
 
             $interface_location = new CodeLocation($this, $interface_name);
 

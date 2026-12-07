@@ -1395,6 +1395,7 @@ final class AnalyzedMethodTest extends TestCase
     public function testFileMapsUpdated(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
+        $codebase->store_node_types = true;
 
         $config = $codebase->config;
         $config->throw_exception = false;
