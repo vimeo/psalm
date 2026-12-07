@@ -14,6 +14,7 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function array_diff;
 use function chmod;
 use function count;
 use function dirname;
@@ -28,7 +29,6 @@ use function substr_count;
 use function sys_get_temp_dir;
 use function trim;
 use function uniqid;
-use function var_export;
 
 use const FILE_APPEND;
 use const PHP_BINARY;
@@ -207,10 +207,8 @@ final class CallMapGenerationTest extends TestCase
             self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
             self::assertSame('', self::staleVersions($repository));
             // one image run per version
-            self::assertCount(
-                substr_count((string) file_get_contents($directory . '/docker.log'), "\n"),
-                explode(' ', trim(self::buildDocker($repository, '--versions-plain')->getOutput())),
-            );
+            $versions = explode(' ', trim(self::buildDocker($repository, '--versions-plain')->getOutput()));
+            self::assertCount(substr_count((string) file_get_contents($directory . '/docker.log'), "\n"), $versions);
 
             file_put_contents($directory . '/commands/docker', "#!/bin/sh\nexit 1\n");
             $process = self::generate(
@@ -235,9 +233,9 @@ final class CallMapGenerationTest extends TestCase
             self::assertSame(1, $check->getExitCode());
             self::assertStringContainsString('The reflected callmaps of PHP 8.3 do not match', $check->getErrorOutput());
 
-            $data = require $stamps;
-            unset($data['8.3']);
-            file_put_contents($stamps, '<?php return ' . var_export($data, true) . ';');
+            file_put_contents($stamps, '<?php return [];');
+            $record = self::buildDocker($repository, '--record', ...array_diff($versions, ['8.3']));
+            self::assertSame(0, $record->getExitCode(), $record->getErrorOutput());
             self::assertSame('8.3', self::staleVersions($repository));
             self::assertSame(1, self::buildDocker($repository, '--check')->getExitCode());
             self::assertSame(0, self::buildDocker($repository, '--check', '8.3')->getExitCode());
