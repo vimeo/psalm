@@ -2372,25 +2372,54 @@ final class TemplateStandinTypeReplacer
                     self::replaceStatic($atomic_type->type_params[1], $object),
                 ]);
             } elseif ($atomic_type instanceof TKeyedArray && !$atomic_type->is_callable) {
-                $atomic_type = TKeyedArray::make(
-                    array_map(
-                        static fn(Union $property): Union => self::replaceStatic($property, $object),
-                        $atomic_type->properties,
-                    ),
-                    $atomic_type->class_strings,
-                    $atomic_type->fallback_params === null ? null : [
-                        $atomic_type->fallback_params[0],
-                        self::replaceStatic($atomic_type->fallback_params[1], $object),
-                    ],
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                );
+                $atomic_type = self::replaceStaticInShape($atomic_type, $object);
             }
 
             $atomic_types[] = $atomic_type;
         }
 
         return $type->setTypes($atomic_types);
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function replaceStaticInShape(TKeyedArray $shape, TNamedObject $object): TKeyedArray
+    {
+        $properties = array_map(
+            static fn(Union $property): Union => self::replaceStatic($property, $object),
+            $shape->properties,
+        );
+        $fallback_params = $shape->fallback_params === null ? null : [
+            $shape->fallback_params[0],
+            self::replaceStatic($shape->fallback_params[1], $object),
+        ];
+
+        // rebuilding the shape would lose what its keys don't say, like the shapes it is a union of
+        if ($properties === $shape->properties && $fallback_params === $shape->fallback_params) {
+            return $shape;
+        }
+
+        $replaced = TKeyedArray::make(
+            $properties,
+            $shape->class_strings,
+            $fallback_params,
+            $shape->is_list,
+            $shape->from_docblock,
+        );
+        $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
+
+        if ($shape->disjoint_shapes !== null) {
+            return $replaced->setDisjointShapes(array_map($replace_shape, $shape->disjoint_shapes));
+        }
+
+        if ($shape->disjoint_shapes_beside_empty !== null) {
+            return $replaced->setDisjointShapesBesideEmpty(
+                array_map($replace_shape, $shape->disjoint_shapes_beside_empty),
+            );
+        }
+
+        return $replaced;
     }
 
     /**
