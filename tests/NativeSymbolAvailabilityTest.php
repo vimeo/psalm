@@ -102,6 +102,7 @@ final class NativeSymbolAvailabilityTest extends TestCase
     }
 
     /**
+     * @psalm-pure
      * @return iterable<string, array{string}>
      */
     public static function providerPolyfilledFunctions(): iterable
