@@ -3981,7 +3981,7 @@ final class UnusedVariableTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
             'simpleUnusedVariable' => [
                 'code' => '<?php
