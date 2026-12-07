@@ -92,6 +92,15 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'operandsOfAXorOfNonBoolsAreUsed' => [
+                'code' => '<?php
+                    function exactlyOne(?string $email, ?string $phone): bool {
+                        $one = ($email xor $phone);
+                        return $one;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
