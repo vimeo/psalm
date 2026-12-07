@@ -41,6 +41,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
@@ -211,6 +212,76 @@ final class ArrayAnalyzer
             $item_value_type = null;
         }
 
+        if ($item_key_type) {
+            $has_bad_types = false;
+            $good_types = [];
+
+            foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
+                if ($atomic_key_type instanceof TMixed) {
+                    IssueBuffer::maybeAdd(
+                        new MixedArrayOffset(
+                            'Cannot create mixed offset – expecting array-key',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    $has_bad_types = true;
+                    $good_types[] = new TArrayKey;
+
+                    continue;
+                }
+
+                if (!$atomic_key_type instanceof TString
+                    && !$atomic_key_type instanceof TInt
+                    && !$atomic_key_type instanceof TArrayKey
+                    && !$atomic_key_type instanceof TTemplateParam
+                    && !$atomic_key_type instanceof TTemplateKeyOf
+                    && !(
+                        $atomic_key_type instanceof TObjectWithProperties
+                        && isset($atomic_key_type->methods['__tostring'])
+                    )
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidArrayOffset(
+                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    $has_bad_types = true;
+
+                    if ($atomic_key_type instanceof TFalse) {
+                        $good_types[] = new TLiteralInt(0);
+                    } elseif ($atomic_key_type instanceof TTrue) {
+                        $good_types[] = new TLiteralInt(1);
+                    } elseif ($atomic_key_type instanceof TBool) {
+                        $good_types[] = new TLiteralInt(0);
+                        $good_types[] = new TLiteralInt(1);
+                    } elseif ($atomic_key_type instanceof TLiteralFloat) {
+                        $int = LiteralCast::toInt($atomic_key_type->value);
+                        $good_types[] = $int === null ? new TInt : new TLiteralInt($int);
+                    } elseif ($atomic_key_type instanceof TFloat) {
+                        $good_types[] = new TInt;
+                    } elseif ($atomic_key_type instanceof TNull) {
+                        $good_types[] = Type::getAtomicStringFromLiteral('');
+                    } else {
+                        $good_types[] = new TArrayKey;
+                    }
+
+                    continue;
+                }
+
+                $good_types[] = $atomic_key_type;
+            }
+
+            // the keys PHP makes of the invalid ones
+            if ($has_bad_types) {
+                $item_key_type = TypeCombiner::combine($good_types, $codebase);
+            }
+        }
+
         // if this array looks like an object-like array, let's return that instead
         if (count($array_creation_info->property_types) !== 0) {
             $atomic_type = TKeyedArray::make(
@@ -237,74 +308,6 @@ final class ArrayAnalyzer
             }
 
             return $array_type;
-        }
-
-        if ($item_key_type) {
-            $bad_types = [];
-            $good_types = [];
-
-            foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TMixed) {
-                    IssueBuffer::maybeAdd(
-                        new MixedArrayOffset(
-                            'Cannot create mixed offset – expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $bad_types[] = $atomic_key_type;
-
-                    $good_types[] = new TArrayKey;
-
-
-                    continue;
-                }
-
-                if (!$atomic_key_type instanceof TString
-                    && !$atomic_key_type instanceof TInt
-                    && !$atomic_key_type instanceof TArrayKey
-                    && !$atomic_key_type instanceof TTemplateParam
-                    && !$atomic_key_type instanceof TTemplateKeyOf
-                    && !(
-                        $atomic_key_type instanceof TObjectWithProperties
-                        && isset($atomic_key_type->methods['__tostring'])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArrayOffset(
-                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $bad_types[] = $atomic_key_type;
-
-                    if ($atomic_key_type instanceof TFalse) {
-                        $good_types[] = new TLiteralInt(0);
-                    } elseif ($atomic_key_type instanceof TTrue) {
-                        $good_types[] = new TLiteralInt(1);
-                    } elseif ($atomic_key_type instanceof TBool) {
-                        $good_types[] = new TLiteralInt(0);
-                        $good_types[] = new TLiteralInt(1);
-                    } elseif ($atomic_key_type instanceof TLiteralFloat) {
-                        $int = LiteralCast::toInt($atomic_key_type->value);
-                        $good_types[] = $int === null ? new TInt : new TLiteralInt($int);
-                    } elseif ($atomic_key_type instanceof TFloat) {
-                        $good_types[] = new TInt;
-                    } else {
-                        $good_types[] = new TArrayKey;
-                    }
-                }
-            }
-
-            if ($bad_types && $good_types) {
-                $item_key_type = $item_key_type->getBuilder()->substitute(
-                    TypeCombiner::combine($bad_types, $codebase),
-                    TypeCombiner::combine($good_types, $codebase),
-                )->freeze();
-            }
         }
 
         $array_args = [

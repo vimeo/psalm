@@ -3890,6 +3890,32 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => "list{'OR', 'a', 'b', 'x'}",
                 ],
             ],
+            'invalidKeysNextToKnownKeysAreTheKeysPhpMakesOfThem' => [
+                'code' => '<?php
+                    final class UserId {}
+                    /** @return mixed */
+                    function anything() { return 1; }
+                    function ratio(): float { return 1.5; }
+                    function name(): ?string { return null; }
+                    function flag(): bool { return true; }
+
+                    $scores = ["total" => 0, new UserId() => 1];
+                    $flags = ["enabled" => true, anything() => false];
+                    $ratios = ["unit" => "%", ratio() => "ratio"];
+                    $names = ["id" => 1, name() => "x"];
+                    $flagged = ["id" => 1, flag() => "x"];
+                    $onlyName = [name() => "x"];
+                ',
+                'assertions' => [
+                    '$scores===' => 'array{total: 0, ...<array-key, 1>}',
+                    '$flags===' => 'array{enabled: true, ...<array-key, false>}',
+                    '$ratios===' => "array{unit: '%', ...<int, 'ratio'>}",
+                    '$names===' => "array{id: 1, ...<string, 'x'>}",
+                    '$flagged===' => "array{id: 1, ...<0|1, 'x'>}",
+                    '$onlyName===' => "non-empty-array<string, 'x'>",
+                ],
+                'ignored_issues' => ['InvalidArrayOffset', 'MixedArrayOffset'],
+            ],
             'unpackNonObjectlike' => [
                 'code' => '<?php
                     /** @return list<mixed> */
@@ -4917,6 +4943,33 @@ final class ArrayAssignmentTest extends TestCase
                         return $payload;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'objectKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    final class UserId {}
+
+                    function countScores(UserId $id): int {
+                        $scores = ["total" => 0, $id => 1];
+                        return count($scores);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'mixedKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    /** @param mixed $key */
+                    function countFlags($key): int {
+                        $flags = ["enabled" => true, $key => false];
+                        return count($flags);
+                    }',
+                'error_message' => 'MixedArrayOffset',
+            ],
+            'floatKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    /** @return array<array-key, string> */
+                    function ratios(float $ratio): array {
+                        return ["unit" => "%", $ratio => "ratio"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'invalidArrayOffsetShowsTheFullKeyType' => [
                 'code' => '<?php
