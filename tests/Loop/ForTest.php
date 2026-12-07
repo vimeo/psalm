@@ -1220,17 +1220,34 @@ final class ForTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
-            'forVarNotAssignedBeforeContinue' => [
+            'postExpressionReadingAVariableUnsetAfterAContinueOfAnInnerLoopIsPossiblyUndefined' => [
                 'code' => '<?php
-                    function f(): int {
-                        for ($i = 0; $i < 10; $i++) {
-                            if (rand(0, 1)) {
-                                continue;
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = "a";
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    continue 2;
+                                }
                             }
-                            $z = 2;
+                            unset($x);
                         }
-
-                        return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueOfASwitchIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $k): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = "a";
+                            switch ($k) {
+                                case 1:
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                            unset($x);
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
@@ -1258,6 +1275,20 @@ final class ForTest extends TestCase
                             unset($x);
                             continue;
                         }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'forVarNotAssignedBeforeContinue' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 10; $i++) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            $z = 2;
+                        }
+
+                        return $z;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

@@ -3678,6 +3678,41 @@ final class ForeachTest extends TestCase
 
                     echo $car;',
             ],
+            'foreachValueVariableHoldsItsValueAtABreakAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function search(array $list): void {
+                        foreach ($list as $s) {
+                            if ($s > 5) {
+                                break;
+                            }
+                        }
+                        if ($s > 5) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'variableReassignedByAForeachWhoseBodyAlwaysReturnsKeepsItsValue' => [
+                'code' => '<?php
+                    final class XA {
+                        /** @return list<XB> */
+                        public function query(): array {
+                            return [new XB];
+                        }
+                    }
+                    final class XB {}
+
+                    function plain(): ?string {
+                        $var = new XA();
+                        foreach ($var->query() as $var) {
+                            return "x";
+                        }
+                        foreach ($var->query() as $var) {
+                            return "y";
+                        }
+                        return null;
+                    }',
+            ],
             'incrementInsideAnAssignmentInLoopIsNotFoldedLikeALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4405,41 +4440,6 @@ final class ForeachTest extends TestCase
                             $k = $k + 1;
                             takesTwo($k);
                         }
-                    }',
-            ],
-            'foreachValueVariableHoldsItsValueAtABreakAfterTheLoop' => [
-                'code' => '<?php
-                    /** @param non-empty-list<int> $list */
-                    function search(array $list): void {
-                        foreach ($list as $s) {
-                            if ($s > 5) {
-                                break;
-                            }
-                        }
-                        if ($s > 5) {
-                            echo "found";
-                        }
-                    }',
-            ],
-            'variableReassignedByAForeachWhoseBodyAlwaysReturnsKeepsItsValue' => [
-                'code' => '<?php
-                    final class XA {
-                        /** @return list<XB> */
-                        public function query(): array {
-                            return [new XB];
-                        }
-                    }
-                    final class XB {}
-
-                    function plain(): ?string {
-                        $var = new XA();
-                        foreach ($var->query() as $var) {
-                            return "x";
-                        }
-                        foreach ($var->query() as $var) {
-                            return "y";
-                        }
-                        return null;
                     }',
             ],
         ];

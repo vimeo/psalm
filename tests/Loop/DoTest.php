@@ -1591,6 +1591,19 @@ final class DoTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'doWhileConditionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            $y = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($y);
+                        } while (print $y);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'doWhilePropertyFetchOnAVariableNullOnlyInTheFirstIteration' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1942,19 +1955,6 @@ final class DoTest extends TestCase
                         } while (rand(0, 1));
 
                         return $z;
-                    }',
-                'error_message' => 'PossiblyUndefinedVariable',
-            ],
-            'doWhileConditionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
-                'code' => '<?php
-                    function f(): void {
-                        do {
-                            $y = 1;
-                            if (rand(0, 1)) {
-                                continue;
-                            }
-                            unset($y);
-                        } while (print $y);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
