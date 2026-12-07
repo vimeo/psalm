@@ -203,37 +203,28 @@ final class MethodCallReturnTypeFetcher
             return Type::getInt();
         }
 
-        if ($declaring_method_id && $declaring_method_id !== $method_id) {
-            $declaring_fq_class_name = $declaring_method_id->fq_class_name;
-            $declaring_method_name = $declaring_method_id->method_name;
+        $return_type_candidate = self::getReturnTypeOfMixinOrDeclaringClass(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $method_id,
+            $declaring_method_id,
+            $premixin_method_id,
+            $lhs_type_part,
+        );
 
-            if ($codebase->methods->return_type_provider->has($declaring_fq_class_name)) {
-                $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
-                    $statements_analyzer,
-                    $declaring_fq_class_name,
-                    $declaring_method_name,
-                    $stmt,
-                    $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                    $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
-                    $fq_class_name,
-                    $method_name,
-                );
-
-                if ($return_type_candidate) {
-                    return self::taintReturnType(
-                        $statements_analyzer,
-                        $stmt,
-                        $context,
-                        $method_id,
-                        $declaring_method_id,
-                        $cased_method_id,
-                        $args,
-                        $template_result,
-                        $return_type_candidate,
-                    );
-                }
-            }
+        if ($return_type_candidate) {
+            return self::taintReturnType(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $declaring_method_id,
+                $cased_method_id,
+                $args,
+                $template_result,
+                $return_type_candidate,
+            );
         }
 
         // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
@@ -360,6 +351,63 @@ final class MethodCallReturnTypeFetcher
             $args,
             $template_result,
             $return_type_candidate,
+        );
+    }
+
+    /**
+     * What the provider of the mixin the method was found on gives the call, or else the provider of the class
+     * declaring the method
+     */
+    private static function getReturnTypeOfMixinOrDeclaringClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $premixin_method_id,
+        Atomic $lhs_type_part,
+    ): ?Union {
+        $return_type_provider = $statements_analyzer->getCodebase()->methods->return_type_provider;
+        $fq_class_name = $method_id->fq_class_name;
+        $type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
+
+        // a mixin that declares the method is left to the provider of the declaring class
+        if (strtolower($fq_class_name) !== strtolower($premixin_method_id->fq_class_name)
+            && strtolower($fq_class_name) !== strtolower($declaring_method_id->fq_class_name ?? '')
+            && $return_type_provider->has($fq_class_name)
+        ) {
+            $return_type_candidate = $return_type_provider->getReturnType(
+                $statements_analyzer,
+                $fq_class_name,
+                $method_id->method_name,
+                $stmt,
+                $context,
+                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                $type_params,
+            );
+
+            if ($return_type_candidate) {
+                return $return_type_candidate;
+            }
+        }
+
+        if (!$declaring_method_id
+            || $declaring_method_id === $method_id
+            || !$return_type_provider->has($declaring_method_id->fq_class_name)
+        ) {
+            return null;
+        }
+
+        return $return_type_provider->getReturnType(
+            $statements_analyzer,
+            $declaring_method_id->fq_class_name,
+            $declaring_method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+            $type_params,
+            $fq_class_name,
+            $method_id->method_name,
         );
     }
 
