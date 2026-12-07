@@ -812,8 +812,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * PHP refuses a class that declares a property one of its traits declares too, or that uses two traits declaring
-     * the same property, unless the declarations are the same. A property the parent declares is overridden by the
-     * traits as by the class, with a default value of its own
+     * the same property, unless the declarations are the same. Before PHP 8.5 this holds for an inherited property
+     * a trait declares too; from 8.5 the trait overrides it as the class would, with a default value of its own
      */
     public static function checkPropertiesOfUsedTraits(StatementsSource $source, ClassLikeStorage $storage): void
     {
@@ -845,16 +845,44 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
+        $parent_storage = $storage->parent_class !== null && $codebase->analysis_php_version_id < 8_05_00
+            ? $codebase->classlikes->getStorageFor($storage->parent_class)
+            : null;
+
+        $self_class_names = [];
+
+        // before PHP 8.5, a trait's property the class doesn't declare must also be the same as an inherited one
+        foreach ($parent_storage ? $declarations : [] as $property_name => $property_declarations) {
+            $declaring_class_name = $parent_storage->declaring_property_ids[$property_name] ?? null;
+            $declaring_storage = $declaring_class_name !== null
+                ? $codebase->classlikes->getStorageFor($declaring_class_name)
+                : null;
+            $inherited = $declaring_storage?->properties[$property_name] ?? null;
+
+            if ($declaring_storage !== null
+                && $inherited !== null
+                && $inherited->visibility !== self::VISIBILITY_PRIVATE
+                && !isset($property_declarations[$storage->name])
+            ) {
+                $declarations[$property_name] = [$declaring_storage->name => $inherited] + $property_declarations;
+                // Psalm keeps no `self` of a class, and PHP takes two `self` for the same type: either name may be one
+                $self_class_names[$property_name] = $declaring_storage->name;
+            }
+        }
+
         foreach ($declarations as $property_name => $property_declarations) {
             $first_name = array_key_first($property_declarations);
             $first_declaration = $property_declarations[$first_name];
             unset($property_declarations[$first_name]);
+            $self_names = isset($self_class_names[$property_name])
+                ? [$storage->name, $self_class_names[$property_name]]
+                : [$storage->name];
 
             foreach ($property_declarations as $other_name => $other_declaration) {
                 $difference = self::getPropertyDeclarationDifference(
                     $first_declaration,
                     $other_declaration,
-                    $storage->name,
+                    $self_names,
                 );
 
                 if ($difference === null) {
@@ -881,12 +909,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * What makes two declarations of a property differ for PHP, when a class is composed of both
      *
+     * @param non-empty-list<string> $self_class_names the composing class, and the class `self` may stand for in an
+     *                                                 inherited declaration
      * @psalm-mutation-free
      */
     private static function getPropertyDeclarationDifference(
         PropertyStorage $first,
         PropertyStorage $second,
-        string $composing_class_name,
+        array $self_class_names,
     ): ?string {
         if ((bool) $first->is_static !== (bool) $second->is_static) {
             return 'static modifier';
@@ -907,8 +937,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // `self` stands for the class composed of the declarations, whichever of them names it
         if ($first->signature_type !== null
             && $second->signature_type !== null
-            && self::getSignatureTypeIdsWithSelf($first->signature_type, $composing_class_name)
-                !== self::getSignatureTypeIdsWithSelf($second->signature_type, $composing_class_name)
+            && self::getSignatureTypeIdsWithSelf($first->signature_type, $self_class_names)
+                !== self::getSignatureTypeIdsWithSelf($second->signature_type, $self_class_names)
         ) {
             return 'type';
         }
@@ -957,16 +987,21 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * @param non-empty-list<string> $class_names
      * @return list<string>
      * @psalm-pure
      */
-    private static function getSignatureTypeIdsWithSelf(Union $type, string $class_name): array
+    private static function getSignatureTypeIdsWithSelf(Union $type, array $class_names): array
     {
         $ids = [];
+        $names_pattern = implode(
+            '|',
+            array_map(static fn(string $name): string => preg_quote($name, '/'), $class_names),
+        );
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             $ids[] = strtolower((string) preg_replace(
-                '/(?<![\\\\\w])' . preg_quote($class_name, '/') . '(?![\\\\\w])/i',
+                '/(?<![\\\\\w])(?:' . $names_pattern . ')(?![\\\\\w])/i',
                 'self',
                 $atomic_type->getId(),
             ));

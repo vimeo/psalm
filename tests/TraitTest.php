@@ -76,6 +76,19 @@ final class TraitTest extends TestCase
                 final class OtherBig { use Big; public int $big = 100000000000002; }
                 trait Untyped { protected $promoted = 1; }
                 final class Promoted { use Untyped; public function __construct(protected $promoted = 1) {} }
+                class Base { public int $b = 1; public int $st = 1; private int $hidden = 1; public ?self $s = null; }
+                trait OfTheChild { public int $b = 2; public static int $st = 1; protected string $hidden = ''; public ?self $s = null; }
+                final class Child extends Base { use OfTheChild; }
+                class Grand { public int $g = 1; }
+                class Middle extends Grand {}
+                trait OfTheGrandChild { public string $g = ''; }
+                final class GrandChild extends Middle { use OfTheGrandChild; }
+                class BaseOfRedeclaring { public int $r = 1; }
+                trait Redeclared { public int $r = 2; }
+                final class Redeclaring extends BaseOfRedeclaring { use Redeclared; public int $r = 2; }
+                class NamesItself { public ?self $n = null; }
+                trait NamesTheParent { public ?NamesItself $n = null; }
+                final class ChildOfNamesItself extends NamesItself { use NamesTheParent; }
                 PHP,
         );
 
@@ -120,6 +133,12 @@ final class TraitTest extends TestCase
                     . ' default value',
                 'Promoted and Untyped define the same property ($promoted) in the composition of Promoted, with a'
                     . ' different default value',
+                'Base and OfTheChild define the same property ($b) in the composition of Child, with a different'
+                    . ' default value',
+                'Base and OfTheChild define the same property ($st) in the composition of Child, with a different'
+                    . ' static modifier',
+                'Grand and OfTheGrandChild define the same property ($g) in the composition of GrandChild, with a'
+                    . ' different type',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->message,
@@ -398,10 +417,6 @@ final class TraitTest extends TestCase
                         public function __construct(protected int $promoted = 5) {}
                     }
 
-                    class Base { public int $b = 1; }
-                    trait OfTheChild { public int $b = 2; }
-                    final class Child extends Base { use OfTheChild; }
-
                     trait OfTheParent { protected int $p = 1; }
                     class Par { use OfTheParent; }
                     final class Chi extends Par { protected int $p = 2; }
@@ -421,6 +436,15 @@ final class TraitTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingPropertyType', 'InvalidClass'],
                 'php_version' => '8.4',
+            ],
+            'traitOverridesAnInheritedPropertyWithADefaultValueOfItsOwnFromPhp85' => [ // #11506
+                'code' => '<?php
+                    class Base { public int $b = 1; }
+                    trait OfTheChild { public int $b = 2; }
+                    final class Child extends Base { use OfTheChild; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
             ],
             'ownMethodOfATraitIsUsedInsteadOfTheMethodItAdaptsFromAnotherTrait' => [
                 'code' => '<?php
