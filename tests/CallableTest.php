@@ -5637,15 +5637,6 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'setErrorHandlerTakesNoHandlerRequiringTheContextArgumentRemovedInPhp8' => [
-                'code' => '<?php
-                    set_error_handler(
-                        static fn(int $type, string $message, string $file, int $line, array $context): bool => false,
-                    );',
-                'error_message' => 'InvalidScalarArgument',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}
@@ -6768,6 +6759,15 @@ final class CallableTest extends TestCase
                     foo("bar");',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['InvalidReturnType'],
+            ],
+            'setErrorHandlerTakesNoHandlerRequiringTheContextArgumentRemovedInPhp8' => [
+                'code' => '<?php
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line, array $context): bool => false,
+                    );',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callableMultipleParamsWithOptional' => [
                 'code' => '<?php
