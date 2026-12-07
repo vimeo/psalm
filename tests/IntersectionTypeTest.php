@@ -333,6 +333,62 @@ final class IntersectionTypeTest extends TestCase
                         return $param::custom();
                     }',
             ],
+            'templateInferredAsAUnionInAnIntersectionGivesAUnionOfIntersections' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface Bar {}
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&T
+                     */
+                    function f(object $t): object {
+                        if ($t instanceof Foo) {
+                            return $t;
+                        }
+
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function g(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @param A|B $x */
+                    function test($x): void {
+                        $r = f($x);
+
+                        if ($r instanceof B) {}
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return C|Bar */
+                    function cbar(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab());
+                    $s = g(ab(), cbar());',
+                'assertions' => [
+                    '$r===' => 'Foo&A|Foo&B',
+                    '$s===' => 'Foo&A&Bar|Foo&A&C|Foo&B&Bar|Foo&B&C',
+                ],
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}
