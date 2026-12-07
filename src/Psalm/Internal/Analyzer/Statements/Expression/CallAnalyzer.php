@@ -51,6 +51,7 @@ use Psalm\Issue\WrongCaseFunction;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
@@ -2375,7 +2376,8 @@ abstract class CallAnalyzer
 
     /**
      * The value naming the method of a call (`$object->$name()`, `A::$name()`) chooses the code it runs, like the name
-     * of `$name()` or the method of `[$object, $name]()`.
+     * of `$name()` or the method of `[$object, $name]()`. The call a callable array makes (a name given as a value)
+     * gets none: the callable has a sink already.
      */
     public static function addMethodNameSink(
         StatementsAnalyzer $statements_analyzer,
@@ -2388,6 +2390,7 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         if (!$taint_flow_graph
+            || $name instanceof VirtualPipeValue
             || $name_type === null
             || $name_type->parent_nodes === []
             || !self::canBeMethodName($name_type)

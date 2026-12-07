@@ -3159,13 +3159,14 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The sinks of the curl options and of the `Location` header with several, which a test expecting an issue can't
-     * check: it only sees the first one reported.
+     * The sinks of the curl options, of the `Location` header and of a callable array naming a method by a value, with
+     * several, which a test expecting an issue can't check: it only sees the first one reported.
      *
      * @param list<string> $expected_issues
      */
     #[DataProvider('providerCurlSinks')]
     #[DataProvider('providerLocationHeaderSinks')]
+    #[DataProvider('providerCallableArraySinks')]
     public function testCurlSinks(string $code, array $expected_issues, bool $track_unused_variables): void
     {
         if ($track_unused_variables) {
@@ -4376,6 +4377,45 @@ final class TaintTest extends TestCase
         foreach ($cases as $name => $code) {
             $data[$name] = [$code, false];
             $data[$name . ' tracking unused variables'] = [$code, true];
+        }
+
+        return $data;
+    }
+
+    /**
+     * @return array<string, array{string, list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function providerCallableArraySinks(): array
+    {
+        $cases = [
+            // the name chooses the method run, and is the name __call() gets: both are reported, once
+            'callableArrayNamedByInput' => [
+                '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    $name = (string) $_GET["name"];
+                    call_user_func([new Record(), $name]);',
+                [
+                    'TaintedCallable on line 13',
+                    'TaintedSql on line 7',
+                ],
+            ],
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => [$code, $expected_issues]) {
+            $data[$name] = [$code, $expected_issues, false];
+            $data[$name . ' tracking unused variables'] = [$code, $expected_issues, true];
         }
 
         return $data;
@@ -30805,6 +30845,89 @@ final class TaintTest extends TestCase
                     }
 
                     (new Record())->{input()}();',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfACallableArrayCalledByCallUserFuncReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    call_user_func([new Record(), input()]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfACallableArrayCalledByCallUserFuncArrayReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    call_user_func_array([new Record(), input()], []);',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfACallableArrayVariableReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    function run(Record $record): void {
+                        $callable = [$record, input()];
+                        $callable();
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAClassCallableArrayReachingMagicCallStatic' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    call_user_func([Record::class, input()]);',
                 'error_message' => 'TaintedSql',
             ],
             'taintNameOfAMethodCallReachingTheBodyOfMagicCall' => [

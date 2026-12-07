@@ -123,6 +123,7 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
+use function ltrim;
 use function preg_replace;
 use function reset;
 use function spl_object_id;
@@ -951,7 +952,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
     /**
      * Follows the taints of a call of callable arrays and `Class::method` strings through the methods they name, as
-     * those of the calls of the methods: what is wrong with these isn't reported, the callable was checked already
+     * those of the calls of the methods (`[$object, $name]()` as `$object->$name()`): what is wrong with these isn't
+     * reported, the callable was checked already
      */
     private static function taintCallableMethods(
         StatementsAnalyzer $statements_analyzer,
@@ -985,25 +987,75 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $statements_analyzer->node_data->startTrial();
-            IssueBuffer::startRecording();
+            self::taintCallableMethodCall($statements_analyzer, $context, $real_stmt, $call);
+        }
 
-            try {
-                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
-                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
-            } finally {
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
-                $statements_analyzer->node_data->rollbackTrial();
+        foreach ($statements_analyzer->node_data->getType($function_name)?->getAtomicTypes() ?? [] as $callable) {
+            // the names of `[$object, 'a'|'b']` are those of the methods above
+            if (!$callable instanceof TKeyedArray
+                || CallableTypeComparator::getCallableMethodIdFromTKeyedArray($callable) !== null
+                || self::splitCallableArrayByMethodName($callable) !== null
+            ) {
+                continue;
             }
 
-            if ($parent_nodes !== []) {
-                $statements_analyzer->node_data->setType(
-                    $real_stmt,
-                    ($statements_analyzer->node_data->getType($real_stmt) ?? Type::getMixed())
-                        ->addParentNodes($parent_nodes),
+            [$receiver_type, $name_type] = $callable->properties;
+            // a method named by a value may be one the class doesn't have, which __call() or __callStatic() runs
+            $name = new VirtualPipeValue($name_type, $function_name->getAttributes());
+
+            if ($receiver_type->hasObjectType()) {
+                $object = $function_name instanceof PhpParser\Node\Expr\Array_
+                    && isset($function_name->items[0])
+                    && !$function_name->items[0]->unpack
+                    ? $function_name->items[0]->value
+                    : new VirtualPipeValue($receiver_type, $function_name->getAttributes());
+
+                $call = new VirtualMethodCall($object, $name, $stmt->getArgs(), $stmt->getAttributes());
+            } elseif ($receiver_type->isSingleStringLiteral()) {
+                $call = new VirtualStaticCall(
+                    new VirtualFullyQualified(
+                        ltrim($receiver_type->getSingleStringLiteral()->value, '\\'),
+                        $function_name->getAttributes(),
+                    ),
+                    $name,
+                    $stmt->getArgs(),
+                    $stmt->getAttributes(),
                 );
+            } else {
+                continue;
             }
+
+            self::taintCallableMethodCall($statements_analyzer, $context, $real_stmt, $call);
+        }
+    }
+
+    /**
+     * Adds the taints of what the method call a callable makes returns to the call of the callable
+     */
+    private static function taintCallableMethodCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
+        VirtualMethodCall|VirtualStaticCall $call,
+    ): void {
+        $statements_analyzer->node_data->startTrial();
+        IssueBuffer::startRecording();
+
+        try {
+            ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+            $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
+        }
+
+        if ($parent_nodes !== []) {
+            $statements_analyzer->node_data->setType(
+                $real_stmt,
+                ($statements_analyzer->node_data->getType($real_stmt) ?? Type::getMixed())
+                    ->addParentNodes($parent_nodes),
+            );
         }
     }
 
