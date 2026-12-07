@@ -32,6 +32,7 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -317,6 +318,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_method_exists = false;
         // the class whose @mixin the method is found through, as the call goes through its __call()
         $mixin_user_class = null;
+        $mixin_user_type_params = null;
         $mixin_method_id = null;
         // the mixin whose `@method` is called
         $pseudo_method_mixin = null;
@@ -381,6 +383,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($mixin !== null) {
                     if ($mixin_method_exists || $class_storage->is_interface) {
                         $mixin_user_class = $fq_class_name;
+                        $mixin_user_type_params = $lhs_type_part instanceof TGenericObject
+                            ? $lhs_type_part->type_params
+                            : null;
                         $return_type_provider_asked = false;
                         ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                         $fq_class_name = $class_storage->name;
@@ -580,6 +585,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $method_id,
                 [...$intersection_siblings, ...array_values($intersection_types)],
             ),
+            $mixin_user_type_params,
         );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
