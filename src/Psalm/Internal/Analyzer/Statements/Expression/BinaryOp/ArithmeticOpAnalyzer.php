@@ -87,6 +87,18 @@ final class ArithmeticOpAnalyzer
         'bcmath\\number' => 'BcMath\\Number',
     ];
 
+    /**
+     * Whether the objects of a class overload the arithmetic operators
+     *
+     * @psalm-pure
+     */
+    public static function overloadsOperators(string $fq_class_name): bool
+    {
+        $class_lc = strtolower($fq_class_name);
+
+        return $class_lc === 'gmp' || isset(self::OPERATOR_OVERLOADING_CLASSES[$class_lc]);
+    }
+
     public static function analyze(
         ?StatementsSource $statements_source,
         NodeDataProvider $nodes,

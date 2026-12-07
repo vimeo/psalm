@@ -870,6 +870,46 @@ final class BinaryOperationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'unaryOperatorsOfAValueThatMayBeAFloat' => [
+                'code' => '<?php
+                    /** @return numeric */
+                    function getNumeric() {
+                        return 1.5;
+                    }
+
+                    /** @return scalar */
+                    function getScalar() {
+                        return 1.5;
+                    }
+
+                    /** @return array-key */
+                    function getArrayKey() {
+                        return "1.5";
+                    }
+
+                    /**
+                     * @template T of float
+                     * @param T $x
+                     */
+                    function negateTemplate($x): float {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = float */
+                        return $r;
+                    }
+
+                    $a = -getNumeric();
+                    $b = +getNumeric();
+                    $c = -getScalar();
+                    $d = -getArrayKey();
+                    $e = -true;',
+                'assertions' => [
+                    '$a===' => 'float|int',
+                    '$b===' => 'float|int',
+                    '$c===' => 'float|int',
+                    '$d===' => 'float|int',
+                    '$e===' => 'int',
+                ],
+            ],
             'arithmeticOnUnionsOfLiteralsKeepsEachResult' => [
                 'code' => '<?php
                     /** @var 1|3 */
@@ -4531,6 +4571,31 @@ final class BinaryOperationTest extends TestCase
             ['$c' => 'BcMath\\Number', '$d' => 'BcMath\\Number', '$e' => 'BcMath\\Number',
                 '$f' => 'BcMath\\Number', '$g' => 'BcMath\\Number', '$h' => 'BcMath\\Number'],
             $actual_vars,
+        );
+    }
+
+    public function testUnaryOperatorsOfABcMathNumber(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $a = new \BcMath\Number("2");
+                $minus = -$a;
+                $plus = +$a;',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            ['$minus' => 'BcMath\\Number', '$plus' => 'BcMath\\Number'],
+            [
+                '$minus' => (string) $context->vars_in_scope['$minus'],
+                '$plus' => (string) $context->vars_in_scope['$plus'],
+            ],
         );
     }
 }
