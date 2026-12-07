@@ -9,6 +9,8 @@ use Amp\Parallel\Worker\Task;
 use Amp\Sync\Channel;
 use Override;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Codebase\ClassLikes;
+use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -21,6 +23,8 @@ use const PHP_EOL;
 
 /**
  * @internal
+ * @psalm-import-type ThreadData from Scanner
+ * @psalm-import-type ClassLikesThreadData from ClassLikes
  * @implements Task<null, void, void>
  */
 final class InitScannerTask implements Task
@@ -46,6 +50,18 @@ final class InitScannerTask implements Task
         'deprecated_constants' => [],
     ];
 
+    /**
+     * What the scanner and the classlikes held when the worker was forked: the parent has it already
+     *
+     * @var ThreadData
+     */
+    private static array $scanner_data = [[], [], [], [], [], [], [], [], [], [], []];
+
+    /**
+     * @var ClassLikesThreadData
+     */
+    private static array $classlikes_data = [[], [], [], [], []];
+
     #[Override]
     final public function run(Channel $channel, Cancellation $cancellation): mixed
     {
@@ -63,6 +79,8 @@ final class InitScannerTask implements Task
             'unresolved_constants' => array_fill_keys(array_keys($codebase->getAllUnresolvedGlobalConstants()), true),
             'deprecated_constants' => $codebase->getAllDeprecatedGlobalConstants(),
         ];
+        self::$scanner_data = $codebase->scanner->getThreadData();
+        self::$classlikes_data = $codebase->classlikes->getThreadData();
         FileStorageProvider::deleteAll();
         ClassLikeStorageProvider::deleteAll();
 
@@ -83,5 +101,21 @@ final class InitScannerTask implements Task
     public static function withoutInherited(string $kind, array $all): array
     {
         return array_diff_key($all, self::$inherited[$kind]);
+    }
+
+    /**
+     * @return ThreadData
+     */
+    public static function scannerDataSinceFork(Scanner $scanner): array
+    {
+        return $scanner->getThreadDataSince(self::$scanner_data);
+    }
+
+    /**
+     * @return ClassLikesThreadData
+     */
+    public static function classLikesDataSinceFork(ClassLikes $classlikes): array
+    {
+        return $classlikes->getThreadDataSince(self::$classlikes_data);
     }
 }

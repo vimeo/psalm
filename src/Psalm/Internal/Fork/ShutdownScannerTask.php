@@ -37,8 +37,8 @@ final class ShutdownScannerTask implements Task
         $perf = Perf\Collector::workerData();
 
         return [
-            'classlikes_data' => $codebase->classlikes->getThreadData(),
-            'scanner_data' => $codebase->scanner->getThreadData(),
+            'classlikes_data' => InitScannerTask::classLikesDataSinceFork($codebase->classlikes),
+            'scanner_data' => InitScannerTask::scannerDataSinceFork($codebase->scanner),
             'issues' => IssueBuffer::getIssuesData(),
             'changed_members' => $statements_provider->getChangedMembers(),
             'unchanged_signature_members' => $statements_provider->getUnchangedSignatureMembers(),

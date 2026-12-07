@@ -33,6 +33,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_assoc;
 use function array_filter;
 use function array_merge;
 use function array_pop;
@@ -1068,6 +1069,29 @@ final class Scanner
     }
 
     /**
+     * @param ThreadData $inherited what a worker held when it was forked: the parent has it already
+     * @return ThreadData the entries that are not in $inherited, or that have another value
+     * @psalm-mutation-free
+     */
+    public function getThreadDataSince(array $inherited): array
+    {
+        return [
+            array_diff_assoc($this->files_to_scan, $inherited[0]),
+            array_diff_assoc($this->files_to_deep_scan, $inherited[1]),
+            array_diff_assoc($this->classes_to_scan, $inherited[2]),
+            array_diff_assoc($this->classes_to_deep_scan, $inherited[3]),
+            array_diff_assoc($this->store_scan_failure, $inherited[4]),
+            // whole: addThreadData() can move a class back to the file a worker inherited for it
+            $this->classlike_files,
+            array_diff_assoc($this->deep_scanned_classlike_files, $inherited[6]),
+            array_diff_assoc($this->scanned_files, $inherited[7]),
+            array_diff_assoc($this->reflected_classlikes_lc, $inherited[8]),
+            array_diff_assoc($this->scanned_file_hashes, $inherited[9]),
+            array_diff_assoc($this->vanished_files, $inherited[10]),
+        ];
+    }
+
+    /**
      * @param ThreadData $thread_data
      * @psalm-external-mutation-free
      */
@@ -1087,11 +1111,12 @@ final class Scanner
             $vanished_files,
         ] = $thread_data;
 
-        $this->files_to_scan = array_merge($files_to_scan, $this->files_to_scan);
-        $this->files_to_deep_scan = array_merge($files_to_deep_scan, $this->files_to_deep_scan);
-        $this->classes_to_scan = array_merge($classes_to_scan, $this->classes_to_scan);
-        $this->classes_to_deep_scan = array_merge($classes_to_deep_scan, $this->classes_to_deep_scan);
-        $this->store_scan_failure = array_merge($store_scan_failure, $this->store_scan_failure);
+        // the entries held here win, and keep their place ahead of the worker's
+        $this->files_to_scan += $files_to_scan;
+        $this->files_to_deep_scan += $files_to_deep_scan;
+        $this->classes_to_scan += $classes_to_scan;
+        $this->classes_to_deep_scan += $classes_to_deep_scan;
+        $this->store_scan_failure += $store_scan_failure;
         // a class declared in several files belongs to the file whose declaration won
         foreach ($classlike_files as $fq_classlike_name_lc => $file_path) {
             if (isset($this->classlike_files[$fq_classlike_name_lc])
@@ -1108,17 +1133,14 @@ final class Scanner
         }
 
         $this->classlike_files = array_merge($classlike_files, $this->classlike_files);
-        $this->deep_scanned_classlike_files = array_merge(
-            $deep_scanned_classlike_files,
-            $this->deep_scanned_classlike_files,
-        );
+        $this->deep_scanned_classlike_files += $deep_scanned_classlike_files;
         // a file scanned shallowly here and deep in a worker (or the other way round) was deep-scanned
         foreach ($scanned_files as $file_path => $deep) {
             $this->scanned_files[$file_path] = $deep || ($this->scanned_files[$file_path] ?? false);
         }
-        $this->reflected_classlikes_lc = array_merge($reflected_classlikes_lc, $this->reflected_classlikes_lc);
-        $this->scanned_file_hashes = array_merge($scanned_file_hashes, $this->scanned_file_hashes);
-        $this->vanished_files = array_merge($vanished_files, $this->vanished_files);
+        $this->reflected_classlikes_lc += $reflected_classlikes_lc;
+        $this->scanned_file_hashes += $scanned_file_hashes;
+        $this->vanished_files += $vanished_files;
     }
 
     /**

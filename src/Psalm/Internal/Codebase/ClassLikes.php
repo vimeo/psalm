@@ -56,6 +56,7 @@ use ReflectionClass;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_diff_assoc;
 use function array_filter;
 use function array_merge;
 use function array_pop;
@@ -3125,6 +3126,22 @@ final class ClassLikes
     }
 
     /**
+     * @param ClassLikesThreadData $inherited what a worker held when it was forked: the parent has it already
+     * @return ClassLikesThreadData the entries that are not in $inherited, or that have another value
+     * @psalm-mutation-free
+     */
+    public function getThreadDataSince(array $inherited): array
+    {
+        return [
+            array_diff_assoc($this->existing_classlikes_lc, $inherited[0]),
+            array_diff_assoc($this->classlike_kinds_lc, $inherited[1]),
+            array_diff_assoc($this->classlike_kinds, $inherited[2]),
+            array_diff_assoc($this->classlike_aliases_map, $inherited[3]),
+            array_diff_assoc($this->existing_classlike_aliases, $inherited[4]),
+        ];
+    }
+
+    /**
      * @param ClassLikesThreadData $thread_data
      * @psalm-external-mutation-free
      */
@@ -3138,46 +3155,40 @@ final class ClassLikes
             $existing_classlike_aliases,
         ] = $thread_data;
 
-        $this->existing_classlikes_lc = self::mergeThreadData($existing_classlikes_lc, $this->existing_classlikes_lc);
-        $this->classlike_kinds_lc = self::mergeKinds($classlike_kinds_lc, $this->classlike_kinds_lc);
-        $this->classlike_kinds = self::mergeKinds($classlike_kinds, $this->classlike_kinds);
+        // merged into the arrays held here, so that their entries keep their place ahead of the worker's
+        self::mergeThreadData($this->existing_classlikes_lc, $existing_classlikes_lc);
+        self::mergeKinds($this->classlike_kinds_lc, $classlike_kinds_lc);
+        self::mergeKinds($this->classlike_kinds, $classlike_kinds);
         $this->classlike_aliases_map += $classlike_aliases_map;
-        $this->existing_classlike_aliases = self::mergeThreadData(
-            $existing_classlike_aliases,
-            $this->existing_classlike_aliases,
-        );
+        self::mergeThreadData($this->existing_classlike_aliases, $existing_classlike_aliases);
     }
 
     /**
      * @template T as string|lowercase-string
-     * @param array<T, bool> $old
+     * @param array<T, bool> $into
+     * @param-out array<T, bool> $into
      * @param array<T, bool> $new
-     * @return array<T, bool>
-     * @psalm-pure
      */
-    private static function mergeThreadData(array $old, array $new): array
+    private static function mergeThreadData(array &$into, array $new): void
     {
         foreach ($new as $name => $value) {
-            if (!isset($old[$name]) || (!$old[$name] && $value)) {
-                $old[$name] = $value;
+            if ($value || !isset($into[$name])) {
+                $into[$name] = $value;
             }
         }
-        return $old;
     }
 
     /**
      * @template T as string|lowercase-string
-     * @param array<T, int-mask-of<self::KIND_*>> $old
+     * @param array<T, int-mask-of<self::KIND_*>> $into
+     * @param-out array<T, int-mask-of<self::KIND_*>> $into
      * @param array<T, int-mask-of<self::KIND_*>> $new
-     * @return array<T, int-mask-of<self::KIND_*>>
-     * @psalm-pure
      */
-    private static function mergeKinds(array $old, array $new): array
+    private static function mergeKinds(array &$into, array $new): void
     {
         foreach ($new as $name => $kinds) {
-            $old[$name] = ($old[$name] ?? 0) | $kinds;
+            $into[$name] = ($into[$name] ?? 0) | $kinds;
         }
-        return $old;
     }
 
     /**
