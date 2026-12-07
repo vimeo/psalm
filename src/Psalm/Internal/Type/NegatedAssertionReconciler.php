@@ -14,6 +14,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveArrayValue;
 use Psalm\Storage\Assertion\FailsCtype;
 use Psalm\Storage\Assertion\IsClassNotEqual;
+use Psalm\Storage\Assertion\IsNotAClass;
 use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -286,7 +287,14 @@ final class NegatedAssertionReconciler extends Reconciler
             // `static` is the class called, maybe a child: only an object of that same late static class is one
             $late_static_assertion = $assertion_type instanceof TNamedObject && $assertion_type->is_static;
 
+            // `is_subclass_of()` is false for the class itself: only its subclasses are ruled out
+            $subclass_of = $assertion instanceof IsNotAClass && $assertion->strict_subclass
+                && $assertion_type instanceof TNamedObject
+                ? $assertion_type
+                : null;
+
             $is_direct_hit = $assertion_type
+                && $subclass_of === null
                 && (!$same_key_type
                     // the key of an iterable leaves out its intersected types
                     || ($same_key_type::class === $assertion_type::class
@@ -310,6 +318,8 @@ final class NegatedAssertionReconciler extends Reconciler
                             $remaining_as_types = array_filter(
                                 $existing_var_type_part->as->getAtomicTypes(),
                                 static fn(Atomic $as_part): bool => !($as_part instanceof TNamedObject
+                                    && ($subclass_of === null
+                                        || !AssertionReconciler::mayBeOfTheClassItself($as_part, $subclass_of))
                                     && AtomicTypeComparator::isContainedBy(
                                         $codebase,
                                         $as_part,
@@ -344,6 +354,8 @@ final class NegatedAssertionReconciler extends Reconciler
                         // the end of the function-like), so it cannot
                         // definitively eliminate a type here
                         if (!$existing_var_type_part instanceof TTemplateParam
+                            && ($subclass_of === null
+                                || !AssertionReconciler::mayBeOfTheClassItself($existing_var_type_part, $subclass_of))
                             && AtomicTypeComparator::isContainedBy(
                                 $codebase,
                                 $existing_var_type_part,

@@ -3997,6 +3997,9 @@ final class AssertionFinder
                 $third_arg_value = $function_id === 'is_subclass_of' ? 'true' : 'false';
             }
 
+            $allow_string = $third_arg_value === 'true';
+            $strict_subclass = $function_id === 'is_subclass_of';
+
             if (($first_arg_type = $source->node_data->getType($first_arg))
                 && $first_arg_type->isSingleStringLiteral()
                 && $source->getSource()->getSource() instanceof TraitAnalyzer
@@ -4011,7 +4014,7 @@ final class AssertionFinder
                     }
 
                     $obj = new TNamedObject($fq_class_name);
-                    $if_types[$first_var_name] = [[new IsAClass($obj, $third_arg_value === 'true')]];
+                    $if_types[$first_var_name] = [[new IsAClass($obj, $allow_string, $strict_subclass)]];
                 } elseif ($second_arg instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $second_arg->class instanceof PhpParser\Node\Name
                     && $second_arg->name instanceof PhpParser\Node\Identifier
@@ -4023,19 +4026,19 @@ final class AssertionFinder
                         if ($this_class_name !== null) {
                             $object = new TNamedObject($this_class_name, true);
 
-                            $if_types[$first_var_name] = [[new IsAClass($object, $third_arg_value === 'true')]];
+                            $if_types[$first_var_name] = [[new IsAClass($object, $allow_string, $strict_subclass)]];
                         }
                     } elseif ($class_node->getParts() === ['self']) {
                         if ($this_class_name !== null) {
                             $object = new TNamedObject($this_class_name);
-                            $if_types[$first_var_name] = [[new IsAClass($object, $third_arg_value === 'true')]];
+                            $if_types[$first_var_name] = [[new IsAClass($object, $allow_string, $strict_subclass)]];
                         }
                     } elseif ($class_node->getParts() === ['parent']) {
                         $parent_class_name = self::getParentClassName($this_class_name, $source);
 
                         if ($parent_class_name !== null) {
                             $object = new TNamedObject($parent_class_name);
-                            $if_types[$first_var_name] = [[new IsAClass($object, $third_arg_value === 'true')]];
+                            $if_types[$first_var_name] = [[new IsAClass($object, $allow_string, $strict_subclass)]];
                         }
                     } else {
                         $object = new TNamedObject(
@@ -4044,7 +4047,7 @@ final class AssertionFinder
                                 $source->getAliases(),
                             ),
                         );
-                        $if_types[$first_var_name] = [[new IsAClass($object, $third_arg_value === 'true')]];
+                        $if_types[$first_var_name] = [[new IsAClass($object, $allow_string, $strict_subclass)]];
                     }
                 } elseif (($second_arg_type = $source->node_data->getType($second_arg))
                     && $second_arg_type->hasString()
@@ -4053,7 +4056,7 @@ final class AssertionFinder
 
                     foreach ($second_arg_type->getAtomicTypes() as $second_arg_atomic_type) {
                         if ($second_arg_atomic_type instanceof TTemplateParamClass) {
-                            $vals[] = [new IsAClass($second_arg_atomic_type, $third_arg_value === 'true')];
+                            $vals[] = [new IsAClass($second_arg_atomic_type, $allow_string, $strict_subclass)];
                         }
                     }
 
