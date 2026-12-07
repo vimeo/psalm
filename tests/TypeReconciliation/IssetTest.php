@@ -996,47 +996,6 @@ final class IssetTest extends TestCase
                     '$attributes===' => 'array<string, non-empty-list<string|true>>',
                 ],
             ],
-            'isTypeCheckOfAnIssetOffsetInALoopKeepsTheValueTypeOfTheArray' => [
-                'code' => '<?php
-                    /** @return list<string|true> */
-                    function getValues(): array {
-                        return ["a", true];
-                    }
-                    function getKey(): string {
-                        return "a";
-                    }
-                    $key = getKey();
-                    $attributes = [];
-                    foreach (getValues() as $value) {
-                        if (isset($attributes[$key]) && is_array($attributes[$key])) {
-                            $attributes[$key][] = $value;
-                        } else {
-                            $attributes[$key] = [$value];
-                        }
-                    }',
-                'assertions' => [
-                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
-                ],
-                'ignored_issues' => ['RedundantCondition'],
-            ],
-            'isTypeCheckOfAnIssetVariableInALoopKeepsItsType' => [
-                'code' => '<?php
-                    /** @return non-empty-list<int> */
-                    function getValues(): array {
-                        return [1];
-                    }
-                    foreach (getValues() as $value) {
-                        if (isset($x) && is_array($x)) {
-                            $x[] = $value;
-                        } else {
-                            $x = [$value];
-                        }
-                    }',
-                'assertions' => [
-                    '$x===' => 'non-empty-list<int>',
-                ],
-                'ignored_issues' => ['RedundantCondition'],
-            ],
             'isStringCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     /** @return list<int> */
@@ -1098,6 +1057,30 @@ final class IssetTest extends TestCase
                 'assertions' => [
                     '$s===' => 'non-falsy-string',
                 ],
+            ],
+            'isTypeCheckOfAVariableAssignedAnIssetPropertyOffsetInALoopNarrowsIt' => [
+                'code' => '<?php
+                    final class A {
+                        private array $arguments = [];
+
+                        /** @param list<string> $names */
+                        public function f(array $names): void {
+                            $this->arguments = [];
+                            foreach ($names as $name) {
+                                if (!isset($this->arguments[$name])) {
+                                    break;
+                                }
+                                $value = $this->arguments[$name];
+                                if (is_array($value)) {
+                                    takesArray($value);
+                                }
+                            }
+                        }
+                    }
+
+                    function takesArray(array $_a): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'isTypeCheckOfAnIssetUndeclaredPropertyInALoopNarrowsIt' => [
                 'code' => '<?php

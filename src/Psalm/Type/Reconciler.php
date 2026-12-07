@@ -386,6 +386,14 @@ class Reconciler
 
             $failed_reconciliation = self::RECONCILIATION_OK;
 
+            // on the first pass of a loop, `isset()` of a variable or of its offset that nothing has set yet finds
+            // what a later iteration assigns (`is_array($a[$k] ?? null)`): the next pass knows its type, and the
+            // asserted type would widen it. What was already in scope, a property included, stays unknown.
+            $keeps_loop_placeholder = $inside_loop
+                && !$did_type_exist
+                && str_starts_with($key, '$')
+                && strpbrk($key, '-:') === false;
+
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
                 $may_stay_unset = false;
@@ -498,9 +506,16 @@ class Reconciler
                         IssueBuffer::startRecording();
                     }
 
-                    $result_type_candidate = $not_set_reads_through_magic_getter
-                        && $result_type
-                        && $new_type_part_part instanceof IsNotIsset
+                    $result_type_candidate = ($not_set_reads_through_magic_getter
+                            && $result_type
+                            && $new_type_part_part instanceof IsNotIsset)
+                        || ($keeps_loop_placeholder
+                            && $result_type
+                            && !$new_type_part_part->isNegation()
+                            && $new_type_part_part->getAtomicType() !== null
+                            && $result_type->isSingleAtomic()
+                            && ($placeholder = $result_type->getSingleAtomic()) instanceof TMixed
+                            && $placeholder->from_loop_isset)
                         ? $result_type
                         : AssertionReconciler::reconcile(
                             $new_type_part_part,

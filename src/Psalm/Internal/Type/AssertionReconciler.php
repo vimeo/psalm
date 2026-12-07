@@ -112,8 +112,6 @@ use function is_numeric;
 use function is_string;
 use function reset;
 use function rtrim;
-use function str_starts_with;
-use function strpbrk;
 use function strtolower;
 
 /**
@@ -431,22 +429,6 @@ final class AssertionReconciler extends Reconciler
 
         // `$a !== $b` narrows only where it is false: where it is true, the operands may hold what they share
         if ($assertion instanceof IsNotIdentical && $assertion->of_operands) {
-            return $existing_var_type;
-        }
-
-        // what `isset()` finds of a variable or of its offset on the first pass of a loop is what a later iteration
-        // assigns: the next pass knows its type, and the asserted type (`array<array-key, mixed>` for `is_array()`)
-        // would widen it. A property that is not declared stays unknown on every pass.
-        if ($inside_loop
-            && $key !== null
-            && str_starts_with($key, '$')
-            && strpbrk($key, '-:') === false
-            && !$is_negation
-            && $assertion->getAtomicType() !== null
-            && $existing_var_type->isSingleAtomic()
-            && ($existing_mixed = $existing_var_type->getSingleAtomic()) instanceof TMixed
-            && $existing_mixed->from_loop_isset
-        ) {
             return $existing_var_type;
         }
 
