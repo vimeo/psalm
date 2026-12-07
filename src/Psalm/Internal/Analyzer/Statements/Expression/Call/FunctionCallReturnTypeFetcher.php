@@ -1417,13 +1417,12 @@ final class FunctionCallReturnTypeFetcher
                 $function_storage->params,
                 $stmt->getArgs(),
                 $proxy_call['params'],
+                self::proxyTargetRequiredArgumentCount($statements_analyzer, $proxy_call['fqn']),
+                $proxy_call['return'],
                 $attributes,
             );
 
-            // An input-only proxy has no flow when all of its mapped parameters are omitted.
-            if ($fake_call_arguments === null
-                || ($fake_call_arguments === [] && $proxy_call['params'] !== [] && !$proxy_call['return'])
-            ) {
+            if ($fake_call_arguments === null) {
                 continue;
             }
 
@@ -1456,7 +1455,9 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * Forwards arguments in the annotation's order, filling gaps before supplied arguments from their defaults.
+     * Forwards arguments in the annotation's order. Omitted parameters take their defaults when a supplied argument
+     * follows them or the target requires them. Null if the call has no flow: a required parameter is omitted (the
+     * original call reports it), or an input-only proxy gets none of its parameters.
      *
      * @param array<int, FunctionLikeParameter> $params
      * @param array<int, PhpParser\Node\Arg> $args
@@ -1469,10 +1470,13 @@ final class FunctionCallReturnTypeFetcher
         array $params,
         array $args,
         array $proxied_offsets,
+        int $target_required_count,
+        bool $returns,
         array $attributes,
     ): ?array {
         $fake_call_arguments = [];
         $omitted_parameters = [];
+        $supplied = false;
 
         foreach ($proxied_offsets as $offset) {
             $arg_index = null;
@@ -1492,7 +1496,6 @@ final class FunctionCallReturnTypeFetcher
                     continue;
                 }
                 if (!$param->is_optional) {
-                    // The original call reports the missing argument.
                     return null;
                 }
 
@@ -1501,28 +1504,101 @@ final class FunctionCallReturnTypeFetcher
             }
 
             foreach ($omitted_parameters as $param) {
-                $type = $param->default_type;
-                if ($type !== null && !$type instanceof Union) {
-                    $type = new Union([
-                        ConstantTypeResolver::resolve(
-                            $statements_analyzer->getCodebase()->classlikes,
-                            $type,
-                            $statements_analyzer,
-                        ),
-                    ]);
-                }
-                $fake_call_arguments[] = new VirtualArg(
-                    new VirtualPipeValue($type ?? $param->type ?? Type::getMixed(), $attributes),
-                    attributes: $attributes,
-                );
+                $fake_call_arguments[] = self::proxyDefaultArgument($statements_analyzer, $param, $attributes);
             }
             $omitted_parameters = [];
+            $supplied = true;
             $fake_call_argument = clone $args[$arg_index];
             $fake_call_argument->name = null;
             $fake_call_arguments[] = $fake_call_argument;
         }
 
+        if (!$supplied && !$returns && $proxied_offsets !== []) {
+            return null;
+        }
+
+        foreach ($omitted_parameters as $param) {
+            if (count($fake_call_arguments) >= $target_required_count) {
+                break;
+            }
+            $fake_call_arguments[] = self::proxyDefaultArgument($statements_analyzer, $param, $attributes);
+        }
+
         return $fake_call_arguments;
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     */
+    private static function proxyDefaultArgument(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeParameter $param,
+        array $attributes,
+    ): VirtualArg {
+        $type = $param->default_type;
+        if ($type !== null && !$type instanceof Union) {
+            $type = new Union([
+                ConstantTypeResolver::resolve(
+                    $statements_analyzer->getCodebase()->classlikes,
+                    $type,
+                    $statements_analyzer,
+                ),
+            ]);
+        }
+
+        return new VirtualArg(
+            new VirtualPipeValue($type ?? $param->type ?? Type::getMixed(), $attributes),
+            attributes: $attributes,
+        );
+    }
+
+    /**
+     * The number of arguments a call to the target of a `@psalm-flow proxy` annotation needs, 0 if it is unknown.
+     */
+    private static function proxyTargetRequiredArgumentCount(StatementsAnalyzer $statements_analyzer, string $fqn): int
+    {
+        if ($fqn === '') {
+            return 0;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        try {
+            $separator = strpos($fqn, '::');
+            if ($separator !== false) {
+                $method = substr($fqn, $separator + 2);
+                $class = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                    new PhpParser\Node\Name(substr($fqn, 0, $separator)),
+                    $statements_analyzer->getAliases(),
+                );
+                $method_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class, strtolower($method)),
+                );
+                if ($method_id === null) {
+                    return 0;
+                }
+                $storage = $codebase->methods->getStorage($method_id);
+            } else {
+                $function_id = strtolower(
+                    $codebase->functions->getFullyQualifiedFunctionNameFromString($fqn, $statements_analyzer),
+                );
+                if (!$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+                    return 0;
+                }
+                $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+            }
+        } catch (UnexpectedValueException) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach ($storage->params as $offset => $param) {
+            if (!$param->is_optional && !$param->is_variadic) {
+                $count = $offset + 1;
+            }
+        }
+
+        return $count;
     }
 
     /**

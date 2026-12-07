@@ -4602,6 +4602,36 @@ final class TaintTest extends TestCase
                     echo proxy();
                     echo proxy(input: (string) $_GET["input"]);',
             ],
+            'taintFlowProxyGivesAMethodTargetTheDefaultsItRequires' => [
+                'code' => '<?php
+                    final class Target {
+                        public static function first(string $value, string $other): string {
+                            return $value;
+                        }
+                    }
+
+                    /** @psalm-flow proxy Target::first($value, $other) -> return */
+                    function proxy(string $value = "", string $other = ""): string {
+                        return "";
+                    }
+
+                    echo proxy();',
+            ],
+            'taintFlowProxyGivesANamespacedTargetTheDefaultsItRequires' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function first(string $value, string $other): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy first($value, $other) -> return */
+                    function proxy(string $value = "", string $other = ""): string {
+                        return "";
+                    }
+
+                    echo proxy();',
+            ],
             'escapedTextWithReplacementsThatDecodeNothing' => [
                 'code' => '<?php
                     $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
@@ -32698,6 +32728,18 @@ final class TaintTest extends TestCase
 
                     echo proxy(input: (string) $_GET["input"]);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowInputOnlyProxyGivesTheTargetTheTrailingDefaultsItRequires' => [
+                'code' => '<?php
+                    function run(string $command, string $flags): void {
+                        exec($command);
+                    }
+
+                    /** @psalm-flow proxy run($command, $flags) */
+                    function proxy(string $command, string $flags = ""): void {}
+
+                    proxy((string) $_GET["command"]);',
+                'error_message' => 'TaintedShell',
             ],
             'taintFlowMethodProxyAndReturn' => [
                 'code' => '<?php

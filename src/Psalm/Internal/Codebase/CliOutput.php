@@ -182,7 +182,7 @@ final class CliOutput
             }
         }
 
-        foreach ($class->getMethod('__construct')?->params ?? [] as $param) {
+        foreach ($class->getMethod('__construct')->params ?? [] as $param) {
             if ($param->hooks) {
                 return [];
             }
