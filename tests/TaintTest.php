@@ -23293,6 +23293,41 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'privateCliHelperMayBeCalledThroughACallableStringOfTheStaticClass' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort(static::class . "::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperNamedByACallableStringWithARuntimeClassName' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        public function handler(string $class): string {
+                            return $class . "::" . "compare";
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'privateCliHelperReturnedAsACallableArray' => [
                 'code' => '<?php
                     final class Command {

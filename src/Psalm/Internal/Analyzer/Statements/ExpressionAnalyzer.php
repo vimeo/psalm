@@ -77,6 +77,7 @@ use Psalm\Type\Atomic\TMixed;
 use function count;
 use function in_array;
 use function ltrim;
+use function preg_match;
 use function str_contains;
 use function strpos;
 use function strtolower;
@@ -227,6 +228,23 @@ final class ExpressionAnalyzer
                 $codebase->classlikes->getUnAliasedName(ltrim(substr($atomic->value, 0, $separator), '\\')),
                 strtolower(substr($atomic->value, $separator + 2)),
             );
+        } elseif ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $context->self !== null) {
+            // a class name only known at runtime, as in static::class . '::method', may name the class the code is in
+            $suffix = '';
+            for ($part = $stmt; $part instanceof PhpParser\Node\Expr\BinaryOp\Concat; $part = $part->left) {
+                $right_type = $statements_analyzer->node_data->getType($part->right);
+                if ($right_type === null || !$right_type->isSingleStringLiteral()) {
+                    break;
+                }
+
+                $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
+            }
+
+            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1
+                && isset($matches[1])
+            ) {
+                $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
+            }
         }
 
         if (!$method_id instanceof MethodIdentifier
