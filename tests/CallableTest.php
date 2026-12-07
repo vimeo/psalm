@@ -5792,7 +5792,24 @@ final class CallableTest extends TestCase
                         takesCallable($c);
                     }',
             ],
-            'objectFoundCallableIsComparedThroughTheInvokeItsClassDeclares' => [
+            'objectFoundCallableOfUnknownSignatureIsAcceptedForASignedCallable' => [
+                'code' => '<?php
+                    /** @param callable(string): list<string> $c */
+                    function takesAutocompleter(callable $c): void {}
+
+                    /** @param iterable|(callable(string): list<string>) $choices */
+                    function ask($choices): void {
+                        if (is_callable($choices)) {
+                            takesAutocompleter($choices);
+                        }
+                    }
+
+                    /** @param Countable&callable-object $c */
+                    function countableCallable(object $c): void {
+                        takesAutocompleter($c);
+                    }',
+            ],
+            'objectFoundCallableWhoseClassDeclaresInvokeIsAccepted' => [
                 'code' => '<?php
                     interface Invokable {
                         public function __invoke(int $i): string;

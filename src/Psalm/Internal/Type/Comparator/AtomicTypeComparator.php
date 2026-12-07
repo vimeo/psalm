@@ -1020,7 +1020,7 @@ final class AtomicTypeComparator
                 if ($extra_type instanceof TCallableObject) {
                     return CallableTypeComparator::isContainedBy(
                         $codebase,
-                        $extra_type->callable ?? new TCallable(),
+                        $extra_type,
                         $container_type_part,
                         $atomic_comparison_result,
                     );
