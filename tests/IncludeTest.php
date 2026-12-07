@@ -2340,7 +2340,10 @@ final class IncludeTest extends TestCase
 
                     return require __DIR__ . "/Old.php";',
                 'Old.php' => $base,
-                'New.php' => $base,
+                // not required at the analysed PHP version 7.4
+                'New.php' => '<?php
+                    namespace Lib;
+                    class Base {}',
             ],
         ];
 

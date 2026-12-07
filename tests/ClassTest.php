@@ -1708,6 +1708,20 @@ final class ClassTest extends TestCase
                         return "declared when the file is compiled";
                     }',
             ],
+            'classDeclaredAfterATopLevelReturnIsDeclared' => [
+                'code' => '<?php
+                    echo (new AfterReturn())->f();
+
+                    if (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    final class AfterReturn {
+                        public function f(): string {
+                            return "declared when the file is compiled";
+                        }
+                    }',
+            ],
             'symbolsDeclaredPerPhpVersionInTheIfOfAnElseifChain' => [
                 'code' => '<?php
                     namespace App;

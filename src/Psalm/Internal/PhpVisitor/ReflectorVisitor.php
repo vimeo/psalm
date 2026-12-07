@@ -101,9 +101,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private ?PhpParser\Node $skip_until = null;
 
     /**
-     * A function declared after a top-level `return`: PHP declares it when it compiles the file
+     * A function or class declared after a top-level `return`, outside of any statement: PHP declares it when it
+     * compiles the file, unless the file declared the class before the `return`
      */
-    private ?PhpParser\Node\Stmt\Function_ $hoisted_function = null;
+    private ?PhpParser\Node\Stmt $hoisted_declaration = null;
+
+    /**
+     * @var array<lowercase-string, true> the classes the file being scanned has declared
+     */
+    private array $scanned_classlikes = [];
 
     /**
      * @var list<array{if: PhpParser\Node\Stmt\If_, taken: bool, all_false: bool, certain: bool}> the top-level ifs
@@ -182,14 +188,20 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if ($node === $this->skip_until && !$node instanceof PhpParser\Node\Stmt\If_) {
             $this->skip_if_descendants = false;
             $this->skip_until = null;
-        } elseif ($node instanceof PhpParser\Node\Stmt\Function_
+        } elseif (($node instanceof PhpParser\Node\Stmt\Function_
+                || ($node instanceof PhpParser\Node\Stmt\ClassLike
+                    && $node->name !== null
+                    && !isset($this->scanned_classlikes[
+                        strtolower(Type::getFQCLNFromString($node->name->name, $this->aliases))
+                    ])))
             && $this->skip_if_descendants
             && $this->skip_until === null
             && $this->conditional_depth === 0
             && !$this->functionlike_node_scanners
+            && !$this->classlike_node_scanners
         ) {
             $this->skip_if_descendants = false;
-            $this->hoisted_function = $node;
+            $this->hoisted_declaration = $node;
         }
 
         foreach ($node->getComments() as $comment) {
@@ -253,6 +265,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->classlike_node_scanners[] = $classlike_node_scanner;
+
+            if ($classlike_node_scanner->storage) {
+                $this->scanned_classlikes[strtolower($classlike_node_scanner->storage->name)] = true;
+            }
 
             if ($this->conditional_depth === 0
                 && !$this->functionlike_node_scanners
@@ -1222,9 +1238,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->skip_if_descendants = true;
         }
 
-        if ($node === $this->hoisted_function) {
+        if ($node === $this->hoisted_declaration) {
             $this->skip_if_descendants = true;
-            $this->hoisted_function = null;
+            $this->hoisted_declaration = null;
         }
 
         return null;
