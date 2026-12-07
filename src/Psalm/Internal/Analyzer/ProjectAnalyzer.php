@@ -490,10 +490,12 @@ final class ProjectAnalyzer
 
         $this->full_run = true;
 
-        // only `--diff`, unused code detection and reference lookups read the code use graph edges
+        // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
+        // CliOutput::getCliOnlyMethods()) read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
             || $this->codebase->find_unused_code !== null
-            || $this->codebase->collect_locations;
+            || $this->codebase->collect_locations
+            || $this->codebase->taint_flow_graph !== null;
 
         Perf\Collector::step('reference_cache.load');
         $reference_cache = $this->file_reference_provider->loadReferenceCache(true);

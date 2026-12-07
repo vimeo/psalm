@@ -54,7 +54,7 @@ final class PsalmTaintAnalysisEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('TaintedHtml', $result);
     }
 
-    public function testPartialTaintAnalysisReportsOutputInAClassWithAPromotedPropertyHook(): void
+    public function testPartialTaintAnalysisReportsOutputOfAHelperAPromotedPropertyHookCalls(): void
     {
         file_put_contents(self::$tmpDir . '/psalm.xml', <<<'XML'
             <psalm phpVersion="8.4" findUnusedCode="false">
@@ -65,7 +65,7 @@ final class PsalmTaintAnalysisEndToEndTest extends PsalmEndToEndTestCase
             <?php
             final class Reporter
             {
-                public function __construct(public string $title { set => $value; }) {}
+                public function __construct(public string $title { set { self::show(); $this->title = $value; } }) {}
 
                 /** @psalm-cli-only */
                 public static function run(): void
