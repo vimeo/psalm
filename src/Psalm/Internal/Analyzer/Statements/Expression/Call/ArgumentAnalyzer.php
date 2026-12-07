@@ -225,20 +225,8 @@ final class ArgumentAnalyzer
             if ($function_param && !$function_param->by_ref) {
                 $statements_analyzer->countMixed($context, true);
 
+                // the type of a variadic parameter is that of each of its arguments
                 $param_type = $function_param->type;
-
-                if ($function_param->is_variadic
-                    && $param_type
-                    && $param_type->hasArray()
-                ) {
-                    $array_type = $param_type->getArray();
-
-                    if ($array_type instanceof TKeyedArray && $array_type->is_list) {
-                        $param_type = $array_type->getGenericValueType();
-                    } elseif ($array_type instanceof TArray) {
-                        $param_type = $array_type->type_params[1];
-                    }
-                }
 
                 $expected_type = null;
 
