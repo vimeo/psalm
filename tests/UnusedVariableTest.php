@@ -92,6 +92,26 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'incrementOfAStringReadsTheValueAssignedBefore' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next1(string $s) {
+                        $n = $s;
+                        $n++;
+                        return $n;
+                    }
+
+                    function nextColumn(string $column): string {
+                        $next = $column;
+                        $next++;
+                        return $next;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['StringIncrement'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -3805,6 +3825,16 @@ final class UnusedVariableTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'incrementOfAStringNeverReadIsUnused' => [
+                'code' => '<?php
+                    /** @param numeric-string $next */
+                    function previous(string $next): string {
+                        $previous = $next;
+                        $next++;
+                        return $previous;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php
                     /** @param list<string> $list */
@@ -3951,7 +3981,7 @@ final class UnusedVariableTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'simpleUnusedVariable' => [
                 'code' => '<?php

@@ -9,9 +9,7 @@ use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
-use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -88,34 +86,21 @@ final class IncDecExpressionAnalyzer
                 $stmt instanceof PostInc || $stmt instanceof PreInc ? 'inc' : 'dec',
             );
 
-            $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
+            // addDataFlow() set the type with its parent nodes on $stmt
+            $result_type = $statements_analyzer->node_data->getType($stmt) ?? $result_type;
 
-            $codebase = $statements_analyzer->getCodebase();
-
-            if ($var_id && isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = $result_type;
-                if ($context->references_in_scope) {
-                    ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
-                        $statements_analyzer,
-                        $context,
-                        $var_id,
-                        new CodeLocation($statements_analyzer, $stmt->var),
-                    );
-                }
-
-                if ($codebase->find_unused_variables && $stmt->var instanceof PhpParser\Node\Expr\Variable) {
-                    $context->assigned_var_ids[$var_id] = (int) $stmt->var->getAttribute('startFilePos');
-                    $context->possibly_assigned_var_ids[$var_id] = true;
-                }
-
-                // removes dependent vars from $context
-                $context->removeDescendents(
-                    $var_id,
-                    $context->vars_in_scope[$var_id],
-                    $return_type,
-                    $statements_analyzer,
-                );
+            if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
+                $statements_analyzer->node_data->setType($stmt, $stmt_var_type);
             }
+
+            AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->var,
+                null,
+                $result_type,
+                $context,
+                null,
+            );
         } else {
             $fake_right_expr = new VirtualInt(1, $stmt->getAttributes());
 

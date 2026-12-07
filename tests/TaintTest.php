@@ -12811,6 +12811,13 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedStringKeepsItsTaintThroughAnIncrement' => [
+                'code' => '<?php
+                    $s = (string) $_GET["x"];
+                    $s++;
+                    echo $s;',
+                'error_message' => 'TaintedHtml',
+            ],
             'pregReplaceKeepingSpacesKeepsUnquotedSql' => [
                 'code' => '<?php
                     function run(PDO $pdo): void {
