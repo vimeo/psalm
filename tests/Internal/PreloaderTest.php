@@ -30,6 +30,7 @@ final class PreloaderTest extends TestCase
     }
 
     /**
+     * @psalm-pure
      * @return iterable<string, array{int, int}>
      */
     public static function providerForkingThreads(): iterable
