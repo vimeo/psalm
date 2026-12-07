@@ -1882,7 +1882,7 @@ final class TypeCombiner
      * The key of a class-string bound in TypeCombination::$class_string_types and $class_string_kinds: the class, or
      * the whole intersection
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getClassStringBoundKey(TNamedObject $bound): string
     {
