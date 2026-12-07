@@ -927,6 +927,24 @@ final class TemplateLowerBoundTest extends TestCase
             ],
 
             // bodies
+            'starOfChildTakesItsLowerBoundThroughInheritedMethod' => [
+                'code' => '<?php
+                    /** @template E */
+                    class ParentBox {
+                        /** @param E $v */
+                        public function put(mixed $v): void {}
+                    }
+                    /**
+                     * @template T super int
+                     * @extends ParentBox<T>
+                     */
+                    final class ChildBox extends ParentBox {}
+                    /** @param ChildBox<*> $b */
+                    function insert(ChildBox $b): void { $b->put(1); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'starPutsCat' => [
                 'code' => '<?php
                     class Animal { public function eat(): void {} }
