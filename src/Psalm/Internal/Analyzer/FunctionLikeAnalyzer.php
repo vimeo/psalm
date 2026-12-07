@@ -721,7 +721,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if ($storage->signature_return_type && $storage->signature_return_type_location) {
+        if ($codebase->store_node_types
+            && $storage->signature_return_type
+            && $storage->signature_return_type_location
+        ) {
             [$start, $end] = $storage->signature_return_type_location->getSelectionBounds();
 
             $codebase->analyzer->addOffsetReference(
@@ -2402,7 +2405,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($own_params[$offset])
                 && !$own_params[$offset]->has_docblock_type;
 
-            if ($signature_type && $signature_type_location && $signature_type->hasObjectType()) {
+            if ($codebase->store_node_types
+                && $signature_type
+                && $signature_type_location
+                && $signature_type->hasObjectType()
+            ) {
                 $referenced_type = $signature_type;
                 if ($referenced_type->isNullable()) {
                     $referenced_type = $referenced_type->getBuilder();

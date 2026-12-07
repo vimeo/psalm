@@ -42,10 +42,12 @@ use Psalm\Type\Union;
 
 use function array_fill_keys;
 use function array_keys;
+use function array_map;
 use function basename;
 use function dirname;
 use function get_class;
 use function getcwd;
+use function implode;
 use function microtime;
 use function ob_end_clean;
 use function ob_start;
@@ -2328,6 +2330,130 @@ final class PluginTest extends DeferredAnalyzerTestCase
         // the provider of Host types read(), other() keeps the type Mixin declares
         $this->assertSame('string', $context->vars_in_scope['$read']->getId());
         $this->assertSame('int|string', $context->vars_in_scope['$other']->getId());
+    }
+
+    public function testReturnTypeProviderOfTheMixinTypesTheCallsOfMethodsItInherits(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $calls = [];
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->methods->return_type_provider->registerClosure(
+            'Builder',
+            static function (MethodReturnTypeProviderEvent $event) use (&$calls): Union {
+                $calls[] = $event->getMethodNameLowercase() . ' ' . implode(', ', array_map(
+                    static fn(Union $type): string => $type->getId(),
+                    $event->getTemplateTypeParameters() ?? [],
+                ));
+
+                return Type::getString();
+            },
+        );
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'write'
+                ? Type::getFloat()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @template T */
+            class BaseBuilder {
+                public function read(): int {
+                    return 1;
+                }
+
+                public function write(): int {
+                    return 1;
+                }
+            }
+
+            /**
+             * @template X
+             * @template Y
+             * @extends BaseBuilder<Y>
+             */
+            class Builder extends BaseBuilder {
+                public function own(): int {
+                    return 1;
+                }
+            }
+
+            /** @mixin Builder<int, string> */
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /**
+             * @template T
+             * @mixin Builder<T, bool>
+             */
+            final class TemplatedHost {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /** @mixin Builder<float, int> */
+            interface HostInterface {}
+
+            function readThroughInterface(HostInterface $host): void {
+                $read = $host->read();
+                /** @psalm-check-type-exact $read = string */
+            }
+
+            $read = (new Host())->read();
+            $write = (new Host())->write();
+            $own = (new Host())->own();
+
+            /** @var TemplatedHost<int> $templated_host */
+            $templated_host = new TemplatedHost();
+            $templated_read = $templated_host->read();
+
+            /** @var Builder<int, string> $builder */
+            $builder = new Builder();
+            $builder_read = $builder->read();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$read']->getId());
+        $this->assertSame('float', $context->vars_in_scope['$write']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$own']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$templated_read']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$builder_read']->getId());
+
+        // each call asks the provider of Builder once, with the params of Builder; not for write(), which the
+        // provider of Host types
+        sort($calls);
+        $this->assertSame(
+            ['own int, string', 'read float, int', 'read int, bool', 'read int, string', 'read int, string'],
+            $calls,
+        );
     }
 
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void
