@@ -2062,6 +2062,23 @@ final class CapabilitiesTest extends TestCase
                         return $f() + $f->__invoke() + $g(1) + $g->__invoke(1);
                     }',
             ],
+            'otherMethodOfACallableObjectIntersectionIsNotItsInvoke' => [
+                'code' => '<?php
+                    interface Sized {
+                        /** @psalm-pure */
+                        public function size(): int;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Sized&callable(): string $c
+                     */
+                    function size(Sized $c): int {
+                        $n = $c->size();
+                        /** @psalm-check-type-exact $n = int */
+                        return $n;
+                    }',
+            ],
             'throwingAnExceptionIsPure' => [
                 'code' => '<?php
                     final class MyException extends Exception {}

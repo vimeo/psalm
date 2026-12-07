@@ -942,21 +942,33 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     /**
+                     * @template T
+                     * @param object&callable(list<int>): T $c
+                     * @return T
+                     */
+                    function callList(object $c): mixed {
+                        return $c([1]);
+                    }
+
+                    /**
                      * @param object&callable(): string $s
+                     * @param object&callable(list<int>): string $ls
                      * @param Countable&callable(): string $cs
                      */
-                    function check(object $s, Countable $cs): void {
+                    function check(object $s, Countable $cs, object $ls): void {
                         $a = callObject(new MakesInt());
                         $b = callObject($s);
                         $c = callIt($s);
                         $d = callCountable($cs);
                         $e = constantOf(1)();
+                        $f = callList($ls);
 
                         /** @psalm-check-type-exact $a = int */
                         /** @psalm-check-type-exact $b = string */
                         /** @psalm-check-type-exact $c = string */
                         /** @psalm-check-type-exact $d = string */
                         /** @psalm-check-type-exact $e = 1 */
+                        /** @psalm-check-type-exact $f = string */
                         echo 1;
                     }',
                 'assertions' => [],

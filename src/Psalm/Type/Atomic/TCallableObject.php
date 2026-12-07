@@ -105,7 +105,7 @@ final class TCallableObject extends TObject
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $input_type,
+                $input_type instanceof self ? $input_type->callable : $input_type,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,

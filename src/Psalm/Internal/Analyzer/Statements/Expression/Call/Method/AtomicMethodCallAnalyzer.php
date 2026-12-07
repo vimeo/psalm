@@ -156,6 +156,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $source = $statements_analyzer->getSource();
 
         if ($lhs_type_part instanceof TCallableObject) {
+            // a part of an intersection: it says nothing of its other methods, the other parts decide
+            if ($is_intersection
+                && !($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === '__invoke')
+            ) {
+                return;
+            }
+
             self::handleCallableObject(
                 $statements_analyzer,
                 $stmt,
