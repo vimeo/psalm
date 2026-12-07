@@ -1762,7 +1762,8 @@ final class AssertionReconciler extends Reconciler
         $child_storage = $codebase->classlike_storage_provider->get($child->value);
         $parent_storage = $codebase->classlike_storage_provider->get($parent->value);
 
-        $extended_params = $child_storage->template_extended_params[$parent_storage->name] ?? null;
+        $all_extended_params = $child_storage->template_extended_params ?? [];
+        $extended_params = $all_extended_params[$parent_storage->name] ?? null;
 
         if ($child_storage->template_types === null
             || $child_storage->template_types === []
@@ -1794,7 +1795,7 @@ final class AssertionReconciler extends Reconciler
                 if ($extended_atomic instanceof TTemplateParam) {
                     $child_atomics = Methods::getExtendedTemplatedTypes(
                         $extended_atomic,
-                        $child_storage->template_extended_params,
+                        $all_extended_params,
                     );
 
                     if (count($child_atomics) === 1) {
@@ -2847,9 +2848,25 @@ final class AssertionReconciler extends Reconciler
         if ($type_2_atomic::class === TNamedObject::class && $type_1_atomic instanceof TGenericObject) {
             // `Pair<int, T>` narrowed to `Pair` is still a `Pair<int, T>` (with the intersection asserted next to it)
             if (strtolower($type_2_atomic->value) === strtolower($type_1_atomic->value)) {
-                return $type_1_atomic->setIntersectionTypes(
-                    [...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types],
-                );
+                $extra_types = [...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types];
+                $shape_1 = $type_1_atomic->extra_types['object'] ?? null;
+                $shape_2 = $type_2_atomic->extra_types['object'] ?? null;
+
+                // both shapes hold: `Box&object{a: int}` narrowed to `Box&object{b: string}` has both properties
+                if ($shape_1 instanceof TObjectWithProperties && $shape_2 instanceof TObjectWithProperties) {
+                    $shape = Type::intersectUnionTypes(new Union([$shape_1]), new Union([$shape_2]), $codebase);
+
+                    if ($shape === null
+                        || !$shape->isSingleAtomic()
+                        || !($merged_shape = $shape->getSingleAtomic()) instanceof TObjectWithProperties
+                    ) {
+                        return null;
+                    }
+
+                    $extra_types['object'] = $merged_shape;
+                }
+
+                return $type_1_atomic->setIntersectionTypes($extra_types)->setIsStatic($type_2_atomic->is_static);
             }
 
             // what a `*`, `covariant` or `contravariant` argument leaves unknown stays unknown: `Pair<int, *>` narrowed

@@ -672,6 +672,40 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => ['MissingOverrideAttribute'],
                 'php_version' => '8.0',
             ],
+            'classAssertedOfItselfKeepsItsTypeArgumentsWithStaticAndShapes' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return T */
+                        abstract public function get(): mixed;
+
+                        /** @param Box<mixed> $b */
+                        public function fromStatic(Box $b): void {
+                            if ($b instanceof static) {
+                                $this->takesStatic($b);
+                            }
+                        }
+
+                        /** @param static $_s */
+                        private function takesStatic(Box $_s): void {}
+                    }
+
+                    /** @psalm-assert Box&object{b: string} $x */
+                    function assertBoxWithB(mixed $x): void {}
+
+                    /** @return Box<mixed>&object{a: int} */
+                    function boxWithA(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $x = boxWithA();
+                    assertBoxWithB($x);',
+                'assertions' => [
+                    '$x===' => 'Box<mixed>&object{a:int, b:string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofStaticOfAChildForwardingItsTemplateToAGenericParentCanBeTrueOrFalse' => [
                 'code' => '<?php
                     /** @template T of "a"|"b" */
