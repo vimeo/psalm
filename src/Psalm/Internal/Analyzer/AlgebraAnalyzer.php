@@ -355,6 +355,11 @@ final class AlgebraAnalyzer
             }
         }
 
+        // no clause of $formula_1, or of a part of it, can imply a clause of a negation
+        if (!self::hasImplyingClause($formula_1)) {
+            return;
+        }
+
         $operand_formulas = null;
         $implying_formula = $formula_1;
 
@@ -487,6 +492,23 @@ final class AlgebraAnalyzer
         }
 
         return $operands;
+    }
+
+    /**
+     * Whether findImplication() can find an implication of one of the clauses
+     *
+     * @param list<Clause> $formula
+     * @psalm-pure
+     */
+    private static function hasImplyingClause(array $formula): bool
+    {
+        foreach ($formula as $clause) {
+            if ($clause->reconcilable && !$clause->wedge && !self::hasUnidentifiedPossibility($clause)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

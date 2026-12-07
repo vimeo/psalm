@@ -90,6 +90,78 @@ final class FFITest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'castAcceptsATypeStringAndANestedCall' => [
+                'code' => '<?php
+                    function ffi(\\FFI\\CData $data): ?\\FFI\\CData {
+                        $ffi = \\FFI::cdef("size_t zend_get_page_size(void);");
+
+                        return $ffi->cast("uintptr_t", $ffi->cast("char*", $data));
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'castAcceptsValuesAndReferencedExpressions' => [
+                'code' => '<?php
+                    final class Holder {
+                        public \\FFI\\CData $data;
+                        public static \\FFI\\CData $shared;
+
+                        /** @param array<int, \\FFI\\CData> $list */
+                        public function cast(FFI $ffi, \\FFI\\CType $type, array $list): void {
+                            $ffi->cast($type, $this->data);
+                            $ffi->cast($type, self::$shared);
+                            $ffi->cast("int", $list[0]);
+                            $ffi->cast("int", 5);
+                            $ffi->cast("int", null);
+                            $ffi->cast("char*", new FFI\\CData);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor'],
+                'php_version' => '7.4',
+            ],
+            'castAcceptsNamedArgumentsInAnyOrder' => [
+                'code' => '<?php
+                    function cast(FFI $ffi, \\FFI\\CData $data): void {
+                        $ffi->cast(ptr: $data, type: "char*");
+                        $ffi->cast(ptr: $ffi->new("int"), type: "char*");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'castCalledStaticallyKeepsTheTypeOfItsVariableArgument' => [
+                'code' => '<?php
+                    $number = 3;
+
+                    $value = FFI::cast("int", 5);
+                    $result = FFI::cast("long", $number);
+                ',
+                'assertions' => [
+                    '$number===' => '3',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '7.4',
+            ],
+            'castKeepsTheTypeOfItsVariableArgument' => [
+                'code' => '<?php
+                    $ffi = FFI::cdef();
+                    $ptr = $ffi->new("int");
+                    $number = 5;
+
+                    $result = $ffi->cast("char*", $ptr);
+                    $other = $ffi->cast("long", $number);
+                ',
+                'assertions' => [
+                    '$ptr===' => 'FFI\\CData',
+                    '$number===' => '5',
+                    '$result===' => 'FFI\\CData|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             // Examples are from https://www.php.net/manual/en/ffi.examples-basic.php
             // Some of them needed tweaks, e.g. due to unsafe use of var_dump().
             'Example #1 Calling a function from shared library' => [
@@ -182,7 +254,7 @@ final class FFITest extends TestCase
                         return FFI::memcmp($number, "abc", 3);
                     }
                 ',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
@@ -194,6 +266,47 @@ final class FFITest extends TestCase
 
                     function cmp(): int {
                         return FFI::memcmp(number(), "abc", 3);
+                    }
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'castRejectsAnArrayVariable' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function cast(FFI $ffi, array $list): ?FFI\CData {
+                        return $ffi->cast("int", $list);
+                    }
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'castRejectsAStringPointer' => [
+                'code' => '<?php
+                    function cast(FFI $ffi, string $data): ?FFI\CData {
+                        return $ffi->cast("int", $data);
+                    }
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'castRejectsAPossiblyStringPointer' => [
+                'code' => '<?php
+                    function cast(FFI $ffi, FFI\CData|string $data): ?FFI\CData {
+                        return $ffi->cast("int", $data);
+                    }
+                ',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castRejectsAnIntType' => [
+                'code' => '<?php
+                    function cast(FFI $ffi, FFI\CData $data): ?FFI\CData {
+                        return $ffi->cast(1, $data);
                     }
                 ',
                 'error_message' => 'InvalidScalarArgument',

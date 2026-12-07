@@ -356,7 +356,7 @@ final class ExpressionScanner
             }
 
             foreach ($callee_ids as $callee_id) {
-                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name?->name ?? $offset];
+                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name->name ?? $offset];
             }
         }
     }
@@ -516,16 +516,20 @@ final class ExpressionScanner
                         $const_type,
                     );
 
-                    if ($functionlike_storage && !$config->hoist_constants) {
-                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
-                    } else {
+                    $defined_in_file = !$functionlike_storage || $config->hoist_constants;
+
+                    if ($defined_in_file) {
                         $file_storage->constants[$const_name] = $stored_const_type;
                         $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
+                    } else {
+                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
 
+                    // the constants of a namespace are known in every file, like its classes
                     if (($codebase->register_stub_files
                         || $codebase->register_autoload_files
                         || $codebase->all_constants_global
+                        || ($defined_in_file && str_contains($const_name, '\\'))
                         ) && (!defined($const_name) || !$const_type->isMixed())
                     ) {
                         $codebase->addGlobalConstantType($const_name, $stored_const_type);

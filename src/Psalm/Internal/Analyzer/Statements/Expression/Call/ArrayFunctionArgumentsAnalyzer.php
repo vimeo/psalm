@@ -362,10 +362,6 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     $context->inside_assignment = $was_inside_assignment;
 
-                    $old_node_data = $statements_analyzer->node_data;
-
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     ArrayAssignmentAnalyzer::analyze(
                         $statements_analyzer,
                         new VirtualArrayDimFetch(
@@ -377,8 +373,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         $args[$i]->value,
                         $statements_analyzer->node_data->getType($args[$i]->value) ?? Type::getMixed(),
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
 
                     if ($i === 1 && $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                         $evaluated_operands = ArrayAssignmentAnalyzer::getOperands($array_arg);
@@ -656,7 +650,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         ...$length_arg_type->getLiteralFloats(),
                     ] as $literal) {
                         if ($literal->isNumericType()
-                            && ($literal_val = LiteralCast::toInt($literal->value) ?? 0)
+                            && ($literal_val = LiteralCast::toInt($literal->value)) !== null
                             && ((isset($length_min) && $length_min> $literal_val) || !isset($length_min))) {
                             $length_min = $literal_val;
                         }
@@ -768,7 +762,7 @@ final class ArrayFunctionArgumentsAnalyzer
             return null;
         }
 
-        $replacement_parent_nodes = $replacement_arg_type?->parent_nodes ?? [];
+        $replacement_parent_nodes = $replacement_arg_type->parent_nodes ?? [];
 
         if ($array_type) {
             AssignmentAnalyzer::assignByRefParam(

@@ -13,18 +13,21 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
@@ -245,6 +248,20 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame([], $result['caps']);
     }
 
+    public function testClassStringKeyOfADocblockShapeCombinedWithAnArrayIsAnIndefiniteDocblockClassString(): void
+    {
+        $shape = TKeyedArray::make(['Exception' => Type::getInt()], ['Exception' => true], null, false, true);
+        $array = new TArray([Type::getInt(), Type::getInt()], true);
+
+        $combined = TypeCombiner::combine([$shape, $array])->getSingleAtomic();
+
+        $this->assertInstanceOf(TArray::class, $combined);
+        $key = $combined->type_params[0]->getAtomicTypes()['class-string(Exception)'];
+        $this->assertInstanceOf(TLiteralClassString::class, $key);
+        $this->assertFalse($key->definite_class);
+        $this->assertTrue($key->from_docblock);
+    }
+
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
     {
         $static = new TNamedObject('Exception', true);
@@ -254,6 +271,99 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('Exception', TypeCombiner::combine([$plain, $static])->getId());
         $this->assertSame('Exception', TypeCombiner::combine([$static, $plain, $static])->getId());
         $this->assertSame('Exception&static', TypeCombiner::combine([$static, $static])->getId());
+    }
+
+    public function testStaticIsResolvedOnlyWhenEveryCombinedObjectIsResolved(): void
+    {
+        $resolved = new TNamedObject('Exception', true);
+        $unresolved = $resolved->setIsStatic(true, false);
+
+        $combined = TypeCombiner::combine([$resolved, $unresolved])->getSingleAtomic();
+
+        $this->assertInstanceOf(TNamedObject::class, $combined);
+        $this->assertTrue($combined->is_static);
+        $this->assertFalse($combined->is_static_resolved);
+    }
+
+    public function testAClassWithValueTypesIsPlacedAfterThemAndKeptWithACodebase(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $class = new TNamedObject('Exception');
+        $null = new TNull();
+        $string = new TString(true);
+
+        $combined = TypeCombiner::combine([$class, $null, $string], $codebase);
+
+        $this->assertSame(['null', 'string', 'Exception'], array_keys($combined->getAtomicTypes()));
+        $this->assertTrue($combined->from_docblock);
+        $this->assertEquals($null->setFromDocblock(true), $combined->getAtomicTypes()['null']);
+        $this->assertSame($string, $combined->getAtomicTypes()['string']);
+        $this->assertEquals($class->setFromDocblock(true), $combined->getAtomicTypes()['Exception']);
+    }
+
+    public function testAnUnknownClassKeepsItsPlaceAmongValueTypesWithACodebase(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $unknown = new TNamedObject('UnknownClassOfTheCombiner');
+
+        $combined = TypeCombiner::combine([$unknown, new TNull()], $codebase);
+
+        $this->assertSame(['UnknownClassOfTheCombiner', 'null'], array_keys($combined->getAtomicTypes()));
+        $this->assertSame($unknown, $combined->getAtomicTypes()['UnknownClassOfTheCombiner']);
+    }
+
+    public function testEqualTypesKeepTheLastInThePlaceOfTheFirstButTheFirstStringAndClass(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $int_1 = new TInt();
+        $int_2 = new TInt();
+        $null_1 = new TNull();
+        $null_2 = new TNull();
+        $string_1 = new TString();
+        $string_2 = new TString();
+        $class_1 = new TNamedObject('Exception');
+        $class_2 = new TNamedObject('Exception');
+
+        foreach ([null, $codebase] as $combiner_codebase) {
+            $combined = TypeCombiner::combine(
+                [$int_1, $class_1, $null_1, $string_1, $null_2, $string_2, $class_2, $int_2],
+                $combiner_codebase,
+            )->getAtomicTypes();
+
+            $this->assertSame(['int', 'null', 'string', 'Exception'], array_keys($combined));
+            $this->assertSame($int_2, $combined['int']);
+            $this->assertSame($null_2, $combined['null']);
+            $this->assertSame($string_1, $combined['string']);
+            $this->assertSame($class_1, $combined['Exception']);
+        }
+    }
+
+    public function testAnEqualTypeFromADocblockMakesEveryTypeFromADocblock(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([null, $codebase] as $combiner_codebase) {
+            $combined = TypeCombiner::combine(
+                [new TNamedObject('Exception'), new TNull(), new TNamedObject('Exception', false, false, [], true)],
+                $combiner_codebase,
+            );
+
+            $this->assertTrue($combined->from_docblock);
+
+            foreach ($combined->getAtomicTypes() as $atomic) {
+                $this->assertTrue($atomic->from_docblock);
+            }
+        }
+    }
+
+    public function testFalseCombinedWithItselfIsANewFalse(): void
+    {
+        $false = new TFalse(true);
+        $combined = TypeCombiner::combine([new TFalse(true), $false]);
+
+        $this->assertSame('false', $combined->getId());
+        $this->assertTrue($combined->from_docblock);
+        $this->assertNotSame($false, $combined->getSingleAtomic());
     }
 
     public function testCombiningUnionsPreservesMemberOrderAndDocblockOrigin(): void
@@ -588,6 +698,38 @@ final class TypeCombinationTest extends TestCase
                 'scalar',
                 ['int', 'float', 'bool', 'string'],
             ],
+            'builtinScalarTypesWithNumericStringKeepTheRefinement' => [
+                'bool|float|int|numeric-string',
+                ['int', 'float', 'bool', 'numeric-string'],
+            ],
+            'builtinScalarTypesWithNonEmptyStringKeepTheRefinement' => [
+                'bool|float|int|non-empty-string',
+                ['int', 'float', 'bool', 'non-empty-string'],
+            ],
+            'builtinScalarTypesWithLiteralStringKeepTheRefinement' => [
+                'bool|float|int|literal-string',
+                ['int', 'float', 'bool', 'literal-string'],
+            ],
+            'builtinScalarTypesWithIntRangeKeepTheRefinement' => [
+                'bool|float|int<0, max>|string',
+                ['int<0, max>', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithComplementaryIntRangesCollapseToScalar' => [
+                'scalar',
+                ['int<min, 0>', 'int<1, max>', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithLiteralIntKeepTheRefinement' => [
+                'bool|float|literal-int|string',
+                ['literal-int', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesInAnotherOrderCollapseToScalar' => [
+                'scalar',
+                ['string', 'bool', 'float', 'int'],
+            ],
+            'refinedStringWidenedByStringCollapsesToScalar' => [
+                'scalar',
+                ['int', 'float', 'bool', 'numeric-string', 'string'],
+            ],
             'literalIntIsAbsorbedByInt' => [
                 'int|string',
                 ['string', '3', 'int'],
@@ -879,11 +1021,32 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'keyLackedBySealedShapesThenByAnUnsealedOneIsOptional' => [
-                'array{a?: int, b?: int, c?: int, ...<string, int>}',
+                'non-empty-array{a?: int, b?: int, c?: int, ...<string, int>}',
                 [
                     'array{a: int}',
                     'array{b: int}',
                     'array{c: int, ...<string, int>}',
+                ],
+            ],
+            'unsealedShapesWithOnlyOptionalKeysThatAreNonEmptyAreNonEmpty' => [
+                'non-empty-array{a?: int, b?: int, ...<int, string>}',
+                [
+                    'non-empty-array{a?: int, ...<int, string>}',
+                    'non-empty-array{b?: int, ...<int, string>}',
+                ],
+            ],
+            'unsealedShapeWithOnlyOptionalKeysThatIsNonEmptyAndOneThatMayBeEmptyMayBeEmpty' => [
+                'array{a?: int, ...<string, int>}',
+                [
+                    'non-empty-array{a?: int, ...<string, int>}',
+                    'array{a?: int, ...<string, int>}',
+                ],
+            ],
+            'unsealedShapeWithOnlyOptionalKeysThatIsNonEmptyAndTheEmptyArrayMayBeEmpty' => [
+                'array{a?: int, ...<string, int>}',
+                [
+                    'non-empty-array{a?: int, ...<string, int>}',
+                    'array<never, never>',
                 ],
             ],
             'complexArrayFallback2' => [
@@ -1325,6 +1488,27 @@ final class TypeCombinationTest extends TestCase
                 [
                     'Traversable<mixed, mixed>&Iterator',
                     'Traversable<mixed, mixed>&Iterator',
+                ],
+            ],
+            'traversableIntersectionsWithDifferentTypesAreKept' => [
+                'Traversable&ArrayAccess|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable&ArrayAccess',
+                ],
+            ],
+            'traversableIntersectionAndPlainTraversableAreKept' => [
+                'Traversable|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable',
+                ],
+            ],
+            'generatorIntersectionAndPlainGeneratorAreKept' => [
+                'Generator|Generator&Countable',
+                [
+                    'Generator&Countable',
+                    'Generator',
                 ],
             ],
             'iterableIsNotIntersectedWithWhatOnlyAnotherIterableIs' => [

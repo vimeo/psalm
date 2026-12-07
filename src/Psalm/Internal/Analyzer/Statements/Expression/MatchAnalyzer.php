@@ -140,6 +140,17 @@ final class MatchAnalyzer
                     substr($switch_var_id, 1),
                     $stmt->cond->getAttributes(),
                 );
+
+                // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
+                if ($condition_type->isBool()) {
+                    AssignmentAnalyzer::addClausesOfBoolCondition(
+                        $statements_analyzer,
+                        $context,
+                        $switch_var_id,
+                        spl_object_id($match_condition),
+                        $stmt->cond,
+                    );
+                }
             }
         }
 
@@ -185,10 +196,6 @@ final class MatchAnalyzer
 
             return false;
         }
-
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
         if ($last_arm->conds === null || $last_arm->conds === []) {
             $ternary = $last_arm->body;
@@ -440,9 +447,7 @@ final class MatchAnalyzer
 
         $stmt_expr_type = $statements_analyzer->node_data->getType($ternary);
 
-        $old_node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
-
-        $statements_analyzer->node_data = $old_node_data;
+        $statements_analyzer->node_data->setType($stmt, $stmt_expr_type ?? Type::getMixed());
 
         $context->inside_call = $was_inside_call;
 

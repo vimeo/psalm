@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
@@ -37,8 +38,8 @@ use function str_starts_with;
 
 /**
  * Flows of the properties fetched and assigned under a name that isn't a literal (`$object->$name`): those of each
- * property the name can be. A magic `__get` or `__set` is called with the name too, as it can be that of a property
- * the object doesn't have.
+ * property the name can be. A magic `__get`, `__set`, `__isset` or `__unset` is called with the name too, as it can be
+ * that of a property the object doesn't have.
  *
  * @internal
  */
@@ -68,6 +69,8 @@ final class DynamicPropertyTaints
         );
         $graph->addNode($fetch_node);
         $parent_nodes = [$fetch_node->id => $fetch_node];
+        $name_args = [new VirtualArg($name)];
+        $is_unset_target = $context->inside_unset && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
 
         $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
         $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
@@ -136,15 +139,25 @@ final class DynamicPropertyTaints
                 }
             }
 
-            if (isset($class_storage->declaring_method_ids['__get'])) {
+            // isset(), empty() and `??` ask __isset() whether to read the property
+            if ($context->inside_isset && isset($class_storage->declaring_method_ids['__isset'])) {
+                self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__isset', $name_args, $context);
+            }
+
+            // unset() removes the property through __unset() without reading it
+            if ($is_unset_target) {
+                if (isset($class_storage->declaring_method_ids['__unset'])) {
+                    self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__unset', $name_args, $context);
+                }
+            } elseif (isset($class_storage->declaring_method_ids['__get'])) {
                 $parent_nodes += self::callMagicMethod(
                     $statements_analyzer,
                     $stmt,
                     $atomic,
                     '__get',
-                    [new VirtualArg($name)],
+                    $name_args,
                     $context,
-                )?->parent_nodes ?? [];
+                )->parent_nodes ?? [];
             }
         }
 
@@ -421,7 +434,7 @@ final class DynamicPropertyTaints
     /**
      * What a call of the magic method on the object of $stmt returns
      *
-     * @param '__get'|'__set' $method
+     * @param '__get'|'__set'|'__isset'|'__unset' $method
      * @param list<Arg> $args
      */
     private static function callMagicMethod(
@@ -432,13 +445,13 @@ final class DynamicPropertyTaints
         array $args,
         Context $context,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+        $node_data = $statements_analyzer->node_data;
+        $node_data->startTrial();
 
         // it is called on this part of the type of the object only
-        $statements_analyzer->node_data->setType(
+        $node_data->setType(
             $stmt->var,
-            $old_data_provider->getType($stmt->var)?->setTypes([$object_type]) ?? new Union([$object_type]),
+            $node_data->getType($stmt->var)?->setTypes([$object_type]) ?? new Union([$object_type]),
         );
 
         $call = new VirtualMethodCall(
@@ -456,7 +469,7 @@ final class DynamicPropertyTaints
         } finally {
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
-            $statements_analyzer->node_data = $old_data_provider;
+            $node_data->rollbackTrial();
         }
 
         return $return_type;

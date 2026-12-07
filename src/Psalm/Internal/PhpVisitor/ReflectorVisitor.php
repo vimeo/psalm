@@ -110,10 +110,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $bad_classes = [];
     private readonly EventDispatcher $eventDispatcher;
 
+    /** Only the taint analysis reads the string starts (see TaintStore) */
+    private readonly bool $scan_string_starts;
+
     /**
-     * @var SplObjectStorage<PhpParser\Node\FunctionLike, null>
+     * The docblocks of closures given by the statement, argument or array item they are in
+     *
+     * @var SplObjectStorage<PhpParser\Node\FunctionLike, ?PhpParser\Comment\Doc>
      */
-    private readonly SplObjectStorage $closure_statements;
+    private readonly SplObjectStorage $closure_doc_comments;
 
     public function __construct(
         private readonly Codebase $codebase,
@@ -124,7 +129,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->scan_deep = $file_scanner->will_analyze;
         $this->aliases = $this->file_storage->aliases = new Aliases();
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
-        $this->closure_statements = new SplObjectStorage();
+        $this->scan_string_starts = $this->codebase->config->run_taint_analysis
+            || $this->codebase->taint_flow_graph !== null
+            || $this->codebase->record_string_starts;
+        $this->closure_doc_comments = new SplObjectStorage();
     }
 
     #[Override]
@@ -249,21 +257,25 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     }
 
                     /** @var PhpParser\Node\FunctionLike */
-                    $node = $node->expr->expr;
+                    $closure = $node->expr->expr;
                 } else {
                     /** @var PhpParser\Node\FunctionLike */
-                    $node = $node->expr;
+                    $closure = $node->expr;
                 }
 
-                $this->closure_statements->offsetSet($node);
-            } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
-                $doc_comment = $node->getDocComment();
-                /** @var PhpParser\Node\FunctionLike */
-                $node = $node->value;
-                $this->closure_statements->offsetSet($node);
-            } elseif ($this->closure_statements->offsetExists($node)) {
-                // This is a closure that was already processed at the statement level.
+                // the closure is scanned when it is reached: the target of the assignment belongs to the enclosing
+                // function-like
+                $this->closure_doc_comments->offsetSet($closure, $doc_comment);
+
                 return null;
+            } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
+                /** @var PhpParser\Node\FunctionLike */
+                $closure = $node->value;
+                $this->closure_doc_comments->offsetSet($closure, $node->getDocComment());
+
+                return null;
+            } elseif ($this->closure_doc_comments->offsetExists($node)) {
+                $doc_comment = $this->closure_doc_comments->offsetGet($node);
             }
 
             $classlike_storage = null;
@@ -408,7 +420,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $deprecated = $doc_comment !== null
-                && isset(DocComment::parsePreservingLength($doc_comment)->tags['deprecated']);
+                && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
             foreach ($node->attrGroups as $attr_group) {
                 foreach ($attr_group->attrs as $attr) {
                     $attr_name = $attr->name instanceof PhpParser\Node\Name\FullyQualified
@@ -438,9 +450,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
                 $fq_const_name = Type::getFQCLNFromString($const->name->name, $this->aliases);
 
+                // the constants of a namespace are known in every file, like its classes
                 if (($this->codebase->register_stub_files
                     || $this->codebase->register_autoload_files
                     || $this->codebase->all_constants_global
+                    || str_contains($fq_const_name, '\\')
                     ) && (!defined($fq_const_name) || !$const_type->isMixed())
                 ) {
                     $this->codebase->addGlobalConstantType($fq_const_name, $const_type);
@@ -986,7 +1000,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $classlike_storage = $classlike_node_scanner->finish($node);
 
-            StringStartScanner::scan($node, $classlike_storage, $this->aliases);
+            if ($this->scan_string_starts) {
+                StringStartScanner::scan($node, $classlike_storage, $this->aliases);
+            }
 
             if ($classlike_storage->has_visitor_issues) {
                 $this->file_storage->has_visitor_issues = true;
@@ -1051,7 +1067,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     $this->file_storage->has_visitor_issues = true;
                 }
 
-                if ($node instanceof PhpParser\Node\Stmt\Function_
+                if ($this->scan_string_starts
+                    && $node instanceof PhpParser\Node\Stmt\Function_
                     && $functionlike_node_scanner->storage instanceof FunctionStorage
                 ) {
                     StringStartScanner::scanFunction($node, $functionlike_node_scanner->storage, $this->aliases);

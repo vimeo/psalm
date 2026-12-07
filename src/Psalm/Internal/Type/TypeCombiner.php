@@ -199,23 +199,33 @@ final class TypeCombiner
                     && $type->refines_native_array;
             }
 
-            /** @psalm-suppress ImpureMethodCall */
-            $result = self::scrapeTypeProperties(
-                $type,
-                $combination,
-                $codebase,
-                $overwrite_empty_array,
-                $overwrite_array_values,
-                $allow_mixed_union,
-                $literal_limit,
-            );
+            // the shapes of an array that may be empty are combined with the empty array, as the arrays it is made of;
+            // the empty array overwritten is that of a new array, never one this array may be
+            $members = $type instanceof TKeyedArray
+                && $type->disjoint_shapes_beside_empty !== null
+                && !$overwrite_empty_array
+                    ? $type->getDisjointMembers()
+                    : [$type];
 
-            if ($result) {
-                if ($from_docblock) {
-                    return $result->setProperties(['from_docblock' => true]);
+            foreach ($members as $member) {
+                /** @psalm-suppress ImpureMethodCall */
+                $result = self::scrapeTypeProperties(
+                    $member,
+                    $combination,
+                    $codebase,
+                    $overwrite_empty_array,
+                    $overwrite_array_values,
+                    $allow_mixed_union,
+                    $literal_limit,
+                );
+
+                if ($result) {
+                    if ($from_docblock) {
+                        return $result->setProperties(['from_docblock' => true]);
+                    }
+
+                    return $result;
                 }
-
-                return $result;
             }
         }
 
@@ -406,10 +416,16 @@ final class TypeCombiner
             $new_types = array_merge($new_types, array_values($combination->floats));
         }
 
+        // refined types (numeric-string, int<0, max>…) are stored under the same keys and must not widen to scalar
         if (isset($combination->value_types['string'])
             && isset($combination->value_types['int'])
             && isset($combination->value_types['bool'])
             && isset($combination->value_types['float'])
+            && $combination->value_types['string']::class === TString::class
+            && ($combination->value_types['int']::class === TInt::class
+                || ($combination->value_types['int'] instanceof TIntRange
+                    && $combination->value_types['int']->min_bound === null
+                    && $combination->value_types['int']->max_bound === null))
         ) {
             unset(
                 $combination->value_types['string'],
@@ -481,8 +497,11 @@ final class TypeCombiner
     }
 
     /**
+     * Gives what combineRelated() gives for value types that can't merge and, with a codebase, at most one class, or
+     * null for other types
+     *
      * @param non-empty-list<Atomic> $types
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     private static function combineUnrelated(array $types, ?Codebase $codebase): ?Union
     {
@@ -492,16 +511,42 @@ final class TypeCombiner
 
         foreach ($types as $type) {
             $class = $type::class;
+            $from_docblock = $from_docblock || $type->from_docblock;
 
             if ($type instanceof TNamedObject && $class === TNamedObject::class) {
-                if ($codebase !== null
-                    || $type->extra_types
+                if ($type->extra_types
                     // The general combiner sets explicit_never for this legacy class name.
                     || $type->value === 'never'
                     || isset($value_types[$type->value])
-                    || isset($named_object_types[$type->value])
                 ) {
                     return null;
+                }
+
+                $existing = $named_object_types[$type->value] ?? null;
+
+                if ($existing !== null) {
+                    // combineRelated() keeps the first, with the staticness all of them share
+                    if ($existing->is_static !== $type->is_static
+                        || $existing->is_static_resolved !== $type->is_static_resolved
+                    ) {
+                        return null;
+                    }
+
+                    continue;
+                }
+
+                // with a codebase, a class drops its subclasses and an unknown class joins the value types
+                if ($codebase !== null) {
+                    if ($named_object_types !== []) {
+                        return null;
+                    }
+
+                    /** @psalm-suppress ImpureMethodCall */
+                    $class_exists = $codebase->classlikes->classOrInterfaceOrEnumExists($type->value);
+
+                    if (!$class_exists) {
+                        return null;
+                    }
                 }
 
                 $named_object_types[$type->value] = $type;
@@ -514,16 +559,22 @@ final class TypeCombiner
             ) {
                 $type_key = $type->getKey();
 
-                if (isset($value_types[$type_key]) || isset($named_object_types[$type_key])) {
+                if (isset($named_object_types[$type_key])) {
                     return null;
                 }
 
-                $value_types[$type_key] = $type;
+                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string
+                if ($class !== TString::class || !isset($value_types[$type_key])) {
+                    $value_types[$type_key] = $type;
+                }
             } else {
                 return null;
             }
+        }
 
-            $from_docblock = $from_docblock || $type->from_docblock;
+        // `false|false` becomes a new `false`
+        if (count($value_types) === 1 && !$named_object_types && isset($value_types['false'])) {
+            return null;
         }
 
         if (isset($value_types['bool'])
@@ -931,7 +982,10 @@ final class TypeCombiner
             if (!$type instanceof TGenericObject) {
                 $type = new TGenericObject($type->value, [Type::getMixed(), Type::getMixed()]);
             }
-        } elseif ($type instanceof TNamedObject && ($type->value === 'Traversable' || $type->value === 'Generator')) {
+        } elseif ($type instanceof TNamedObject
+            && ($type instanceof TGenericObject || !$type->extra_types)
+            && ($type->value === 'Traversable' || $type->value === 'Generator')
+        ) {
             $type_key = $type->value;
         } else {
             $type_key = $type->getKey();
@@ -1053,7 +1107,7 @@ final class TypeCombiner
             }
         }
         if ($type instanceof TArray && $type_key === 'array') {
-            if (!$type->isEmptyArray() || !$overwrite_empty_array) {
+            if (!$type->isEmptyArray()) {
                 $combination->objectlike_shapes = null;
             }
 
@@ -1214,10 +1268,11 @@ final class TypeCombiner
             }
 
             // only sealed shapes are kept apart: an unsealed one may hold what another says, and so may a list
-            // that can end before its last item
+            // that can end before its last item or a shape that is non-empty without a required key
             if ($type->is_callable
                 || $type->fallback_params !== null
-                || ($type->is_list && !$type->allShapeKeysAlwaysDefined())
+                || $type->is_non_empty
+                || ($type->is_list && !self::allShapeKeysAlwaysDefined($type))
             ) {
                 $combination->objectlike_shapes = null;
             } elseif ($combination->objectlike_shapes !== null) {
@@ -1340,7 +1395,7 @@ final class TypeCombiner
                 );
             }
 
-            if (!$has_defined_keys) {
+            if (!$has_defined_keys && !$type->is_non_empty) {
                 $combination->array_always_filled = false;
             }
 
@@ -2548,6 +2603,45 @@ final class TypeCombiner
     }
 
     /**
+     * Keeps the shapes of a union that also holds the empty array apart, unless their combined shape is the union
+     *
+     * @param list<TKeyedArray> $shapes
+     * @psalm-pure
+     */
+    private static function setDisjointShapesBesideEmpty(TKeyedArray $objectlike, array $shapes): TKeyedArray
+    {
+        foreach ($shapes as $shape) {
+            // a shape that may be empty already holds the empty array
+            if ($shape->getMinCount() === 0) {
+                return $objectlike->setDisjointShapes($shapes);
+            }
+        }
+
+        // a shape of one key is the union once that key is optional
+        if (count($shapes) === 1 && count($shapes[0]->properties) === 1) {
+            return $objectlike;
+        }
+
+        return $objectlike->setDisjointShapesBesideEmpty($shapes);
+    }
+
+    /**
+     * Whether each shape kept apart in $type has all its keys, not only the shape of their combined properties.
+     *
+     * @psalm-pure
+     */
+    private static function allShapeKeysAlwaysDefined(TKeyedArray $type): bool
+    {
+        foreach ($type->getDisjointShapes() as $shape) {
+            if (!$shape->allShapeKeysAlwaysDefined()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether every array of the sealed shape $input is one of the sealed shape $container.
      */
     private static function shapeHoldsShape(TKeyedArray $container, TKeyedArray $input, ?Codebase $codebase): bool
@@ -2557,12 +2651,20 @@ final class TypeCombiner
             return false;
         }
 
+        if (($container->is_callable && !$input->is_callable)
+            || ($container->is_non_empty && !$input->isNonEmpty())
+        ) {
+            return false;
+        }
+
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
                 || ($input_property->getId() !== $container_property->getId()
-                    && (!$codebase || !self::propertyHoldsProperty($container_property, $input_property, $codebase)))
+                    && !($codebase
+                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2578,47 +2680,52 @@ final class TypeCombiner
     }
 
     /**
+     * Whether $container holds $input without looking at classes: it has each of its types, the sealed shapes of $input
+     * held by those of $container
+     */
+    private static function propertyHasTypesOfProperty(Union $container, Union $input): bool
+    {
+        $container_types = $container->getAtomicTypes();
+
+        foreach ($input->getAtomicTypes() as $key => $input_type) {
+            $container_type = $container_types[$key] ?? null;
+
+            if ($container_type === null) {
+                return false;
+            }
+
+            if ($container_type->getId() === $input_type->getId()) {
+                continue;
+            }
+
+            if (!$container_type instanceof TKeyedArray
+                || !$input_type instanceof TKeyedArray
+                || $container_type->fallback_params !== null
+                || $input_type->fallback_params !== null
+            ) {
+                return false;
+            }
+
+            foreach ($input_type->getDisjointShapes() as $input_shape) {
+                foreach ($container_type->getDisjointShapes() as $container_shape) {
+                    if (self::shapeHoldsShape($container_shape, $input_shape, null)) {
+                        continue 2;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether every value of $input is one of $container. Shapes kept apart in $container hold only what one of them
      * holds, not all their combined properties do.
      */
     private static function propertyHoldsProperty(Union $container, Union $input, Codebase $codebase): bool
     {
-        $container_array = $container->getAtomicTypes()['array'] ?? null;
-
-        if ($container_array instanceof TKeyedArray && $container_array->disjoint_shapes !== null) {
-            $input_array = $input->getAtomicTypes()['array'] ?? null;
-
-            if ($input_array !== null) {
-                if (!$input_array instanceof TKeyedArray || $input_array->fallback_params !== null) {
-                    return false;
-                }
-
-                foreach ($input_array->getDisjointShapes() as $input_shape) {
-                    foreach ($container_array->disjoint_shapes as $container_shape) {
-                        if (self::shapeHoldsShape($container_shape, $input_shape, $codebase)) {
-                            continue 2;
-                        }
-                    }
-
-                    return false;
-                }
-
-                $input_rest = $input->getBuilder();
-                $input_rest->removeType('array');
-                if ($input_rest->isUnionEmpty()) {
-                    return true;
-                }
-                $input = $input_rest->freeze();
-            }
-
-            $container_rest = $container->getBuilder();
-            $container_rest->removeType('array');
-            if ($container_rest->isUnionEmpty()) {
-                return false;
-            }
-            $container = $container_rest->freeze();
-        }
-
         return UnionTypeComparator::isContainedBy(
             $codebase,
             $input,
@@ -2841,10 +2948,17 @@ final class TypeCombiner
 
                 if ($objectlike instanceof TKeyedArray
                     && $combination->objectlike_shapes !== null
-                    && !$combination->array_type_params
                     && !$combination->all_arrays_callable
                 ) {
-                    $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
+                    if (!$combination->array_type_params || $overwrite_empty_array) {
+                        $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
+                    } elseif ($combination->array_type_params[0]->isNever()) {
+                        $objectlike = self::setDisjointShapesBesideEmpty($objectlike, $combination->objectlike_shapes);
+                    }
+                }
+
+                if ($objectlike instanceof TKeyedArray && $combination->array_always_filled) {
+                    $objectlike = $objectlike->setNonEmpty();
                 }
 
                 $new_types[] = $objectlike;
@@ -2899,7 +3013,7 @@ final class TypeCombiner
                 if (is_int($property_name)) {
                     $objectlike_keys[$property_name] = new TLiteralInt($property_name, $from_docblock);
                 } elseif (isset($class_string_keys[$property_name])) {
-                    $objectlike_keys[$property_name] = new TLiteralClassString($property_name, $from_docblock);
+                    $objectlike_keys[$property_name] = new TLiteralClassString($property_name, false, $from_docblock);
                 } else {
                     $objectlike_keys[$property_name] = Type::getAtomicStringFromLiteral($property_name, $from_docblock);
                 }

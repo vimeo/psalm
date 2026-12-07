@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -111,7 +112,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // without a callback, it returns the elements of the arrays
             $array_nodes = [];
             foreach ($call_args as $call_arg) {
-                $array_nodes += $statements_source->node_data->getType($call_arg->value)?->parent_nodes ?? [];
+                $array_nodes += $statements_source->node_data->getType($call_arg->value)->parent_nodes ?? [];
             }
 
             $call_arg_types = [];
@@ -300,6 +301,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $call_arg_count,
                 $generic_key_type,
                 $mapping_return_type,
+                $statements_source->getCodebase(),
             )->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
                 ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
         }
@@ -698,8 +700,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             : null;
 
         return implode(':', [
-            $function_location?->raw_file_start ?? $callback->getStartFilePos(),
-            $function_location?->raw_file_end ?? $array->getEndFilePos(),
+            $function_location->raw_file_start ?? $callback->getStartFilePos(),
+            $function_location->raw_file_end ?? $array->getEndFilePos(),
             $callback->getStartFilePos(),
             $array->getEndFilePos(),
             // no variable of the body of a loop: one of a call of the closure isn't seen by the next one
@@ -798,10 +800,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         Context $context,
         ?array &$assertions = null,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
         if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
@@ -863,36 +861,39 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $return_type = $statements_analyzer->node_data->getType($fake_call) ?? null;
 
-        $statements_analyzer->node_data = $old_data_provider;
-
         return $return_type;
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getMappedArrayType(
         ?Atomic $array_arg_atomic_type,
         int $call_arg_count,
         Union $generic_key_type,
         Union $mapping_return_type,
+        Codebase $codebase,
     ): Union {
         if ($array_arg_atomic_type instanceof TKeyedArray && $call_arg_count === 2) {
-            $atomic_type = TKeyedArray::make(
-                array_map(
-                    static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
-                        $in->possibly_undefined,
+            // the keys are kept, so each shape keeps its own, and the empty array stays empty
+            return TypeCombiner::combine(array_map(
+                static fn(TKeyedArray|TArray $shape): Atomic => $shape instanceof TArray
+                    ? $shape
+                    : TKeyedArray::make(
+                        array_map(
+                            static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
+                                $in->possibly_undefined,
+                            ),
+                            $shape->properties,
+                        ),
+                        null,
+                        $shape->fallback_params === null
+                            ? null
+                            : [$shape->fallback_params[0], $mapping_return_type],
+                        $shape->is_list,
                     ),
-                    $array_arg_atomic_type->properties,
-                ),
-                null,
-                $array_arg_atomic_type->fallback_params === null
-                    ? null
-                    : [$array_arg_atomic_type->fallback_params[0], $mapping_return_type],
-                $array_arg_atomic_type->is_list,
-            );
-
-            return new Union([$atomic_type]);
+                $array_arg_atomic_type->getDisjointMembers(),
+            ), $codebase);
         }
 
         if (($array_arg_atomic_type instanceof TKeyedArray && $array_arg_atomic_type->is_list)

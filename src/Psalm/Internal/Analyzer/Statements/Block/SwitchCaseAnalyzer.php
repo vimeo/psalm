@@ -23,7 +23,6 @@ use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
-use Psalm\Internal\PhpVisitor\TypeMappingVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
 use Psalm\Issue\ContinueOutsideLoop;
@@ -47,23 +46,32 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
+use function array_key_first;
 use function array_merge;
+use function array_slice;
+use function array_values;
 use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function reset;
 use function spl_object_id;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -123,18 +131,55 @@ final class SwitchCaseAnalyzer
                 $context->self,
                 $statements_analyzer->node_data,
             );
+
+            // they all test the same variable
+            if ($switch_scope->switch_var_negations
+                && !FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                    [reset($switch_scope->switch_var_negations)],
+                    $case->cond,
+                    $context->self,
+                    $statements_analyzer->node_data,
+                )
+            ) {
+                $switch_scope->switch_var_negations = [];
+                $switch_scope->narrowed_by_switch_var_negations = null;
+                $switch_scope->narrowed_switch_var_negation_count = 0;
+            }
         }
 
         if (count($switch_scope->negated_clauses) >= 50) {
             Perf\Collector::cap('switch.too_many_negated_clauses');
+            $entry_negations = [];
+        } else {
+            $entry_negations = $switch_scope->negated_clauses;
         }
 
-        $entry_formula = $switch_scope->negated_clauses && count($switch_scope->negated_clauses) < 50
-            ? Algebra::simplifyCNF([...$original_context->clauses, ...$switch_scope->negated_clauses])
+        // the default case reconciles all of them, which reports a default no value reaches
+        $entry_negations = [
+            ...$entry_negations,
+            ...($case->cond
+                ? self::getSwitchVarNegationsSimplifying(
+                    $switch_scope,
+                    $switch_var_id,
+                    [...$original_context->clauses, ...$entry_negations],
+                )
+                : array_values($switch_scope->switch_var_negations)),
+        ];
+
+        $entry_formula = $entry_negations
+            ? Algebra::simplifyCNF([...$original_context->clauses, ...$entry_negations])
             : $original_context->clauses;
 
         // a case is only compared once the ones before it didn't match
-        if ($case->cond && $switch_scope->negated_clauses && count($switch_scope->negated_clauses) < 50) {
+        if ($case->cond && $switch_scope->switch_var_negations) {
+            [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
+                $statements_analyzer,
+                $switch_scope,
+                $original_context,
+            );
+        }
+
+        if ($case->cond && $entry_negations) {
             $negated_truths = Algebra::getTruthsFromFormula($entry_formula);
 
             if ($negated_truths) {
@@ -155,8 +200,6 @@ final class SwitchCaseAnalyzer
         }
 
         $case_equality_expr = null;
-
-        $old_node_data = $statements_analyzer->node_data;
 
         $fake_switch_condition = false;
 
@@ -197,8 +240,6 @@ final class SwitchCaseAnalyzer
                 $stmt->cond,
                 $case->cond,
             );
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
             $traverser = new PhpParser\NodeTraverser;
             $traverser->addVisitor(
@@ -273,8 +314,6 @@ final class SwitchCaseAnalyzer
 
             unset($case_scope->parent_context);
             unset($case_context->case_scope);
-
-            $statements_analyzer->node_data = $old_node_data;
 
             return null;
         }
@@ -356,19 +395,39 @@ final class SwitchCaseAnalyzer
             );
         }
 
-        $statements_analyzer->analyze($case_stmts, $case_context);
-
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor(
-            new TypeMappingVisitor(
-                $statements_analyzer->node_data,
-                $old_node_data,
-            ),
+        return self::analyzeCaseStatements(
+            $statements_analyzer,
+            $switch_var_id,
+            $case,
+            $case_stmts,
+            $context,
+            $case_context,
+            $original_context,
+            $case_exit_type,
+            $case_actions,
+            $switch_scope,
+            $case_scope,
         );
+    }
 
-        $traverser->traverse([$case]);
-
-        $statements_analyzer->node_data = $old_node_data;
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts
+     * @return null|false
+     */
+    private static function analyzeCaseStatements(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $switch_var_id,
+        PhpParser\Node\Stmt\Case_ $case,
+        array $case_stmts,
+        Context $context,
+        Context $case_context,
+        Context $original_context,
+        string $case_exit_type,
+        array $case_actions,
+        SwitchScope $switch_scope,
+        CaseScope $case_scope,
+    ): ?bool {
+        $statements_analyzer->analyze($case_stmts, $case_context);
 
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
             $context->detachReferencesReboundWhere($references_in_scope_at_break, $statements_analyzer, $case->stmts);
@@ -393,6 +452,14 @@ final class SwitchCaseAnalyzer
         } elseif ($case_exit_type !== 'return_throw') {
             $context->removeClausesOfVarsChangedIn($case_context);
         }
+
+        self::forgetVarsChangedIn(
+            $case_context,
+            $original_context,
+            $case_scope,
+            $switch_scope,
+            !$case_context->has_returned && ($case_exit_type === 'break' || $case_exit_type === 'hybrid'),
+        );
 
         if ($case_exit_type !== 'return_throw' && !$ends_unless_breaking) {
             if ($case_exit_type !== 'continue') {
@@ -425,68 +492,7 @@ final class SwitchCaseAnalyzer
             $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
         }
 
-        // augment the information with data from break statements
-        if ($case_scope->break_vars !== null) {
-            if ($switch_scope->possibly_redefined_vars === null) {
-                $switch_scope->possibly_redefined_vars = array_intersect_key(
-                    $case_scope->break_vars,
-                    $context->vars_in_scope,
-                );
-            } else {
-                foreach ($case_scope->break_vars as $var_id => $type) {
-                    if (isset($context->vars_in_scope[$var_id])) {
-                        $switch_scope->possibly_redefined_vars[$var_id] = Type::combineUnionTypes(
-                            $type,
-                            $switch_scope->possibly_redefined_vars[$var_id] ?? null,
-                        );
-                    }
-                }
-            }
-
-            $switch_scope->new_vars_possibly_in_scope = [
-                ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
-                ...$switch_scope->new_vars_possibly_in_scope,
-            ];
-
-            if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
-            } elseif ($switch_scope->new_vars_in_scope !== null) {
-                foreach ($switch_scope->new_vars_in_scope as $var_id => $type) {
-                    if (isset($case_scope->break_vars[$var_id])) {
-                        if (!$ends_unless_breaking && !isset($case_context->vars_in_scope[$var_id])) {
-                            unset($switch_scope->new_vars_in_scope[$var_id]);
-                        } elseif (str_ends_with($var_id, ']')
-                            && $type->possibly_undefined !== $case_scope->break_vars[$var_id]->possibly_undefined
-                        ) {
-                            unset($switch_scope->new_vars_in_scope[$var_id]);
-                            $switch_scope->unknown_offsets[$var_id] = true;
-                        } else {
-                            $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $case_scope->break_vars[$var_id],
-                                $type,
-                            );
-                        }
-                    } else {
-                        unset($switch_scope->new_vars_in_scope[$var_id]);
-                    }
-                }
-            }
-
-            if ($switch_scope->redefined_vars !== null) {
-                foreach ($switch_scope->redefined_vars as $var_id => $type) {
-                    if (isset($case_scope->break_vars[$var_id])) {
-                        $switch_scope->redefined_vars[$var_id] = Type::combineUnionTypes(
-                            $case_scope->break_vars[$var_id],
-                            $type,
-                        );
-                    } else {
-                        unset($switch_scope->redefined_vars[$var_id]);
-                    }
-                }
-            } elseif ($case_exit_type === 'return_throw' || $ends_unless_breaking) {
-                $switch_scope->redefined_vars = array_intersect_key($case_scope->break_vars, $context->vars_in_scope);
-            }
-        }
+        self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
 
         unset($case_scope->parent_context);
         unset($case_context->case_scope);
@@ -527,6 +533,18 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        $entry_clause_hashes = [];
+
+        foreach ($entry_formula as $clause) {
+            $entry_clause_hashes[$clause->hash] = true;
+        }
+
+        foreach (self::getSwitchVarNegationsSimplifying($switch_scope, $switch_var_id, $case_clauses) as $clause) {
+            if (!isset($entry_clause_hashes[$clause->hash])) {
+                $entry_formula[] = $clause;
+            }
+        }
+
         // what the earlier conditions said of a variable the case assigns is not true of the new value
         $entry_clauses = FormulaGenerator::withoutClausesOfVarsAssignedIn(
             $entry_formula,
@@ -558,6 +576,30 @@ final class SwitchCaseAnalyzer
 
         self::reconcileCaseClauses($statements_analyzer, $stmt, $case, $case_context, $context, $switch_var_id);
 
+        // a body where the variable is not one of a few values can still test it against the earlier labels
+        if ($case->cond
+            && $switch_var_id !== null
+            && $switch_scope->switch_var_negations
+            && !self::isFewValues($case_context->vars_in_scope[$switch_var_id] ?? null)
+        ) {
+            $clause_hashes = [];
+
+            foreach ($case_context->clauses as $clause) {
+                $clause_hashes[$clause->hash] = true;
+            }
+
+            foreach (FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                array_values($switch_scope->switch_var_negations),
+                $case_equality_expr,
+                $context->self,
+                $statements_analyzer->node_data,
+            ) as $clause) {
+                if (!isset($clause_hashes[$clause->hash])) {
+                    $case_context->clauses[] = $clause;
+                }
+            }
+        }
+
         if ($case_clauses && $case_equality_expr) {
             try {
                 $negated_case_clauses = FormulaGenerator::getNegatedFormula(
@@ -573,8 +615,132 @@ final class SwitchCaseAnalyzer
                 $negated_case_clauses = [];
             }
 
-            $switch_scope->negated_clauses = [...$switch_scope->negated_clauses, ...$negated_case_clauses];
+            foreach ($negated_case_clauses as $clause) {
+                if ($switch_var_id !== null
+                    && $clause->reconcilable
+                    && !$clause->wedge
+                    && count($clause->possibilities) === 1
+                    && isset($clause->possibilities[$switch_var_id])
+                    && count($clause->possibilities[$switch_var_id]) === 1
+                ) {
+                    $switch_scope->switch_var_negations[array_key_first($clause->possibilities[$switch_var_id])]
+                        = $clause;
+                } else {
+                    $switch_scope->negated_clauses[] = $clause;
+                }
+            }
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isFewValues(?Type\Union $type): bool
+    {
+        if ($type === null) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString
+                && !$atomic instanceof TLiteralInt
+                && !$atomic instanceof TLiteralFloat
+                && !$atomic instanceof TTrue
+                && !$atomic instanceof TFalse
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TEnumCase
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The negations of earlier labels that simplify one of the clauses: they repeat or negate a possibility of the
+     * switch variable in it
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    private static function getSwitchVarNegationsSimplifying(
+        SwitchScope $switch_scope,
+        ?string $switch_var_id,
+        array $clauses,
+    ): array {
+        if ($switch_var_id === null || !$switch_scope->switch_var_negations) {
+            return [];
+        }
+
+        $negations = [];
+
+        foreach ($clauses as $clause) {
+            foreach ($clause->possibilities[$switch_var_id] ?? [] as $key => $assertion) {
+                if (isset($switch_scope->switch_var_negations[$key])) {
+                    $negations[$key] = $switch_scope->switch_var_negations[$key];
+                }
+
+                $negated_key = (string) $assertion->getNegation();
+
+                if (isset($switch_scope->switch_var_negations[$negated_key])) {
+                    $negations[$negated_key] = $switch_scope->switch_var_negations[$negated_key];
+                }
+            }
+        }
+
+        return array_values($negations);
+    }
+
+    /**
+     * The variables and references before the switch, narrowed by the negations of the earlier labels
+     *
+     * @return array{array<string, Type\Union>, array<string, string>}
+     */
+    private static function narrowBySwitchVarNegations(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        Context $original_context,
+    ): array {
+        $narrowed = $switch_scope->narrowed_by_switch_var_negations
+            ?? [$original_context->vars_in_scope, $original_context->references_in_scope];
+
+        $truths = [];
+
+        // each new negation is applied to the variables the earlier ones narrowed
+        foreach (array_slice(
+            $switch_scope->switch_var_negations,
+            $switch_scope->narrowed_switch_var_negation_count,
+        ) as $clause) {
+            foreach ($clause->possibilities as $var_id => $possibilities) {
+                foreach ($possibilities as $assertion) {
+                    $truths[$var_id][] = [$assertion];
+                }
+            }
+        }
+
+        if ($truths) {
+            $changed_var_ids = [];
+
+            $narrowed = Reconciler::reconcileKeyedTypes(
+                $truths,
+                [],
+                $narrowed[0],
+                $narrowed[1],
+                $changed_var_ids,
+                [],
+                $statements_analyzer,
+                [],
+                $original_context->inside_loop,
+            );
+        }
+
+        $switch_scope->narrowed_by_switch_var_negations = $narrowed;
+        $switch_scope->narrowed_switch_var_negation_count = count($switch_scope->switch_var_negations);
+
+        // a case must not write through reference slots the next cases start from
+        return [Context::copyVarsInScope($narrowed[0]), $narrowed[1]];
     }
 
     private static function addFallThroughNegation(
@@ -906,6 +1072,126 @@ final class SwitchCaseAnalyzer
         IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $case_equality_expr);
 
         return $case_equality_expr;
+    }
+
+    /**
+     * Augments the information with data from break statements
+     */
+    private static function addBreakVars(
+        Context $context,
+        Context $case_context,
+        CaseScope $case_scope,
+        SwitchScope $switch_scope,
+        string $case_exit_type,
+        bool $ends_unless_breaking,
+    ): void {
+        if ($case_scope->break_vars === null) {
+            return;
+        }
+
+        if ($switch_scope->possibly_redefined_vars === null) {
+            $switch_scope->possibly_redefined_vars = array_intersect_key(
+                $case_scope->break_vars,
+                $context->vars_in_scope,
+            );
+        } else {
+            foreach ($case_scope->break_vars as $var_id => $type) {
+                if (isset($context->vars_in_scope[$var_id])) {
+                    $switch_scope->possibly_redefined_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->possibly_redefined_vars[$var_id] ?? null,
+                    );
+                }
+            }
+        }
+
+        $switch_scope->new_vars_possibly_in_scope = [
+            ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
+            ...$switch_scope->new_vars_possibly_in_scope,
+        ];
+
+        if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
+            $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
+        } elseif ($switch_scope->new_vars_in_scope !== null) {
+            foreach ($switch_scope->new_vars_in_scope as $var_id => $type) {
+                if (isset($case_scope->break_vars[$var_id])) {
+                    if (!$ends_unless_breaking && !isset($case_context->vars_in_scope[$var_id])) {
+                        unset($switch_scope->new_vars_in_scope[$var_id]);
+                    } elseif (str_ends_with($var_id, ']')
+                        && $type->possibly_undefined !== $case_scope->break_vars[$var_id]->possibly_undefined
+                    ) {
+                        unset($switch_scope->new_vars_in_scope[$var_id]);
+                        $switch_scope->unknown_offsets[$var_id] = true;
+                    } else {
+                        $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
+                            $case_scope->break_vars[$var_id],
+                            $type,
+                        );
+                    }
+                } else {
+                    unset($switch_scope->new_vars_in_scope[$var_id]);
+                }
+            }
+        }
+
+        if ($switch_scope->redefined_vars !== null) {
+            foreach ($switch_scope->redefined_vars as $var_id => $type) {
+                if (isset($case_scope->break_vars[$var_id])) {
+                    $switch_scope->redefined_vars[$var_id] = Type::combineUnionTypes(
+                        $case_scope->break_vars[$var_id],
+                        $type,
+                    );
+                } else {
+                    unset($switch_scope->redefined_vars[$var_id]);
+                }
+            }
+        } elseif ($case_exit_type === 'return_throw' || $ends_unless_breaking) {
+            $switch_scope->redefined_vars = array_intersect_key($case_scope->break_vars, $context->vars_in_scope);
+        }
+    }
+
+    private static function forgetVarsChangedIn(
+        Context $case_context,
+        Context $original_context,
+        CaseScope $case_scope,
+        SwitchScope $switch_scope,
+        bool $reaches_its_end,
+    ): void {
+        foreach ($original_context->vars_in_scope as $var_id => $type) {
+            if ((!str_contains($var_id, '[') && !str_contains($var_id, '->'))
+                || isset($switch_scope->forgotten_vars[$var_id])
+            ) {
+                continue;
+            }
+
+            $break_type = $case_scope->break_vars[$var_id] ?? null;
+            $changed_at_breaks = $case_scope->break_vars !== null
+                && ($break_type === null || ($break_type->possibly_undefined && !$type->possibly_undefined));
+
+            // what a way out of the case drops counts only when it changed something the variable depends on: a
+            // variable of which the case only narrowed the object is kept, as after an if
+            if (($changed_at_breaks
+                    && IfElseAnalyzer::isForgottenSince(
+                        $case_scope->parent_remove_vars_at_breaks,
+                        $original_context->parent_remove_vars,
+                        $var_id,
+                        isset($case_context->vars_possibly_in_scope[$var_id]),
+                    ))
+                || ($reaches_its_end
+                    && !isset($case_context->vars_in_scope[$var_id])
+                    && IfElseAnalyzer::isForgottenSince(
+                        $case_context->parent_remove_vars,
+                        $original_context->parent_remove_vars,
+                        $var_id,
+                        isset($case_context->vars_possibly_in_scope[$var_id]),
+                    ))
+            ) {
+                $switch_scope->forgotten_vars[$var_id] = true;
+            } elseif ($changed_at_breaks && $break_type !== null) {
+                // it only became possibly undefined because its object was narrowed
+                $case_scope->break_vars[$var_id] = $break_type->setPossiblyUndefined(false, false);
+            }
+        }
     }
 
     /**

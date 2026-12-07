@@ -22,10 +22,10 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -491,20 +491,22 @@ final class SimpleTypeInferer
             }
 
             $new_types = [];
+            $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                if ($type_part instanceof TLiteralInt
+                if (($type_part instanceof TInt || $type_part instanceof TFloat)
                     && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
                 ) {
-                    $new_types []= new TLiteralInt(-$type_part->value);
-                } elseif ($type_part instanceof TLiteralFloat
-                    && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
-                ) {
-                    $new_types []= new TLiteralFloat(-$type_part->value);
+                    $new_types []= UnaryPlusMinusAnalyzer::negate($type_part, $may_overflow);
                 } else {
                     $new_types []= $type_part;
                 }
             }
-            return new Union($new_types);
+
+            // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
+            return new Union(
+                $new_types,
+                ['from_calculation' => $type_to_invert->from_calculation || $may_overflow],
+            );
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -713,14 +715,10 @@ final class SimpleTypeInferer
                 } elseif ($key_type->isSingleIntLiteral()) {
                     $item_key_value = $key_type->getSingleIntLiteral()->value;
 
-                    if ($item_key_value <= PHP_INT_MAX
-                        && $item_key_value > $array_creation_info->int_offset
-                    ) {
-                        if ($item_key_value - 1 === $array_creation_info->int_offset) {
-                            $item_is_list_item = true;
-                        }
-                        $array_creation_info->int_offset = $item_key_value;
-                    }
+                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
+                        $item_key_value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
                 }
             }
         } else {
@@ -728,6 +726,7 @@ final class SimpleTypeInferer
                 return false;
             }
             $item_is_list_item = true;
+            $array_creation_info->int_key_seen = true;
             $item_key_value = ++$array_creation_info->int_offset;
             $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
         }
@@ -819,6 +818,7 @@ final class SimpleTypeInferer
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
+                        $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }

@@ -22,6 +22,7 @@ use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Provider\Providers;
@@ -38,6 +39,7 @@ use Psalm\Issue\UndefinedFunction;
 use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\VariableIssue;
 use Psalm\Issue\WeakHash;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Config\Plugin\FileTypeSelfRegisteringPlugin;
 use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
@@ -147,6 +149,86 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $p->initProjectFiles();
 
         return $p;
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string}>
+     */
+    public static function providerUnusedIssueHandlerSuppressionMessage(): iterable
+    {
+        return [
+            'only missing paths' => [
+                '<InvalidGlobal><errorLevel type="suppress" allowMissingFiles="true">'
+                    . '<directory name="does-not-exist"/></errorLevel></InvalidGlobal>',
+                'Suppressed issue type "InvalidGlobal" for paths that do not exist was not thrown.',
+            ],
+            'no selector' => [
+                '<InvalidGlobal><errorLevel type="suppress"/></InvalidGlobal>',
+                'Suppressed issue type "InvalidGlobal" for an errorLevel without paths or references was not thrown.',
+            ],
+            'referenced class' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name="Foo\\Bar"/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for foo\\bar was not thrown.',
+            ],
+            'referenced class wildcard' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name="App\\*"/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for app\\* was not thrown.',
+            ],
+            'referenced class without a name' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for an errorLevel without paths or references was not thrown.',
+            ],
+            'referenced property without a name' => [
+                '<UndefinedPropertyFetch><errorLevel type="suppress"><referencedProperty name=""/></errorLevel>'
+                    . '</UndefinedPropertyFetch>',
+                'Suppressed issue type "UndefinedPropertyFetch" for an errorLevel without paths or references was'
+                    . ' not thrown.',
+            ],
+            'referenced variable without a name' => [
+                '<UndefinedGlobalVariable><errorLevel type="suppress"><referencedVariable name=""/></errorLevel>'
+                    . '</UndefinedGlobalVariable>',
+                'Suppressed issue type "UndefinedGlobalVariable" for an errorLevel without paths or references was'
+                    . ' not thrown.',
+            ],
+            'referenced class beside one without a name' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/>'
+                    . '<referencedClass name="Foo\\Bar"/></errorLevel></UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for foo\\bar was not thrown.',
+            ],
+            'existing directory' => [
+                '<InvalidGlobal><errorLevel type="suppress"><directory name="src"/></errorLevel></InvalidGlobal>',
+                'Suppressed issue type "InvalidGlobal" for ' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+                    . ' was not thrown.',
+            ],
+        ];
+    }
+
+    #[DataProvider('providerUnusedIssueHandlerSuppressionMessage')]
+    public function testUnusedIssueHandlerSuppressionNamesWhatTheFilterSelects(
+        string $issue_handlers,
+        string $expected_message,
+    ): void {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <issueHandlers>' . $issue_handlers . '</issueHandlers>
+            </psalm>',
+        );
+
+        $messages = array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getUnusedIssueHandlerSuppressions($config),
+        );
+
+        $this->assertSame([$expected_message], $messages);
     }
 
     /**
@@ -2099,7 +2181,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         yield 'intl' => [
             'intl',
             '<?php
-                echo INTL_MAX_LOCALE_LEN, IDNA_DEFAULT, NumberFormatter::DECIMAL;',
+                echo INTL_MAX_LOCALE_LEN, IDNA_DEFAULT, NumberFormatter::DECIMAL, IntlDateFormatter::FULL, Collator::PRIMARY, Locale::ACTUAL_LOCALE, IntlDateFormatter::formatObject(new DateTime(), "yyyy");',
         ];
 
         yield 'memcached' => [
@@ -2141,6 +2223,48 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * The polyfill of an extension is scanned before the stub of the extension, whose methods override the polyfill ones
+     */
+    public function testExtensionStubMethodsOverrideThoseOfAPolyfillScannedBeforeIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="tests/fixtures/IntlPolyfill" />
+                    </extraFiles>
+                    <enableExtensions>
+                        <extension name="intl"/>
+                    </enableExtensions>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['IntlDateFormatter.php', 'Stub.php'] as $fixture) {
+            $codebase->scanner->addFileToShallowScan(dirname(__DIR__) . '/fixtures/IntlPolyfill/' . $fixture);
+        }
+
+        $codebase->scanner->scanFiles($codebase->classlikes);
+        $this->project_analyzer->getConfig()->visitStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                $formatter = new IntlDateFormatter("de-DE", 1, 1);
+                echo $formatter->format(0);',
+        );
         $this->analyzeFile($file_path, new Context());
     }
 
@@ -3152,7 +3276,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $context = new Context();
         $this->analyzeFile($file_path, $context);
 
-        $this->assertSame('array<string, null|scalar>|false', $context->vars_in_scope['$row']->getId());
+        $this->assertSame('array<string, null|resource|scalar>|false', $context->vars_in_scope['$row']->getId());
     }
 
     /**

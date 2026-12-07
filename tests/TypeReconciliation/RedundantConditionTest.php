@@ -1879,6 +1879,58 @@ final class RedundantConditionTest extends TestCase
 
                     ofClass(new B(), D::class);',
             ],
+            'instanceofOfATemplateClassStringVariableIsNeverRedundant' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class TypedCollection
+                    {
+                        /** @var class-string<T> */
+                        private string $class;
+
+                        /** @param class-string<T> $class */
+                        public function __construct(string $class)
+                        {
+                            $this->class = $class;
+                        }
+
+                        /** @param T $item */
+                        public function add(object $item): void
+                        {
+                            if (!$item instanceof $this->class) {
+                                throw new InvalidArgumentException("Expected " . $this->class);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function checked(object $object, string $class): object
+                    {
+                        if ($object instanceof $class) {
+                            return $object;
+                        }
+
+                        throw new InvalidArgumentException("Expected " . $class . ", got " . get_class($object));
+                    }',
+            ],
+            'instanceofOfATemplateClassStringVariableKeepsTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string<T> $class
+                     */
+                    function f(object $object, string $class): void {
+                        if (!$object instanceof $class) {
+                            $a = $object;
+                            return;
+                        }
+                    }',
+            ],
             'assignedArrayOffsetNarrowedByLongChain' => [
                 'code' => '<?php
                     /** @param array<int, string|int> $arr */
@@ -2814,6 +2866,42 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'assigningThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function f(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "a"; // $other may be $this
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'concatenatingToThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function g(C $other): void {
+                            if ($this->p === "ab") {
+                                return;
+                            }
+
+                            $other->p .= "b";
+
+                            if ($this->p === "ab") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
             'propertyOfACapturedObjectThatAClosurePassedToACallbackFunctionWrites' => [
                 'code' => '<?php
                     final class State {
@@ -2846,6 +2934,143 @@ final class RedundantConditionTest extends TestCase
                         };
                         $write();
                         if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunction' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        $state->vars = [];
+                        preg_replace_callback("#x#", $state->getVars, $s);
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunctionInALoop' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function f(array $items): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        foreach ($items as $item) {
+                            $state->vars = [];
+                            preg_replace_callback("#x#", $state->getVars, $item);
+                            if ($state->vars) {
+                                echo "written";
+                            }
+                        }
+                    }',
+            ],
+            'assigningANestedPropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public string $p = "";
+                    }
+
+                    final class Holder {
+                        public Leaf $c;
+
+                        public function __construct() {
+                            $this->c = new Leaf();
+                        }
+                    }
+
+                    final class C {
+                        public Holder $h;
+
+                        public function __construct() {
+                            $this->h = new Holder();
+                        }
+
+                        public function f(Leaf $other): void {
+                            if ($this->h->c->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "a"; // $other may be $this->h->c
+
+                            if ($this->h->c->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnUnrelatedObjectKeepsWhatTheClausesSayOfAnotherOne' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $p = null;
+                    }
+
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function f(A $a, B $b, bool $flag): void {
+                        if ($a->p === null && !$flag) {
+                            return;
+                        }
+
+                        $b->p = null; // a B is never an A
+
+                        if (!$flag) {
+                            echo strlen($a->p);
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        w($o);
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallInABranchWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(bool $b): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        if ($b) {
+                            w($o);
+                        }
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenCalled' => [
+                'code' => '<?php
+                    function f(): void {
+                        $state = (object) ["vars" => []];
+                        $state->write = static function () use ($state): void {
+                            $state->vars = ["x"];
+                        };
+                        $state->vars = [];
+                        ($state->write)();
+                        if ($state->vars) {
                             echo "written";
                         }
                     }',
@@ -3194,6 +3419,25 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'assigningThePropertyOfAnotherObjectKeepsWhatHoldsForTheOldAndTheNewValue' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function f(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "b";
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
             ],
             'notIdenticalToTrueOfATemplateBoundedByInt' => [
                 'code' => '<?php

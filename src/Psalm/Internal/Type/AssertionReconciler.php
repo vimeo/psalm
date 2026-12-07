@@ -94,6 +94,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -104,6 +105,7 @@ use function array_search;
 use function array_values;
 use function assert;
 use function count;
+use function is_int;
 use function is_nan;
 use function is_numeric;
 use function is_string;
@@ -160,7 +162,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $result_type = null;
-        $shapes = $array_type->getDisjointShapes();
+        $shapes = $array_type->getDisjointMembers();
         $changed = false;
         $asserted_shapes = self::getAssertedSealedShapes($assertion);
 
@@ -171,7 +173,9 @@ final class AssertionReconciler extends Reconciler
                 $shares_a_key = false;
                 $both_may_be_empty = false;
                 foreach ($asserted_shapes as $asserted_shape) {
-                    if (array_intersect_key($shape->properties, $asserted_shape->properties)) {
+                    if ($shape instanceof TKeyedArray
+                        && array_intersect_key($shape->properties, $asserted_shape->properties)
+                    ) {
                         $shares_a_key = true;
                         break;
                     }
@@ -292,8 +296,12 @@ final class AssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function mayBeEmpty(TKeyedArray $shape): bool
+    private static function mayBeEmpty(TKeyedArray|TArray $shape): bool
     {
+        if ($shape instanceof TArray) {
+            return $shape->isEmptyArray();
+        }
+
         foreach ($shape->properties as $property) {
             if (!$property->possibly_undefined) {
                 return false;
@@ -1200,46 +1208,10 @@ final class AssertionReconciler extends Reconciler
             $acceptable_atomic_types = [];
 
             foreach ($existing_var_type->getAtomicTypes() as $existing_var_type_part) {
-                if (AtomicTypeComparator::isContainedBy(
-                    $codebase,
-                    $existing_var_type_part,
-                    $new_type_part,
-                )) {
-                    $acceptable_atomic_types[] = $existing_var_type_part;
-                    continue;
-                }
-
-                if ($existing_var_type_part instanceof TNamedObject
-                    && (self::canBeInterface($codebase, $existing_var_type_part->value)
-                        || $codebase->classExists($existing_var_type_part->value))
-                    && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
-                ) {
-                    $intersected_type_part = $new_type_part;
-
-                    if ($existing_var_type_part instanceof TGenericObject
-                        && !$new_type_part instanceof TGenericObject
-                    ) {
-                        $intersected_type_part = self::inferTemplateParamsFromParent(
-                            $codebase,
-                            $new_type_part,
-                            $existing_var_type_part,
-                        );
-                    }
-
-                    $existing_var_type_part = $existing_var_type_part->addIntersectionType($intersected_type_part);
-                    $acceptable_atomic_types[] = $existing_var_type_part;
-                }
-
-                if ($existing_var_type_part instanceof TTemplateParam) {
-                    $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
-                    $acceptable_atomic_types[] = $existing_var_type_part;
-                }
-
-                $shaped_object = self::getShapedObject($codebase, $existing_var_type_part, $new_type_part);
-
-                if ($shaped_object !== null) {
-                    $acceptable_atomic_types[] = $shaped_object;
-                }
+                $acceptable_atomic_types = [
+                    ...$acceptable_atomic_types,
+                    ...self::getAcceptableParts($codebase, $existing_var_type_part, $new_type_part),
+                ];
             }
 
             if ($acceptable_atomic_types) {
@@ -1389,6 +1361,30 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * What a key-of<T> or value-of<T> is compared loosely as when it has nothing in common with the existing type: the
+     * bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     */
+    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): Atomic
+    {
+        if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
+            return $new_type_part;
+        }
+
+        $bound = $new_type_part instanceof TTemplateKeyOf
+            ? TKeyOf::getArrayKeyType($new_type_part->as)
+            : TValueOf::getValueType($new_type_part->as, $codebase);
+
+        if ($bound === null
+            || !$bound->isSingleAtomic()
+            || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null
+        ) {
+            return $new_type_part;
+        }
+
+        return $bound->getSingleAtomic();
+    }
+
+    /**
      * Refines the type, keeping for a loose comparison the parts that PHP juggles into an equal value
      *
      * @param   string[]    $suppressed_issues
@@ -1407,7 +1403,13 @@ final class AssertionReconciler extends Reconciler
         int &$failed_reconciliation,
     ): Union {
         $juggled_type = $assertion instanceof IsLooselyEqual
-            ? self::refineLooseEquality($statements_analyzer, $assertion, $new_type_part, $existing_var_type, $negated)
+            ? self::refineLooseEquality(
+                $statements_analyzer,
+                $assertion,
+                self::getJuggledBound($statements_analyzer->getCodebase(), $new_type_part, $existing_var_type),
+                $existing_var_type,
+                $negated,
+            )
             : null;
 
         if ($juggled_type === null) {
@@ -1533,7 +1535,7 @@ final class AssertionReconciler extends Reconciler
      * This method receives two types. The goal is to use data in the new type to reduce the existing_type to a more
      * precise version. For example: new is `array<int>` old is `list<mixed>` so the result is `list<int>`
      */
-    private static function filterTypeWithAnother(
+    public static function filterTypeWithAnother(
         Codebase $codebase,
         Union &$existing_type,
         Union $new_type,
@@ -1546,6 +1548,7 @@ final class AssertionReconciler extends Reconciler
         foreach ($new_type->getAtomicTypes() as $new_type_part) {
             $new_type_part_matches = [];
             $new_type_part_fully_accepted = false;
+            $callable_objects = [];
 
             foreach ($existing_types as &$existing_type_part) {
                 $matching_atomic_type = self::filterAtomicWithAnother(
@@ -1565,17 +1568,23 @@ final class AssertionReconciler extends Reconciler
                     }
 
                     $new_type_part_matches[] = $matching_atomic_type;
-                } else {
-                    $new_type_part_matches = [
-                        ...$new_type_part_matches,
-                        ...self::filterAtomicPartsWithAnother(
-                            $existing_type_part,
-                            $new_type_part,
-                            $codebase,
-                            $any_scalar_type_match_found,
-                            $is_identity,
-                        ),
-                    ];
+                    continue;
+                }
+
+                $matching_parts = self::filterAtomicPartsWithAnother(
+                    $existing_type_part,
+                    $new_type_part,
+                    $codebase,
+                    $any_scalar_type_match_found,
+                    $is_identity,
+                );
+
+                $new_type_part_matches = [...$new_type_part_matches, ...$matching_parts];
+
+                if (!$matching_parts
+                    && ($callable_object = self::getCallableObject($codebase, $existing_type_part, $new_type_part))
+                ) {
+                    $callable_objects[] = $callable_object;
                 }
             }
             unset($existing_type_part);
@@ -1591,7 +1600,13 @@ final class AssertionReconciler extends Reconciler
                 );
             }
 
-            $matching_atomic_types = [...$matching_atomic_types, ...$new_type_part_matches];
+            // a child of a non-final class may declare __invoke(), as an implementation of an interface may; like the
+            // callable part of a union narrowed by `instanceof` of an interface, it counts only if nothing else
+            // matches this part
+            $matching_atomic_types = [
+                ...$matching_atomic_types,
+                ...($new_type_part_matches ?: $callable_objects),
+            ];
         }
         $existing_type = $existing_type->setTypes($existing_types);
 
@@ -1672,12 +1687,19 @@ final class AssertionReconciler extends Reconciler
             $refined_type = ($is_identity ? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic) : null)
                 ?? self::getShapedObject($codebase, $type_1_atomic, $type_2_atomic)
                 ?? ($is_identity
-                    ? self::intersectArraysThatCanBeEmpty(
-                        $codebase,
-                        $type_1_atomic,
-                        $type_2_atomic,
-                        $any_scalar_type_match_found,
-                    )
+                    ? ($type_1_atomic instanceof TKeyedArray && $type_2_atomic instanceof TKeyedArray
+                        ? self::intersectOverlappingKeyedArrays(
+                            $codebase,
+                            $type_1_atomic,
+                            $type_2_atomic,
+                            $any_scalar_type_match_found,
+                        )
+                        : null) ?? self::intersectArraysThatCanBeEmpty(
+                            $codebase,
+                            $type_1_atomic,
+                            $type_2_atomic,
+                            $any_scalar_type_match_found,
+                        )
                     : null)
                 ?? self::refineWithIntersectionParts(
                     $type_1_atomic,
@@ -1861,6 +1883,127 @@ final class AssertionReconciler extends Reconciler
             $array_1->is_list && $array_2->is_list,
             $array_1->from_docblock && $array_2->from_docblock,
         );
+    }
+
+    /**
+     * Two shapes overlap on the arrays that fit both: a key stays optional when both shapes allow it to be missing,
+     * and a key a sealed shape lacks must be missing from the other,
+     * e.g. list<string> and non-empty-list<non-empty-string>
+     */
+    private static function intersectOverlappingKeyedArrays(
+        Codebase $codebase,
+        TKeyedArray $array_1,
+        TKeyedArray $array_2,
+        bool &$any_scalar_type_match_found,
+    ): ?Atomic {
+        $is_list = $array_1->is_list && $array_2->is_list;
+        $fallback_params = null;
+
+        if ($array_1->fallback_params !== null && $array_2->fallback_params !== null) {
+            [$key_1, $value_1] = $array_1->fallback_params;
+            [$key_2, $value_2] = $array_2->fallback_params;
+
+            $fallback_key = self::filterTypeWithAnother($codebase, $key_1, $key_2, $any_scalar_type_match_found, true);
+            $fallback_value = self::filterTypeWithAnother(
+                $codebase,
+                $value_1,
+                $value_2,
+                $any_scalar_type_match_found,
+                true,
+            );
+
+            if ($fallback_key !== null && $fallback_value !== null) {
+                $fallback_params = [$fallback_key, $fallback_value];
+            }
+        }
+
+        // A fallback allows again a key no value has in both shapes, so the first shape keeps it
+        $keep_excluded_keys = $fallback_params !== null;
+        // In a list, an element that cannot exist excludes the following ones
+        $list_is_cut = false;
+        $properties = [];
+
+        foreach ($array_1->properties + $array_2->properties as $key => $_) {
+            $property_1 = self::getKeyedArrayProperty($codebase, $array_1, $key);
+            $property_2 = self::getKeyedArrayProperty($codebase, $array_2, $key);
+            $property = null;
+
+            if ($list_is_cut) {
+                if (($property_1 ?? $property_2)?->possibly_undefined === false
+                    || $property_2?->possibly_undefined === false
+                ) {
+                    return null;
+                }
+
+                continue;
+            }
+
+            if ($property_1 === null || $property_2 === null) {
+                if (($property_1 ?? $property_2)?->possibly_undefined === false) {
+                    return null;
+                }
+            } else {
+                $property = self::filterTypeWithAnother(
+                    $codebase,
+                    $property_1,
+                    $property_2,
+                    $any_scalar_type_match_found,
+                    true,
+                );
+
+                if ($property === null && (!$property_1->possibly_undefined || !$property_2->possibly_undefined)) {
+                    return null;
+                }
+            }
+
+            if ($property !== null && $property_1 !== null && $property_2 !== null) {
+                $properties[$key] = $property->setPossiblyUndefined(
+                    $property_1->possibly_undefined && $property_2->possibly_undefined,
+                );
+            } elseif ($keep_excluded_keys && isset($array_1->properties[$key])) {
+                $properties[$key] = $array_1->properties[$key];
+            } elseif ($array_1->is_list) {
+                $list_is_cut = true;
+            }
+        }
+
+        if ($properties === []) {
+            if ($fallback_params === null) {
+                return Type::getEmptyArrayAtomic();
+            }
+
+            return $is_list
+                ? Type::getListAtomic($fallback_params[1])
+                : new TArray($fallback_params);
+        }
+
+        return TKeyedArray::make(
+            $properties,
+            $array_1->class_strings,
+            $fallback_params,
+            $is_list || ($array_1->is_list && $fallback_params === null),
+            $array_1->from_docblock && $array_2->from_docblock,
+        );
+    }
+
+    /**
+     * The type of a key in a shape (optional when only its fallback provides it), null if no array of it has the key
+     */
+    private static function getKeyedArrayProperty(Codebase $codebase, TKeyedArray $array, int|string $key): ?Union
+    {
+        if (isset($array->properties[$key])) {
+            return $array->properties[$key];
+        }
+
+        if ($array->fallback_params === null) {
+            return null;
+        }
+
+        $key_type = is_int($key) ? Type::getInt(false, $key) : Type::getString($key);
+
+        return UnionTypeComparator::isContainedBy($codebase, $key_type, $array->fallback_params[0])
+            ? $array->fallback_params[1]->setPossiblyUndefined(true)
+            : null;
     }
 
     /**
@@ -2112,6 +2255,97 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * The parts of the existing type that an assertion of an object type with an interface on either side keeps
+     *
+     * @return list<Atomic>
+     */
+    private static function getAcceptableParts(
+        Codebase $codebase,
+        Atomic $existing_var_type_part,
+        TNamedObject $new_type_part,
+    ): array {
+        $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
+
+        if ($contained_part !== null) {
+            return [$contained_part];
+        }
+
+        $acceptable_atomic_types = [];
+
+        if ($existing_var_type_part instanceof TNamedObject
+            && (self::canBeInterface($codebase, $existing_var_type_part->value)
+                || $codebase->classExists($existing_var_type_part->value))
+            && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
+        ) {
+            $intersected_type_part = $new_type_part;
+
+            if ($existing_var_type_part instanceof TGenericObject
+                && !$new_type_part instanceof TGenericObject
+            ) {
+                $intersected_type_part = self::inferTemplateParamsFromParent(
+                    $codebase,
+                    $new_type_part,
+                    $existing_var_type_part,
+                );
+            }
+
+            $existing_var_type_part = $existing_var_type_part->addIntersectionType($intersected_type_part);
+            $acceptable_atomic_types[] = $existing_var_type_part;
+        }
+
+        if ($existing_var_type_part instanceof TTemplateParam) {
+            $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
+            $acceptable_atomic_types[] = $existing_var_type_part;
+        }
+
+        $shaped_object = self::getShapedObject($codebase, $existing_var_type_part, $new_type_part);
+
+        if ($shaped_object !== null) {
+            $acceptable_atomic_types[] = $shaped_object;
+        }
+
+        return $acceptable_atomic_types;
+    }
+
+    /**
+     * What is left of a part of the existing type that the asserted one keeps whole: the part when it is within the
+     * asserted type, or the asserted type when it only narrows the type arguments of the part (see
+     * narrowsTypeArguments())
+     */
+    private static function getPartWithin(Codebase $codebase, Atomic $existing_part, Atomic $new_part): ?Atomic
+    {
+        if (AtomicTypeComparator::isContainedBy($codebase, $existing_part, $new_part)) {
+            return $existing_part;
+        }
+
+        return self::narrowsTypeArguments($codebase, $existing_part, $new_part) ? $new_part : null;
+    }
+
+    /**
+     * Whether $new_type is the generic class $existing_type is with type arguments each within those of $existing_type
+     * (`Foo<stdClass>` of a `Foo<object>`): asserting it narrows them, rather than intersecting the class with itself
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function narrowsTypeArguments(Codebase $codebase, Atomic $existing_type, Atomic $new_type): bool
+    {
+        return $existing_type instanceof TGenericObject
+            && $new_type instanceof TGenericObject
+            && strtolower($existing_type->value) === strtolower($new_type->value)
+            && !$existing_type->extra_types
+            && !$new_type->extra_types
+            && count($existing_type->type_params) === count($new_type->type_params)
+            && array_all(
+                $new_type->type_params,
+                static fn(Union $type_param, int $offset): bool => UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $type_param,
+                    $existing_type->type_params[$offset],
+                ),
+            );
+    }
+
+    /**
      * The intersection of objects neither of which contains the other: an interface and a class that can implement
      * it, or a subclass, which narrows the class part of an intersection and keeps the interfaces already known
      */
@@ -2221,12 +2455,13 @@ final class AssertionReconciler extends Reconciler
         if ($atomic_contained_by && $atomic_comparison_results->to_string_cast === true) {
             $any_scalar_type_match_found = true;
         } elseif ($atomic_contained_by) {
-            return self::refineContainedAtomicWithAnother(
-                $type_1_atomic,
-                $type_2_atomic,
-                $codebase,
-                $atomic_comparison_results->type_coerced ?? false,
-            );
+            return self::narrowInterfaceEqualityParams($type_1_atomic, $type_2_atomic, $codebase)
+                ?? self::refineContainedAtomicWithAnother(
+                    $type_1_atomic,
+                    $type_2_atomic,
+                    $codebase,
+                    $atomic_comparison_results->type_coerced ?? false,
+                );
         }
 
         $atomic_comparison_results = new TypeComparisonResult();
@@ -2524,6 +2759,57 @@ final class AssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    /**
+     * `array<B>` is contained by `iterable<A>` for unrelated interfaces, as a value can be both. Narrowing the
+     * iterable to the array then gives `array<A&B>`, not `array<B>`.
+     */
+    private static function narrowInterfaceEqualityParams(
+        Atomic $existing,
+        Atomic $asserted,
+        Codebase $codebase,
+    ): ?Atomic {
+        if ($asserted instanceof TKeyedArray
+            && ($existing instanceof TArray || $existing instanceof TIterable)
+            && !AtomicTypeComparator::isContainedBy($codebase, $asserted, $existing)
+            && !$existing->type_params[0]->hasTemplate()
+            && !$existing->type_params[1]->hasTemplate()
+        ) {
+            $any_scalar_type_match_found = false;
+
+            return self::filterKeyedArrayWithIterable($codebase, $asserted, $existing, $any_scalar_type_match_found);
+        }
+
+        // only `array` and `iterable` share the `<K, V>` order: a class's params map to `Traversable<K, V>` through its
+        // `@implements`/`@extends`, so lining them up by index is wrong for an object
+        if (!($asserted instanceof TArray || $asserted instanceof TIterable)
+            || !($existing instanceof TArray || $existing instanceof TIterable)
+            || AtomicTypeComparator::isContainedBy($codebase, $asserted, $existing)
+        ) {
+            return null;
+        }
+
+        // a template on the existing side stays with the old result, which keeps the asserted param
+        foreach ($existing->type_params as $existing_param) {
+            if ($existing_param->hasTemplate()) {
+                return null;
+            }
+        }
+
+        $params = $asserted->type_params;
+
+        foreach ($params as $i => $asserted_param) {
+            $narrowed_param = self::filterTypeWithAnother($codebase, $asserted_param, $existing->type_params[$i]);
+
+            if ($narrowed_param === null) {
+                return null;
+            }
+
+            $params[$i] = $narrowed_param;
+        }
+
+        return $asserted->setTypeParams($params);
     }
 
     private static function refineContainedAtomicWithAnother(

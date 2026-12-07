@@ -422,6 +422,101 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::Foo' => 'Ns\B::Fedcba',
                 ],
             ],
+            'moveMethodOutOfAClassDeclaredOnOneLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { public static function foo() : int { return 1; } }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodOutOfAClassWithOtherMembersOnTheSameLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { const C = 1; public static function foo() : int { return 1; } public $p = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A { const C = 1;  public $p = 2; }
+                    final class B {
+public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodWithADocblockOnItsLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** @return int */ public static function foo() : int { return 1; } public $p = 2; }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  public $p = 2; }
+                    final class B {
+/** @return int */ public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodWithADocblockStartingOnTheClassLine' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A { /** doc
+                     * more */
+                    public static function foo() : int { return 1; } }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {  }
+                    final class B {
+/** doc
+                     * more */
+                    public static function bar() : int { return 1; }
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
+            'moveMethodWithATrailingComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A {
+                        public static function foo() : int { return 1; } // the foo
+                        public $p = 2;
+                    }
+                    final class B {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class A {
+
+                        public $p = 2;
+                    }
+                    final class B {
+                        public static function bar() : int { return 1; } // the foo
+}',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::bar',
+                ],
+            ],
             'moveStaticMethodOnly' => [
                 'input' => '<?php
                     namespace Ns;

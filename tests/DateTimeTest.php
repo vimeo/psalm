@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
-use Exception;
 use Override;
 use Psalm\Context;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
-
-use const PHP_VERSION_ID;
 
 final class DateTimeTest extends TestCase
 {
@@ -18,11 +15,6 @@ final class DateTimeTest extends TestCase
     public function testModifyWithInvalidConstant(): void
     {
         $context = new Context();
-
-        if (PHP_VERSION_ID >= 8_03_00) {
-            $this->expectException(Exception::class);
-            $this->expectExceptionMessage('DateTime::modify(): Failed to parse time string (foo) at position 0 (f)');
-        }
 
         $this->addFile(
             'somefile.php',
@@ -52,11 +44,6 @@ final class DateTimeTest extends TestCase
     public function testModifyWithBothConstant(): void
     {
         $context = new Context();
-
-        if (PHP_VERSION_ID >= 8_03_00) {
-            $this->expectException(Exception::class);
-            $this->expectExceptionMessage('DateTime::modify(): Failed to parse time string (bar) at position 0 (b)');
-        }
 
         $this->addFile(
             'somefile.php',
@@ -123,6 +110,18 @@ final class DateTimeTest extends TestCase
                 'assertions' => [
                     '$a' => 'DateTime|false',
                     '$b' => 'DateTimeImmutable|false',
+                ],
+            ],
+            'modifyWithEmptyConstant' => [
+                'code' => '<?php
+                    $datetime = new DateTime();
+                    $dateTimeImmutable = new DateTimeImmutable();
+                    $a = $datetime->modify("");
+                    $b = $dateTimeImmutable->modify("garbage");
+                    ',
+                'assertions' => [
+                    '$a===' => 'false',
+                    '$b===' => 'false',
                 ],
             ],
             'modifyWithValidConstant' => [
