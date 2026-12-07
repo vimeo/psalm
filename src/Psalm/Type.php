@@ -1534,6 +1534,8 @@ abstract class Type
     /**
      * The list of the values two generic lists have in common, non-empty if one of them is; the empty list when
      * they have no value in common and both can be empty
+     *
+     * @psalm-capabilities read-props
      */
     private static function intersectGenericLists(
         TKeyedArray $type_1_atomic,
