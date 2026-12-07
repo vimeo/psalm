@@ -2252,11 +2252,12 @@ class Reconciler
                                 return null;
                             }
 
-                            $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
+                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(true);
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
+                            $reads_fallback = false;
 
                             foreach ($lookup_keys as $lookup_key) {
                                 $key_parts_key = $lookup_key;
@@ -2273,12 +2274,10 @@ class Reconciler
                                 } elseif ($existing_key_type_part->fallback_params === null) {
                                     // a sealed shape has nothing under a key it doesn't list
                                     continue;
-                                } elseif (count($lookup_keys) === 1) {
-                                    $value_type = $existing_key_type_part->fallback_params[1]->setDifferent(true);
                                 } else {
-                                    // one of several keys the shape may not have is any of its values
-                                    $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
-                                    break;
+                                    // a key the shape doesn't list holds what its unlisted keys hold
+                                    $value_type = $existing_key_type_part->fallback_params[1];
+                                    $reads_fallback = true;
                                 }
 
                                 $new_base_type_candidate = Type::combineUnionTypes(
@@ -2288,12 +2287,21 @@ class Reconciler
                                 );
                             }
 
+                            if ($reads_fallback && $new_base_type_candidate !== null) {
+                                $new_base_type_candidate = $new_base_type_candidate->setProperties([
+                                    'different' => true,
+                                    // the shape may have none of the keys
+                                    'possibly_undefined' => $new_base_type_candidate->possibly_undefined
+                                        || count($lookup_keys) > 1,
+                                ]);
+                            }
+
                             if ($new_base_type_candidate === null) {
                                 if (count($lookup_keys) === 1) {
                                     return null;
                                 }
 
-                                // none of the keys is listed: what the shape holds, as for a key of no known value
+                                // none of the keys is in this sealed shape: what it holds, as for an unknown key
                                 $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
                             }
                         }
