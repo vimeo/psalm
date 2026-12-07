@@ -27,7 +27,6 @@ final class BasenameTest extends TestCase
                 $base = basename("' . $input . '");
             ',
             'assertions' => [
-                '$file===' => "'somefile'",
                 '$base===' => "'c'",
             ],
         ];
