@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -904,6 +905,41 @@ final class TypeCombiner
     }
 
     /**
+     * The scalars a combination holds, besides a `scalar`
+     *
+     * @return list<Scalar>
+     * @psalm-capabilities read-props
+     */
+    private static function getScalarTypes(TypeCombination $combination): array
+    {
+        $scalar_types = [];
+
+        foreach ($combination->value_types as $key => $value_type) {
+            if ($key !== 'scalar' && $value_type instanceof Scalar) {
+                $scalar_types[] = $value_type;
+            }
+        }
+
+        foreach ([$combination->strings, $combination->ints, $combination->floats] as $literals) {
+            foreach ($literals ?? [] as $literal) {
+                $scalar_types[] = $literal;
+            }
+        }
+
+        return $scalar_types;
+    }
+
+    /**
+     * Whether an `empty-scalar` or a `non-empty-scalar` holds the scalar
+     *
+     * @psalm-pure
+     */
+    private static function isInScalarOfATruthiness(Scalar $scalar_type, TScalar $scalar): bool
+    {
+        return $scalar instanceof TEmptyScalar ? $scalar_type->isFalsy() : $scalar_type->isTruthy();
+    }
+
+    /**
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     private static function scrapeTypeProperties(
@@ -1616,6 +1652,16 @@ final class TypeCombiner
         }
 
         if ($type instanceof TScalar) {
+            // `empty-scalar` and `non-empty-scalar` hold only the falsy or truthy scalars: with another, it's `scalar`
+            if ($type::class !== TScalar::class) {
+                foreach (self::getScalarTypes($combination) as $scalar_type) {
+                    if (!self::isInScalarOfATruthiness($scalar_type, $type)) {
+                        $type = new TScalar();
+                        break;
+                    }
+                }
+            }
+
             $combination->strings = null;
             $combination->ints = null;
             $combination->floats = null;
@@ -1640,6 +1686,15 @@ final class TypeCombiner
         }
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {
+            $scalar = $combination->value_types['scalar'];
+
+            if ($scalar::class !== TScalar::class
+                && $scalar instanceof TScalar
+                && !self::isInScalarOfATruthiness($type, $scalar)
+            ) {
+                $combination->value_types['scalar'] = new TScalar();
+            }
+
             return null;
         }
 

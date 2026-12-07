@@ -2122,6 +2122,50 @@ final class TypeCombinationTest extends TestCase
                     'empty-scalar',
                 ],
             ],
+            'combineNonEmptyScalarAndAFalsyScalar' => [
+                'scalar',
+                [
+                    'non-empty-scalar',
+                    '0',
+                ],
+            ],
+            'combineAFalsyScalarAndNonEmptyScalar' => [
+                'scalar',
+                [
+                    'false',
+                    'non-empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndATruthyScalar' => [
+                'scalar',
+                [
+                    '"yes"',
+                    'empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndABool' => [
+                'scalar',
+                [
+                    'empty-scalar',
+                    'bool',
+                ],
+            ],
+            'combineNonEmptyScalarAndATruthyScalar' => [
+                'non-empty-scalar',
+                [
+                    'non-empty-scalar',
+                    '"x"',
+                    '5',
+                ],
+            ],
+            'combineEmptyScalarAndAFalsyScalar' => [
+                'empty-scalar',
+                [
+                    '0',
+                    'empty-scalar',
+                    '""',
+                ],
+            ],
             'combineLiteralStringAndNonspecificLiteral' => [
                 'literal-string',
                 [
