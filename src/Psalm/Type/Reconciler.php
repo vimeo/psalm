@@ -3229,7 +3229,6 @@ class Reconciler
 
         $offset_type = null;
         $possibly_undefined = false;
-        $is_generic = false;
 
         foreach ($existing_types[$base_key]->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
@@ -3256,7 +3255,6 @@ class Reconciler
 
                 $value_type = $atomic_type->type_params[1];
                 $possibly_undefined = true;
-                $is_generic = true;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3286,8 +3284,7 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        // an offset of a generic array that is missing or null is what its value type says already
-        if ($result_type->isNever() || ($is_generic && $result_type->isNull())) {
+        if ($result_type->isNever()) {
             return null;
         }
 
@@ -3488,7 +3485,7 @@ class Reconciler
 
     /**
      * $value_may_stand_for_a_missing_offset holds where the value may be the null of an offset the array doesn't
-     * have: a generic array then keeps its type, and a shape gets the offset as an optional one
+     * have: the array gets the offset as an optional one, and a non-empty generic array keeps its type
      *
      * @param  string[]                  $key_parts
      * @param  array<string, Union>  $existing_types
@@ -3534,25 +3531,11 @@ class Reconciler
 
         $base_key = implode('', $key_parts);
 
-        // a list that has an offset has all the offsets before it: when the offset can be several keys, a list has
-        // all the offsets up to the smallest one it can have
         $key_is_set = !$result_type->possibly_undefined && !$result_type->isNever();
-        $last_list_offset_set = null;
-        if (count($array_key_offsets) === 1 ? !$result_type->isNever() : $key_is_set) {
-            foreach ($array_key_offsets as $array_key_offset) {
-                $int_array_key_offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset);
-                if ($int_array_key_offset === false) {
-                    $last_list_offset_set = null;
-                    break;
-                }
-                if ($int_array_key_offset < 0) {
-                    continue;
-                }
-                $last_list_offset_set = $last_list_offset_set === null
-                    ? $int_array_key_offset
-                    : min($last_list_offset_set, $int_array_key_offset);
-            }
-        }
+        $last_list_offset_set = $value_may_stand_for_a_missing_offset
+            || (count($array_key_offsets) === 1 ? $result_type->isNever() : !$key_is_set)
+            ? null
+            : self::getLastListOffsetSet($array_key_offsets);
 
         $result_type = $result_type->setPossiblyUndefined(
             $result_type->possibly_undefined || count($array_key_offsets) > 1,
@@ -3584,6 +3567,7 @@ class Reconciler
                                 $existing_types,
                                 $changed_var_ids,
                                 $new_base_type,
+                                $value_may_stand_for_a_missing_offset,
                             );
                         }
 
@@ -3594,7 +3578,8 @@ class Reconciler
                     if ($base_atomic_type instanceof TKeyedArray
                     || ($base_atomic_type instanceof TArray
                         && !$base_atomic_type->isEmptyArray()
-                        && !$value_may_stand_for_a_missing_offset)
+                        // a shape with only an optional offset can't say the array is not empty
+                        && !($value_may_stand_for_a_missing_offset && $base_atomic_type instanceof TNonEmptyArray))
                     || $base_atomic_type instanceof TClassStringMap
                     ) {
                         // a list has no negative key, so the offset is one of the others
@@ -3634,7 +3619,7 @@ class Reconciler
 
                             $base_atomic_type = TKeyedArray::make(
                                 [
-                                $array_key_offset => $result_type,
+                                $array_key_offset => $offset_type,
                                 ],
                                 null,
                                 $fallback_key_type->isNever() ? null : [$fallback_key_type, $fallback_value_type],
@@ -3681,6 +3666,7 @@ class Reconciler
                                 $existing_types,
                                 $changed_var_ids,
                                 $new_base_type,
+                                $value_may_stand_for_a_missing_offset,
                             );
                         }
 
@@ -3690,6 +3676,34 @@ class Reconciler
                 }
             }
         }
+    }
+
+    /**
+     * A list that has an offset has all the offsets before it: when the offset can be several keys, a list has all the
+     * offsets up to the smallest one it can have
+     *
+     * @param list<int|string> $array_key_offsets
+     * @psalm-pure
+     */
+    private static function getLastListOffsetSet(array $array_key_offsets): ?int
+    {
+        $last_list_offset_set = null;
+
+        foreach ($array_key_offsets as $array_key_offset) {
+            $int_array_key_offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset);
+
+            if ($int_array_key_offset === false) {
+                return null;
+            }
+
+            if ($int_array_key_offset >= 0) {
+                $last_list_offset_set = $last_list_offset_set === null
+                    ? $int_array_key_offset
+                    : min($last_list_offset_set, $int_array_key_offset);
+            }
+        }
+
+        return $last_list_offset_set;
     }
 
     /**

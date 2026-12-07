@@ -1398,6 +1398,31 @@ final class ArrayKeyExistsTest extends TestCase
                         }
 
                         return 1;
+                    }
+
+                    /**
+                     * @template T of int|null
+                     * @param array<string, T> $a
+                     */
+                    function ofATemplate(array $a): ?int {
+                        if (!isset($a["k"]) && array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = null */;
+                            return $v;
+                        }
+
+                        return 1;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function afterARead(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            /** @psalm-check-type-exact $a = array{k?: null, ...<string, int|null>} */;
+                        }
+
+                        return $seen;
                     }',
             ],
             'nullOffsetOfAGenericArrayMayBeMissing' => [
@@ -1405,7 +1430,7 @@ final class ArrayKeyExistsTest extends TestCase
                     /** @param array<string, ?string> $a */
                     function f(array $a): ?string {
                         if ($a["k"] === null) {
-                            /** @psalm-check-type-exact $a = array<string, null|string> */;
+                            /** @psalm-check-type-exact $a = array{k?: null, ...<string, null|string>} */;
                             $first = array_key_first($a);
                             /** @psalm-check-type-exact $first = null|string */;
                             return $first;
@@ -1438,6 +1463,28 @@ final class ArrayKeyExistsTest extends TestCase
                         if ($c["k"] !== null) {
                             /** @psalm-check-type-exact $c = array{k: string, ...<string, null|string>} */;
                         }
+                    }
+
+                    /** @param list<?int> $l */
+                    function ofAList(array $l): ?int {
+                        if ($l[3] === null) {
+                            $first = array_key_first($l);
+                            /** @psalm-check-type-exact $first = int<0, max>|null */;
+                            return $first;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array<string, array{tag?: int, ...<string, ?int>}> $n */
+                    function nested(array $n): ?string {
+                        if ($n["outer"]["k"] === null) {
+                            $first = array_key_first($n);
+                            /** @psalm-check-type-exact $first = null|string */;
+                            return $first;
+                        }
+
+                        return null;
                     }',
             ],
             'offsetSetOrMissingKeepsAGenericArrayPossiblyEmpty' => [
