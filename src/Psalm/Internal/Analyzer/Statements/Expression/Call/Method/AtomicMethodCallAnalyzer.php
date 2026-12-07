@@ -903,6 +903,23 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         string $method_name_lc,
         bool $self_call,
     ): array {
+        /**
+         * @var array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
+         *     $static_mixin set by AtomicStaticCallAnalyzer
+         */
+        $static_mixin = $stmt->getAttribute(CallAnalyzer::STATIC_MIXIN_ATTRIBUTE);
+
+        // a static call forwarded here reaches the method through the mixin its own lookup found
+        if ($static_mixin !== null
+            && $codebase->methodExists(
+                new MethodIdentifier($static_mixin['storage']->name, $method_name_lc),
+                use_method_existence_provider: false,
+                is_used: false,
+            )
+        ) {
+            return [$static_mixin, true];
+        }
+
         $mixin_method_exists = false;
         $is_interface = $class_storage->is_interface;
         $has_magic_call = isset($class_storage->declaring_method_ids['__call']);

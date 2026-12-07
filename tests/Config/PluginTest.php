@@ -2754,6 +2754,54 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame('non-empty-string', $context->vars_in_scope['$result']->getId());
     }
 
+    public function testReturnTypeProviderOfAnExceptionMixinTypesAStaticCallOfGetCode(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $return_type_provider = $this->project_analyzer->getCodebase()->methods->return_type_provider;
+        $return_type_provider->registerClosure('ErrorView', static fn(): ?Union => null);
+        $return_type_provider->registerClosure(
+            'SqlError',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'getcode'
+                ? Type::getString()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class SqlError extends RuntimeException {}
+
+            /** @mixin SqlError */
+            final class ErrorView {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): mixed {
+                    return (new SqlError())->getCode();
+                }
+            }
+
+            $code = ErrorView::getCode();
+            $direct = (new SqlError())->getCode();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$code']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$direct']->getId());
+    }
+
     /**
      * @return iterable<string, array{string}>
      * @psalm-pure
