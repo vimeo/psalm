@@ -529,6 +529,45 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringsOfIntersectionsSharingTheirFirstClassAreKeptApart' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {}
+                    interface J {}
+
+                    /** @return class-string<A&I>|class-string<A&J> */
+                    function both(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A&I> */
+                    function i(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A&J> */
+                    function j(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A> */
+                    function a(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $c = both();
+                    $d = rand(0, 1) ? i() : j();
+                    $e = rand(0, 1) ? $d : a();
+                    $g = rand(0, 1) ? a() : $d;
+                    $h = rand(0, 1) ? $d : A::class;',
+                'assertions' => [
+                    '$c===' => 'class-string<A&I>|class-string<A&J>',
+                    '$d===' => 'class-string<A&I>|class-string<A&J>',
+                    '$e===' => 'class-string<A>',
+                    '$g===' => 'class-string<A>',
+                    '$h===' => 'class-string<A>',
+                ],
+            ],
             'getClassCombinedWithOtherStringsIsNonFalsy' => [
                 'code' => '<?php
                     interface Shape {}

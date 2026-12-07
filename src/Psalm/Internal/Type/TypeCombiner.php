@@ -77,6 +77,7 @@ use function array_merge;
 use function array_values;
 use function assert;
 use function count;
+use function explode;
 use function is_int;
 use function is_numeric;
 use function min;
@@ -391,7 +392,7 @@ final class TypeCombiner
             if ($combination->strings) {
                 foreach ($combination->strings as $k => $string) {
                     if ($string instanceof TLiteralClassString) {
-                        $combination->class_string_types[$string->value] = new TNamedObject($string->value);
+                        self::addPlainClassStringBound($combination, new TNamedObject($string->value));
                         unset($combination->class_string_kinds[$string->value]);
                         unset($combination->strings[$k]);
                     }
@@ -1864,6 +1865,30 @@ final class TypeCombiner
         return $class_strings;
     }
 
+    /**
+     * Bounds of class-strings of intersections are keyed by the whole intersection
+     *
+     * @psalm-pure
+     */
+    private static function getFirstClassOfBound(string $key): string
+    {
+        return explode('&', $key, 2)[0];
+    }
+
+    /**
+     * A plain class-string of a class is wider than the class-strings of its intersections
+     */
+    private static function addPlainClassStringBound(TypeCombination $combination, TNamedObject $bound): void
+    {
+        foreach ($combination->class_string_types ?? [] as $key => $_) {
+            if (self::getFirstClassOfBound($key) === $bound->value) {
+                unset($combination->class_string_types[$key]);
+            }
+        }
+
+        $combination->class_string_types[$bound->value] = $bound;
+    }
+
     private static function scrapeStringProperties(
         string $type_key,
         Atomic $type,
@@ -1928,21 +1953,13 @@ final class TypeCombiner
 
             if (!$type->as_type) {
                 $combination->class_string_types['object'] = new TObject();
+            } elseif (isset($combination->class_string_types[$type->as_type->value])) {
+                // a plain class-string of the first class is wider than its intersections
+            } elseif ($type->as_type->extra_types === []) {
+                self::addPlainClassStringBound($combination, $type->as_type);
             } else {
-                if (isset($combination->class_string_types[$type->as])
-                    && $combination->class_string_types[$type->as] instanceof TNamedObject
-                ) {
-                    if ($combination->class_string_types[$type->as]->extra_types === []) {
-                        // do nothing, existing type is wider or the same
-                    } elseif ($type->as_type->extra_types === []) {
-                        $combination->class_string_types[$type->as] = $type->as_type;
-                    } else {
-                        // todo: figure out what to do with class-string<A&B>|class-string<A&C>
-                        $combination->class_string_types[$type->as] = $type->as_type;
-                    }
-                } else {
-                    $combination->class_string_types[$type->as] = $type->as_type;
-                }
+                // intersections that differ in their other types are kept apart
+                $combination->class_string_types[$type->as_type->getKey()] = $type->as_type;
             }
         } elseif ($type instanceof TLiteralString) {
             $string_type = $combination->value_types['string'] ?? null;
@@ -2016,7 +2033,7 @@ final class TypeCombiner
                     if ($mutual) {
                         $first_class = array_keys($mutual)[0];
 
-                        $combination->class_string_types[$first_class] = new TNamedObject($first_class);
+                        self::addPlainClassStringBound($combination, new TNamedObject($first_class));
                         unset($combination->class_string_kinds[$first_class]);
                     } else {
                         $combination->class_string_types['object'] = new TObject();
