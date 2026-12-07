@@ -12829,6 +12829,23 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'pregReplaceKeepingSpacesKeepsUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $id = preg_replace("/[^a-z0-9 ]/", "", (string) $_GET["id"]);
+                        // ?id=0 union select password from admins
+                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'pregReplaceKeepingWordsAndWhitespaceKeepsUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $id = preg_replace("/[^\\w\\s]/", "", (string) $_GET["id"]);
+                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
             'pregReplaceWithAQuoteKeepsSql' => [
                 'code' => '<?php
                     function run(PDO $pdo): void {
@@ -12857,23 +12874,6 @@ final class TaintTest extends TestCase
                     function run(PDO $pdo): void {
                         $name = preg_replace("/[^a-z0-9]/", " ", (string) $_GET["name"]);
                         $pdo->query("SELECT name FROM users WHERE id = " . $name);
-                    }',
-                'error_message' => 'TaintedSql',
-            ],
-            'pregReplaceKeepingSpacesKeepsUnquotedSql' => [
-                'code' => '<?php
-                    function run(PDO $pdo): void {
-                        $id = preg_replace("/[^a-z0-9 ]/", "", (string) $_GET["id"]);
-                        // ?id=0 union select password from admins
-                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
-                    }',
-                'error_message' => 'TaintedSql',
-            ],
-            'pregReplaceKeepingWordsAndWhitespaceKeepsUnquotedSql' => [
-                'code' => '<?php
-                    function run(PDO $pdo): void {
-                        $id = preg_replace("/[^\\w\\s]/", "", (string) $_GET["id"]);
-                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
                     }',
                 'error_message' => 'TaintedSql',
             ],
