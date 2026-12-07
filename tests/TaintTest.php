@@ -4585,6 +4585,22 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'callableArrayWhoseFirstItemMayNotBeAnObject' => [
+                'code' => '<?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    /** @param array{A|string, "foo"} $c */
+                    function known(array $c): void {
+                        call_user_func($c);
+                    }
+
+                    /** @param array{A|string, string} $c */
+                    function named(array $c): void {
+                        call_user_func($c);
+                    }',
+            ],
             'escapedTextWithReplacementsThatDecodeNothing' => [
                 'code' => '<?php
                     $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);

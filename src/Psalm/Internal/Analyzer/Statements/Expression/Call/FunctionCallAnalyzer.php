@@ -970,13 +970,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
             $name = new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
 
-            if ($object_type?->hasObjectType() === true) {
-                $object = $function_name instanceof PhpParser\Node\Expr\Array_
-                    && isset($function_name->items[0])
-                    && !$function_name->items[0]->unpack
-                    ? $function_name->items[0]->value
-                    : new VirtualPipeValue($object_type, $function_name->getAttributes());
+            $object = self::getCallableReceiver($function_name, $object_type);
 
+            if ($object !== null) {
                 $call = new VirtualMethodCall($object, $name, $stmt->getArgs(), $stmt->getAttributes());
             } else {
                 $call = new VirtualStaticCall(
@@ -1003,13 +999,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // a method named by a value may be one the class doesn't have, which __call() or __callStatic() runs
             $name = new VirtualPipeValue($name_type, $function_name->getAttributes());
 
-            if ($receiver_type->hasObjectType()) {
-                $object = $function_name instanceof PhpParser\Node\Expr\Array_
-                    && isset($function_name->items[0])
-                    && !$function_name->items[0]->unpack
-                    ? $function_name->items[0]->value
-                    : new VirtualPipeValue($receiver_type, $function_name->getAttributes());
+            $object = self::getCallableReceiver($function_name, $receiver_type);
 
+            if ($object !== null) {
                 $call = new VirtualMethodCall($object, $name, $stmt->getArgs(), $stmt->getAttributes());
             } elseif ($receiver_type->isSingleStringLiteral()) {
                 $call = new VirtualStaticCall(
@@ -1027,6 +1019,36 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             self::taintCallableMethodCall($statements_analyzer, $context, $real_stmt, $call);
         }
+    }
+
+    /**
+     * The object a callable array calls a method of, null if it can't be one: the first item of the array as written,
+     * or else a value of the objects its first item may be (a value of another type would be reported, and a
+     * VirtualPipeValue can't be printed in an issue)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getCallableReceiver(
+        PhpParser\Node\Expr $function_name,
+        ?Union $receiver_type,
+    ): ?PhpParser\Node\Expr {
+        $objects = array_filter(
+            $receiver_type?->getAtomicTypes() ?? [],
+            static fn(Atomic $type): bool => $type->isObjectType(),
+        );
+
+        if ($objects === []) {
+            return null;
+        }
+
+        if ($function_name instanceof PhpParser\Node\Expr\Array_
+            && isset($function_name->items[0])
+            && !$function_name->items[0]->unpack
+        ) {
+            return $function_name->items[0]->value;
+        }
+
+        return new VirtualPipeValue(new Union(array_values($objects)), $function_name->getAttributes());
     }
 
     /**
