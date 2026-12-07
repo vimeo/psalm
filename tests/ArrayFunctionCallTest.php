@@ -365,6 +365,34 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'list{0: int, 1?: string}',
                 ],
             ],
+            'arrayDiffKeyLeavingOutAKeyOfTheRestOfAListMakesAGap' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function cells(): array {
+                        return ["a", "b", "c"];
+                    }
+
+                    /** @return non-empty-list<int> */
+                    function numbers(): array {
+                        return [1, 2, 3, 4];
+                    }
+
+                    /** @return array{3?: true} */
+                    function maybeThree(): array {
+                        return [];
+                    }
+
+                    $a = array_diff_key(cells(), [1 => true]);
+                    $b = array_diff_key(numbers(), [2 => true]);
+                    $c = array_diff_key(cells(), maybeThree());
+                    $d = array_diff_key(cells(), [-1 => true, "x" => true]);',
+                'assertions' => [
+                    '$a===' => 'array{0?: string, ...<int<0, max>, string>}',
+                    '$b===' => 'array{0: int, ...<int<0, max>, int>}',
+                    '$c===' => 'array{0?: string, ...<int<0, max>, string>}',
+                    '$d===' => 'list<string>',
+                ],
+            ],
             'arrayDiffKeyKeepsTheClassStringKeysOfTheShape' => [
                 'code' => '<?php
                     final class Foo {}
@@ -5871,7 +5899,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $i = array_unique($objects, (int) $mixed[0]);
                     $j = array_unique($objects, ...[SORT_REGULAR]);',
                 'assertions' => [
-                    '$a===' => 'array<int<0, max>, string>',
+                    '$a===' => 'array{0?: string, ...<int<0, max>, string>}',
                 ],
                 'ignored_issues' => ['DeprecatedConstant', 'MixedArgumentTypeCoercion', 'MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.0',
