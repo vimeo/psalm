@@ -245,7 +245,7 @@ final class InstancePropertyAssignmentAnalyzer
      * those of a property of any name (DynamicPropertyTaints), and no property is narrowed to the value.
      *
      * The name and the value often come from the same item (`foreach ($values as $name => $value)`), which the types
-     * don't tell: the value is only reported when it fits none of the properties it may be assigned.
+     * don't tell: the value is checked against what any of those properties takes.
      *
      * @param non-empty-list<array{string, Union}> $prop_names the names, with the type `__set()` would get each as
      */
@@ -286,27 +286,38 @@ final class InstancePropertyAssignmentAnalyzer
             ];
         }
 
-        if ($assigned_properties
-            && (count($prop_names) === 1
-                || !array_any(
-                    $assigned_properties,
-                    static fn(AssignedProperty $property): bool => UnionTypeComparator::canBeContainedBy(
-                        $codebase,
-                        $property->assignment_type,
-                        $property->property_type,
-                    ),
-                ))
-        ) {
-            self::checkAssignedProperties(
-                $statements_analyzer,
-                $stmt,
-                $assignment_value,
-                $assignment_value_type,
-                $context,
-                $assigned_properties,
-                null,
-            );
+        if (!$assigned_properties) {
+            return;
         }
+
+        if (count($prop_names) > 1) {
+            $property_type = null;
+
+            foreach ($assigned_properties as $assigned_property) {
+                $property_type = Type::combineUnionTypes(
+                    $property_type,
+                    $assigned_property->property_type,
+                    $codebase,
+                );
+            }
+
+            $assigned_properties = [
+                new AssignedProperty($property_type, $assigned_properties[0]->id, $assignment_value_type),
+            ];
+        }
+
+        self::checkAssignedProperties(
+            $statements_analyzer,
+            $stmt,
+            $assignment_value,
+            $assignment_value_type,
+            $context,
+            $assigned_properties,
+            null,
+            count($prop_names) > 1
+                ? ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+                : null,
+        );
     }
 
     /**
@@ -314,7 +325,6 @@ final class InstancePropertyAssignmentAnalyzer
      * name of int type is that of no declared property, and is given as `{int}`. Empty if the name can be any string.
      *
      * @return list<array{string, Union}>
-     * @psalm-capabilities read-props
      */
     public static function getPossiblePropertyNames(
         StatementsAnalyzer $statements_analyzer,
@@ -359,6 +369,7 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         array $assigned_properties,
         ?string $var_id,
+        ?string $name_for_message = null,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -429,7 +440,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $assignment_type,
                 $class_property_type,
                 $assignment_location,
-                $var_id ?? $assigned_property->id,
+                $var_id ?? $name_for_message ?? $assigned_property->id,
                 $assigned_property->id,
                 $context->strict_types,
                 true,

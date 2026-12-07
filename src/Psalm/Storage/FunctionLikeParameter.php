@@ -148,7 +148,6 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
                 continue;
             }
 
-            /** @var Union */
             $value = $node->{$key};
             $value_orig = $value;
             $result = $visitor->traverse($value);

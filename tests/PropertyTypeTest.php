@@ -9287,7 +9287,37 @@ final class PropertyTypeTest extends TestCase
                             $this->$n = 1;
                         }
                     }',
-                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - A::$a with declared type \'string\' cannot be assigned type',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with declared type \'string\' cannot be assigned type',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOnlyPartlyTaken' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /** @param "a"|"b" $n */
+                        public function set(string $n, int|string $v): void {
+                            $this->$n = $v;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with declared type \'string\' cannot be assigned possibly different type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfANullValueNoneTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public int $i = 0;
+
+                        /** @param "a"|"i" $n */
+                        public function set(string $n, int|string|null $v): void {
+                            $this->$n = $v;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with non-nullable declared type',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'variablePropertyAssignmentUnderSeveralLiteralNamesOneReadonly' => [
                 'code' => '<?php
