@@ -248,6 +248,7 @@ final class FileReferenceTest extends TestCase
         $config = new TestConfig();
         $cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $file_path = $this->scanFileWithReferenceCache($cache);
+        $this->project_analyzer->getCodebase()->store_node_types = true;
         $this->project_analyzer->getCodebase()->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
         self::assertArrayHasKey('b::foo', $cache->getAnalyzedMethodCache()[$file_path] ?? []);
