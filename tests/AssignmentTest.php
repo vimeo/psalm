@@ -603,6 +603,30 @@ final class AssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'chainedAssignmentEvaluatesTheValueOnce' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 0;
+                    }
+
+                    $queue = [1, 2];
+                    $first = $current = array_shift($queue);
+
+                    $i = 0;
+                    $a = $b = $c = ++$i;
+
+                    $j = 0;
+                    $o = new O();
+                    $o->p = $d = ++$j;',
+                'assertions' => [
+                    '$queue===' => 'list{2}',
+                    '$first===' => '1',
+                    '$i===' => '1',
+                    '$a===' => '1',
+                    '$c===' => '1',
+                    '$j===' => '1',
+                ],
+            ],
             'constantNarrowedByTheConditionOfATernaryIsNotCopiedFromABranch' => [
                 'code' => '<?php
                     function f(): array {
