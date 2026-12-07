@@ -483,43 +483,14 @@ final class IfElseAnalyzer
             }
         }
 
-        // an offset, a property or a remembered call is known after the if as the branches reaching its end leave it:
-        // not at all once one of them forgot it or the type Context::update() left, and as they all leave it when the
-        // redefinition of a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which
-        // forgets it)
-        foreach ($vars_before_redefinitions + $context->vars_in_scope as $var_id => $_) {
-            if (!self::isOffsetPropertyOrCall($var_id)) {
-                continue;
-            }
-
-            $end_types = [];
-
-            foreach ($if_scope->end_contexts as $end_context) {
-                if (!isset($end_context->vars_in_scope[$var_id])) {
-                    if (self::isForgottenInBranch(
-                        $end_context,
-                        $var_id,
-                        $parent_remove_vars_before_if,
-                        $if_scope,
-                        $if_context,
-                    )) {
-                        // what was bound to it by reference stays bound together
-                        $context->removePossibleReference($var_id);
-                    }
-
-                    continue 2;
-                }
-
-                $end_types[] = $end_context->vars_in_scope[$var_id];
-            }
-
-            if ($end_types
-                && !isset($context->vars_in_scope[$var_id])
-                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
-            ) {
-                $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
-            }
-        }
+        self::keepWhatTheBranchesLeave(
+            $context,
+            $vars_before_redefinitions,
+            $if_scope,
+            $if_context,
+            $parent_remove_vars_before_if,
+            $codebase,
+        );
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
@@ -587,34 +558,58 @@ final class IfElseAnalyzer
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function isOffsetPropertyOrCall(string $var_id): bool
-    {
-        return str_contains($var_id, '[')
-            || str_contains($var_id, '->')
-            || ExpressionIdentifier::isFunctionCallId($var_id);
-    }
-
-    /**
-     * Whether a branch reaching the end of the if without an offset, a property or a remembered call forgot it
+     * An offset, a property or a remembered call is known after the if as the branches reaching its end leave it: not
+     * at all once one of them forgot it or the type Context::update() left, and as they all leave it when the
+     * redefinition of a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which
+     * forgets it)
      *
+     * @param array<string, Union> $vars_before_redefinitions
      * @param array<string, int> $parent_remove_vars_before_if
-     * @psalm-mutation-free
      */
-    private static function isForgottenInBranch(
-        Context $end_context,
-        string $var_id,
-        array $parent_remove_vars_before_if,
+    private static function keepWhatTheBranchesLeave(
+        Context $context,
+        array $vars_before_redefinitions,
         IfScope $if_scope,
         Context $if_context,
-    ): bool {
-        // a call made in the condition is missing from a branch that started before it: only a change of one of its
-        // arguments forgets it
-        return self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
-            || (isset($if_scope->updated_vars[$var_id])
-                && isset($if_context->vars_in_scope[$var_id])
-                && !ExpressionIdentifier::isFunctionCallId($var_id));
+        array $parent_remove_vars_before_if,
+        Codebase $codebase,
+    ): void {
+        foreach ($vars_before_redefinitions + $context->vars_in_scope as $var_id => $_) {
+            if (!str_contains($var_id, '[')
+                && !str_contains($var_id, '->')
+                && !ExpressionIdentifier::isFunctionCallId($var_id)
+            ) {
+                continue;
+            }
+
+            $end_types = [];
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                if (!isset($end_context->vars_in_scope[$var_id])) {
+                    // a call made in the condition is missing from a branch that started before it: only a change of
+                    // one of its arguments forgets it
+                    if (self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
+                        || (isset($if_scope->updated_vars[$var_id])
+                            && isset($if_context->vars_in_scope[$var_id])
+                            && !ExpressionIdentifier::isFunctionCallId($var_id))
+                    ) {
+                        // what was bound to it by reference stays bound together
+                        $context->removePossibleReference($var_id);
+                    }
+
+                    continue 2;
+                }
+
+                $end_types[] = $end_context->vars_in_scope[$var_id];
+            }
+
+            if ($end_types
+                && !isset($context->vars_in_scope[$var_id])
+                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
+            ) {
+                $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
+            }
+        }
     }
 
     /**
