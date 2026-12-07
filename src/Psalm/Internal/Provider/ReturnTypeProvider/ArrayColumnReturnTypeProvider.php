@@ -204,7 +204,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
 
                     $properties[$key] = $result_element_type->setPossiblyUndefined($possibly_undefined);
 
-                    if (!$possibly_undefined && $had_possibly_undefined) {
+                    if ($had_possibly_undefined) {
                         $is_list = false;
                     }
 

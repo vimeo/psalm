@@ -3965,7 +3965,11 @@ final class ArrayFunctionCallTest extends TestCase
 
                     /** @var array{0: array{v: "a"}, 1?: array{v: "b"}, 2: array{v: "c"}} $optional_row */
                     $optional_row = [];
-                    $g = array_column($optional_row, "v");',
+                    $g = array_column($optional_row, "v");
+
+                    /** @var array{array{k: 0, v?: "a"}, array{k: 1, v?: "b"}} $int_keyed_both_optional */
+                    $int_keyed_both_optional = [];
+                    $h = array_column($int_keyed_both_optional, "v", "k");',
                 'assertions' => [
                     '$a===' => "list{0: 'a', 1?: 'b'}",
                     '$b===' => "list<'a'|'b'>",
@@ -3974,6 +3978,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => "array{0?: 'a', 1: 'b'}",
                     '$f===' => "array{x: 'a'|'b'}",
                     '$g===' => "non-empty-list<'a'|'b'|'c'>",
+                    '$h===' => "array{0?: 'a', 1?: 'b'}",
                 ],
             ],
             'splatArrayIntersect' => [
