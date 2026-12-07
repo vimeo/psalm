@@ -340,6 +340,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt,
                 $context,
                 new CodeLocation($source, $stmt->name),
+                $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
             )
             : null;
 

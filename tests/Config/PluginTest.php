@@ -2659,6 +2659,203 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame(['InvalidArgument on line 13'], $issues);
     }
 
+    /**
+     * @param list<string> $expected_events
+     */
+    #[DataProvider('provideMagicCallsOfGenericReceivers')]
+    public function testReturnTypeProviderOfAMagicCallGetsTheTemplateParamsOfTheReceiver(
+        string $code,
+        array $expected_events,
+        string $expected_type,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface {
+            /** @var list<string> */
+            public static array $events = [];
+
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Host', 'Builder'];
+            }
+
+            /**
+             * Host types second() as its second template param, Builder types wrapped() as a list of its first
+             *
+             * @psalm-capabilities read-globals|write-globals|read-props
+             */
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                $class = $event->getFqClasslikeName();
+                $method = $event->getMethodNameLowercase();
+                $type_params = $event->getTemplateTypeParameters();
+
+                self::$events[] = $class . '::' . $method . ' ' . ($type_params === null
+                    ? 'null'
+                    : '[' . implode(', ', array_map(static fn(Union $type): string => $type->getId(), $type_params))
+                        . ']');
+
+                if ($class === 'Host' && $method === 'second') {
+                    return $type_params[1] ?? null;
+                }
+
+                return $class === 'Builder' && $method === 'wrapped' && $type_params
+                    ? Type::getList($type_params[0])
+                    : null;
+            }
+        };
+
+        $plugin::$events = [];
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame($expected_events, $plugin::$events);
+        $this->assertSame($expected_type, $context->vars_in_scope['$result']->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideMagicCallsOfGenericReceivers(): iterable
+    {
+        $builder = '
+            /**
+             * @template M
+             * @method M second()
+             * @method M wrapped()
+             */
+            class Builder {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return null;
+                }
+            }';
+
+        $class_host = '
+            /**
+             * @template X
+             * @template Y
+             * @mixin Builder<X>
+             */
+            class Host {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            /** @var Host<int, string> $host */
+            $host = new Host();';
+
+        $interface_host = '
+            /**
+             * @template X
+             * @template Y
+             * @mixin Builder<X>
+             */
+            interface Host {}
+
+            /** @var Host<int, string> $host */';
+
+        yield 'pseudo-method of the mixin of a class' => [
+            '<?php' . $builder . $class_host . '
+            $result = $host->second();',
+            ['Host::second [int, string]'],
+            'string',
+        ];
+
+        // an interface has no __call(): the call goes to the __call() of the mixin
+        yield 'pseudo-method of the mixin of an interface' => [
+            '<?php' . $builder . $interface_host . '
+            $result = $host->wrapped();',
+            ['Builder::wrapped [int]'],
+            'list<int>',
+        ];
+
+        yield 'pseudo-method of the mixin of a class that has no template params' => [
+            '<?php' . $builder . '
+            /** @mixin Builder<int> */
+            class Host {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            $result = (new Host())->wrapped();',
+            ['Host::wrapped null'],
+            'int',
+        ];
+
+        yield 'pseudo-method of the class' => [
+            '<?php
+            /**
+             * @template X
+             * @template Y
+             * @method int second()
+             */
+            class Host {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            /** @var Host<int, string> $host */
+            $host = new Host();
+            $result = $host->second();',
+            ['Host::second [int, string]'],
+            'string',
+        ];
+
+        yield 'method the caller cannot access, called through __call' => [
+            '<?php
+            /**
+             * @template X
+             * @template Y
+             */
+            class Host {
+                protected function second(): int {
+                    return 1;
+                }
+
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            /** @var Host<int, string> $host */
+            $host = new Host();
+            $result = $host->second();',
+            ['Host::second [int, string]'],
+            'string',
+        ];
+    }
+
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
