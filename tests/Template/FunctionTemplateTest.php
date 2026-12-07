@@ -80,6 +80,29 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateIntersectedWithAClassIsNotNullAfterANullCheck' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function f(mixed $value): int {
+                        if ($value === null) {
+                            echo "never";
+                        }
+
+                        return $value->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+                'php_version' => '8.0',
+            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
@@ -5160,6 +5183,23 @@ final class FunctionTemplateTest extends TestCase
                         return $value->c();
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function f(mixed $value): void {
+                        if ($value === null) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

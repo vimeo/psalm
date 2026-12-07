@@ -296,7 +296,9 @@ final class AtomicTypeComparator
                 return true;
             }
 
+            // a template intersected with a class is an object, whatever its bound allows
             if ($container_type_part instanceof TTemplateParam
+                && !$container_type_part->extra_types
                 && $container_type_part->as->isNullable()
             ) {
                 return true;
