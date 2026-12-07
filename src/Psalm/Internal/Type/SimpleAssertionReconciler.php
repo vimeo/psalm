@@ -1253,12 +1253,14 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                // a bound a string can be of: `numeric` and `array-key` include numeric strings
+                // a bound a string can be of: `numeric` and `array-key` include numeric strings, `callable` callable
+                // strings
                 if ($bound->hasString()
                     || $bound->hasMixed()
                     || $bound->hasScalar()
                     || $bound->hasNumeric()
                     || $bound->hasArrayKey()
+                    || self::hasCallableAtomic($bound)
                 ) {
                     $type = $type->replaceAs(self::reconcileString(
                         $assertion,
@@ -2359,7 +2361,12 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                if ($bound->hasArray() || $bound->hasIterable() || $bound->hasMixed()) {
+                // a callable can be an array (`[$object, 'method']`)
+                if ($bound->hasArray()
+                    || $bound->hasIterable()
+                    || self::hasCallableAtomic($bound)
+                    || $bound->hasMixed()
+                ) {
                     $type = $type->replaceAs(self::reconcileArray(
                         $assertion,
                         $type->as,
