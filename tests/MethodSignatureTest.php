@@ -19,8 +19,11 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function dirname;
+use function str_ends_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -38,6 +41,10 @@ final class MethodSignatureTest extends TestCase
             'somefile.php',
             '<?php
                 use Ds\\Collection;
+
+                function size(Collection $c): int {
+                    return $c->count();
+                }
 
                 final class Bag {
                     /** @psalm-mutation-free */
@@ -101,17 +108,12 @@ final class MethodSignatureTest extends TestCase
 
     public function testMismatchingParamShowsExactCallMapGuideType(): void
     {
-        // with the extension stub disabled, the callmap type of the guide method is not overridden by a stub
+        // without the extension stub, the callmap type of the guide method is not overridden by a stub
+        $config = TestConfig::loadFromXML(dirname(__DIR__), '<?xml version="1.0"?><psalm></psalm>');
+        self::assertInstanceOf(TestConfig::class, $config);
+        $config->disableExtension('dom');
         $this->project_analyzer = new ProjectAnalyzer(
-            TestConfig::loadFromXML(
-                dirname(__DIR__),
-                '<?xml version="1.0"?>
-                <psalm>
-                    <disableExtensions>
-                        <extension name="dom"/>
-                    </disableExtensions>
-                </psalm>',
-            ),
+            $config,
             new Providers(
                 $this->file_provider,
                 new FakeParserCacheProvider(),
@@ -482,6 +484,108 @@ final class MethodSignatureTest extends TestCase
         );
     }
 
+    public function testParamTypeAddedToAnUntypedParamOfTheOverriddenMethodIsReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    /** @param mixed $arg */
+                    abstract public function run($arg, string $b): void;
+                    /** @param mixed $x */
+                    public static function s($x): void {}
+                    /** @param mixed ...$rest */
+                    public function v(...$rest): void {}
+                    /** @param string $d */
+                    public function documented($d): void {}
+                }
+
+                final class B extends A {
+                    public function run(array|false $arg, string $b): void {}
+                    public static function s(int $x): void {}
+                    public function v(int ...$rest): void {}
+                    public function documented(string $d): void {}
+                }
+
+                interface I {
+                    /** @param mixed $x */
+                    public function i($x): void;
+                }
+
+                final class J implements I {
+                    public function i(int $x): void {}
+                }
+
+                trait T {
+                    /** @param mixed $x */
+                    abstract public function t($x): void;
+                }
+
+                final class K {
+                    use T;
+                    public function t(int $x): void {}
+                }
+
+                abstract class Ctor {
+                    /** @param mixed $x */
+                    abstract public function __construct($x);
+                }
+
+                final class CtorImpl extends Ctor {
+                    public function __construct(int $x) {}
+                }
+
+                abstract class C {
+                    /** @param int $x */
+                    abstract public function f($x): void;
+                }
+
+                final class D extends C {
+                    public function f(string $x): void {}
+                }
+
+                final class E extends C {
+                    /** @psalm-suppress ImplementedParamTypeMismatch */
+                    public function f(string $x): void {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // PHP: "Declaration of B::run(array|false $arg, string $b) must be compatible with A::run($arg, string $b)"
+        self::assertSame(
+            [
+                "MethodSignatureMismatch: Argument 1 of B::run has wrong type 'array<array-key, mixed>|false',"
+                    . " expecting 'mixed' as defined by A::run",
+                "MethodSignatureMismatch: Argument 1 of B::s has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' A::s',
+                "MethodSignatureMismatch: Argument 1 of B::v has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' A::v',
+                "MethodSignatureMismatch: Argument 1 of B::documented has wrong type 'string', expecting 'mixed' as"
+                    . ' defined by A::documented',
+                "MethodSignatureMismatch: Argument 1 of J::i has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' I::i',
+                "TraitMethodSignatureMismatch: Argument 1 of K::t has wrong type 'int', expecting 'mixed' as defined"
+                    . ' by T::t',
+                "ConstructorSignatureMismatch: Argument 1 of CtorImpl::__construct has wrong type 'int', expecting"
+                    . " 'mixed' as defined by Ctor::__construct",
+                "MethodSignatureMismatch: Argument 1 of D::f has wrong type 'string', expecting 'mixed' as defined by"
+                    . ' C::f',
+                "MethodSignatureMismatch: Argument 1 of E::f has wrong type 'string', expecting 'mixed' as defined by"
+                    . ' C::f',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_ends_with($issue->type, 'SignatureMismatch'),
+                )),
+            ),
+        );
+    }
+
     public function testOverrideOfAMethodDocumentedWithAToStringObjectIsComparedWithItsNativeStringParam(): void
     {
         $this->testConfig->throw_exception = false;
@@ -514,6 +618,7 @@ final class MethodSignatureTest extends TestCase
         self::assertSame(
             [
                 "Argument 1 of A::m has wrong type 'string', expecting 'Foo' as defined by I::m",
+                "Argument 1 of A::m has wrong type 'string', expecting 'mixed' as defined by I::m",
                 "Argument 1 of B::m has wrong type 'non-empty-string', expecting 'Foo' as defined by I::m",
                 "Argument 1 of B::m has the more specific type 'non-empty-string', expecting 'string' as defined by"
                     . ' A::m',
@@ -772,6 +877,154 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'paramTypeAddedWhereTheOverriddenMethodIsNotCompared' => [ // #11689
+                'code' => '<?php
+                    class A {
+                        /** @param mixed $x */
+                        public function __construct($x) {}
+                        /** @param mixed $x */
+                        private function p($x): void {}
+                        /** @param mixed $x */
+                        public function accepted($x): void {}
+                        /** @param mixed $x */
+                        public function same($x): void {}
+                    }
+
+                    final class B extends A {
+                        public function __construct(int $x) {}
+                        private function p(int $x): void {}
+                        public function accepted(mixed $x): void {}
+                        /** @param mixed $x */
+                        public function same($x): void {}
+                    }
+
+                    trait T {
+                        /** @param mixed $x */
+                        public function u($x): void {}
+                    }
+
+                    final class K {
+                        use T;
+                        public function u(int $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedMethod', 'UnusedParam'],
+                'php_version' => '8.0',
+            ],
+            'overrideWithAConditionalReturnOnAParameterKeepsItsTemplateBoundedByTheInheritedType' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @param bool $first
+                         * @return string|array
+                         */
+                        public function locate(string $name, $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        /**
+                         * @return ($first is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function locate(string $name, $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    $many = (new Locator())->locate("a", false);',
+                'assertions' => [
+                    '$many===' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overrideWithAConditionalReturnOnAParameterOfATemplateTypeOfTheOverriddenMethod' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @template TFirst as bool
+                         * @param TFirst $first
+                         * @return (TFirst is true ? string : array)
+                         */
+                        public function locate(string $name, bool $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        /**
+                         * @return ($first is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function locate(string $name, bool $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    function any(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    $one = (new Locator())->locate("a");
+                    $many = (new Locator())->locate("a", false);
+                    $any = (new Locator())->locate("a", any());',
+                'assertions' => [
+                    '$one===' => 'string',
+                    '$many===' => 'list<string>',
+                    '$any===' => 'list<string>|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overrideWithAConditionalReturnOnAParameterOfATemplateTypeOfTheOverriddenClass' => [
+                'code' => '<?php
+                    /** @template C */
+                    interface P {
+                        /** @param C $x */
+                        public function f($x): mixed;
+                    }
+
+                    /** @implements P<int|string> */
+                    final class Q implements P {
+                        /** @return ($x is int ? list<int> : string) */
+                        #[Override]
+                        public function f($x): array|string {
+                            return is_int($x) ? [$x] : $x;
+                        }
+                    }
+
+                    $string = (new Q())->f("s");
+                    $ints = (new Q())->f(1);',
+                'assertions' => [
+                    '$string===' => 'string',
+                    '$ints===' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overrideWithoutADocblockTakesTheTemplateOfTheOverriddenMethod' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @template TFirst as bool
+                         * @param TFirst $first
+                         * @return (TFirst is true ? string : list<string>)
+                         */
+                        public function locate(string $name, bool $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        #[Override]
+                        public function locate(string $name, bool $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    $many = (new Locator())->locate("a", false);',
+                'assertions' => [
+                    '$many===' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'pureGeneratorImplementingAnIterableReturnType' => [
                 'code' => '<?php
                     interface I {
@@ -1121,7 +1374,8 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                // the override adds a native type, which is reported on its own
+                'ignored_issues' => ['MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeOfAnOverrideWidenedToMixedIsMixed' => [
@@ -1287,7 +1541,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType'],
+                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType', 'MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeThatTheNativeTypeDoesNotContainIsNotInTheFirstClassCallable' => [
@@ -1306,7 +1560,7 @@ final class MethodSignatureTest extends TestCase
                     $c = (new Q)->g(...);
                     /** @psalm-check-type-exact $c = Closure(int, positive-int):void */;',
                 'assertions' => [],
-                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType'],
+                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType', 'MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'unrelatedInterfacesDocumentingAParameterAlikeGiveTheOverrideTheirType' => [
@@ -2177,6 +2431,20 @@ final class MethodSignatureTest extends TestCase
                         use MyTrait;
                     }',
             ],
+            'docblockParamWidenedToMixedInDescendant' => [
+                'code' => '<?php
+                    class P {
+                        /** @param int $x */
+                        public function take($x): void {}
+                    }
+                    final class C extends P {
+                        public function take(mixed $x): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'MixedParamInImplementation' => [
                 'code' => '<?php
                     interface I
@@ -2505,6 +2773,31 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @param bool $first
+                         * @return string|array
+                         */
+                        public function locate(string $name, $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        /**
+                         * @return ($first is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function locate(string $name, $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    (new Locator())->locate("a", "no");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:50 - Argument 2 of Locator::locate expects bool',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'undefinedClassInTheWidenedNativeTypeOfAnOverrideInheritingAParamTypeIsReportedOnTheOverride' => [
                 'code' => '<?php
                     final class D {}
@@ -2729,7 +3022,7 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'returnTypeMessageOfAMethodWithoutOneIsMixed' => [
+            'returnTypeMessageOfAMethodWithoutOne' => [
                 'code' => '<?php
                     abstract class A {
                         abstract public function run(): array|false;
@@ -2741,7 +3034,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method B::run"
-                    . " with return type 'mixed' is different to return type",
+                    . " has no return type, but inherited method A::run declares",
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -3471,7 +3764,7 @@ final class MethodSignatureTest extends TestCase
                 ',
                 'error_message' => 'Method Baz::b should accept named arguments as Foo::b does',
             ],
-            'SKIPPED-noMixedTypehintInDescendant' => [ // #13926
+            'noMixedTypehintInDescendant' => [
                 'code' => '<?php
                     class a {
                         public function test(): mixed {
@@ -3484,8 +3777,78 @@ final class MethodSignatureTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'MethodSignatureMismatch',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:8:25 - Method b::test"
+                    . " has no return type, but inherited method a::test declares 'mixed",
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInInterfaceImplementation' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    final class ImplI implements I {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:5:33 - Method ImplI::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInAbstractTraitMethodImplementation' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function get(): mixed;
+                    }
+                    final class UsesT {
+                        use T;
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method UsesT::get"
+                    . " has no return type, but inherited method T::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInTraitMethodImplementingInterface' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    trait Provides {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                    final class FromTrait implements I {
+                        use Provides;
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:10:33 - Method Provides::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInInheritedInterfaceImplementation' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    class ParentNoType {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                    final class ChildOfParent extends ParentNoType implements I {}
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:10:33 - Method ParentNoType::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => ['MissingReturnType'],
                 'php_version' => '8.0',
             ],
             'stringableChildInterfaceStillRequiresDeclaredReturnType' => [
