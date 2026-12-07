@@ -1713,6 +1713,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * The templates the analysed code can name, and also, in a trait method, those of the class using the trait
      *
+     * @psalm-mutation-free
      * @return array<string, array<string, Union>>
      */
     public function getTemplateTypeMapInScope(): array
