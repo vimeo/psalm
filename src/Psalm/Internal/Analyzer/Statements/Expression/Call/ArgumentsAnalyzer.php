@@ -57,6 +57,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -363,6 +364,7 @@ final class ArgumentsAnalyzer
             }
 
             $high_order_template_result = null;
+            $closure_pass_params = null;
             $high_order_callable_info = $param
                 ? HighOrderFunctionArgHandler::getCallableArgInfo($context, $arg->value, $statements_analyzer, $param)
                 : null;
@@ -379,7 +381,7 @@ final class ArgumentsAnalyzer
                 && $param
                 && !$arg->value->getDocComment()
             ) {
-                self::handleClosureArg(
+                $closure_pass_params = self::handleClosureArg(
                     $statements_analyzer,
                     $args,
                     $method_id,
@@ -436,15 +438,15 @@ final class ArgumentsAnalyzer
             $was_inside_isset = $context->inside_isset;
             $context->inside_isset = false;
 
-            if (ExpressionAnalyzer::analyze(
+            $arg_analyzed = self::analyzeArgumentWithClosureParams(
                 $statements_analyzer,
                 $arg->value,
                 $context,
-                false,
-                null,
-                null,
                 $high_order_template_result,
-            ) === false) {
+                $closure_pass_params,
+            );
+
+            if ($arg_analyzed === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
 
@@ -718,6 +720,8 @@ final class ArgumentsAnalyzer
 
     /**
      * @param   array<int, PhpParser\Node\Arg>  $args
+     * @return  array{FunctionStorage, non-empty-array<int, Union>}|null the closure's storage and the types its params
+     *                                                                  take for this analysis of the closure
      */
     private static function handleClosureArg(
         StatementsAnalyzer $statements_analyzer,
@@ -728,9 +732,9 @@ final class ArgumentsAnalyzer
         int $argument_offset,
         PhpParser\Node\Arg $arg,
         FunctionLikeParameter $param,
-    ): void {
+    ): ?array {
         if (!$param->type) {
-            return;
+            return null;
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -908,6 +912,21 @@ final class ArgumentsAnalyzer
             return $replace_once($type, $bounds);
         };
 
+        // a template of the method itself (a param conditional's) is bound by a static call only after its arguments:
+        // its constraint is the hint, as the template types give it for an instance call
+        if ($static_class_type !== null
+            && !$template_result->template_types
+            && $method_id !== null
+            && MethodIdentifier::isValidMethodIdReference($method_id)
+            && $replaced_type->hasTemplate()
+        ) {
+            $replaced_type = self::replaceTemplatesOfMethodWithTheirConstraints(
+                $codebase,
+                $replaced_type,
+                MethodIdentifier::fromMethodIdReference($method_id),
+            );
+        }
+
         // a closure param takes the declared types with `static` of the call, as the argument is checked against
         // them, before the bounds, which may hold the `static` of the caller, are put in them
         $replace_static_of_call = static function (
@@ -932,25 +951,55 @@ final class ArgumentsAnalyzer
             return $type === $replaced_type && $bounds === $new_bounds ? null : $replace($type, $bounds);
         };
 
-        $untyped_replaced_type = $replace_static_of_call($static_class_type, $template_result->static_class_is_final);
-        // a typed param is narrowed to the hint, where `static` is read as the closure's own: it takes the class of the
-        // call as final, unless the receiver is a `static` of the closure's class (`$this`, `static::make()`); a
-        // generic receiver gives the class without its type arguments, as the argument may be checked against others
-        $receiver_is_closure_static = $static_class_type instanceof TNamedObject
-            && $static_class_type->is_static
-            && $context->self !== null
-            && strtolower($static_class_type->value) === strtolower($context->self);
-        $typed_replaced_type = $receiver_is_closure_static && !$static_class_type instanceof TGenericObject
-            ? $untyped_replaced_type
-            : $replace_static_of_call(
-                $static_class_type instanceof TGenericObject
-                    ? new TNamedObject($static_class_type->value)
-                    : $static_class_type,
-                true,
+        $bounded_replaced_type = $replace($replaced_type, $new_bounds);
+
+        /** @return array{Union, Union} */
+        $get_hint_types = static function (
+            string|TNamedObject|null $static_type,
+            bool $final,
+        ) use (
+            $context,
+            $replace_static_of_call,
+            $bounded_replaced_type,
+        ): array {
+            $untyped = $replace_static_of_call($static_type, $final);
+            // a typed param is narrowed to the hint, where `static` is read as the closure's own: it takes the class of
+            // the call as final, unless the receiver is a `static` of the closure's class (`$this`, `static::make()`);
+            // a generic receiver gives the class without its type arguments, as the argument may be checked against
+            // others
+            $receiver_is_closure_static = $static_type instanceof TNamedObject
+                && $static_type->is_static
+                && $context->self !== null
+                && strtolower($static_type->value) === strtolower($context->self);
+            $typed = $receiver_is_closure_static && !$static_type instanceof TGenericObject
+                ? $untyped
+                : $replace_static_of_call(
+                    $static_type instanceof TGenericObject
+                        ? new TNamedObject($static_type->value)
+                        : $static_type,
+                    true,
+                );
+
+            return [$untyped ?? $bounded_replaced_type, $typed ?? $bounded_replaced_type];
+        };
+
+        // the class using a trait the call is in is another one for each analysis of the closure, which the closure's
+        // storage shares: the types it gives the params are taken by this analysis of the closure only
+        $static_is_trait_user = $static_class_type !== null
+            && CallAnalyzer::isStaticOfTraitUser(
+                $statements_analyzer,
+                $context,
+                $static_class_type instanceof TNamedObject ? $static_class_type->value : $static_class_type,
+                $static_class_type instanceof TNamedObject && $static_class_type->is_static,
             );
-        $replaced_type = $replace($replaced_type, $new_bounds);
-        $untyped_replaced_type ??= $replaced_type;
-        $typed_replaced_type ??= $replaced_type;
+
+        [$untyped_replaced_type, $typed_replaced_type] = $get_hint_types(
+            $static_is_trait_user ? null : $static_class_type,
+            $template_result->static_class_is_final,
+        );
+        $pass_hints = $static_is_trait_user
+            ? $get_hint_types($static_class_type, $template_result->static_class_is_final)
+            : null;
 
         $closure_id = strtolower($statements_analyzer->getFilePath())
             . ':' . $arg->value->getLine()
@@ -963,8 +1012,10 @@ final class ArgumentsAnalyzer
                 $closure_id,
             );
         } catch (UnexpectedValueException) {
-            return;
+            return null;
         }
+
+        $pass_types = [];
 
         foreach ($closure_storage->params as $closure_param_offset => $param_storage) {
             $param_type_inferred = $param_storage->type_inferred;
@@ -983,99 +1034,26 @@ final class ArgumentsAnalyzer
                 // inferred), as the closure's storage is shared by every class using a trait it is in
                 $hint_type = $param_storage->signature_type !== null ? $typed_replaced_type : $untyped_replaced_type;
 
-                foreach ($hint_type->getAtomicTypes() as $replaced_type_part) {
-                    if ($replaced_type_part instanceof TCallable
-                        || $replaced_type_part instanceof TClosure
-                    ) {
-                        if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
-                            $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;
+                $newly_inferred_type = self::inferClosureParamTypeFromHint(
+                    $codebase,
+                    $hint_type,
+                    $closure_param_offset,
+                    $param_storage,
+                    $param_type_inferred,
+                );
 
-                            // A class template inferred at a construction site is
-                            // carried as a type variable (e.g. `` `_0 ``). When it
-                            // reaches an untyped closure parameter, resolve it to
-                            // every value that flowed into it: the closure body is
-                            // a separate function-like where the bare variable
-                            // would otherwise be treated as neither array nor
-                            // object.
-                            //
-                            // A variable minted for an empty construction stands
-                            // for `never` so far; a parameter typed by the closure
-                            // itself keeps that type rather than being reported as
-                            // paradoxical for a collection nothing has filled yet,
-                            // so such a variable is left live for a typed parameter
-                            // (the containment below then records a bound on it and
-                            // keeps the declared type).
-                            $type_variable_resolver = new TypeVariableResolver(
-                                $codebase,
-                                false,
-                                $param_storage->type !== null && !$param_type_inferred,
-                                construction_site_only: false,
-                            );
-                            $type_variable_resolver->traverse($replaced_param_type);
+                if ($pass_hints !== null) {
+                    $pass_hint_type = $param_storage->signature_type !== null ? $pass_hints[1] : $pass_hints[0];
+                    $pass_type = self::inferClosureParamTypeFromHint(
+                        $codebase,
+                        $pass_hint_type,
+                        $closure_param_offset,
+                        $param_storage,
+                        $param_type_inferred,
+                    );
 
-                            if ($replaced_param_type->hasTemplate()) {
-                                $replaced_param_type = TypeExpander::expandUnion(
-                                    $codebase,
-                                    $replaced_param_type,
-                                    null,
-                                    null,
-                                    null,
-                                    true,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                );
-                            }
-
-                            // a callable never called with this argument (as `Err<E>`, a `Result<never, E>`, calls its
-                            // callback for an `Ok`) says nothing about the type the closure takes: it narrows neither a
-                            // declared type nor one inferred for another receiver of the call
-                            if ($replaced_param_type->isNever() && $param_storage->type !== null) {
-                                continue;
-                            }
-
-                            if ($param_storage->type && !$param_type_inferred) {
-                                $param_comparison_result = new TypeComparisonResult();
-
-                                $type_match_found = UnionTypeComparator::isContainedBy(
-                                    $codebase,
-                                    $replaced_param_type,
-                                    $param_storage->type,
-                                    false,
-                                    false,
-                                    $param_comparison_result,
-                                );
-
-                                if (!$type_match_found) {
-                                    continue;
-                                }
-
-                                if ($param_comparison_result->type_variable_lower_bounds
-                                    || $param_comparison_result->type_variable_upper_bounds
-                                ) {
-                                    // a containment that recorded type-variable bounds is
-                                    // provisional, not definitive: keep the declared type
-                                    continue;
-                                }
-                            } elseif ($param_storage->signature_type
-                                && !UnionTypeComparator::isContainedBy(
-                                    $codebase,
-                                    $replaced_param_type,
-                                    $param_storage->signature_type,
-                                )
-                            ) {
-                                // a type inferred for another receiver of the call (a member of an intersection) is
-                                // not replaced by one the parameter's declared type doesn't accept
-                                continue;
-                            }
-
-                            $newly_inferred_type = Type::combineUnionTypes(
-                                $newly_inferred_type,
-                                $replaced_param_type,
-                                $codebase,
-                            );
-                        }
+                    if ($pass_type !== null) {
+                        $pass_types[$closure_param_offset] = $pass_type;
                     }
                 }
             }
@@ -1118,6 +1096,217 @@ final class ArgumentsAnalyzer
                 );
             }
         }
+
+        return $pass_types ? [$closure_storage, $pass_types] : null;
+    }
+
+    /**
+     * Analyzes an argument; the types a hint resolved with `static` of the call gives the params of a closure hold for
+     * this analysis of the closure only, as its storage is shared with the other analyses of it
+     *
+     * @param array{FunctionStorage, non-empty-array<int, Union>}|null $closure_pass_params
+     */
+    private static function analyzeArgumentWithClosureParams(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $arg_value,
+        Context $context,
+        ?TemplateResult $high_order_template_result,
+        ?array $closure_pass_params,
+    ): bool {
+        if ($closure_pass_params === null) {
+            return ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $arg_value,
+                $context,
+                false,
+                null,
+                null,
+                $high_order_template_result,
+            );
+        }
+
+        [$closure_storage, $pass_types] = $closure_pass_params;
+        $closure_params = $closure_storage->params;
+        $pass_params = [];
+
+        foreach ($closure_params as $pass_offset => $closure_param) {
+            if (isset($pass_types[$pass_offset])) {
+                $closure_param = clone $closure_param;
+                $closure_param->type = $pass_types[$pass_offset];
+                $closure_param->type_inferred = true;
+            }
+
+            $pass_params[] = $closure_param;
+        }
+
+        self::setClosureParams($closure_storage, $pass_params);
+
+        try {
+            return ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $arg_value,
+                $context,
+                false,
+                null,
+                null,
+                $high_order_template_result,
+            );
+        } finally {
+            self::setClosureParams($closure_storage, $closure_params);
+        }
+    }
+
+    /**
+     * Puts the constraint of each template of the method itself (a param conditional's) in the type in its place
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function replaceTemplatesOfMethodWithTheirConstraints(
+        Codebase $codebase,
+        Union $type,
+        MethodIdentifier $method_id,
+    ): Union {
+        $defining_function = 'fn-' . strtolower(
+            (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+        );
+        $atomics = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam && $atomic->defining_class === $defining_function) {
+                $atomics = [...$atomics, ...array_values($atomic->as->getAtomicTypes())];
+            } else {
+                $atomics[] = $atomic;
+            }
+        }
+
+        return new Union($atomics);
+    }
+
+    /**
+     * Puts $params in the closure's storage in place of the params of the same names, keeping their lookup values
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private static function setClosureParams(FunctionStorage $closure_storage, array $params): void
+    {
+        $param_lookup = $closure_storage->param_lookup;
+        $closure_storage->setParams([]);
+
+        foreach ($params as $param) {
+            $closure_storage->addParam($param, $param_lookup[$param->name] ?? true);
+        }
+    }
+
+    /**
+     * The type the hint of a callable param gives the param at $closure_param_offset of a closure passed to it, if the
+     * param accepts it
+     */
+    private static function inferClosureParamTypeFromHint(
+        Codebase $codebase,
+        Union $hint_type,
+        int $closure_param_offset,
+        FunctionLikeParameter $param_storage,
+        bool $param_type_inferred,
+    ): ?Union {
+        $newly_inferred_type = null;
+
+        foreach ($hint_type->getAtomicTypes() as $replaced_type_part) {
+            if ($replaced_type_part instanceof TCallable
+                || $replaced_type_part instanceof TClosure
+            ) {
+                if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
+                    $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;
+
+                    // A class template inferred at a construction site is
+                    // carried as a type variable (e.g. `` `_0 ``). When it
+                    // reaches an untyped closure parameter, resolve it to
+                    // every value that flowed into it: the closure body is
+                    // a separate function-like where the bare variable
+                    // would otherwise be treated as neither array nor
+                    // object.
+                    //
+                    // A variable minted for an empty construction stands
+                    // for `never` so far; a parameter typed by the closure
+                    // itself keeps that type rather than being reported as
+                    // paradoxical for a collection nothing has filled yet,
+                    // so such a variable is left live for a typed parameter
+                    // (the containment below then records a bound on it and
+                    // keeps the declared type).
+                    $type_variable_resolver = new TypeVariableResolver(
+                        $codebase,
+                        false,
+                        $param_storage->type !== null && !$param_type_inferred,
+                        construction_site_only: false,
+                    );
+                    $type_variable_resolver->traverse($replaced_param_type);
+
+                    if ($replaced_param_type->hasTemplate()) {
+                        $replaced_param_type = TypeExpander::expandUnion(
+                            $codebase,
+                            $replaced_param_type,
+                            null,
+                            null,
+                            null,
+                            true,
+                            false,
+                            false,
+                            true,
+                            true,
+                        );
+                    }
+
+                    // a callable never called with this argument (as `Err<E>`, a `Result<never, E>`, calls its
+                    // callback for an `Ok`) says nothing about the type the closure takes: it narrows neither a
+                    // declared type nor one inferred for another receiver of the call
+                    if ($replaced_param_type->isNever() && $param_storage->type !== null) {
+                        continue;
+                    }
+
+                    if ($param_storage->type && !$param_type_inferred) {
+                        $param_comparison_result = new TypeComparisonResult();
+
+                        $type_match_found = UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $replaced_param_type,
+                            $param_storage->type,
+                            false,
+                            false,
+                            $param_comparison_result,
+                        );
+
+                        if (!$type_match_found) {
+                            continue;
+                        }
+
+                        if ($param_comparison_result->type_variable_lower_bounds
+                            || $param_comparison_result->type_variable_upper_bounds
+                        ) {
+                            // a containment that recorded type-variable bounds is
+                            // provisional, not definitive: keep the declared type
+                            continue;
+                        }
+                    } elseif ($param_storage->signature_type
+                        && !UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $replaced_param_type,
+                            $param_storage->signature_type,
+                        )
+                    ) {
+                        // a type inferred for another receiver of the call (a member of an intersection) is
+                        // not replaced by one the parameter's declared type doesn't accept
+                        continue;
+                    }
+
+                    $newly_inferred_type = Type::combineUnionTypes(
+                        $newly_inferred_type,
+                        $replaced_param_type,
+                        $codebase,
+                    );
+                }
+            }
+        }
+
+        return $newly_inferred_type;
     }
 
     /**
@@ -1511,7 +1700,6 @@ final class ArgumentsAnalyzer
         TemplateResult $template_result,
         CodeLocation $code_location,
         Context $context,
-        bool $static_is_called_class = false,
     ): ?bool {
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap((string) $method_id) : false;
 
@@ -1564,7 +1752,12 @@ final class ArgumentsAnalyzer
 
         $calling_class_storage = $class_storage;
 
-        $static_fq_class_name = $fq_class_name;
+        // `static` of the call as the call analyzer knows it before the arguments (the provisional result below has
+        // none for a call without templates), else the class the method is called on
+        $static_class_type = $template_result->static_class_type ?? $fq_class_name;
+        $static_class_is_final = $template_result->static_class_type !== null
+            && $template_result->static_class_is_final;
+
         $self_fq_class_name = $fq_class_name;
 
         if ($method_id instanceof MethodIdentifier) {
@@ -1683,7 +1876,7 @@ final class ArgumentsAnalyzer
                             $cased_method_id,
                             $method_id instanceof MethodIdentifier ? $method_id : null,
                             $self_fq_class_name,
-                            $static_fq_class_name,
+                            $static_class_type,
                             $code_location,
                             $function_storage,
                             $function_params[$i],
@@ -1699,7 +1892,7 @@ final class ArgumentsAnalyzer
                             $template_result,
                             $specialize_taint,
                             $in_call_map,
-                            $static_is_called_class,
+                            $static_class_is_final,
                         );
                     }
                 }
@@ -1965,7 +2158,7 @@ final class ArgumentsAnalyzer
                     $cased_method_id,
                     $method_id instanceof MethodIdentifier ? $method_id : null,
                     $self_fq_class_name,
-                    $static_fq_class_name,
+                    $static_class_type,
                     $code_location,
                     $function_storage,
                     $function_param,
@@ -1979,7 +2172,7 @@ final class ArgumentsAnalyzer
                     $template_result,
                     $specialize_taint,
                     $in_call_map,
-                    $static_is_called_class,
+                    $static_class_is_final,
                 );
 
                 if ($argument_matches === false) {
@@ -3295,6 +3488,7 @@ final class ArgumentsAnalyzer
             $calling_class_storage,
             $function_storage->template_types ?: [],
             $class_generic_params,
+            $template_result,
         );
 
         if (!$template_types) {

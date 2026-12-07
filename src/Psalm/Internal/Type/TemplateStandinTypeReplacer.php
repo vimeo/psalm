@@ -1322,8 +1322,11 @@ final class TemplateStandinTypeReplacer
     ): Union {
         $static_class_type = $template_result->static_class_type;
 
+        // the type arguments of the receiver are not those the bound is declared with, its intersections are
         if ($static_class_type instanceof TNamedObject) {
-            $static_class_type = $static_class_type->value;
+            $static_class_type = $static_class_type->extra_types
+                ? new TNamedObject($static_class_type->value, extra_types: $static_class_type->extra_types)
+                : $static_class_type->value;
         }
 
         return TypeExpander::expandUnion(
