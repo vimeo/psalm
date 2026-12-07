@@ -155,6 +155,27 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callableObjectOrAClassKeepsTheClass' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Invokable {
+                        public function __invoke(): void {}
+                    }
+
+                    function handler(): object {
+                        return new Foo();
+                    }
+
+                    $handler = handler();
+                    $h = is_callable($handler) ? $handler : new Foo();
+                    $i = is_callable($handler) ? $handler : new Invokable();
+                    $c = is_callable($handler) ? $handler : fn(Foo $foo): int => 1;',
+                'assertions' => [
+                    '$h===' => 'Foo|callable-object',
+                    '$i===' => 'Invokable|callable-object',
+                    '$c===' => 'Closure[pure](Foo):1|callable-object',
+                ],
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -5906,6 +5927,26 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callingACallableObjectOrAClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param Foo|callable-object $x */
+                    function f($x): void {
+                        $x();
+                    }',
+                'error_message' => 'PossiblyInvalidFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot treat type Foo as callable',
+            ],
+            'passingACallableObjectOrAClassWithoutInvokeAsACallable' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param Foo|callable-object $x */
+                    function f($x): void {
+                        array_map($x, [1]);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}
