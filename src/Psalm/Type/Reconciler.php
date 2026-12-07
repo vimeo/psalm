@@ -88,7 +88,6 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
-use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
@@ -801,6 +800,8 @@ class Reconciler
                         $existing_types,
                         $changed_var_ids,
                         $array_value_type,
+                        // nothing says the offset exists, and reading one the array doesn't have gives null too
+                        !$has_isset && !$has_inverted_isset && self::mayHoldNull($array_value_type),
                     );
                 } elseif ($key !== '$this') {
                     foreach ($existing_types as $new_key => $_) {
@@ -1173,20 +1174,25 @@ class Reconciler
                     continue;
                 }
 
-                // the offset is set where the first assertion or any other one that is not an alternative says so
+                // the offset is set where every alternative of a clause says so
                 $is_set = false;
 
-                foreach ($type as $offset => $assertions) {
-                    $assertion = reset($assertions);
+                foreach ($type as $assertions) {
+                    $is_set = true;
 
-                    if (($offset === 0 || count($assertions) === 1)
-                        && ($assertion instanceof IsEqualIsset
-                            || $assertion instanceof IsIsset
-                            || $assertion instanceof NonEmpty
-                            || ($assertion instanceof IsIdentical
-                                && self::isCharacterOfAString($nk, $assertion->type, $existing_types)))
-                    ) {
-                        $is_set = true;
+                    foreach ($assertions as $assertion) {
+                        if (!$assertion instanceof IsEqualIsset
+                            && !$assertion instanceof IsIsset
+                            && !$assertion instanceof NonEmpty
+                            && !($assertion instanceof IsIdentical
+                                && self::isCharacterOfAString($nk, $assertion->type, $existing_types))
+                        ) {
+                            $is_set = false;
+                            break;
+                        }
+                    }
+
+                    if ($is_set) {
                         break;
                     }
                 }
@@ -2045,15 +2051,8 @@ class Reconciler
                                 && isset($new_assertions[$new_base_key])
                             ) {
                                 if ($has_inverted_isset && !$has_empty && $new_base_key === $key) {
-                                    // an offset of a generic array that is not set has no value, whatever the
-                                    // value type: unlike an optional key of an array shape, it cannot hold a null
-                                    if ($new_base_type_candidate->isNull()) {
-                                        $new_base_type_candidate = Type::getNever();
-                                    } else {
-                                        $new_base_type_candidate = $new_base_type_candidate->getBuilder();
-                                        $new_base_type_candidate->removeType('null');
-                                        $new_base_type_candidate = $new_base_type_candidate->freeze();
-                                    }
+                                    // an offset of a generic array that is not set is missing, or holds a null of
+                                    // its value type
                                     $new_base_type_candidate = $new_base_type_candidate->setPossiblyUndefined(true);
                                 } elseif (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
                                     $new_base_type_candidate = $new_base_type_candidate->getBuilder();
@@ -3248,13 +3247,8 @@ class Reconciler
                     continue;
                 }
             } elseif ($atomic_type instanceof TArray) {
-                // a shape with only an optional offset can't say the array is not empty
-                if ($atomic_type instanceof TNonEmptyArray) {
-                    return null;
-                }
-
-                $value_type = $atomic_type->type_params[1];
-                $possibly_undefined = true;
+                // an optional offset of a generic array tells no more than its value type
+                return null;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3484,6 +3478,9 @@ class Reconciler
     }
 
     /**
+     * $value_may_stand_for_a_missing_offset holds where the value may be the null of an offset the array doesn't
+     * have: a generic array then keeps its type, and a shape gets the offset as an optional one
+     *
      * @param  string[]                  $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>       $changed_var_ids
@@ -3493,6 +3490,7 @@ class Reconciler
         array &$existing_types,
         array &$changed_var_ids,
         Union $result_type,
+        bool $value_may_stand_for_a_missing_offset = false,
     ): void {
         $original_key_parts = $key_parts;
         array_pop($key_parts);
@@ -3591,7 +3589,8 @@ class Reconciler
 
                     if ($base_atomic_type instanceof TKeyedArray
                     || ($base_atomic_type instanceof TArray
-                        && !$base_atomic_type->isEmptyArray())
+                        && !$base_atomic_type->isEmptyArray()
+                        && !$value_may_stand_for_a_missing_offset)
                     || $base_atomic_type instanceof TClassStringMap
                     ) {
                         // a list has no negative key, so the offset is one of the others
@@ -3607,14 +3606,13 @@ class Reconciler
 
                         $new_base_type = $existing_types[$base_key];
 
-                        $offset_type = $base_atomic_type instanceof TKeyedArray
-                            && count($array_key_offsets) === 1
-                            && isset($base_atomic_type->properties[$array_key_offset])
-                            ? self::getNarrowedOffsetType(
-                                $base_atomic_type->properties[$array_key_offset],
-                                $result_type,
-                            )
-                            : $result_type;
+                        $offset_type = self::getOffsetTypeOfArray(
+                            $base_atomic_type,
+                            $array_key_offset,
+                            count($array_key_offsets) === 1,
+                            $result_type,
+                            $value_may_stand_for_a_missing_offset,
+                        );
                         $offset_is_set = $offset_type === $result_type
                             ? $key_is_set
                             : !$offset_type->possibly_undefined && !$offset_type->isNever();
@@ -3688,6 +3686,25 @@ class Reconciler
                 }
             }
         }
+    }
+
+    /**
+     * The type an offset the array is narrowed by gets in it
+     *
+     * @psalm-pure
+     */
+    private static function getOffsetTypeOfArray(
+        Atomic $array_type,
+        int|string $offset,
+        bool $is_single_offset,
+        Union $result_type,
+        bool $value_may_stand_for_a_missing_offset,
+    ): Union {
+        if ($array_type instanceof TKeyedArray && $is_single_offset && isset($array_type->properties[$offset])) {
+            return self::getNarrowedOffsetType($array_type->properties[$offset], $result_type);
+        }
+
+        return $value_may_stand_for_a_missing_offset ? $result_type->setPossiblyUndefined(true) : $result_type;
     }
 
     /**
