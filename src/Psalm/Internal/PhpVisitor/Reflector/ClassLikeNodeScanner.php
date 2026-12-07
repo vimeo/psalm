@@ -594,7 +594,7 @@ final class ClassLikeNodeScanner
                                 : Type::getMixed(),
                         ];
 
-                        if (trim($template_map[2])) {
+                        if (trim($template_map[2]) !== '') {
                             $type_string = $template_map[2];
                             try {
                                 $type_string = CommentAnalyzer::splitDocLine($type_string)[0];

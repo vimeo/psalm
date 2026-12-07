@@ -2329,7 +2329,7 @@ final class FunctionLikeDocblockScanner
             $template_name = $template_map[0];
 
             if ($template_map[1] !== null && $template_map[2] !== null) {
-                if (trim($template_map[2])) {
+                if (trim($template_map[2]) !== '') {
                     $type_string = $template_map[2];
                     try {
                         $type_string = CommentAnalyzer::splitDocLine($type_string)[0];

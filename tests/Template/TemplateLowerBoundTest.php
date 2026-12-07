@@ -1732,6 +1732,30 @@ final class TemplateLowerBoundTest extends TestCase
     {
         return [
             // parsing
+            // an upper bound that is falsy as a string is still a bound
+            'zeroUpperBoundOfFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of 0 success code
+                     * @param T $n
+                     * @return T
+                     */
+                    function pass(mixed $n): mixed { return $n; }
+                    pass(1);',
+                'error_message' => 'Argument 1 of pass expects 0, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'zeroUpperBoundOfClass' => [
+                'code' => '<?php
+                    /** @template T of 0 success code */
+                    final class ZeroBox {}
+                    /** @param ZeroBox<1> $b */
+                    function f(ZeroBox $b): void {}',
+                'error_message' => 'Extended template param T of ZeroBox<1> expects type 0, type 1 given',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'missingLowerBound' => [
                 'code' => '<?php
                     class Animal { public function eat(): void {} }
