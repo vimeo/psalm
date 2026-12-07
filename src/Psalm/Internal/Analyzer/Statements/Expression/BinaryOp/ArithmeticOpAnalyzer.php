@@ -149,20 +149,8 @@ final class ArithmeticOpAnalyzer
             $has_valid_right_operand = false;
             $string_increment_message = null;
 
-            $right_type_parts = self::expandNumericTemplates($right_type);
-            $left_type_parts = self::expandNumericTemplates($left_type);
-
-            // the shapes kept apart in an array are each added to each shape of the other
-            if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
-                $right_type_parts = self::expandDisjointShapes($right_type_parts);
-                $left_type_parts = self::expandDisjointShapes($left_type_parts);
-            }
-
-            // a bitwise operation on two strings gives a string, on an int and a numeric string an int
-            if (self::isBitwiseOperator($parent)) {
-                $right_type_parts = self::expandArrayKeys($right_type_parts);
-                $left_type_parts = self::expandArrayKeys($left_type_parts);
-            }
+            $right_type_parts = self::getOperandParts($right_type, $parent);
+            $left_type_parts = self::getOperandParts($left_type, $parent);
 
             if ($context !== null
                 && $context->inside_loop
@@ -287,6 +275,27 @@ final class ArithmeticOpAnalyzer
             } else {
                 $parts[] = $part;
             }
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getOperandParts(Union $type, PhpParser\Node $parent): array
+    {
+        $parts = self::expandNumericTemplates($type);
+
+        // the shapes kept apart in an array are each added to each shape of the other
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+            return self::expandDisjointShapes($parts);
+        }
+
+        // a bitwise operation on two strings gives a string, on an int and a numeric string an int
+        if (self::isBitwiseOperator($parent)) {
+            return self::expandArrayKeys($parts);
         }
 
         return $parts;
