@@ -110,6 +110,7 @@ use function preg_replace;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
+use function strpbrk;
 use function strrpos;
 use function strtolower;
 use function strval;
@@ -1618,7 +1619,12 @@ abstract class CallAnalyzer
 
         foreach ($target_counts as $var_id => $target_count) {
             if ($target_count < count($targets_vars)) {
-                $vars[$var_id] = $vars[$var_id]->setPossiblyUndefined(true);
+                // a property or an offset some target forgot is unknown after the call, not missing
+                if (strpbrk($var_id, '[-:') !== false) {
+                    unset($vars[$var_id]);
+                } else {
+                    $vars[$var_id] = $vars[$var_id]->setPossiblyUndefined(true);
+                }
             }
         }
 
