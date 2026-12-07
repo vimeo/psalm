@@ -32,6 +32,7 @@ use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
@@ -42,10 +43,12 @@ use Psalm\Type\Union;
 
 use function array_fill_keys;
 use function array_keys;
+use function array_map;
 use function basename;
 use function dirname;
 use function get_class;
 use function getcwd;
+use function implode;
 use function microtime;
 use function ob_end_clean;
 use function ob_start;
@@ -2328,6 +2331,332 @@ final class PluginTest extends DeferredAnalyzerTestCase
         // the provider of Host types read(), other() keeps the type Mixin declares
         $this->assertSame('string', $context->vars_in_scope['$read']->getId());
         $this->assertSame('int|string', $context->vars_in_scope['$other']->getId());
+    }
+
+    public function testReturnTypeProviderOfTheMixinTypesTheCallsOfMethodsItInherits(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $calls = [];
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->methods->return_type_provider->registerClosure(
+            'Builder',
+            static function (MethodReturnTypeProviderEvent $event) use (&$calls): Union {
+                $calls[] = $event->getMethodNameLowercase() . ' ' . implode(', ', array_map(
+                    static fn(Union $type): string => $type->getId(),
+                    $event->getTemplateTypeParameters() ?? [],
+                ));
+
+                return Type::getString();
+            },
+        );
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'write'
+                ? Type::getFloat()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @template T */
+            class BaseBuilder {
+                public function read(): int {
+                    return 1;
+                }
+
+                public function write(): int {
+                    return 1;
+                }
+            }
+
+            /**
+             * @template X
+             * @template Y
+             * @extends BaseBuilder<Y>
+             */
+            class Builder extends BaseBuilder {
+                public function own(): int {
+                    return 1;
+                }
+            }
+
+            /** @mixin Builder<int, string> */
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /**
+             * @template T
+             * @mixin Builder<T, bool>
+             */
+            final class TemplatedHost {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /** @mixin Builder<float, int> */
+            interface HostInterface {}
+
+            function readThroughInterface(HostInterface $host): void {
+                $read = $host->read();
+                /** @psalm-check-type-exact $read = string */
+            }
+
+            $read = (new Host())->read();
+            $write = (new Host())->write();
+            $own = (new Host())->own();
+
+            /** @var TemplatedHost<int> $templated_host */
+            $templated_host = new TemplatedHost();
+            $templated_read = $templated_host->read();
+
+            /** @var Builder<int, string> $builder */
+            $builder = new Builder();
+            $builder_read = $builder->read();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$read']->getId());
+        $this->assertSame('float', $context->vars_in_scope['$write']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$own']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$templated_read']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$builder_read']->getId());
+
+        // each call asks the provider of Builder once, with the params of Builder; not for write(), which the
+        // provider of Host types
+        sort($calls);
+        $this->assertSame(
+            ['own int, string', 'read float, int', 'read int, bool', 'read int, string', 'read int, string'],
+            $calls,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideCallsOnlyMagicCallHandles(): iterable
+    {
+        yield 'instance call' => [
+            '<?php
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            $result = (new Host())->read(undefined_function());',
+        ];
+        yield 'static call' => [
+            '<?php
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            $result = Host::read(undefined_function());',
+        ];
+        yield 'static call on a class-string' => [
+            '<?php
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            /** @var class-string<Host> $class */
+            $class = Host::class;
+            $result = $class::read(undefined_function());',
+        ];
+    }
+
+    #[DataProvider('provideCallsOnlyMagicCallHandles')]
+    public function testReturnTypeProviderTypesAMethodOnlyMagicCallHandles(string $code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'read'
+                ? Type::getString()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, $code);
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$result']->getId());
+
+        // the arguments are analysed without a signature
+        $issue_types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issue_types[] = $issue->type;
+        }
+        $this->assertSame(['UndefinedFunction'], $issue_types);
+    }
+
+    public function testParamsProviderChecksTheArgumentsOfAMethodOnlyMagicCallHandles(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(): Union => Type::getString(),
+        );
+        $codebase->methods->params_provider->registerClosure(
+            'Host',
+            static fn(): array => [
+                new FunctionLikeParameter('id', false, Type::getInt(), Type::getInt()),
+            ],
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            $result = (new Host())->read("a");
+            $static_result = Host::read("a");',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$result']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$static_result']->getId());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' on line ' . $issue->line_from;
+        }
+        $this->assertSame(['InvalidScalarArgument on line 20', 'InvalidScalarArgument on line 21'], $issues);
+    }
+
+    public function testMethodAnnotationChecksTheArgumentsOfAMethodOnlyMagicCallHandles(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(): Union => Type::getString(),
+        );
+        // a params provider that gives no parameters leaves them to the `@method`
+        $codebase->methods->params_provider->registerClosure(
+            'Host',
+            static fn(): ?array => null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @method mixed read(int $id) */
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            $result = (new Host())->read("a");',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$result']->getId());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' on line ' . $issue->line_from;
+        }
+        $this->assertSame(['InvalidArgument on line 13'], $issues);
     }
 
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void

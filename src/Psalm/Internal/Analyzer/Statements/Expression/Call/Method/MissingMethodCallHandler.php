@@ -602,8 +602,9 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A method the class
-     * declares and the caller can't access isn't the one called: only a params provider gives its parameters.
+     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A params provider,
+     * or else an instance `@method` of the class, gives their parameters. A method the class declares and the caller
+     * can't access isn't the one called: only a params provider gives its parameters.
      */
     public static function checkMagicCallArgs(
         StatementsAnalyzer $statements_analyzer,
@@ -614,7 +615,9 @@ final class MissingMethodCallHandler
     ): void {
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        if ($codebase->methods->getDeclaringMethodId($method_id) === null) {
+        if ($codebase->methods->getDeclaringMethodId($method_id) === null
+            && $codebase->methods->getDeclaringMethodId($method_id, true) !== null
+        ) {
             CallAnalyzer::checkMethodArgs(
                 $method_id,
                 $stmt->getArgs(),
