@@ -107,7 +107,7 @@ final class LoopAnalyzer
 
         $assignment_map = $assignment_mapper->getAssignmentMap();
 
-        $loop_scope->assigned_root_var_ids = ($loop_parent_context->loop_scope?->assigned_root_var_ids ?? [])
+        $loop_scope->assigned_root_var_ids = ($loop_parent_context->loop_scope->assigned_root_var_ids ?? [])
             + $assignment_mapper->getAssignedVarIds();
 
         $assignment_depth = 0;
@@ -167,6 +167,10 @@ final class LoopAnalyzer
         );
 
         $does_always_break = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
+
+        // whether an iteration can go on to the next one from the end of the body, not only from a `continue`
+        $body_end_is_reached = $loop_scope->iterations_are_closure_calls
+            || in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
 
         if ($assignment_map) {
             $first_var_id = array_keys($assignment_map)[0];
@@ -371,6 +375,9 @@ final class LoopAnalyzer
                 // what the variables known before the loop start the next pass with
                 $next_pass_types = [];
 
+                // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
+                $post_expression_var_ids = self::getAssignedVarIds($post_expressions, $continue_context->self);
+
                 $loop_scope->iteration_count++;
 
                 $has_changes = false;
@@ -400,6 +407,14 @@ final class LoopAnalyzer
                         // foreach value `$v`) is not restored
                         && isset($pre_loop_context->vars_in_scope[$var_id])
                     ) {
+                        // the end of a body that returns or throws doesn't go on to the next iteration: only its
+                        // continues do, with what they redefined
+                        if (!$body_end_is_reached && !isset($post_expression_var_ids[$var_id])) {
+                            $type = $loop_scope->possibly_redefined_loop_vars[$var_id]
+                                ?? $original_parent_context->vars_in_scope[$var_id];
+                            $continue_context->vars_in_scope[$var_id] = $type;
+                        }
+
                         $next_type = $type;
                         $clause_count = count($pre_loop_context->clauses);
 
@@ -1244,6 +1259,7 @@ final class LoopAnalyzer
         }
 
         $loop_scope = new LoopScope($for_context, $context);
+        $loop_scope->iterations_are_closure_calls = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE) === true;
         // what the conditions assign runs before every run of the statements
         $loop_scope->body_start = $pre_conditions && !$while_true ? $pre_conditions[0]->getStartFilePos() : null;
 

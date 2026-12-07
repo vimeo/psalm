@@ -112,7 +112,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // without a callback, it returns the elements of the arrays
             $array_nodes = [];
             foreach ($call_args as $call_arg) {
-                $array_nodes += $statements_source->node_data->getType($call_arg->value)?->parent_nodes ?? [];
+                $array_nodes += $statements_source->node_data->getType($call_arg->value)->parent_nodes ?? [];
             }
 
             $call_arg_types = [];
@@ -700,8 +700,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             : null;
 
         return implode(':', [
-            $function_location?->raw_file_start ?? $callback->getStartFilePos(),
-            $function_location?->raw_file_end ?? $array->getEndFilePos(),
+            $function_location->raw_file_start ?? $callback->getStartFilePos(),
+            $function_location->raw_file_end ?? $array->getEndFilePos(),
             $callback->getStartFilePos(),
             $array->getEndFilePos(),
             // no variable of the body of a loop: one of a call of the closure isn't seen by the next one
@@ -875,22 +875,24 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         Codebase $codebase,
     ): Union {
         if ($array_arg_atomic_type instanceof TKeyedArray && $call_arg_count === 2) {
-            // the keys are kept, so each shape keeps its own
+            // the keys are kept, so each shape keeps its own, and the empty array stays empty
             return TypeCombiner::combine(array_map(
-                static fn(TKeyedArray $shape): Atomic => TKeyedArray::make(
-                    array_map(
-                        static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
-                            $in->possibly_undefined,
+                static fn(TKeyedArray|TArray $shape): Atomic => $shape instanceof TArray
+                    ? $shape
+                    : TKeyedArray::make(
+                        array_map(
+                            static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
+                                $in->possibly_undefined,
+                            ),
+                            $shape->properties,
                         ),
-                        $shape->properties,
+                        null,
+                        $shape->fallback_params === null
+                            ? null
+                            : [$shape->fallback_params[0], $mapping_return_type],
+                        $shape->is_list,
                     ),
-                    null,
-                    $shape->fallback_params === null
-                        ? null
-                        : [$shape->fallback_params[0], $mapping_return_type],
-                    $shape->is_list,
-                ),
-                $array_arg_atomic_type->getDisjointShapes(),
+                $array_arg_atomic_type->getDisjointMembers(),
             ), $codebase);
         }
 
