@@ -5484,6 +5484,62 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
             ],
+            'negatedInstanceofClosedInheritanceKeepsTheIntersection' => [
+                'code' => '<?php
+                    /** @psalm-inheritors A|B */
+                    interface I {}
+                    class A implements I {}
+                    class B implements I {}
+
+                    interface Tagged {
+                        public function tag(): string;
+                    }
+
+                    /** @param I&Countable $x */
+                    function f(I $x): int {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B&Countable */
+                            return $x->count();
+                        }
+                        return 0;
+                    }
+
+                    /** @param I&Countable&Tagged $x */
+                    function g(I $x): string {
+                        if (!$x instanceof B) {
+                            /** @psalm-check-type-exact $x = A&Countable&Tagged */
+                            return $x->tag();
+                        }
+                        return "";
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceOfAGenericKeepsTheIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors A<T>|B<T>
+                     */
+                    interface I {}
+                    /**
+                     * @template T
+                     * @implements I<T>
+                     */
+                    class A implements I {}
+                    /**
+                     * @template T
+                     * @implements I<T>
+                     */
+                    class B implements I {}
+
+                    /** @param I<int>&Countable $x */
+                    function f(I $x): int {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B<int>&Countable */
+                            return $x->count();
+                        }
+                        return 0;
+                    }',
+            ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
                     /**
