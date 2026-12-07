@@ -6017,6 +6017,31 @@ final class CallableTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type Countable&callable-object provided',
             ],
+            'objectFoundCallableForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable(int): string $c */
+                    function takesPure(callable $c): void {}
+
+                    function f(Countable $o): void {
+                        if (is_callable($o)) {
+                            takesPure($o);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of'
+                    . ' takesPure expects callable[pure](int):string, but parent type Countable&callable-object provided',
+            ],
+            'callableObjectOfUnknownSignatureForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-object $c */
+                    function f(object $c): void {
+                        takesPure($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
+                    . ' takesPure expects callable[pure], but parent type callable-object provided',
+            ],
             'interfaceAndCallableOfAnotherSignatureForACallable' => [
                 'code' => '<?php
                     /** @param callable(string): string $c */
