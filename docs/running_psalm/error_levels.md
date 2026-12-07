@@ -145,6 +145,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [PossiblyNullOperand](issues/PossiblyNullOperand.md)
  - [RedundantFlag](issues/RedundantFlag.md)
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
+ - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [Trace](issues/Trace.md)
 
 ## Errors at level 2 and below
