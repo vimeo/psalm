@@ -222,6 +222,7 @@ class Reconciler
         // make sure array keys come after base keys
         ksort($new_types);
         $new_types = self::moveOffsetsAfterTheirIndexVars($new_types);
+        $new_types = self::moveNestedAssertionsLast($new_types);
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -419,6 +420,26 @@ class Reconciler
                             $data = self::negateNestedAssertions($data);
                         }
 
+                        if ($code_location) {
+                            // they are checked against the types before the condition, which the other assertions,
+                            // reconciled first, may have narrowed from a later operand
+                            $ignored_changed_var_ids = $changed_var_ids;
+
+                            self::reconcileKeyedTypes(
+                                $data,
+                                $data,
+                                $types_before_reconciling,
+                                $existing_references,
+                                $ignored_changed_var_ids,
+                                $referenced_var_ids,
+                                $statements_analyzer,
+                                $template_type_map,
+                                $inside_loop,
+                                $code_location,
+                                $negated,
+                            );
+                        }
+
                         [$nested_types, $_] = self::reconcileKeyedTypes(
                             $data,
                             $data,
@@ -429,7 +450,7 @@ class Reconciler
                             $statements_analyzer,
                             $template_type_map,
                             $inside_loop,
-                            $code_location,
+                            null,
                             $negated,
                         );
 
@@ -1358,6 +1379,50 @@ class Reconciler
         }
 
         return $new_types + $offsets;
+    }
+
+    /**
+     * The nested assertions of a variable assigned in the condition (`($p = $t['k']) && ...`) narrow other variables,
+     * so they come last: a direct assertion on those variables is checked against their type before the condition. An
+     * offset whose index is such a variable still comes after it.
+     *
+     * @param array<string, array<array<int, Assertion>>> $new_types
+     * @return array<string, array<array<int, Assertion>>>
+     * @psalm-pure
+     */
+    private static function moveNestedAssertionsLast(array $new_types): array
+    {
+        $nested = [];
+
+        foreach ($new_types as $key => $type) {
+            foreach ($type as $orred_parts) {
+                foreach ($orred_parts as $part) {
+                    if ($part instanceof NestedAssertions || $part instanceof NotNestedAssertions) {
+                        $nested[$key] = $type;
+                        unset($new_types[$key]);
+                        continue 3;
+                    }
+                }
+            }
+        }
+
+        $offsets = [];
+
+        foreach ($new_types as $key => $type) {
+            if (!str_contains($key, '[$')) {
+                continue;
+            }
+
+            foreach ($nested as $index_var => $_) {
+                if (str_contains($key, '[' . $index_var . ']')) {
+                    $offsets[$key] = $type;
+                    unset($new_types[$key]);
+                    break;
+                }
+            }
+        }
+
+        return $new_types + $nested + $offsets;
     }
 
     /**
