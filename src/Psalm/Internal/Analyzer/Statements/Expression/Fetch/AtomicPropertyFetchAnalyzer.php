@@ -235,7 +235,11 @@ final class AtomicPropertyFetchAnalyzer
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name))) {
-            if ($prop_name === 'value' && !$class_storage->is_enum) {
+            // only BackedEnum declares value: a pure enum may implement an interface that extends only UnitEnum
+            if ($prop_name === 'value'
+                && !$class_storage->is_enum
+                && self::isBackedEnumInterface($codebase, $lhs_type_part)
+            ) {
                 $has_valid_fetch_type = true;
                 $statements_analyzer->node_data->setType(
                     $stmt,
@@ -1747,7 +1751,13 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($class_storage->is_interface) {
+        // only enums implement an interface of enums, and they have no other properties; what it is intersected with
+        // may have them
+        if ($class_storage->is_interface
+            && ($lhs_type_part->extra_types
+                || ($class_storage->name !== 'UnitEnum'
+                    && !in_array('UnitEnum', $codebase->getParentInterfaces($class_storage->name), true)))
+        ) {
             return;
         }
 
@@ -1761,6 +1771,23 @@ final class AtomicPropertyFetchAnalyzer
             $var_id,
             $missing_in_isset,
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isBackedEnumInterface(Codebase $codebase, TNamedObject $lhs_type_part): bool
+    {
+        foreach ([$lhs_type_part, ...$lhs_type_part->extra_types] as $type_part) {
+            if ($type_part instanceof TNamedObject
+                && ($type_part->value === 'BackedEnum'
+                    || in_array('BackedEnum', $codebase->getParentInterfaces($type_part->value), true))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
