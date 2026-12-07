@@ -29,6 +29,22 @@ final class ValueTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'negativeZeroIsIdenticalToZero' => [
+                'code' => '<?php
+                    /** @param -0.0|1.5 $refund */
+                    function describe(float $refund): string {
+                        if ($refund === 0.0) {
+                            return "no refund";
+                        }
+
+                        return "refund";
+                    }
+
+                    /** @param list<-0.0|1.5> $refunds */
+                    function hasNoRefund(array $refunds): bool {
+                        return in_array(0.0, $refunds, true);
+                    }',
+            ],
             'notIdenticalToAVariableOfSeveralLiteralsKeepsThemInTheElseif' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? "a" : "b";
@@ -1932,6 +1948,18 @@ final class ValueTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'differentFloatLiteralsAreNotIdentical' => [
+                'code' => '<?php
+                    /** @param -0.0|1.5 $refund */
+                    function describe(float $refund): string {
+                        if ($refund === 2.5) {
+                            return "never";
+                        }
+
+                        return "refund";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'stringCastFromFloatMayBeInfOrNan' => [
                 'code' => '<?php
                     /**

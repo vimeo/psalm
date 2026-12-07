@@ -81,6 +81,12 @@ final class ScalarTypeComparator
             return true;
         }
 
+        // -0.0 === 0.0
+        if ($input_type_part instanceof TLiteralFloat && $container_type_part instanceof TLiteralFloat) {
+            return $input_type_part->value === $container_type_part->value
+                || $input_type_part->getKey() === $container_type_part->getKey();
+        }
+
         if ($container_type_part instanceof TSingleLetter && $input_type_part instanceof TString) {
             if ($input_type_part instanceof TSingleLetter) {
                 return true;
