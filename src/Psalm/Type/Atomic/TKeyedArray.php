@@ -596,10 +596,7 @@ final class TKeyedArray extends Atomic
             return $value_type;
         }
 
-        return $this->fallback_params[1]->setProperties([
-            'parent_nodes' => $value_type->parent_nodes,
-            'possibly_undefined' => $possibly_undefined,
-        ]);
+        return $value_type->setTypes($this->fallback_params[1]->getAtomicTypes());
     }
 
     /**

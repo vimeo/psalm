@@ -2206,8 +2206,13 @@ class Reconciler
                                 );
                             }
 
-                            if ($reads_fallback) {
-                                $new_base_type_candidate = $new_base_type_candidate?->setDifferent(true);
+                            if ($reads_fallback && $new_base_type_candidate !== null) {
+                                $new_base_type_candidate = $new_base_type_candidate->setProperties([
+                                    'different' => true,
+                                    // the shape may have none of the keys
+                                    'possibly_undefined' => $new_base_type_candidate->possibly_undefined
+                                        || count($lookup_keys) > 1,
+                                ]);
                             }
 
                             if ($new_base_type_candidate === null) {

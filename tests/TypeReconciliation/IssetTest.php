@@ -1209,6 +1209,19 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'emptyOnAKeyAShapeDoesNotListMayBeTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array{status: positive-int, ...<string, positive-int>} $data
+                     * @param "x"|"y" $field
+                     */
+                    function oneOfSeveralKeys(array $data, string $field): bool {
+                        if (empty($data[$field])) {
+                            return true;
+                        }
+                        return false;
+                    }',
+            ],
             'stringWithACharacterAtAnOffsetIsNonEmpty' => [
                 'code' => '<?php
                     /** @return non-empty-string */

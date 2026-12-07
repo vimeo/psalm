@@ -9064,6 +9064,24 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'globalObjectReadThroughAnUnknownKeyCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(array $data, string $key): void {
+                        $data["global"] = Box::$g;
+                        $b = $data[$key];
+                        if ($b instanceof Box) {
+                            $b->x = 1;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => ['MixedAssignment'],
+            ],
             'passingGlobalObjectToMutatorNeedsWriteGlobals' => [
                 'code' => '<?php
                     final class Box {
