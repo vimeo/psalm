@@ -2481,7 +2481,7 @@ final class ArgumentsAnalyzer
             // the declared types as the caller sees them, with e.g. the class constants, int-masks and
             // type aliases resolved, as for the other parameters
             $self_class = $function_storage instanceof MethodStorage ? $function_storage->defining_fqcln : null;
-            $static_class = $method_identifier?->fq_class_name ?? $self_class;
+            $static_class = $method_identifier->fq_class_name ?? $self_class;
 
             $by_ref_type = $by_ref_type
                 ? TypeExpander::expandUnion($codebase, $by_ref_type, $self_class, $static_class, null)
@@ -3616,7 +3616,7 @@ final class ArgumentsAnalyzer
                         && array_all(
                             $param->type->getTemplateTypes(),
                             static fn(TTemplateParam $template_type): bool
-                                => !isset($function_storage?->template_defaults[$template_type->param_name])
+                                => !isset($function_storage->template_defaults[$template_type->param_name])
                                 && isset(
                                     $template_result->lower_bounds[$template_type->param_name][
                                         $template_type->defining_class

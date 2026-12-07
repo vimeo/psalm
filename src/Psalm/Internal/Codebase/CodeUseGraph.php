@@ -488,7 +488,7 @@ final class CodeUseGraph
             return;
         }
 
-        $file_path = $location?->file_path ?? $file_path;
+        $file_path = $location->file_path ?? $file_path;
 
         $calling_method_id = $context?->calling_method_id;
         $calling_function_id = $context?->calling_function_id;
