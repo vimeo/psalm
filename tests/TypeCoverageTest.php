@@ -18,12 +18,16 @@ final class TypeCoverageTest extends TestCase
      * don't count in the type coverage, so it's the same whether taint analysis runs or not.
      *
      * @param int $expected_mixed the mixed expressions the code writes itself
+     * @param bool $in_project_dirs whether the file is one of the project's, as the analysis of the code needs it
      */
     #[DataProvider('providerSyntheticAnalysisIsNotCounted')]
-    public function testSyntheticAnalysisIsNotCounted(string $code, int $expected_mixed = 0): void
-    {
-        $with_taints = $this->getMixedCounts($code, true);
-        $without_taints = $this->getMixedCounts($code, false);
+    public function testSyntheticAnalysisIsNotCounted(
+        string $code,
+        int $expected_mixed = 0,
+        bool $in_project_dirs = false,
+    ): void {
+        $with_taints = $this->getMixedCounts($code, true, in_project_dirs: $in_project_dirs);
+        $without_taints = $this->getMixedCounts($code, false, in_project_dirs: $in_project_dirs);
 
         $this->assertSame($without_taints, $with_taints);
         $this->assertSame($expected_mixed, $without_taints[0]);
@@ -283,7 +287,7 @@ final class TypeCoverageTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: string, 1?: int}>
+     * @return array<string, array{0: string, 1?: int, 2?: bool}>
      * @psalm-pure
      */
     public static function providerSyntheticAnalysisIsNotCounted(): array
@@ -327,6 +331,27 @@ final class TypeCoverageTest extends TestCase
             ],
             'stringOffsetAssignmentToProperty' => [
                 self::snippet('A $o, ', '$o->s[0] = "x";', 'final class A { public string $s = ""; }'),
+                1,
+            ],
+            'promotedConstructorProperty' => [
+                self::snippet('', 'new A("a", $m);', 'final class A {
+                    /** @param mixed $n */
+                    public function __construct(public string $s, public $n) {}
+                }'),
+                1,
+            ],
+            'sortOfProperty' => [
+                self::snippet('A $o, ', 'sort($o->list);', 'final class A {
+                    /** @var array<string> */
+                    public array $list = [];
+                }'),
+                1,
+            ],
+            'arrayMultisortOfProperty' => [
+                self::snippet('A $o, ', 'array_multisort($o->list);', 'final class A {
+                    /** @var array<string> */
+                    public array $list = [];
+                }'),
                 1,
             ],
             'userWrittenMixedIsKept' => [
@@ -382,6 +407,21 @@ final class TypeCoverageTest extends TestCase
                         return $cb($x);
                     }',
             ],
+            'inheritedMethodCall' => [
+                '<?php
+                    class P {
+                        public string $s = "";
+                        public function set(string $v): void { $this->s = $v . "x"; }
+                        public function get(): string { return $this->s . "y"; }
+                    }
+                    final class C extends P {}
+                    function f(C $c, string $in): string {
+                        $c->set($in);
+                        return $c->get();
+                    }',
+                0,
+                true,
+            ],
             'classMethodStringCall' => [
                 '<?php
                     class C {
@@ -398,12 +438,18 @@ final class TypeCoverageTest extends TestCase
     /**
      * @return list{int, int}
      */
-    private function getMixedCounts(string $code, bool $taint_analysis, string $php_version = '8.1'): array
-    {
+    private function getMixedCounts(
+        string $code,
+        bool $taint_analysis,
+        string $php_version = '8.1',
+        bool $in_project_dirs = false,
+    ): array {
         $this->setUp();
         $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
-        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
+        $file_path = $in_project_dirs
+            ? self::$src_dir_path . 'somefile.php'
+            : (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
 
         $this->addFile($file_path, $code);
         $this->analyzeFile($file_path, new Context(), true, $taint_analysis);

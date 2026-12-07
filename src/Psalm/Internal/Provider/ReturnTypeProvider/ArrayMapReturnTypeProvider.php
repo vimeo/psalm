@@ -29,7 +29,6 @@ use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -532,16 +531,17 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             // the issues of the call are those of the closure and of its type
-            IssueBuffer::startRecording();
-            $return_nodes += self::getReturnTypeFromMappingIds(
+            $return_nodes += SideAnalysis::run(
                 $statements_analyzer,
-                [$builtin_id],
-                clone $event->getContext(),
-                $call_args[0],
-                array_slice($call_args, 1),
+                static fn() => self::getReturnTypeFromMappingIds(
+                    $statements_analyzer,
+                    [$builtin_id],
+                    clone $event->getContext(),
+                    $call_args[0],
+                    array_slice($call_args, 1),
+                ),
+                SideAnalysis::KEEP_NODE_DATA,
             )->parent_nodes;
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
         }
 
         if ($callables === []) {

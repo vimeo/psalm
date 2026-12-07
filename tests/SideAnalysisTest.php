@@ -98,10 +98,6 @@ final class SideAnalysisTest extends TestCase
         'Psalm/Internal/Analyzer/Statements/Expression/CallAnalyzer.php' => self::ONE_RECORDING,
         'Psalm/Internal/Type/AssertionReconciler.php' => self::ONE_RECORDING,
         'Psalm/Type/Reconciler.php' => self::ONE_RECORDING,
-        // side analyses that count in the type coverage until the step that moves them to SideAnalysis::run()
-        'Psalm/Internal/Analyzer/InheritedMethodTaints.php' => self::ONE_RECORDING,
-        'Psalm/Internal/Analyzer/Statements/Expression/Call/RekeyedArrayTaints.php' => self::ONE_RECORDING,
-        'Psalm/Internal/Provider/ReturnTypeProvider/ArrayMapReturnTypeProvider.php' => self::ONE_RECORDING,
     ];
 
     private const ONE_RECORDING = ['clearRecordingLevel' => 1, 'startRecording' => 1, 'stopRecording' => 1];

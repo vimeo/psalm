@@ -1998,17 +1998,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             $attributes = $param->getAttributes();
-            InstancePropertyAssignmentAnalyzer::analyze(
+            $param_type = $context->vars_in_scope['$' . $name];
+
+            // the assignment is not in the code
+            SideAnalysis::run(
                 $statements_analyzer,
-                new VirtualPropertyFetch(
-                    new VirtualVariable('this', $attributes),
-                    new VirtualIdentifier($name, $attributes),
-                    ['promoted_parameter' => true] + $attributes,
+                static fn() => InstancePropertyAssignmentAnalyzer::analyze(
+                    $statements_analyzer,
+                    new VirtualPropertyFetch(
+                        new VirtualVariable('this', $attributes),
+                        new VirtualIdentifier($name, $attributes),
+                        ['promoted_parameter' => true] + $attributes,
+                    ),
+                    $name,
+                    new VirtualVariable($name, $var->getAttributes()),
+                    $param_type,
+                    $context,
                 ),
-                $name,
-                new VirtualVariable($name, $var->getAttributes()),
-                $context->vars_in_scope['$' . $name],
-                $context,
+                SideAnalysis::KEEP_ALL,
             );
         }
     }

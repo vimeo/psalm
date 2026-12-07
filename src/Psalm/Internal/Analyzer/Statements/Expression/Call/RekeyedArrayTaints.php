@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -14,7 +15,6 @@ use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
@@ -237,11 +237,14 @@ final class RekeyedArrayTaints
         if ($expr instanceof PhpParser\Node\Expr\PropertyFetch
             || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
-            // the call reports what is wrong with the property
-            IssueBuffer::startRecording();
-            AssignmentAnalyzer::assignByRefParam($statements_analyzer, $expr, $type, $type, $context);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            // the call reports what is wrong with the property, and counts it
+            SideAnalysis::run(
+                $statements_analyzer,
+                static function () use ($statements_analyzer, $expr, $type, $context): void {
+                    AssignmentAnalyzer::assignByRefParam($statements_analyzer, $expr, $type, $type, $context);
+                },
+                SideAnalysis::KEEP_NODE_DATA,
+            );
         }
     }
 
