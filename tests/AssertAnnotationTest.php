@@ -2276,6 +2276,57 @@ final class AssertAnnotationTest extends TestCase
                         echo "valid";
                     }',
             ],
+            'assertionAboutAPropertyOfAnArgumentThatIsNotAVariableOrIsNotPassed' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+                    }
+
+                    /** @psalm-assert-if-true !null $user->name */
+                    function hasName(?User $user = null): bool {
+                        return $user !== null && $user->name !== null;
+                    }
+
+                    /** @psalm-assert-if-false !null $user->name */
+                    function hasNoName(?User $user = null): bool {
+                        return $user === null || $user->name === null;
+                    }
+
+                    /** @psalm-assert !null $user->name */
+                    function assertName(?User $user = null): void {
+                        if ($user === null || $user->name === null) {
+                            throw new RuntimeException("no name");
+                        }
+                    }
+
+                    function loadUser(): User {
+                        return new User();
+                    }
+
+                    function f(bool $flag, User $a, User $b, User $c, User $d): void {
+                        if (hasName(loadUser()) || hasName($flag ? $a : $b) || hasName(new User()) || hasName()) {
+                            echo "named";
+                        }
+
+                        if (!hasNoName(loadUser()) || !hasNoName()) {
+                            echo "named";
+                        }
+
+                        assertName(loadUser());
+                        assertName();
+
+                        if (hasName($a)) {
+                            echo strlen($a->name);
+                        }
+
+                        if (!hasNoName($c)) {
+                            echo strlen($c->name);
+                        }
+
+                        assertName($d);
+                        echo strlen($d->name);
+                    }',
+            ],
             'assertKeyOfAClassConstantNarrowsToItsKeys' => [
                 'code' => '<?php
                     final class OwnerTypes {
@@ -6979,6 +7030,20 @@ final class AssertAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assertionAboutAPropertyOfAVariableThatIsNotAParameter' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+                    }
+
+                    /** @psalm-assert !null $other->name */
+                    function assertName(?User $user = null): void {}
+
+                    function f(User $u): void {
+                        assertName($u);
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Variable $other is not an argument so cannot be asserted',
+            ],
             'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
                 'code' => '<?php
                     /** @template T */
