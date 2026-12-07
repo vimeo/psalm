@@ -108,7 +108,7 @@ final class TemplateStandinTypeReplacer
 
     /**
      * @return array<string, array<string, int>>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function countLowerBounds(TemplateResult $template_result): array
     {
