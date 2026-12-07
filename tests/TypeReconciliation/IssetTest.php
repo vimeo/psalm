@@ -5308,6 +5308,30 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofOfACoalescedOffsetOfANeverValueIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $x): ?DateTimeImmutable {
+                        if (!is_array($x)) {
+                            return null;
+                        }
+                        return ($x[0] ?? null) instanceof DateTimeImmutable ? $x[0] : null;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Type never'
+                    . ' for $x[0] is never DateTimeImmutable',
+                'error_levels' => ['RedundantCondition'],
+            ],
+            'instanceofOfANeverValueIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $x): void {
+                        if (!is_array($x)) {
+                            return;
+                        }
+                        if ($x instanceof DateTimeImmutable) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Type never'
+                    . ' for $x is never DateTimeImmutable',
+                'error_levels' => ['RedundantCondition'],
+            ],
         ];
     }
 }
