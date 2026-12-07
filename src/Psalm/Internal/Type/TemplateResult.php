@@ -68,6 +68,8 @@ final class TemplateResult
      */
     public ?string $constructed_class = null;
 
+    public bool $require_resolved_shape_keys = false;
+
     /**
      * @var list<Union>
      */
