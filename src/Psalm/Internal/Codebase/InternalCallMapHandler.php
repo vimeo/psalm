@@ -28,6 +28,7 @@ use function arsort;
 use function assert;
 use function count;
 use function dirname;
+use function explode;
 use function fclose;
 use function fgets;
 use function fopen;
