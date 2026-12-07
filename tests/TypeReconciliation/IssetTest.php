@@ -543,6 +543,22 @@ final class IssetTest extends TestCase
                     '$a===' => 'array{k?: string, ...<string, int|string>}',
                 ],
             ],
+            'negatedIssetAlternativeAddsNullableGenericOffset' => [
+                'code' => '<?php
+                    /** @return array<string, int|string|null> */
+                    function getArray(): array {
+                        return [];
+                    }
+
+                    $a = getArray();
+
+                    if (isset($a["k"]) && is_int($a["k"])) {
+                        throw new LogicException();
+                    }',
+                'assertions' => [
+                    '$a===' => 'array{k?: null|string, ...<string, int|null|string>}',
+                ],
+            ],
             'negatedIssetAlternativeOnPropertyOffset' => [
                 'code' => '<?php
                     final class C {
