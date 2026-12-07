@@ -1362,9 +1362,8 @@ class Reconciler
     }
 
     /**
-     * The nested assertions of a variable assigned in the condition (`($p = $t['k']) && ...`) narrow the variables of
-     * its value, so they come after what the condition asserts of these variables directly: that is checked against
-     * their type before the condition
+     * The nested assertions of a variable assigned in the condition (`($p = $t['k']) && ...`) narrow other variables,
+     * so they come last: a direct assertion on those variables is checked against their type before the condition.
      *
      * @param array<string, array<array<int, Assertion>>> $new_types
      * @return array<string, array<array<int, Assertion>>>

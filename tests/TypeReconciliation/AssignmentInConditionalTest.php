@@ -1132,6 +1132,11 @@ final class AssignmentInConditionalTest extends TestCase
 
                     function alias(?string $t): bool {
                         return $t !== null && ($p = $t) && $p === "x";
+                    }
+
+                    /** @param array{k: string|null}|null $t */
+                    function checkedOffset(?array $t): bool {
+                        return $t !== null && $t["k"] !== null && ($p = $t["k"]) && $p === "x";
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
