@@ -4049,6 +4049,58 @@ final class FunctionCallTest extends TestCase
                         foo($s);
                     }',
             ],
+            'htmlspecialcharsOfInvalidUtf8WithoutEntSubstituteIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $input */
+                    function escape(string $input): string {
+                        $escaped = htmlspecialchars($input, ENT_QUOTES);
+                        if ($escaped === '') {
+                            throw new RuntimeException('invalid UTF-8');
+                        }
+                        return $escaped;
+                    }
+
+                    /**
+                     * @param non-empty-string $s
+                     * @param 11|9 $substituting_flags
+                     */
+                    function f(string $s, int $substituting_flags): void {
+                        $default = htmlspecialchars($s);
+                        $substitute = htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE);
+                        $substituting = htmlspecialchars($s, $substituting_flags);
+                        $ignore = htmlspecialchars($s, ENT_QUOTES | ENT_IGNORE);
+                        $named = htmlspecialchars(flags: ENT_QUOTES, string: $s);
+                        $ascii = htmlspecialchars('<a>', ENT_QUOTES);
+
+                        /** @psalm-check-type-exact $default = non-empty-string */
+                        /** @psalm-check-type-exact $substitute = non-empty-string */
+                        /** @psalm-check-type-exact $substituting = non-empty-string */
+                        /** @psalm-check-type-exact $ignore = string */
+                        /** @psalm-check-type-exact $named = string */
+                        /** @psalm-check-type-exact $ascii = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'htmlspecialcharsBefore81DoesNotSubstituteByDefault' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $s */
+                    function f(string $s): void {
+                        $default = htmlspecialchars($s);
+                        $ascii = htmlspecialchars('<a>');
+
+                        /** @psalm-check-type-exact $default = string */
+                        /** @psalm-check-type-exact $ascii = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'preventObjectLeakingFromCallmapReference' => [
                 'code' => '<?php
                     function one(): void
