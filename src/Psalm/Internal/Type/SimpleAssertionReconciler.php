@@ -1146,6 +1146,15 @@ final class SimpleAssertionReconciler extends Reconciler
                     [],
                     [strtolower($method_name) =>  'object::' . $method_name],
                 );
+
+                // method_exists() also takes the name of a class
+                if ($type instanceof TMixed) {
+                    $object_types[] = new TClassString();
+                }
+
+                $redundant = false;
+            } elseif ($type instanceof TArrayKey || $type instanceof TScalar) {
+                $object_types[] = new TClassString();
                 $redundant = false;
             } elseif ($type instanceof TString) {
                 // we don’t know
