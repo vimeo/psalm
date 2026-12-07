@@ -1001,6 +1001,18 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
+        // an object of `ClosedA&A` is a `ClosedA`: a final part that can't be of the type rules out every object
+        if ($candidate instanceof TNamedObject && $candidate->extra_types) {
+            foreach ([$candidate->setIntersectionTypes([]), ...$candidate->getIntersectionTypes()] as $part) {
+                if ($part instanceof TNamedObject
+                    && self::isFinalClassLike($codebase, $part->value)
+                    && self::isDisjoint($codebase, $part, $conditional_type)
+                ) {
+                    return true;
+                }
+            }
+        }
+
         // `Factory&Closure`, what `$factory instanceof Closure` leaves, is of what one of its parts is
         if ($candidate instanceof TIterable || $candidate instanceof TNamedObject) {
             foreach ($candidate->getIntersectionTypes() as $intersection_type) {
@@ -1046,16 +1058,6 @@ final class TemplateInferredTypeReplacer
     private static function mayHoldACommonObject(Codebase $codebase, Atomic $candidate, Atomic $conditional): bool
     {
         if ($candidate instanceof TNamedObject && $conditional instanceof TNamedObject) {
-            // an object of `A&ClosedA` is a `ClosedA`: a part that can't be of the class-like rules the object out
-            foreach ($candidate->getIntersectionTypes() as $intersection_type) {
-                if ($intersection_type instanceof TNamedObject
-                    && self::classLikesMayShareAnObject($codebase, $intersection_type->value, $conditional->value)
-                        === false
-                ) {
-                    return false;
-                }
-            }
-
             return self::classLikesMayShareAnObject($codebase, $candidate->value, $conditional->value) === true;
         }
 
@@ -1118,6 +1120,20 @@ final class TemplateInferredTypeReplacer
         }
 
         return $b_storage->is_interface && !$a_storage->final && !$a_storage->is_trait;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isFinalClassLike(Codebase $codebase, string $name): bool
+    {
+        if (!$codebase->classlike_storage_provider->has($name)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($name);
+
+        return $storage->final || $storage->is_enum;
     }
 
     /**

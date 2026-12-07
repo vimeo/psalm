@@ -3279,6 +3279,9 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     function a(): A { throw new Exception(); }
                     function intersected(): A&ClosedA { throw new Exception(); }
+                    function intersectedTheOtherWay(): ClosedA&A { throw new Exception(); }
+                    function openIntersected(): Open&A { throw new Exception(); }
+                    function openIntersectedTheOtherWay(): A&Open { throw new Exception(); }
                     /** @return array{a: A} */
                     function shapeWithOtherKey(): array { throw new Exception(); }
                     /** @return array{b: A} */
@@ -3300,6 +3303,9 @@ final class ConditionalReturnTypeTest extends TestCase
                     $interfaces = isBs(someAs());
                     $closed_ones = isBs(closeds());
                     $intersection = isB(intersected());
+                    $intersection_the_other_way = isB(intersectedTheOtherWay());
+                    $open_intersection = isB(openIntersected());
+                    $open_intersection_the_other_way = isB(openIntersectedTheOtherWay());
                     $other_key = isShapeB(shapeWithOtherKey());
                     $same_key = isShapeB(shapeWithTheKey());
                     $list_of_as = isStringKeyedBs(listOfAs());
@@ -3314,6 +3320,9 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$interfaces===' => "'B'|'O'",
                     '$closed_ones===' => "'O'",
                     '$intersection===' => "'O'",
+                    '$intersection_the_other_way===' => "'O'",
+                    '$open_intersection===' => "'B'|'O'",
+                    '$open_intersection_the_other_way===' => "'B'|'O'",
                     '$other_key===' => "'O'",
                     '$same_key===' => "'B'|'O'",
                     '$list_of_as===' => "'O'",
