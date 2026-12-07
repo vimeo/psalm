@@ -18,7 +18,6 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\IsNotIsset;
-use Psalm\Type;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
@@ -274,33 +273,6 @@ final class ElseAnalyzer
                 detach_references: false,
             );
 
-            // Context::update() removed the part of the type that entered the if by the key of its atomic types,
-            // which types of different values share (every string type is a `string`): what the else, or the
-            // implicit one after the elseifs, leaves is still there, unless an elseif condition assigned it
-            foreach ($if_scope->updated_vars as $var_id => $_) {
-                if (isset($if_scope->elseif_cond_assigned_var_ids[$var_id])) {
-                    continue;
-                }
-
-                $else_type = $else_context->vars_in_scope[$var_id] ?? null;
-                $updated_type = $outer_context->vars_in_scope[$var_id] ?? null;
-
-                if ($else_type !== null
-                    && $updated_type !== null
-                    && !$updated_type->hasMixed()
-                    && !$else_type->hasMixed()
-                    && !$else_type->isNever()
-                    && !$else_type->failed_reconciliation
-                    && !UnionTypeComparator::isContainedBy($codebase, $else_type, $updated_type)
-                ) {
-                    $outer_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                        $updated_type,
-                        $else_type,
-                        $codebase,
-                    );
-                }
-            }
-
             $if_scope->reasonable_clauses = [];
         }
 
@@ -312,6 +284,7 @@ final class ElseAnalyzer
                 $has_leaving_statements,
                 array_keys($if_scope->negatable_if_types),
                 $if_scope->updated_vars,
+                $codebase,
             );
         }
 

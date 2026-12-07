@@ -349,31 +349,8 @@ final class IfAnalyzer
                 $has_leaving_statements,
                 array_diff($vars_to_update, $overlapping_var_ids),
                 $if_scope->updated_vars,
+                $codebase,
             );
-
-            // update() removes the part of the type that entered the if by the key of its atomic types, which
-            // types of different values share (every string type is a `string`): what skipped the if is still there
-            if (!$has_leaving_statements && !$stmt->else && !$stmt->elseifs) {
-                foreach (array_diff($vars_to_update, $overlapping_var_ids) as $var_id) {
-                    $else_type = $pre_assignment_else_redefined_vars[$var_id];
-                    $updated_type = $outer_context->vars_in_scope[$var_id] ?? null;
-
-                    if ($updated_type !== null
-                        && isset($if_scope->updated_vars[$var_id])
-                        && !$updated_type->hasMixed()
-                        && !$else_type->hasMixed()
-                        && !$else_type->isNever()
-                        && !$else_type->failed_reconciliation
-                        && !UnionTypeComparator::isContainedBy($codebase, $else_type, $updated_type)
-                    ) {
-                        $outer_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                            $updated_type,
-                            $else_type,
-                            $codebase,
-                        );
-                    }
-                }
-            }
 
             // after a leaving if, the code continues from the else, whose type IfElseAnalyzer applies
             if (!$has_leaving_statements) {
