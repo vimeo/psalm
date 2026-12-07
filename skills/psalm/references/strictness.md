@@ -100,6 +100,9 @@ Fix in this order and rerun the preview between the steps: each step removes iss
    (`MissingTemplateParam`, `TooManyTemplateParams`).
 2. `Possibly*`: `null` and `false` handling, see SKILL.md.
 3. `Mixed*` (level 1): narrow outside data, add templates and shapes; many go once step 1 is done.
+4. `RedundantNullsafeOperator` (level 1): replace the `?->` of a property fetch in `isset()`, `empty()` or the left side
+   of `??` with `->` (`$a?->b ?? 1` becomes `$a->b ?? 1`). Keep it on method calls and on a chain whose offset or
+   property name has side effects: the `?->` is what skips them for a null `$a`.
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 

@@ -249,6 +249,7 @@
  - [RedundantFunctionCall](issues/RedundantFunctionCall.md)
  - [RedundantFunctionCallGivenDocblockType](issues/RedundantFunctionCallGivenDocblockType.md)
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
+ - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [RedundantPropertyInitializationCheck](issues/RedundantPropertyInitializationCheck.md)
  - [ReferenceConstraintViolation](issues/ReferenceConstraintViolation.md)
  - [ReferenceReusedFromConfusingScope](issues/ReferenceReusedFromConfusingScope.md)

@@ -86,6 +86,29 @@ function takesA(A $a) : void {
 }
 ```
 
+Combined, each side gets its own assertions:
+
+```php
+<?php
+/**
+ * @psalm-assert-if-true string $s
+ * @psalm-assert-if-true null $i
+ * @psalm-assert-if-false null $s
+ * @psalm-assert-if-false int $i
+ */
+function hasString(?string $s, ?int $i): bool {
+    return $s !== null;
+}
+
+function f(?string $s, ?int $i): int {
+    if (hasString($s, $i)) {
+        return strlen($s); // $s is string
+    }
+
+    return $i; // $i is int
+}
+```
+
 As well as getting Psalm to understand that the given data must be a certain type, you can also show that a variable must be not null:
 
 ```php

@@ -498,8 +498,6 @@
       <code><![CDATA[$get_debug_type_position]]></code>
       <code><![CDATA[$getclass_position]]></code>
       <code><![CDATA[$gettype_position]]></code>
-      <code><![CDATA[$if_false_assertions]]></code>
-      <code><![CDATA[$if_true_assertions]]></code>
       <code><![CDATA[$other_var_name]]></code>
       <code><![CDATA[$true_position]]></code>
       <code><![CDATA[$typed_value_position]]></code>
@@ -3365,28 +3363,6 @@
     <MixedReturnStatement>
       <code><![CDATA[ReflectionMethod::createFromMethodName($functionName)]]></code>
     </MixedReturnStatement>
-  </file>
-  <file src="tests/Internal/Provider/CountingParserCacheProvider.php">
-    <InvalidExtendClass>
-      <code><![CDATA[ParserCacheProvider]]></code>
-    </InvalidExtendClass>
-    <MethodSignatureMismatch>
-      <code><![CDATA[#[Override]]]></code>
-    </MethodSignatureMismatch>
-  </file>
-  <file src="tests/Internal/Provider/FakeParserCacheProvider.php">
-    <InvalidExtendClass>
-      <code><![CDATA[ParserCacheProvider]]></code>
-    </InvalidExtendClass>
-    <MethodSignatureMismatch>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[public function __construct()]]></code>
-      <code><![CDATA[public function __construct()]]></code>
-    </MethodSignatureMismatch>
   </file>
   <file src="tests/MutationStatementsCacheTest.php">
     <ImmutableDependency>

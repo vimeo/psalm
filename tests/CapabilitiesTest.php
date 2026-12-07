@@ -445,7 +445,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheBranch' => [

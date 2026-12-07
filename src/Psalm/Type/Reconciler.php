@@ -64,6 +64,7 @@ use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
@@ -127,6 +128,7 @@ use function str_starts_with;
 use function strlen;
 use function strpbrk;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -355,6 +357,22 @@ class Reconciler
                 if (!$result_type->isNullable() && !$result_type->hasMixed()) {
                     $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
                 }
+            }
+
+            // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed to not
+            // null (`isset($a?->b)` sets `$a`): the property is null where the receiver was
+            if ($has_isset
+                && !$did_type_exist
+                && $result_type
+                && !$result_type->isNullable()
+                && !$result_type->hasMixed()
+                && ($receiver_end = strrpos($key, '->')) !== false
+                && strpbrk(substr($key, $receiver_end), '[]') === false
+                && ($receiver_type_before = $types_before_reconciling[substr($key, 0, $receiver_end)] ?? null) !== null
+                && ($receiver_type_before->isNullable() || $receiver_type_before->hasMixed())
+                && self::isOnlyNarrowedToNotNull($new_types[substr($key, 0, $receiver_end)] ?? [])
+            ) {
+                $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
             }
 
             $before_adjustment = $result_type;
@@ -1863,6 +1881,30 @@ class Reconciler
         );
     }
 
+    /**
+     * @param array<array<Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isOnlyNarrowedToNotNull(array $assertions): bool
+    {
+        if ($assertions === []) {
+            return false;
+        }
+
+        foreach ($assertions as $alternatives) {
+            $assertion = reset($alternatives);
+
+            if (count($alternatives) !== 1
+                || !($assertion instanceof IsIsset
+                    || $assertion instanceof IsEqualIsset
+                    || ($assertion instanceof IsNotType && $assertion->type instanceof TNull))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
     /**
      * Gets the type for a given (non-existent key) based on the passed keys
      *
@@ -3931,7 +3973,7 @@ class Reconciler
      */
     private static function getTaintsRemovedByPatterns(array $new_type_parts, ?Union $existing_type): int
     {
-        $existing_node_ids = array_keys($existing_type?->parent_nodes ?? []);
+        $existing_node_ids = array_keys($existing_type->parent_nodes ?? []);
         sort($existing_node_ids);
 
         $removed_taints = 0;

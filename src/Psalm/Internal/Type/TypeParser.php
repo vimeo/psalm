@@ -762,7 +762,7 @@ final class TypeParser
     ): Atomic|Union {
         $generic_type = $parse_tree->value;
 
-        $purity_trees = $parse_tree->purity?->children ?? [];
+        $purity_trees = $parse_tree->purity->children ?? [];
 
         // `T[K]`, with templates T and K: an indexed access
         if ($parse_tree->children === []
@@ -3391,7 +3391,7 @@ final class TypeParser
 
             $visited[$type->getId()] = true;
             $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
-            $atomic_types = $declaring_storage?->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
+            $atomic_types = $declaring_storage->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
 
             if ($atomic_types === null || $atomic_types === []) {
                 return $type_alias;
