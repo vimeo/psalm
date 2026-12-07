@@ -128,6 +128,16 @@ final class SimpleNameResolver extends NodeVisitorAbstract
                 $node->name = $this->resolveName($node->name, Stmt\Use_::TYPE_FUNCTION);
             }
         } elseif ($node instanceof Expr\ConstFetch) {
+            // true, false and null are constants whatever their case
+            $name_lc = $node->name->toLowerString();
+            if (($name_lc === 'true' || $name_lc === 'false' || $name_lc === 'null')
+                && $node->name->toString() !== $name_lc
+            ) {
+                $node->name = $node->name instanceof Name\FullyQualified
+                    ? new Name\FullyQualified($name_lc, $node->name->getAttributes())
+                    : new Name($name_lc, $node->name->getAttributes());
+            }
+
             $node->name = $this->resolveName($node->name, Stmt\Use_::TYPE_CONSTANT);
         } elseif ($node instanceof Stmt\Trait_) {
             $this->resolveTrait($node);
