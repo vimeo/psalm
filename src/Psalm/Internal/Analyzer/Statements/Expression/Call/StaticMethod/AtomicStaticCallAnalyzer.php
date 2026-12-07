@@ -458,7 +458,7 @@ final class AtomicStaticCallAnalyzer
             );
 
             // a `@mixin T` the class-string binds to what lacks the method (`Host<A|B>`) is looked up through `T`'s
-            // bound, as without template params
+            // bound, as without template params, at its place among the mixins
             $mixin = MixinLookup::findMember(
                 $codebase,
                 $class_storage,
@@ -467,6 +467,15 @@ final class AtomicStaticCallAnalyzer
                 false,
                 $receiver !== $lhs_type_part ? $lhs_type_part : null,
             );
+
+            // as is a template the class-string binds further down (`@mixin Wrapper<T>`)
+            if ($mixin === null && $receiver !== $lhs_type_part) {
+                $mixin = MixinLookup::findMember($codebase, $class_storage, $lhs_type_part, $has_member);
+
+                if ($mixin !== null) {
+                    $receiver = $lhs_type_part;
+                }
+            }
 
             // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
             // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the

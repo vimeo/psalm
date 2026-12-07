@@ -3485,6 +3485,67 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnAClassStringWithAUnionTemplateParamReachesANestedTemplatedMixinThroughItsBound' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class A extends Reader {}
+
+                    final class B extends Reader {}
+
+                    /**
+                     * @template-covariant U of Reader
+                     * @mixin U
+                     */
+                    final class Wrapper {}
+
+                    trait ForwardRead
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return (new Reader())->read();
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin Wrapper<T>
+                     */
+                    final class GenericHost
+                    {
+                        use ForwardRead;
+                    }
+
+                    /**
+                     * @template T of Wrapper<Reader>
+                     * @mixin T
+                     */
+                    final class TemplateHost
+                    {
+                        use ForwardRead;
+                    }
+
+                    /** @var class-string<GenericHost<A|B>> $generic */
+                    $generic = GenericHost::class;
+                    $through_wrapper = $generic::read();
+
+                    /** @var class-string<TemplateHost<Wrapper<A|B>>> $template */
+                    $template = TemplateHost::class;
+                    $through_template = $template::read();',
+                'assertions' => [
+                    '$through_wrapper===' => 'int',
+                    '$through_template===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 

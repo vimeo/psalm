@@ -903,6 +903,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         string $method_name_lc,
         bool $self_call,
     ): array {
+        $method_exists = static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
+            new MethodIdentifier($mixin_storage->name, $method_name_lc),
+            $context->calling_method_id,
+            $codebase->collect_locations
+                ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
+                : null,
+            !$context->collect_initializations
+                ? $statements_analyzer
+                : null,
+            $statements_analyzer->getFilePath(),
+            false,
+            $context->insideUse(),
+        );
+
         /**
          * @var array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
          *     $static_mixin set by AtomicStaticCallAnalyzer
@@ -910,13 +924,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $static_mixin = $stmt->getAttribute(CallAnalyzer::STATIC_MIXIN_ATTRIBUTE);
 
         // a static call forwarded here reaches the method through the mixin its own lookup found
-        if ($static_mixin !== null
-            && $codebase->methodExists(
-                new MethodIdentifier($static_mixin['storage']->name, $method_name_lc),
-                use_method_existence_provider: false,
-                is_used: false,
-            )
-        ) {
+        if ($static_mixin !== null && $method_exists($static_mixin['storage'])) {
             return [$static_mixin, true];
         }
 
@@ -929,28 +937,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $class_storage,
             $lhs_type_part,
             static function (ClassLikeStorage $mixin_storage) use (
-                $statements_analyzer,
-                $stmt,
-                $codebase,
-                $context,
+                $method_exists,
                 $method_name_lc,
                 $is_interface,
                 $has_magic_call,
                 &$mixin_method_exists,
             ): bool {
-                $mixin_method_exists = $codebase->methodExists(
-                    new MethodIdentifier($mixin_storage->name, $method_name_lc),
-                    $context->calling_method_id,
-                    $codebase->collect_locations
-                        ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
-                        : null,
-                    !$context->collect_initializations
-                        ? $statements_analyzer
-                        : null,
-                    $statements_analyzer->getFilePath(),
-                    false,
-                    $context->insideUse(),
-                );
+                $mixin_method_exists = $method_exists($mixin_storage);
 
                 // an interface has no __call(): a `@method` of its mixin goes through the mixin's
                 return $mixin_method_exists
