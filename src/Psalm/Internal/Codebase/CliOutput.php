@@ -180,8 +180,6 @@ final class CliOutput
     /**
      * Whether a method of the analyzed code is known to only run from the command line, by an annotation of its own or
      * of its class
-     *
-     * @psalm-capabilities read-props
      */
     public static function declaresCliOnlyMethods(Codebase $codebase): bool
     {
