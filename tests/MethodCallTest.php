@@ -620,6 +620,71 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aByReferenceArgumentOnlySomeTargetsFillIsPossiblyUndefinedAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out = null): void {
+                            $out = 1;
+                        }
+
+                        /** @param-out int $out */
+                        public static function f(mixed &$out = null): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(mixed $_out = null): void {}
+                        public static function f(mixed $_out = null): void {}
+                    }
+
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    (random_int(0, 1) ? A::class : B::class)::f($static_out);',
+                'assertions' => [
+                    '$out===' => 'int',
+                    '$static_out===' => 'int',
+                ],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOfACallWithSeveralTargetsNarrowsOnlyWhenEveryTargetAssertsIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class B {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class C {
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    function every(A|B $t, int|string $x): void {
+                        if ($t->check($x)) {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }
+
+                    function some(A|C $t, int|string $x): void {
+                        if ($t->check($x)) {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentsOfACallOnAnIntersectionAreEvaluatedOnce' => [ // #13024
                 'code' => '<?php
                     final class D {}
@@ -5268,6 +5333,21 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'anIssueOfOnlyOneTargetOfACallIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $_i): void {}
+                    }
+
+                    final class B {
+                        public static function f(?int $_i): void {}
+                    }
+
+                    (random_int(0, 1) ? A::class : B::class)::f(null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
