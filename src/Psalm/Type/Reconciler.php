@@ -99,6 +99,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_intersect;
 use function array_key_first;
 use function array_keys;
 use function array_merge;
@@ -392,7 +393,7 @@ class Reconciler
             $keeps_loop_placeholder = $inside_loop
                 && !$did_type_exist
                 && str_starts_with($key, '$')
-                && strpbrk($key, '-:') === false;
+                && !array_intersect(self::breakUpPathIntoParts($key), ['->', '::$']);
 
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;

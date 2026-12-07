@@ -996,6 +996,29 @@ final class IssetTest extends TestCase
                     '$attributes===' => 'array<string, non-empty-list<string|true>>',
                 ],
             ],
+            'isTypeCheckOfACoalesceToNullAtAPropertyOffsetInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public int $id = 1;
+                        public string $v = "a";
+                    }
+
+                    /** @return list<Item> */
+                    function getItems(): array {
+                        return [new Item()];
+                    }
+                    $groups = [];
+                    foreach (getItems() as $item) {
+                        if (is_array($groups[$item->id] ?? null)) {
+                            $groups[$item->id][] = $item->v;
+                        } else {
+                            $groups[$item->id] = [$item->v];
+                        }
+                    }',
+                'assertions' => [
+                    '$groups===' => 'array<int, non-empty-list<string>>',
+                ],
+            ],
             'isStringCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     /** @return list<int> */
