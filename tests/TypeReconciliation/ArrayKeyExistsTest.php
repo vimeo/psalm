@@ -1387,6 +1387,71 @@ final class ArrayKeyExistsTest extends TestCase
                         return $a["x"];
                     }',
             ],
+            'notSetOffsetOfAGenericArrayOfNullableValuesCanHoldNull' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $a */
+                    function f(array $a): ?int {
+                        if (!isset($a["k"]) && array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = null */;
+                            return $v;
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'nullOffsetOfAGenericArrayMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): ?string {
+                        if ($a["k"] === null) {
+                            /** @psalm-check-type-exact $a = array<string, null|string> */;
+                            $first = array_key_first($a);
+                            /** @psalm-check-type-exact $first = null|string */;
+                            return $first;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array{x?: int, ...<string, ?string>} $b */
+                    function g(array $b): void {
+                        if ($b["k"] === null) {
+                            /** @psalm-check-type-exact $b = array{k?: null, x?: int, ...<string, null|string>} */;
+                        }
+                    }
+
+                    /** @param array<string, ?string> $c */
+                    function h(array $c): void {
+                        if ($c["k"] !== null) {
+                            /** @psalm-check-type-exact $c = array{k: string, ...<string, null|string>} */;
+                        }
+                    }',
+            ],
+            'offsetSetOrMissingKeepsAGenericArrayPossiblyEmpty' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function firstKey(array $a): ?string {
+                        if (isset($a["x"]) || !array_key_exists("x", $a)) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            $k = array_key_first($a);
+                            /** @psalm-check-type-exact $k = null|string */;
+                            return $k;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function reversed(array $a): ?string {
+                        if (!array_key_exists("x", $a) || isset($a["x"])) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            return array_key_first($a);
+                        }
+
+                        return null;
+                    }',
+            ],
         ];
     }
 
