@@ -14,7 +14,10 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -25,6 +28,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -994,5 +998,49 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
             );
         }
+
+        if ($stmt->isFirstClassCallable()) {
+            return;
+        }
+
+        // the call costs what a call of its callable type would; without one, the object may do anything
+        $capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
+            $statements_analyzer,
+            $context,
+            $lhs_type_part_callable === null
+                ? Capabilities::ALL
+                : CallPurityResolver::resolvePurity($lhs_type_part_callable->purity, $statements_analyzer),
+            $lhs_type_part_callable?->params,
+            $stmt->getArgs(),
+        );
+
+        $statements_analyzer->signalMutation(
+            $capabilities,
+            $context,
+            'method callable-object::__invoke',
+            ImpureMethodCall::class,
+            // `$c()` is a virtual call without a location of its own
+            $stmt->getAttribute('startFilePos') !== null ? $stmt : $stmt->name,
+        );
+
+        if (($capabilities & Capabilities::READ_GLOBALS) !== 0) {
+            $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+        }
+
+        GlobalStateAnalyzer::checkArguments(
+            $statements_analyzer,
+            $context,
+            $stmt->getArgs(),
+            $capabilities,
+            ImpureMethodCall::class,
+            'method callable-object::__invoke',
+        );
+
+        FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
+            $context,
+            $statements_analyzer->getCodebase()->config,
+            MethodCallPurityAnalyzer::getCapabilitiesForReceiver($capabilities, false, false),
+            [],
+        );
     }
 }

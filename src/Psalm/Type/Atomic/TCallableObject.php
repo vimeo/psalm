@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Type\Atomic;
 
 use Override;
+use Psalm\Codebase;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Type\Atomic;
 
 use function implode;
@@ -67,6 +70,81 @@ final class TCallableObject extends TObject
     protected function getChildNodeKeys(): array
     {
         return ['callable', 'extra_types'];
+    }
+
+    #[Override]
+    public function replaceTemplateTypesWithArgTypes(
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): self {
+        return $this->withReplacedParts(
+            $this->callable?->replaceTemplateTypesWithArgTypes($template_result, $codebase),
+            $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase),
+        );
+    }
+
+    /**
+     * The templates of the signature are inferred from the signature of what is passed: a callable, or the
+     * `__invoke` of an object (see TemplateStandinTypeReplacer)
+     */
+    #[Override]
+    public function replaceTemplateTypesWithStandins(
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        ?Atomic $input_type = null,
+        ?int $input_arg_offset = null,
+        ?string $calling_class = null,
+        ?string $calling_function = null,
+        bool $replace = true,
+        bool $add_lower_bound = false,
+        int $depth = 0,
+    ): self {
+        return $this->withReplacedParts(
+            $this->callable?->replaceTemplateTypesWithStandins(
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $depth,
+            ),
+            $this->replaceIntersectionTemplateTypesWithStandins(
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $depth,
+            ),
+        );
+    }
+
+    /**
+     * @param array<
+     *     string,
+     *     TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject,
+     * >|null $extra_types
+     */
+    private function withReplacedParts(?TCallable $callable, ?array $extra_types): self
+    {
+        if ($callable === $this->callable && $extra_types === null) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->callable = $callable;
+        $cloned->extra_types = $extra_types ?? $this->extra_types;
+
+        return $cloned;
     }
 
     #[Override]
