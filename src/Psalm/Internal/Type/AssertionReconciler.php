@@ -1788,6 +1788,17 @@ final class AssertionReconciler extends Reconciler
 
                 $extended_atomic = $extended_type->getSingleAtomic();
 
+                // a grandparent's arguments are those of the class in between (`Arrayable<TKey, TValue>` of an
+                // `Enumerable` the child implements): follow them down to the child's templates
+                while ($extended_atomic instanceof TTemplateParam
+                    && $extended_atomic->defining_class !== $child_storage->name
+                    && ($next_type = $child_storage->template_extended_params[$extended_atomic->defining_class]
+                        [$extended_atomic->param_name] ?? null) !== null
+                    && $next_type->isSingleAtomic()
+                ) {
+                    $extended_atomic = $next_type->getSingleAtomic();
+                }
+
                 if ($extended_atomic instanceof TTemplateParam
                     && $extended_atomic->param_name === $template_name
                     && $extended_atomic->defining_class === $child_storage->name
@@ -2287,6 +2298,15 @@ final class AssertionReconciler extends Reconciler
                     $new_type_part,
                     $existing_var_type_part,
                 );
+
+                // the subclass with the parent's type arguments already is that parent
+                if ($intersected_type_part instanceof TGenericObject
+                    && $existing_var_type_part->extra_types === []
+                    && $new_type_part->extra_types === []
+                    && AtomicTypeComparator::isContainedBy($codebase, $intersected_type_part, $existing_var_type_part)
+                ) {
+                    return [$intersected_type_part];
+                }
             }
 
             $existing_var_type_part = $existing_var_type_part->addIntersectionType($intersected_type_part);
@@ -2818,16 +2838,19 @@ final class AssertionReconciler extends Reconciler
         Codebase $codebase,
         bool $type_coerced,
     ): ?Atomic {
-        if ($type_2_atomic::class === TNamedObject::class
-            && $type_1_atomic instanceof TGenericObject
-            && $type_1_atomic->hasUnknownArgument()
-        ) {
+        if ($type_2_atomic::class === TNamedObject::class && $type_1_atomic instanceof TGenericObject) {
+            // `Pair<int, T>` narrowed to `Pair` is still a `Pair<int, T>` (with the intersection asserted next to it)
+            if (strtolower($type_2_atomic->value) === strtolower($type_1_atomic->value)) {
+                return $type_1_atomic->setIntersectionTypes(
+                    [...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types],
+                );
+            }
+
             // what a `*`, `covariant` or `contravariant` argument leaves unknown stays unknown: `Pair<int, *>` narrowed
-            // to `Pair` is still a `Pair<int, *>` (with the intersection asserted next to it). Narrowed to a `Child`
-            // that `@extends Pair<int, T>`, a `*` makes a `Child<*>`, not one of the template's bound
-            return strtolower($type_2_atomic->value) === strtolower($type_1_atomic->value)
-                ? $type_1_atomic->setIntersectionTypes([...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types])
-                : self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic, true);
+            // to a `Child` that `@extends Pair<int, T>` is a `Child<*>`, not one of the template's bound
+            if ($type_1_atomic->hasUnknownArgument()) {
+                return self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic, true);
+            }
         }
 
         if ($type_coerced

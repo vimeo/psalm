@@ -361,6 +361,240 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classAssertedOfAGenericGrandparentInterfaceTakesItsTypeArgumentsThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     */
+                    interface Enumerable extends Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    final class Collection implements Enumerable {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function first(Arrayable $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /** @return Arrayable<int, string> */
+                    function arrayable(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    $a = arrayable();
+                    $value = first($a);
+                    assert($a instanceof Collection);',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$a===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGenericGrandparentClassTakesItsTypeArgumentsThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class AbstractCollection {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends AbstractCollection<TKey, TValue>
+                     */
+                    abstract class MiddleCollection extends AbstractCollection {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends MiddleCollection<TKey, TValue>
+                     */
+                    final class Collection extends MiddleCollection {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param AbstractCollection<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function first(AbstractCollection $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /** @return AbstractCollection<int, string> */
+                    function collection(): AbstractCollection {
+                        throw new RuntimeException();
+                    }
+
+                    $a = collection();
+                    $value = first($a);
+                    assert($a instanceof Collection);',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$a===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGrandparentWithReorderedTypeArgumentsMapsThemThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template A
+                     * @template B of array-key
+                     * @extends Arrayable<B, A>
+                     */
+                    interface Swapped extends Arrayable {}
+
+                    /**
+                     * @template V
+                     * @implements Swapped<V, int>
+                     */
+                    final class SwappedImpl implements Swapped {}
+
+                    /** @return Arrayable<int, string> */
+                    function intKeys(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Arrayable<string, string> */
+                    function stringKeys(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    $a = intKeys();
+                    assert($a instanceof SwappedImpl);
+                    $b = stringKeys();
+                    assert($b instanceof SwappedImpl);',
+                'assertions' => [
+                    '$a===' => 'SwappedImpl<string>',
+                    // a SwappedImpl only has int keys
+                    '$b===' => 'Arrayable<string, string>&SwappedImpl<string>',
+                ],
+            ],
+            'classAssertedOfAUnionOfGenericTypesKeepsTheirTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Enumerable extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    final class Collection implements Enumerable {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        public function getIterator(): Iterator {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Collection<TKey, TValue>|null $items
+                     * @return TValue
+                     */
+                    function fromCollection(?Collection $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function fromIterable(iterable $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Collection<TKey, TValue>|Arrayable<TKey, TValue>|iterable<TKey, TValue>|null $items
+                     * @return Collection<TKey, TValue>
+                     */
+                    function fromAny($items): Collection {
+                        assert($items instanceof Collection);
+
+                        return $items;
+                    }
+
+                    /** @var Collection<int, string>|null $c */
+                    $c = null;
+                    $value_from_collection = fromCollection($c);
+                    /** @var iterable<int, string> $i */
+                    $i = [];
+                    $value_from_iterable = fromIterable($i);
+                    /** @var Arrayable<int, string> $a */
+                    $a = new Collection();
+                    $collection = fromAny($a);',
+                'assertions' => [
+                    '$value_from_collection===' => 'string',
+                    '$value_from_iterable===' => 'string',
+                    '$collection===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
             'instanceofStaticOfAChildForwardingItsTemplateToAGenericParentCanBeTrueOrFalse' => [
                 'code' => '<?php
                     /** @template T of "a"|"b" */
@@ -7600,6 +7834,35 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['UnsafeGenericInstantiation'],
                 'php_version' => '8.3',
+            ],
+            'classAssertedOfAGenericInterfaceOfFunctionTemplatesIsTheClassWithTheirTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     */
+                    final class Collection implements Arrayable {}
+
+                    function takesInt(int $_i): void {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue> $items
+                     */
+                    function g(Arrayable $items): void {
+                        assert($items instanceof Collection);
+                        takesInt($items);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of'
+                    . ' takesInt expects int, but Collection<TKey:fn-g as array-key, TValue:fn-g as mixed> provided',
             ],
             'extendsFillsThePartialGenericInAGeneratedDefault' => [
                 'code' => '<?php
