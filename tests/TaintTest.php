@@ -7273,6 +7273,52 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'keyedStoreKeyStartsOfAListAFunctionReturnsDoNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $ids
+                     * @return list<string>
+                     */
+                    function keys(array $ids): array {
+                        $keys = [];
+                        foreach ($ids as $id) {
+                            $keys[] = "data_" . $id;
+                        }
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["1"]));',
+            ],
+            'keyedStoreKeyStartsOfAListAParameterIsFirstSetToDoNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $keys
+                     * @return list<string>
+                     */
+                    function keys(array $keys): array {
+                        $keys = [];
+                        $keys[] = "lock_";
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["other"]));',
+            ],
             'keyedStoreKeyStartOfAFunctionReturnDoesNotReachOtherKeys' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -23421,6 +23467,79 @@ final class TaintTest extends TestCase
                                 return "data_" . $id;
                             }
                             return $locale . "data_" . $id;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartsOfAListAParameterIsConditionallySetToAreUnknown' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $keys
+                     * @return list<string>
+                     */
+                    function keys(array $keys): array {
+                        if (rand(0, 1)) {
+                            $keys = [];
+                        }
+                        $keys[] = "lock_";
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["other"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartsOfAListAFunctionReturnsFromAParameterAreUnknown' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $keys
+                     * @return list<string>
+                     */
+                    function keys(array $keys): array {
+                        $keys[] = "lock_";
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["other"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartsOfAListAMethodReturnsFromAParameterAreUnknown' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    final class Keys {
+                        /**
+                         * @param list<string> $keys
+                         * @return list<string>
+                         */
+                        private function keys(array $keys): array {
+                            $keys[] = "lock_";
+                            return $keys;
+                        }
+
+                        public function read(): void {
+                            echo store_get_many($this->keys(["other"]));
                         }
                     }',
                 'error_message' => 'TaintedHtml',
