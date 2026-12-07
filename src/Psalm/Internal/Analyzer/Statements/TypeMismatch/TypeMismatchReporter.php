@@ -24,11 +24,15 @@ use function reset;
  */
 abstract class TypeMismatchReporter
 {
+    /**
+     * @param bool $can_fit false when no part of the value fits, whatever the types say
+     */
     public function __construct(
         protected readonly StatementsAnalyzer $statements_analyzer,
         protected readonly Union $value_type,
         protected readonly Union $expected_type,
         protected readonly CodeLocation $location,
+        private readonly bool $can_fit = true,
     ) {
     }
 
@@ -108,7 +112,7 @@ abstract class TypeMismatchReporter
      */
     final public function canFit(): bool
     {
-        return UnionTypeComparator::canBeContainedBy(
+        return $this->can_fit && UnionTypeComparator::canBeContainedBy(
             $this->statements_analyzer->getCodebase(),
             $this->value_type,
             $this->expected_type,

@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -25,6 +26,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function count;
 use function strcspn;
 use function strpos;
 use function strtolower;
@@ -263,6 +265,17 @@ final class StaticPropertyAssignmentAnalyzer
                 );
             }
 
+            $not_callable_here = CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                $statements_analyzer,
+                $assignment_value_type,
+                $class_property_type,
+                $context,
+            );
+
+            if ($not_callable_here !== []) {
+                $type_match_found = false;
+            }
+
             $mismatch_reporter = new PropertyTypeMismatchReporter(
                 $statements_analyzer,
                 $assignment_value_type,
@@ -271,6 +284,7 @@ final class StaticPropertyAssignmentAnalyzer
                 $var_id ?? $property_id,
                 $property_id,
                 $context->strict_types,
+                can_fit: count($not_callable_here) < count($assignment_value_type->getAtomicTypes()),
             );
 
             if ($mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)
