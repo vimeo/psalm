@@ -30,6 +30,50 @@ final class TypeCoverageTest extends TestCase
     }
 
     /**
+     * Counts don't depend on which of two equivalent ways the code is written in.
+     */
+    #[DataProvider('providerSameCounts')]
+    public function testSameCounts(string $code, string $equivalent_code): void
+    {
+        $this->assertSame(
+            $this->getMixedCounts($equivalent_code, false),
+            $this->getMixedCounts($code, false),
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerSameCounts(): array
+    {
+        return [
+            'foreachOverIteratorAsOverList' => [
+                '<?php
+                    /**
+                     * @param ArrayIterator<int, int> $a
+                     * @param mixed $m
+                     */
+                    function f($a, $m): void {
+                        /** @psalm-suppress MixedAssignment */
+                        $_x = $m;
+                        foreach ($a as $_v) {}
+                    }',
+                '<?php
+                    /**
+                     * @param list<int> $a
+                     * @param mixed $m
+                     */
+                    function f($a, $m): void {
+                        /** @psalm-suppress MixedAssignment */
+                        $_x = $m;
+                        foreach ($a as $_v) {}
+                    }',
+            ],
+        ];
+    }
+
+    /**
      * @return array<string, array{0: string, 1?: int}>
      * @psalm-pure
      */
