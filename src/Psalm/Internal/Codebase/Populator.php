@@ -301,7 +301,7 @@ final class Populator
 
         foreach ($storage->purity_from_templates as $template_name) {
             $bounds = $storage->template_types[$template_name]
-                ?? $class_storage?->template_types[$template_name]
+                ?? $class_storage->template_types[$template_name]
                 ?? [];
 
             foreach ($bounds as $defining_class => $bound) {
@@ -2442,7 +2442,7 @@ final class Populator
                 }
             }
 
-            $documenting_class = $parent_storage?->declaring_property_ids[$property_name] ?? null;
+            $documenting_class = $parent_storage->declaring_property_ids[$property_name] ?? null;
 
             if ($parent_storage === null
                 || $documenting_class === null

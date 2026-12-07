@@ -3133,6 +3133,166 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'assertIfTrueAndAssertIfFalseOnSeveralProperties' => [
+                'code' => '<?php
+                    final class Foo {
+                        /**
+                         * @param string[]|null $arr
+                         */
+                        public function __construct(private readonly ?string $str, private readonly ?array $arr) {}
+
+                        /**
+                         * @psalm-assert-if-true string $this->str
+                         * @psalm-assert-if-true null $this->arr
+                         * @psalm-assert-if-false null $this->str
+                         * @psalm-assert-if-false string[] $this->arr
+                         */
+                        public function hasString(): bool {
+                            return $this->str !== null;
+                        }
+
+                        /**
+                         * @return string[]
+                         */
+                        public function get(): array {
+                            if ($this->hasString()) {
+                                return [$this->str];
+                            } else {
+                                return $this->arr;
+                            }
+                        }
+
+                        /**
+                         * @return string[]
+                         */
+                        public function getNegated(): array {
+                            if (!$this->hasString()) {
+                                return $this->arr;
+                            }
+
+                            return [$this->str];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertIfTrueAndAssertIfFalseOnSameVariable' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-false null $s
+                     */
+                    function isString(?string $s): bool {
+                        return $s !== null;
+                    }
+
+                    $s = rand(0, 1) ? "a" : null;
+
+                    if (isString($s)) {
+                        $a = $s;
+                        $b = null;
+                    } else {
+                        $a = "";
+                        $b = $s;
+                    }',
+                'assertions' => [
+                    '$a' => 'string',
+                    '$b' => 'null',
+                ],
+            ],
+            'assertIfTrueAndAssertIfFalseOfLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true "A" $value
+                     * @psalm-assert-if-false "B" $value
+                     */
+                    function isA(string $value): bool {
+                        return $value === "A";
+                    }
+
+                    /** @return "A"|"B" */
+                    function f(string $value): string {
+                        if (isA($value)) {
+                            return $value;
+                        } else {
+                            return $value;
+                        }
+                    }',
+            ],
+            'severalAssertIfFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    $a = rand(0, 1) ? 1 : null;
+                    $b = rand(0, 1) ? 1 : null;
+
+                    if (anySet($a, $b)) {
+                        $set = [$a, $b];
+                        $unset = [null, null];
+                    } else {
+                        $set = [1, 1];
+                        $unset = [$a, $b];
+                    }',
+                'assertions' => [
+                    '$set===' => 'list{1|null, 1|null}',
+                    '$unset===' => 'list{null, null}',
+                ],
+            ],
+            'assertIfTrueAndAssertIfFalseOfACallComparedWithFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-true null $i
+                     * @psalm-assert-if-false null $s
+                     * @psalm-assert-if-false int $i
+                     */
+                    function hasString(?string $s, ?int $i): bool {
+                        return $s !== null;
+                    }
+
+                    function f(?string $s, ?int $i): int {
+                        if (hasString($s, $i) === false) {
+                            return $i;
+                        }
+
+                        return strlen($s);
+                    }
+
+                    function g(?string $s, ?int $i): int {
+                        if (!(hasString($s, $i) === true)) {
+                            return $i;
+                        }
+
+                        return strlen($s);
+                    }',
+            ],
+            'assertIfTrueAndAssertIfFalseInBooleanOr' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-true null $i
+                     * @psalm-assert-if-false null $s
+                     * @psalm-assert-if-false int $i
+                     */
+                    function hasString(?string $s, ?int $i): bool {
+                        return $s !== null;
+                    }
+
+                    function f(?string $s, ?int $i, bool $flag): int {
+                        if ($flag || hasString($s, $i)) {
+                            return 0;
+                        }
+
+                        return $i;
+                    }',
+            ],
             'assertPropertyVisibleOutside' => [
                 'code' => '<?php
                     class A {
@@ -6816,6 +6976,101 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'severalAssertIfFalseDoNotAllFailWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $a, ?int $b): int {
+                        if (anySet($a, $b)) {
+                            return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfFalseDoNotAllFailWhereTheCallIsIdenticalToTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $a, ?int $b): int {
+                        if (anySet($a, $b) !== false) {
+                            return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfFalseDoNotAllFailWhereTheAssignedCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $a, ?int $b): int {
+                        if ($r = anySet($a, $b)) {
+                            return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $b): int {
+                        if ($r = anySet(rand(0, 1) ? 1 : null, $b)) {
+                            return $b;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $b): int {
+                        if (anySet(rand(0, 1) ? 1 : null, $b)) {
+                            return $b;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'assertIterableIntersectionOnAnArray' => [
                 'code' => '<?php

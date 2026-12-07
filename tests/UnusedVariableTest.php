@@ -1460,6 +1460,17 @@ final class UnusedVariableTest extends TestCase
                     echo $a;
                     echo $b;',
             ],
+            'variableKeyOfADestructuringIsUsed' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $arr */
+                    function f(array $arr): int {
+                        $ak = "a";
+                        $bk = "b";
+                        [$ak => $a, $bk => $b] = $arr;
+
+                        return $a + $b;
+                    }',
+            ],
             'arrayVarAssignmentInFunctionAndReturned' => [
                 'code' => '<?php
                     /**

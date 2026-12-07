@@ -95,6 +95,13 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'RecursiveRegexIterator accepts each of its modes' => [
+            'code' => '<?php
+            $iterator = new RecursiveArrayIterator(["a"]);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::GET_MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::REPLACE);',
+        ];
         yield 'proc_open() named arguments' => [
             'code' => '<?php
 
