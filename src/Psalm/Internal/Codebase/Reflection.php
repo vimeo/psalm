@@ -502,11 +502,13 @@ final class Reflection
         $storage->signature_return_type = InternalCallMapHandler::getSignatureReturnType($id);
         $storage->has_tentative_return_type = $kind === 'tentative';
         // An installed extension can provide APIs absent from the generator images. Its reflection
-        // describes the running PHP version, so do not use it to infer contracts of another version.
+        // describes the running PHP version, so do not use it to infer contracts of another version,
+        // except for a symbol a later PHP version introduced, only reachable in a branch guarded by it.
         if ($kind !== null
             || $reflection === null
-            || $this->codebase->getMajorAnalysisPhpVersion() !== PHP_MAJOR_VERSION
-            || $this->codebase->getMinorAnalysisPhpVersion() !== PHP_MINOR_VERSION
+            || (($this->codebase->getMajorAnalysisPhpVersion() !== PHP_MAJOR_VERSION
+                    || $this->codebase->getMinorAnalysisPhpVersion() !== PHP_MINOR_VERSION)
+                && InternalCallMapHandler::getIntroducingPhpVersionId($id) === null)
         ) {
             return;
         }
