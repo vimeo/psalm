@@ -4246,6 +4246,49 @@ final class IssetTest extends TestCase
                 'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
                 'php_version' => '8.0',
             ],
+            'instanceofCheckOfACoalesceToAnObjectOfASubclassThatMayImplementTheInterfaceDoesNotSetTheVariable' => [
+                'code' => '<?php
+                    interface I {}
+                    class B {}
+
+                    function takesI(I $i): void {}
+
+                    function f(?I $x, B $default): void {
+                        if (($x ?? $default) instanceof I) {
+                            takesI($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'typeCheckOfACoalesceToAnArrayThatMayBeEmptyDoesNotSetTheVariable' => [
+                'code' => '<?php
+                    function takesArray(array $a): void {}
+
+                    /** @param array<string, int> $default */
+                    function f(?array $x, array $default): void {
+                        if (array_is_list($x ?? $default)) {
+                            takesArray($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'failedInstanceofOfSeveralClassesOnACoalesceDoesNotSetTheVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class C {}
+
+                    function takesObject(object $o): void {}
+
+                    function f(?object $x): void {
+                        $class = rand(0, 1) ? A::class : C::class;
+                        if (!(($x ?? new A()) instanceof $class)) {
+                            takesObject($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'receiverOfACallUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
                 'code' => '<?php
                     final class R {
