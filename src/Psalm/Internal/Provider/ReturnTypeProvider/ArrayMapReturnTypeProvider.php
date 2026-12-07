@@ -821,6 +821,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $context->inside_call = true;
 
+        // the user's code was counted already
+        $codebase = $statements_analyzer->getCodebase();
+        $analyzer = $codebase->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
         if ($fake_call instanceof PhpParser\Node\Expr\StaticCall) {
             StaticCallAnalyzer::analyze(
                 $statements_analyzer,
@@ -843,7 +849,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             throw new UnexpectedValueException('UnrecognizedCall');
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
         if ($assertions !== null) {
             $anded_assertions = AssertionFinder::scrapeAssertions(

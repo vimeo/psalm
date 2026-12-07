@@ -2553,13 +2553,20 @@ final class ForeachAnalyzer
         // only the type is wanted here: the loop is charged for the call
         $context->inside_type_only_call = true;
 
-        // the iterated expression was analysed by the loop, which also may have side effects (`$a ??= new B()`)
+        // the iterated expression was analysed and counted by the loop, which also may have side effects
+        // (`$a ??= new B()`)
+        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
             $context,
             receiver_analyzed: true,
         );
+
+        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
         $context->inside_call = $was_inside_call;
         $context->inside_type_only_call = $was_inside_type_only_call;
