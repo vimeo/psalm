@@ -12343,6 +12343,33 @@ final class TaintTest extends TestCase
                         }
 
                         private static function show(): void {
+                            $file = (string) $_GET["file"];
+                            echo $file;
+                            print $file;
+                            printf("%s", $file);
+                            vprintf("%s", [$file]);
+                            print_r($file);
+                            exit($file);
+                        }
+                    }',
+            ],
+            'privateHelpersOfACliOnlyMethodInANonFinalClassUsingATraitPrintToATerminal' => [
+                'code' => '<?php
+                    trait Logs {
+                        public function log(string $message): void {
+                            error_log($message);
+                        }
+                    }
+
+                    class ImportCommand {
+                        use Logs;
+
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        private function show(): void {
                             echo (string) $_GET["file"];
                         }
                     }',
@@ -12379,6 +12406,21 @@ final class TaintTest extends TestCase
                         public function length(string $name, array $names): int {
                             return \strlen($name) + size($names);
                         }
+
+                        private static function show(): void { echo (string) $_GET["file"]; }
+                    }',
+            ],
+            'projectFunctionNotReachingAPrivateCliHelper' => [
+                'code' => '<?php
+                    namespace Example;
+
+                    function strlen(string $name): int { return \strlen($name); }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::show(); }
+
+                        public function length(string $name): int { return strlen($name); }
 
                         private static function show(): void { echo (string) $_GET["file"]; }
                     }',
@@ -22926,11 +22968,36 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
-            'namespacedFunctionFallbackDoesNotProveCliOnlyInvocation' => [
+            'privateCliHelperCalledAfterMakingAFirstClassCallableOfIt' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function makeCallback(): Closure {
+                            $callback = self::show(...);
+                            self::show();
+                            return $callback;
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'projectFunctionReachingAPrivateCliHelperThroughABoundClosure' => [
                 'code' => '<?php
                     namespace Example;
 
-                    function strlen(string $name): int { return \strlen($name); }
+                    /**
+                     * @psalm-suppress InaccessibleMethod
+                     */
+                    function strlen(string $name): int {
+                        $show = \Closure::bind(static function (): void { Command::show(); }, null, Command::class);
+                        if ($show !== null) {
+                            $show();
+                        }
+                        return \strlen($name);
+                    }
 
                     final class Command {
                         /** @psalm-cli-only */
@@ -23221,6 +23288,71 @@ final class TaintTest extends TestCase
                         }
 
                         private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughACallableStringOfTheStaticClass' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort(static::class . "::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperNamedByACallableStringWithARuntimeClassName' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        public function handler(string $class): string {
+                            return $class . "::" . "compare";
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperReturnedAsACallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public function run(): callable {
+                            $this->show();
+                            return [$this, "show"];
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperReturnedAsACallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): string {
+                            self::show();
+                            return "Command::show";
+                        }
+
+                        private static function show(): void {
                             echo (string) $_GET["file"];
                         }
                     }',

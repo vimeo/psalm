@@ -54,6 +54,15 @@ final class HighOrderFunctionArgInfo
     }
 
     /**
+     * @return ?non-empty-lowercase-string
+     * @psalm-mutation-free
+     */
+    public function getCallableId(): ?string
+    {
+        return $this->callable_id;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getFunctionType(): Union

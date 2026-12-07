@@ -337,6 +337,55 @@ final class Bat
         self::assertSame([13, 15, 17, 18, 19, 21], $tainted_lines);
     }
 
+    #[DataProvider('provideTaintAnalysisEntryPoints')]
+    public function testTaintFindsPrivateHelpersOfCliOnlyInstances(bool $explicit_paths): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $importer = $root . DIRECTORY_SEPARATOR . 'CliImporter.php';
+        $this->file_provider->registerFile($importer, <<<'PHP'
+            <?php
+            namespace App;
+
+            /** @psalm-cli-only-instances */
+            final class Importer {
+                public function __construct() {
+                    if (PHP_SAPI !== 'cli') {
+                        throw new \LogicException('Run it from the command line');
+                    }
+                }
+
+                public function __wakeup(): void {
+                    if (PHP_SAPI !== 'cli') {
+                        throw new \LogicException('Run it from the command line');
+                    }
+                }
+
+                public function run(): void { self::show(); }
+
+                private static function show(): void { echo (string) $_GET['file']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        if ($explicit_paths) {
+            $project_analyzer->checkPaths([$importer]);
+        } else {
+            $project_analyzer->check($root);
+        }
+
+        $issue_types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($importer) as $issue) {
+            $issue_types[] = $issue->type;
+        }
+        self::assertNotContains('TaintedHtml', $issue_types);
+    }
+
     /**
      * @return iterable<string, list{bool}>
      * @psalm-pure

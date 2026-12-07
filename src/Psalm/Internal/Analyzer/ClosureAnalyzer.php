@@ -738,7 +738,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $use_context->phantom_classes = $context->phantom_classes;
 
         $byref_vars = [];
-        $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
+        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph->enterEscapingCode();
+        try {
+            $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
+        } finally {
+            $code_use_graph->leaveEscapingCode();
+        }
 
         foreach ($byref_vars as $key => $value) {
             // the variable is shared with the closure, but is still this scope's own unless it

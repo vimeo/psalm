@@ -649,24 +649,28 @@ Keep three rules in mind:
   [CliOnlyCall](../running_psalm/issues/CliOnlyCall.md).
 - Only HTML/quote printing is exempted: printing secrets is still reported, and values remain tainted for every other
   sink (SQL, shell, files, etc.).
-- Psalm infers CLI-only output for private methods of a `final` class without traits or property hooks when
-  they are reached exclusively through direct `$this->`, `self::`, or `static::` calls from CLI-only methods.
-  A call from code that might run outside CLI, a call inside a closure, or a reference to the method as a
-  callable can keep the HTML taint check enabled. Use `@psalm-cli-only` to declare the contract for other
-  helpers that run exclusively from the command line.
+- Psalm treats a private method as CLI-only when only CLI-only methods call it. A call from other code or from a
+  closure, or a callable naming the method (`$this->show(...)`, `[$this, 'show']`, `'ImportCommand::show'`), keeps
+  the HTML taint check enabled. Annotate other helpers that only run from the command line `@psalm-cli-only`.
 
 ```php
 final class ImportCommand
 {
     /** @psalm-cli-only */
-    public function run(): void
+    public function run(): Closure
     {
         $this->show();
+        return fn () => $this->log();
     }
 
     private function show(): void
     {
-        echo (string) $_GET['file']; // Terminal output, so no TaintedHtml.
+        echo (string) $_GET['file']; // no issue
+    }
+
+    private function log(): void
+    {
+        echo (string) $_GET['file']; // TaintedHtml: the closure may run anywhere
     }
 }
 ```

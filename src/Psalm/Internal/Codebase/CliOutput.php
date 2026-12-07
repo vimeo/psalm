@@ -6,34 +6,20 @@ namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node;
 use PhpParser\Node\Arg;
-use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrowFunction;
-use PhpParser\Node\Expr\BinaryOp\Concat;
-use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\Closure;
-use PhpParser\Node\Expr\Eval_;
-use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Expr\Include_;
-use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
-use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Throw_;
 use PhpParser\Node\Expr\Variable;
-use PhpParser\Node\FunctionLike;
-use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
-use PhpParser\Node\Scalar\Int_;
-use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassMethod;
-use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -41,6 +27,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\CliOnlyCall;
 use Psalm\Issue\CliOnlyInstancesUnguarded;
@@ -52,18 +39,9 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 
-use function array_diff_key;
 use function array_key_exists;
-use function array_keys;
-use function array_pop;
-use function count;
 use function in_array;
 use function is_string;
-use function ltrim;
-use function preg_match;
-use function spl_object_id;
-use function str_contains;
-use function str_starts_with;
 use function strtolower;
 
 /**
@@ -86,7 +64,13 @@ final class CliOutput
     /** The taints that aren't reported for what such code prints */
     public const HTML_TAINTS = TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES;
 
-    /** The attribute of the arguments of a call printing them from code only running from the command line */
+    /** The taints that are sinks of what echo, print and exit print */
+    private const PRINTED_TAINTS = self::HTML_TAINTS | TaintKind::USER_SECRET | TaintKind::SYSTEM_SECRET;
+
+    /**
+     * The attribute of the arguments of a call printing them: true in code only running from the command line, the id
+     * of the method the call is in if only the whole code base tells (see addPrintSink()), else false
+     */
     public const PRINTED_ATTRIBUTE = 'cliOutputPrinted';
 
     /**
@@ -155,222 +139,133 @@ final class CliOutput
             return false;
         }
 
-        $class_source = $source->getSource();
         $class = $context->self; // For a trait method, this is the class that uses the trait.
-        return ($class_source instanceof ClassAnalyzer
-            && $class_source->isInferredCliMethod($source->getMethodId()->method_name))
-            || ($class !== null && $codebase->classlike_storage_provider->has($class)
-                && ($codebase->classlike_storage_provider->get($class)->cli_only
-                    || self::runsOnCliOnlyInstance($codebase, $storage, $class)));
+        return $class !== null
+            && $codebase->classlike_storage_provider->has($class)
+            && ($codebase->classlike_storage_provider->get($class)->cli_only
+                || self::runsOnCliOnlyInstance($codebase, $storage, $class));
     }
 
     /**
-     * Finds private helpers reached only from CLI entry methods. An uncertain call can keep a
-     * helper reachable from outside CLI but cannot establish a CLI path to it.
-     *
-     * @return array<lowercase-string, true>
+     * Adds the sink of what echo, print or exit prints. In the code of a method that isn't known to only run from the
+     * command line, it is only known once the whole code base is analyzed whether its HTML taints are sinks: the
+     * private methods only the code doing so calls only run from it too (see getCliOnlyMethods()).
      */
-    public static function inferPrivateMethods(Codebase $codebase, ClassLikeStorage $storage, Class_ $class): array
+    public static function addPrintSink(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        TaintFlowGraph $graph,
+        string $printer,
+        int $offset,
+        CodeLocation $location,
+    ): void {
+        $cli_only = self::isInCliOnlyCode($statements_analyzer, $context);
+        $sink = DataFlowNode::getForCallableArg(
+            'builtin',
+            $printer,
+            $offset,
+            $location,
+            self::PRINTED_TAINTS & ~($cli_only ? self::HTML_TAINTS : 0),
+        );
+        $graph->addSink($sink);
+
+        if (!$cli_only
+            && $context->calling_method_id !== null
+            && $statements_analyzer->getCodebase()->code_use_graph->record_edges
+        ) {
+            $graph->addCliOutputSink($sink->id, $context->calling_method_id);
+        }
+    }
+
+    /**
+     * Whether a method of the analyzed code is known to only run from the command line, by an annotation of its own or
+     * of its class
+     */
+    public static function declaresCliOnlyMethods(Codebase $codebase): bool
     {
-        if (!$storage->final || $storage->used_traits || $storage->cli_only) {
-            return [];
-        }
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if (!$class_storage->user_defined) {
+                continue;
+            }
 
-        foreach ($class->getProperties() as $property) {
-            if ($property->hooks) {
-                return [];
+            if ($class_storage->cli_only || $class_storage->cli_only_instances) {
+                return true;
+            }
+
+            foreach ($class_storage->methods as $method_storage) {
+                if ($method_storage->cli_only) {
+                    return true;
+                }
             }
         }
 
-        foreach ($class->getMethod('__construct')->params ?? [] as $param) {
-            if ($param->hooks) {
-                return [];
-            }
-        }
+        return false;
+    }
 
-        $cli = [];
-        $web = ['#unknown' => true];
+    /**
+     * The private methods that only run from the command line: those the code use graph only reaches through the
+     * methods known to only run from it. Any other code, a call with a dynamic name in it included, can't reach them.
+     *
+     * @return array<lowercase-string, true> the method ids
+     */
+    public static function getCliOnlyMethods(Codebase $codebase): array
+    {
+        $cli_only = [];
         $private = [];
-        foreach ($storage->methods as $name => $method) {
-            if ($method->cli_only
-                || self::requiresCliOnlyInstance($codebase, $method)
-                || self::runsOnCliOnlyInstance($codebase, $method, $storage->name)
-            ) {
-                $cli[$name] = true;
-            } elseif ($method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE && !str_starts_with($name, '__')) {
-                $private[$name] = true;
-            } else {
-                $web[$name] = true;
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if (!$class_storage->user_defined) {
+                continue;
+            }
+
+            foreach ($class_storage->appearing_method_ids as $method_name => $appearing_method_id) {
+                $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+                if ($declaring_method_id === null
+                    || strtolower($appearing_method_id->fq_class_name) !== strtolower($class_storage->name)
+                    || !$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)
+                ) {
+                    continue;
+                }
+
+                $method_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+                    ->methods[$declaring_method_id->method_name] ?? null;
+                if ($method_storage === null) {
+                    continue;
+                }
+
+                $method_id = strtolower($class_storage->name . '::' . $method_name);
+                if ($class_storage->cli_only
+                    || $method_storage->cli_only
+                    || self::requiresCliOnlyInstance($codebase, $method_storage)
+                    || self::runsOnCliOnlyInstance($codebase, $method_storage, $class_storage->name)
+                ) {
+                    $cli_only[CodeUseGraph::functionLikeNode($method_id)] = true;
+                } elseif (($class_storage->trait_visibility_map[$method_name] ?? $method_storage->visibility)
+                    === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                ) {
+                    $private[CodeUseGraph::functionLikeNode($method_id)] = $method_id;
+                    // using the return value calls the method: only the method itself tells if it runs elsewhere
+                    $private[CodeUseGraph::functionLikeReturnNode($method_id)] = null;
+                }
             }
         }
 
-        if ($cli === [] || $private === []) {
+        if ($cli_only === [] || $private === []) {
             return [];
         }
 
-        $finder = new NodeFinder();
-        $is_call = static fn(Node $node): bool =>
-            $node instanceof CallLike || $node instanceof Include_ || $node instanceof Eval_;
-        $is_call_or_callable = static fn(Node $node): bool => $is_call($node)
-            || ($node instanceof Array_ && count($node->items) === 2)
-            || ($node instanceof String_ && str_contains($node->value, '::'))
-            || ($node instanceof Concat && $node->right instanceof String_
-                && str_contains($node->right->value, '::'));
-        $exact = [];
-        $possible = [];
-        foreach ($class->getMethods() as $method) {
-            $name = $method->name->toLowerString();
-            $body = $method->stmts ?? [];
-            $nested_calls = [];
-            foreach ($finder->findInstanceOf($body, FunctionLike::class) as $function) {
-                foreach ($finder->find($function->getStmts() ?? [], $is_call) as $call) {
-                    $nested_calls[spl_object_id($call)] = true;
-                }
-            }
-            foreach ($finder->find($body, $is_call_or_callable) as $call) {
-                if ($call instanceof Array_ || $call instanceof String_ || $call instanceof Concat) {
-                    foreach (self::getLiteralCallableMethodNames($codebase, $storage->name, $call) as $callee) {
-                        if (isset($private[$callee])) {
-                            $web[$callee] = true;
-                        }
-                    }
-                    continue;
-                }
-                $caller = isset($nested_calls[spl_object_id($call)]) ? '#unknown' : $name;
-                if (!$call instanceof MethodCall
-                    && !$call instanceof NullsafeMethodCall
-                    && !$call instanceof StaticCall
-                ) {
-                    if ($call instanceof Include_ || $call instanceof Eval_
-                        || ($call instanceof FuncCall && self::mayInvokePrivateCallable($call))
-                    ) {
-                        // These can invoke a callable in the caller's scope.
-                        $possible[$caller] = $private;
-                    }
-                    continue;
-                }
-
-                if (!$call->name instanceof Identifier || $call->name->toLowerString() === 'fromcallable') {
-                    $possible[$caller] = $private;
-                    continue;
-                }
-
-                $callee = $call->name->toLowerString();
-                if (!isset($private[$callee])) {
-                    continue;
-                }
-                if ($call->isFirstClassCallable()) {
-                    $web[$callee] = true;
-                    continue;
-                }
-
-                $possible[$caller][$callee] = true;
-                if ($call instanceof StaticCall
-                    ? $call->class instanceof Name
-                        && in_array($call->class->toLowerString(), ['self', 'static'], true)
-                    : $call->var instanceof Variable && $call->var->name === 'this'
-                ) {
-                    $exact[$caller][$callee] = true;
-                }
+        $methods = [];
+        $reached = $codebase->code_use_graph->getOnlyReachableThrough(
+            $cli_only,
+            static fn(string $node_id): bool => !array_key_exists($node_id, $private),
+            $codebase->classlikes->getPotentialDynamicMethodCalls($codebase->analyzer->getMixedMemberNames()),
+        );
+        foreach ($reached as $node_id => $_) {
+            if (isset($private[$node_id])) {
+                $methods[$private[$node_id]] = true;
             }
         }
 
-        return array_diff_key(self::reachMethods($cli, $exact), self::reachMethods($web, $possible), $cli);
-    }
-
-    /** @psalm-capabilities read-props */
-    private static function mayInvokePrivateCallable(FuncCall $call): bool
-    {
-        if (!$call->name instanceof Name) {
-            return true;
-        }
-
-        // An unresolved name may refer to a project function in its namespace.
-        /**
-         * @var mixed $resolved
-         * @psalm-suppress ImpureMethodCall PhpParser's attribute getter only reads node properties
-         */
-        $resolved = $call->name->getAttribute('resolvedName');
-        return !is_string($resolved) || !in_array(strtolower($resolved), ['count', 'strlen'], true);
-    }
-
-    /**
-     * A literal callable may be invoked outside the scope that creates it. Only two-element arrays are considered.
-     *
-     * @return list<lowercase-string>
-     * @psalm-capabilities read-props
-     */
-    private static function getLiteralCallableMethodNames(
-        Codebase $codebase,
-        string $class_name,
-        Array_|String_|Concat $callable,
-    ): array {
-        $identifier = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
-        if ($callable instanceof Concat) {
-            // A class name may be built separately, as in self::class . '::method'.
-            $suffix = '/^[a-zA-Z0-9_\x80-\xff\\\\]*::(' . $identifier . ')$/D';
-            return $callable->right instanceof String_
-                && preg_match($suffix, $callable->right->value, $matches) === 1
-                && isset($matches[1])
-                ? [strtolower($matches[1])]
-                : [];
-        }
-
-        if ($callable instanceof String_) {
-            $pattern = '/^((?:(?:\\\\)?' . $identifier . '(?:\\\\' . $identifier . ')*)?)::(' . $identifier . ')$/D';
-            if (preg_match($pattern, $callable->value, $matches) !== 1 || !isset($matches[1], $matches[2])) {
-                return [];
-            }
-
-            if ($matches[1] === '') {
-                // A method suffix can be assigned to a variable before the callable is assembled.
-                return [strtolower($matches[2])];
-            }
-
-            $target = $codebase->classlikes->getUnAliasedName(ltrim($matches[1], '\\'));
-            // A class we cannot resolve may be a runtime alias.
-            if (!in_array(strtolower($target), ['self', 'static', strtolower($class_name)], true)
-                && $codebase->classlike_storage_provider->has($target)
-            ) {
-                return [];
-            }
-
-            return [strtolower($matches[2])];
-        }
-
-        $names = [];
-        foreach ($callable->items as $index => $item) {
-            $key = match (true) {
-                $item->key === null => $index,
-                $item->key instanceof Int_, $item->key instanceof String_ => $item->key->value,
-                default => 1,
-            };
-            if (($key === 1 || $key === '1') && $item->value instanceof String_) {
-                $names[] = strtolower($item->value->value);
-            }
-        }
-        return $names;
-    }
-
-    /**
-     * @param array<lowercase-string, true> $reached
-     * @param array<lowercase-string, array<lowercase-string, true>> $edges
-     * @return array<lowercase-string, true>
-     * @psalm-pure
-     */
-    private static function reachMethods(array $reached, array $edges): array
-    {
-        $queue = array_keys($reached);
-        while (($caller = array_pop($queue)) !== null) {
-            foreach ($edges[$caller] ?? [] as $callee => $_) {
-                if (!isset($reached[$callee])) {
-                    $reached[$callee] = true;
-                    $queue[] = $callee;
-                }
-            }
-        }
-
-        return $reached;
+        return $methods;
     }
 
     /**
@@ -476,9 +371,9 @@ final class CliOutput
     }
 
     /**
-     * Marks the arguments of a call of a builtin function printing them, in code only running from the command line.
-     * The mark is written on every analysis of the call: the nodes of a trait method are analyzed once for each class
-     * using it, and only some of them may be command-line code.
+     * Marks the arguments of a call of a builtin function printing them (see PRINTED_ATTRIBUTE). The mark is written
+     * on every analysis of the call: the nodes of a trait method are analyzed once for each class using it, and only
+     * some of them may be command-line code.
      *
      * @param array<array-key, Arg> $args
      */
@@ -510,7 +405,11 @@ final class CliOutput
             }
         }
 
-        $printed = $printed && self::isInCliOnlyCode($statements_analyzer, $context);
+        if ($printed && !self::isInCliOnlyCode($statements_analyzer, $context)) {
+            $printed = $statements_analyzer->getCodebase()->code_use_graph->record_edges
+                ? $context->calling_method_id ?? false
+                : false;
+        }
 
         // an unpacked array holds arguments it prints: else, it holds the one making it return them
         foreach ($args as $offset => $arg) {
