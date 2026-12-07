@@ -2504,6 +2504,27 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'callingAClosureWritingThisKeepsAnOffsetWhoseQuotedKeyNamesItsProperty' => [
+                'code' => '<?php
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param ArrayAccess<string, string|null> $items */
+                        public function current(ArrayAccess $items): void {
+                            if (!is_string($items[\'$this->pos\'])) {
+                                return;
+                            }
+
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+                            $advance();
+
+                            $item = $items[\'$this->pos\'];
+                            /** @psalm-check-type-exact $item = string */;
+                        }
+                    }',
+            ],
             'callingAStaticClosureWritingByRefCapturesKeepsThisProperties' => [
                 'code' => '<?php
                     final class Writer {
