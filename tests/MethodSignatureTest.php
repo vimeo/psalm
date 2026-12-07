@@ -4009,15 +4009,13 @@ final class MethodSignatureTest extends TestCase
             ],
             'narrowerParamOfAStubbedNativeMethodMissingFromTheCallmap' => [
                 'code' => '<?php
-                    final class Property extends ReflectionProperty {
-                        /** @psalm-capabilities read-props */
-                        public function isReadable(int $scope, ?object $object = null): bool {
-                            return true;
-                        }
+                    final class Connection extends Pdo\Sqlite {
+                        /** @psalm-capabilities read-props|io */
+                        public function loadExtension(int $name): void {}
                     }',
                 'error_message' => 'MethodSignatureMismatch',
                 'error_levels' => [],
-                'php_version' => '8.5',
+                'php_version' => '8.4',
             ],
             'floatParamOverridingIntParam' => [
                 'code' => '<?php
