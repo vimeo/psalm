@@ -306,6 +306,12 @@ final class WorkerTools implements Tools
 
             [$status, $text] = $answer;
 
+            if ($status === Worker::CRASHED) {
+                // The failed analysis may have already merged part of its results.
+                $this->stopWorker();
+                throw new ToolError($text);
+            }
+
             if ($status !== Worker::OUTDATED) {
                 return $status === Worker::TEXT ? $text : throw new ToolError($text);
             }
