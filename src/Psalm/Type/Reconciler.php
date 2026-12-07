@@ -823,7 +823,13 @@ class Reconciler
                 } elseif ($key !== '$this') {
                     foreach ($existing_types as $new_key => $_) {
                         if ($new_key === $key
-                            || self::narrowingKeepsProperty($codebase, $before_adjustment, $result_type, $key, $new_key)
+                            || self::narrowingKeepsDescendant(
+                                $codebase,
+                                $before_adjustment,
+                                $result_type,
+                                $key,
+                                $new_key,
+                            )
                         ) {
                             continue;
                         }
@@ -1246,15 +1252,7 @@ class Reconciler
 
                             $new_base_key = $base_key . '[' . $array_key . ']';
 
-                            // an offset of a mixed array that is known to be something says nothing new of the array,
-                            // and narrowing it would forget what is known of its other offsets
-                            if (isset($existing_types[$new_base_key])
-                                && !$existing_types[$new_base_key]->isMixed()
-                                && isset($existing_types[$base_key])
-                                && $existing_types[$base_key]->hasMixed()
-                            ) {
-                                // left as it is
-                            } elseif (is_string($array_key) && str_contains($array_key, '\'')) {
+                            if (is_string($array_key) && str_contains($array_key, '\'')) {
                                 $new_types[$base_key][] = [new HasStringArrayAccess()];
                             } else {
                                 $new_types[$base_key][] = [new HasIntOrStringArrayAccess()];
@@ -1654,10 +1652,60 @@ class Reconciler
     }
 
     /**
+     * Whether what is known of `$descendant_id`, an offset or a property of `$var_id`, still holds after `$var_id` was
+     * narrowed from `$before` to `$after`
+     */
+    public static function narrowingKeepsDescendant(
+        Codebase $codebase,
+        ?Union $before,
+        ?Union $after,
+        string $var_id,
+        string $descendant_id,
+    ): bool {
+        return self::narrowingKeepsOffsetOfMixed($before, $after, $var_id, $descendant_id)
+            || self::narrowingKeepsProperty($codebase, $before, $after, $var_id, $descendant_id);
+    }
+
+    /**
+     * Whether what is known of an offset of a mixed value still holds after the value was narrowed to something it can
+     * be fetched from (`isset($a['k'])`): the value is the same, and says no more of the offset than mixed did
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function narrowingKeepsOffsetOfMixed(
+        ?Union $before,
+        ?Union $after,
+        string $var_id,
+        string $offset_var_id,
+    ): bool {
+        if ($before === null
+            || $after === null
+            || !$before->isMixed()
+            || !str_starts_with($offset_var_id, $var_id . '[')
+        ) {
+            return false;
+        }
+
+        foreach ($after->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TArray
+                && !$atomic_type instanceof TKeyedArray
+                && !$atomic_type instanceof TNamedObject
+            ) {
+                return false;
+            }
+        }
+
+        // null: an offset of an ArrayAccess, whose value isn't known either
+        $offset_type = self::getPathType($offset_var_id, [$var_id => $after]);
+
+        return $offset_type === null || $offset_type->isMixed();
+    }
+
+    /**
      * Whether what is known of `$property_var_id` still holds after its object was narrowed: the object is the same,
      * unless it was narrowed to one of several classes or to a class that redeclares the property
      */
-    public static function narrowingKeepsProperty(
+    private static function narrowingKeepsProperty(
         Codebase $codebase,
         ?Union $before,
         ?Union $after,

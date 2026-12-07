@@ -3594,6 +3594,52 @@ final class IssetTest extends TestCase
                 ],
                 'php_version' => '8.0',
             ],
+            'tracedOffsetOfAMixedValueKeepsItsSiblingsInTheOtherBranches' => [
+                'code' => '<?php
+                    function inAnElseif(array $form, string $key, bool $c): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if ($c) {
+                        } elseif (!empty($module["#requires"])) {
+                            $rb = $module["#required_by"];
+                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                        }
+                    }
+
+                    function inAnElse(array $form, string $key): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if (empty($module["#requires"])) {
+                        } else {
+                            $rb = $module["#required_by"];
+                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedAssignment',
+                    'MixedArrayAccess',
+                    'MixedArrayAssignment',
+                    'MixedArgument',
+                ],
+                'php_version' => '8.0',
+            ],
+            'mixedValueCheckedWithIssetInAnElseifCanBeFetchedFrom' => [
+                'code' => '<?php
+                    function f(mixed $config): void {
+                        if (isset($config["driver"]) && $config["driver"] === "file") {
+                        } elseif (isset($config["driver"]) && $config["driver"] === "dynamodb") {
+                            /** @psalm-check-type-exact $config = ArrayAccess|array{driver: "dynamodb", ...<array-key, mixed>} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofOfAnOffsetOfAMixedValueCheckedWithIssetNarrowsIt' => [
                 'code' => '<?php
                     interface D {}
