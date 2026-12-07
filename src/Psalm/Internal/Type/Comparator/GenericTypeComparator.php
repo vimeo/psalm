@@ -94,8 +94,10 @@ final class GenericTypeComparator
                 ? $container_type_part->getProjection($i)
                 : null;
 
-            // a `*` holds any argument
-            if ($container_projection === TypeArgumentProjection::Star) {
+            // a `*` holds any argument, as does a left out argument standing for the default of its template
+            if ($container_projection === TypeArgumentProjection::Star
+                || $container_projection === TypeArgumentProjection::Defaulted
+            ) {
                 continue;
             }
 

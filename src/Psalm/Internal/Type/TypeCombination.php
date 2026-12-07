@@ -265,7 +265,7 @@ final class TypeCombination
         $projections = $this->object_projections[$key] ?? [];
 
         foreach ($projections as $offset => $projection) {
-            if ($projection === TypeArgumentProjection::Omitted
+            if (($projection === TypeArgumentProjection::Omitted || $projection === TypeArgumentProjection::Defaulted)
                 && ($this->object_omitted_counts[$key][$offset] ?? 0) !== ($this->object_member_counts[$key] ?? 0)
             ) {
                 unset($projections[$offset]);

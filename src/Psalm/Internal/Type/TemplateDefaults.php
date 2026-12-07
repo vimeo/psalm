@@ -120,7 +120,7 @@ final class TemplateDefaults
 
         foreach (array_keys($storage->template_types ?? []) as $i => $template_name) {
             if (isset($type_args[$i])
-                && $bare_use->getProjection($i) === null
+                && $bare_use->getProjection($i) === TypeArgumentProjection::Defaulted
                 && isset($storage->template_defaults[$template_name])
                 && !isset($storage->purity_templates[$template_name])
             ) {
@@ -162,6 +162,8 @@ final class TemplateDefaults
                     new TemplateResult([], $given),
                     $codebase,
                 )->setFromDocblock(true);
+
+                $projections[count($type_args)] = TypeArgumentProjection::Defaulted;
             } else {
                 $argument = PurityArguments::getOmittedArgument($bound);
 
@@ -180,7 +182,7 @@ final class TemplateDefaults
         $all_given = new TemplateResult([], $given);
 
         foreach ($type_args as $i => $type_arg) {
-            if (isset($projections[$i])) {
+            if (($projections[$i] ?? null) === TypeArgumentProjection::Omitted) {
                 $type_args[$i] = self::resolve($type_arg, $all_given, $codebase);
             }
         }

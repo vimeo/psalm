@@ -350,12 +350,12 @@ $result = new Result(); // Result<null, RuntimeException>
 $result = new Result(null, new LogicException()); // Result<null, LogicException>
 ```
 
-A class name without type arguments accepts the same values as without defaults: a parameter, return or property written `Result` accepts what [its constraints](#template-constraints) accept. Psalm then reads the defaults from it, even if the value has other type arguments. A check of the class (`instanceof Result`, `is_a()`, `@psalm-assert Result`) says nothing of the type arguments, so the narrowed type stands for the constraints.
+A parameter, return or property written `Result`, without type arguments, accepts a `Result` of any type arguments within [its constraints](#template-constraints), as in PHPStan. Psalm reads the defaults from it, even if the value has other type arguments. A check of the class (`instanceof Result`, `is_a()`, `@psalm-assert Result`) says nothing of the type arguments, so the narrowed type stands for the constraints.
 
 ```php
 <?php
 /**
- * @template-covariant T of int|string = string
+ * @template T of int|string = string
  */
 final class Box {
     /** @param T $value */

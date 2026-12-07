@@ -1206,7 +1206,9 @@ final class TypeCombiner
             $combination->object_member_counts[$type_key] = ($combination->object_member_counts[$type_key] ?? 0) + 1;
 
             foreach ($type->getProjections() as $i => $projection) {
-                if ($projection === TypeArgumentProjection::Omitted) {
+                if ($projection === TypeArgumentProjection::Omitted
+                    || $projection === TypeArgumentProjection::Defaulted
+                ) {
                     $combination->object_omitted_counts[$type_key][$i]
                         = ($combination->object_omitted_counts[$type_key][$i] ?? 0) + 1;
                 }

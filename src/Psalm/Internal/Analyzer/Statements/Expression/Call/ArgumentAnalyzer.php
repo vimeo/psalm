@@ -32,7 +32,6 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
-use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -462,8 +461,7 @@ final class ArgumentAnalyzer
 
             $param_type = Type::getMixed();
         } else {
-            // a class written without type arguments accepts what its constraints accept: only reads take its defaults
-            $param_type = TemplateDefaults::bindBareUsesToBounds($function_param->type, $codebase);
+            $param_type = $function_param->type;
         }
 
         $bindable_template_params = [];

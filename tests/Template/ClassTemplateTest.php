@@ -6509,11 +6509,11 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'bareTypeAcceptsWhatItsConstraintsAcceptAndReadsItsDefaults' => [
+            'bareTypeAcceptsAnyTypeArgumentsAndReadsItsDefaults' => [
                 'code' => '<?php
                     /**
                      * @psalm-immutable
-                     * @template-covariant T of int|string = string
+                     * @template T of int|string = string
                      */
                     final class Box {
                         /** @param T $value */
@@ -6557,6 +6557,55 @@ final class ClassTemplateTest extends TestCase
                     '$read===' => 'string',
                     '$from_property===' => 'string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'bareTypeAcceptsABareTypeInAParamACallableAndAClosure' => [
+                'code' => '<?php
+                    interface Parent_ {}
+
+                    /**
+                     * @psalm-mutable
+                     * @template TParent of Parent_|null = null
+                     */
+                    final class Builder {
+                        /** @param callable(Builder): void $callback */
+                        public function append(callable $callback): void {
+                            $callback($this);
+                        }
+
+                        /** @param (callable(static): bool)|null $when */
+                        public function retry(?callable $when): void {
+                            if ($when) {
+                                call_user_func($when, $this);
+                            }
+                        }
+                    }
+
+                    function takes(Builder $builder): void {}
+
+                    /** @param list<Builder> $builders */
+                    function takesList(array $builders): void {}
+
+                    function viaParam(Builder $builder): void {
+                        takes($builder);
+                    }
+
+                    function viaClosure(Builder $builder): void {
+                        $builder->append(function (Builder $inner): void {
+                            takes($inner);
+                        });
+                    }
+
+                    /**
+                     * @param Builder<Parent_> $builder
+                     * @param list<Builder<Parent_>> $builders
+                     */
+                    function withParent(Builder $builder, array $builders): void {
+                        viaParam($builder);
+                        takesList($builders);
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
