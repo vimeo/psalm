@@ -3901,6 +3901,44 @@ final class ArrayAssignmentTest extends TestCase
                 ',
                 'assertions' => ['$x===' => "array{a: 'b', ...<int<0, max>, mixed>}"],
             ],
+            'unpackOfAnInvalidOperandKeepsItsItems' => [
+                'code' => '<?php
+                    function rows(): iterable { return []; }
+                    function traversable(): Traversable { return new ArrayIterator([]); }
+                    function gen(): Generator { yield 1; }
+                    /** @return mixed */
+                    function anything() { return 1; }
+
+                    $all = [...rows()];
+                    $withSentinel = [...traversable(), "END"];
+                    $fromGenerator = [...gen()];
+                    $fromMixed = [...anything(), "END"];
+                    $overwritten = ["a" => 1, ...anything()];
+                ',
+                'assertions' => [
+                    '$all===' => 'array<array-key, mixed>',
+                    '$withSentinel===' => "non-empty-array<array-key, 'END'|mixed>",
+                    '$fromGenerator===' => 'array<array-key, mixed>',
+                    '$fromMixed===' => "non-empty-array<array-key, 'END'|mixed>",
+                    '$overwritten===' => 'array{a: 1|mixed, ...<array-key, mixed>}',
+                ],
+                'ignored_issues' => ['InvalidOperand'],
+            ],
+            'unpackOfStringKeysBeforePhp81KeepsThem' => [
+                'code' => '<?php
+                    /** @return iterable<string, string> */
+                    function strings(): iterable { return []; }
+
+                    $keyed = [...["a" => 1, "b" => 2], "c"];
+                    $iterable = [...strings()];
+                ',
+                'assertions' => [
+                    '$keyed===' => "array{0: 'c', a: 1, b: 2}",
+                    '$iterable===' => 'array<string, string>',
+                ],
+                'ignored_issues' => ['DuplicateArrayKey'],
+                'php_version' => '8.0',
+            ],
             'checkTraversableUnpackTemplatesCorrectly' => [
                 'code' => '<?php
                     /**

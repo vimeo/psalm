@@ -92,6 +92,15 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'paramUnpackedAsAnInvalidOperandIsUsed' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function firstRow(iterable $rows): array {
+                        $all = [...$rows];
+                        return $all;
+                    }
+                ',
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
