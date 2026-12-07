@@ -527,7 +527,7 @@ final class ArrayFunctionCallTest extends TestCase
                     array_splice($a, 0, 1, rand(0, 1) ? "a" : "b");
                 ',
                 'assertions' => [
-                    '$a===' => "array<int, 'a'|'b'|'x'|'y'>",
+                    '$a===' => "list<'a'|'b'|'x'|'y'>",
                 ],
             ],
             'arrayKeyExistsNotFindingALiteralFallbackKeyOfAnUnsealedShape' => [
@@ -4108,8 +4108,57 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = [["red"], ["green"], ["blue"]];
                     array_splice($d, -1, 1, "foo");',
                 'assertions' => [
-                    '$d' => 'array<int, list{string}|string>',
+                    '$d' => 'list<list{string}|string>',
                 ],
+            ],
+            'arraySpliceRenumbersTheIntKeysOfAListAfterAnUnset' => [
+                'code' => '<?php
+                    /** @param list<string> $a */
+                    function f(array $a, int $i): void {
+                        unset($a[$i]);
+                        array_splice($a, 0, 0, "z");
+                        /** @psalm-check-type-exact $a = list<string> */
+                    }',
+            ],
+            'arraySpliceDoesNotKeepTheKeysOfTheReplacement' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $c
+                     * @param array<string, string> $named
+                     * @param array<string, int> $b
+                     */
+                    function f(array $a, array $c, array $named, array $b): void {
+                        array_splice($a, 0, 0, ["k" => "z"]);
+                        array_splice($c, 0, 0, $named);
+                        array_splice($b, 0, 0, ["k" => 1]);
+                        /** @psalm-check-type-exact $a = non-empty-list<string> */
+                        /** @psalm-check-type-exact $c = list<string> */
+                        /** @psalm-check-type-exact $b = array<int<0, max>|string, int> */
+                    }',
+            ],
+            'arrayShiftAndUnshiftRenumberTheIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @param array{1: string, 5: int} $c
+                     * @param list<string> $d
+                     * @param array<string, int> $e
+                     */
+                    function f(array $a, array $b, array $c, array $d, array $e, int $i): void {
+                        unset($a[$i], $b[$i], $d[$i]);
+                        array_shift($a);
+                        array_unshift($b, "x");
+                        array_shift($c);
+                        array_pop($d);
+                        array_shift($e);
+                        /** @psalm-check-type-exact $a = list<string> */
+                        /** @psalm-check-type-exact $b = non-empty-list<string> */
+                        /** @psalm-check-type-exact $c = list<int|string> */
+                        /** @psalm-check-type-exact $d = array<int<0, max>, string> */
+                        /** @psalm-check-type-exact $e = array<string, int> */
+                    }',
             ],
             'arraySpliceOffsetNotRepresentableAsIntIsNotZero' => [
                 'code' => '<?php

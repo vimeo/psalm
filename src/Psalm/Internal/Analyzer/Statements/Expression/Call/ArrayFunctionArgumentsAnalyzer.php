@@ -60,6 +60,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_filter;
+use function array_map;
 use function array_pop;
 use function array_shift;
 use function array_unshift;
@@ -509,6 +510,13 @@ final class ArrayFunctionArgumentsAnalyzer
                 }
             }
 
+            if ($method_id === 'array_unshift') {
+                $by_ref_type = new Union(
+                    array_map(self::renumberIntKeys(...), $by_ref_type->getAtomicTypes()),
+                    ['parent_nodes' => $by_ref_type->parent_nodes],
+                );
+            }
+
             // the array now holds the values added to it too
             foreach ($args as $argument_offset => $arg) {
                 if ($argument_offset !== 0
@@ -733,17 +741,14 @@ final class ArrayFunctionArgumentsAnalyzer
             }
 
             if ($replacement_array_type instanceof TKeyedArray) {
-                $was_list = $replacement_array_type->is_list;
-
                 $replacement_array_type = $replacement_array_type->getGenericArrayType();
+            }
 
-                if ($was_list) {
-                    if ($replacement_array_type instanceof TNonEmptyArray) {
-                        $replacement_array_type = Type::getNonEmptyListAtomic($replacement_array_type->type_params[1]);
-                    } else {
-                        $replacement_array_type = Type::getListAtomic($replacement_array_type->type_params[1]);
-                    }
-                }
+            // the replacement values are inserted with new int keys
+            if (!$replacement_array_type->isEmptyArray()) {
+                $replacement_array_type = $replacement_array_type instanceof TNonEmptyArray
+                    ? Type::getNonEmptyListAtomic($replacement_array_type->type_params[1])
+                    : Type::getListAtomic($replacement_array_type->type_params[1]);
             }
 
             // the array now holds the replacement values too
@@ -916,6 +921,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 if (!$array_atomic_types) {
                     throw new AssertionError("We must have some types here!");
                 }
+
+                if ($is_array_shift) {
+                    foreach ($array_atomic_types as $offset => $array_atomic_type) {
+                        $array_atomic_types[$offset] = self::renumberIntKeys($array_atomic_type);
+                    }
+                }
                 // several atomics may be arrays, which a Union would index by the same key
                 $array_type = TypeCombiner::combine($array_atomic_types, $statements_analyzer->getCodebase());
                 $context->removeDescendents($var_id, $array_type);
@@ -923,6 +934,25 @@ final class ArrayFunctionArgumentsAnalyzer
                 $context->possibly_assigned_var_ids[$var_id] = true;
             }
         }
+    }
+
+    /**
+     * array_shift() and array_unshift() renumber the int keys, so an array with only int keys becomes a list
+     *
+     * @psalm-pure
+     */
+    private static function renumberIntKeys(Atomic $type): Atomic
+    {
+        if ($type instanceof TArray
+            && $type->type_params[0]->hasInt()
+            && !$type->type_params[0]->hasString()
+        ) {
+            return $type instanceof TNonEmptyArray
+                ? Type::getNonEmptyListAtomic($type->type_params[1])
+                : Type::getListAtomic($type->type_params[1]);
+        }
+
+        return $type;
     }
 
     /**
