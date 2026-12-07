@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
@@ -16,6 +17,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
@@ -244,23 +246,26 @@ final class HighOrderFunctionArgHandler
                     $input_arg_expr->isFirstClassCallable()
                         ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
                         : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    $codebase->methods->getStorage($method_id),
+                    self::getMethodStorage($statements_analyzer, $method_id),
                 );
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\StaticCall &&
                 $input_arg_expr->name instanceof PhpParser\Node\Identifier
             ) {
-                $method_id = new MethodIdentifier(
-                    (string)$input_arg_expr->class->getAttribute('resolvedName'),
-                    strtolower($input_arg_expr->name->toString()),
-                );
+                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
+
+                if ($class_name === null) {
+                    return null;
+                }
+
+                $method_id = new MethodIdentifier($class_name, strtolower($input_arg_expr->name->toString()));
 
                 return new HighOrderFunctionArgInfo(
                     $input_arg_expr->isFirstClassCallable()
                         ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
                         : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    $codebase->methods->getStorage($method_id),
+                    self::getMethodStorage($statements_analyzer, $method_id),
                 );
             }
 
@@ -288,8 +293,8 @@ final class HighOrderFunctionArgHandler
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ClassConstFetch &&
                 $input_arg_expr->name instanceof PhpParser\Node\Identifier
             ) {
-                $storage = $codebase->classlikes
-                    ->getStorageFor((string)$input_arg_expr->class->getAttribute('resolvedName'));
+                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
+                $storage = $class_name !== null ? $codebase->classlikes->getStorageFor($class_name) : null;
 
                 $constant = null !== $storage
                     ? $storage->constants[$input_arg_expr->name->toString()] ?? null
@@ -303,22 +308,26 @@ final class HighOrderFunctionArgHandler
             if ($input_arg_expr instanceof PhpParser\Node\Expr\New_ &&
                 $input_arg_expr->class instanceof PhpParser\Node\Name
             ) {
-                $class_storage = $codebase->classlikes
-                    ->getStorageFor((string) $input_arg_expr->class->getAttribute('resolvedName'));
+                $class_name = self::getClassName($statements_analyzer, $context, $input_arg_expr->class);
+                $class_storage = $class_name !== null ? $codebase->classlikes->getStorageFor($class_name) : null;
 
-                $invoke_storage = $class_storage && isset($class_storage->methods['__invoke'])
-                    ? $class_storage->methods['__invoke']
-                    : null;
+                if (!$class_storage) {
+                    return null;
+                }
 
-                if (!$class_storage || !$invoke_storage) {
+                $invoke_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class_storage->name, '__invoke'),
+                );
+
+                if ($invoke_id === null) {
                     return null;
                 }
 
                 return new HighOrderFunctionArgInfo(
                     HighOrderFunctionArgInfo::TYPE_CLASS_CALLABLE,
-                    $invoke_storage,
+                    $codebase->methods->getStorage($invoke_id),
                     $class_storage,
-                    strtolower($class_storage->name . '::__invoke'),
+                    strtolower((string) $invoke_id),
                 );
             }
         } catch (UnexpectedValueException) {
@@ -382,8 +391,45 @@ final class HighOrderFunctionArgHandler
 
         return new HighOrderFunctionArgInfo(
             HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-            $codebase->methods->getStorage($method_id),
+            self::getMethodStorage($statements_analyzer, $method_id),
             callable_id: strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)),
         );
+    }
+
+    /**
+     * The storage of the method, declared in the class or one it inherits it from
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getMethodStorage(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+    ): MethodStorage {
+        $methods = $statements_analyzer->getCodebase()->methods;
+
+        return $methods->getStorage($methods->getDeclaringMethodId($method_id) ?? $method_id);
+    }
+
+    /**
+     * The class a class name in the code stands for: `self` and `static` the class the code is in, `parent` its parent
+     */
+    private static function getClassName(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr|PhpParser\Node\Name $class,
+    ): ?string {
+        if (!$class instanceof PhpParser\Node\Name) {
+            return null;
+        }
+
+        $class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($class, $statements_analyzer->getAliases());
+
+        return match (strtolower($class_name)) {
+            'self', 'static' => $context->self,
+            'parent' => $context->self !== null
+                ? $statements_analyzer->getCodebase()->classlikes->getStorageFor($context->self)?->parent_class
+                : null,
+            default => $class_name,
+        };
     }
 }
