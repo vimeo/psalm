@@ -1221,6 +1221,39 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertiesOfWhatAnEnumInterfaceIsIntersectedWith' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @property-read string $label
+                     */
+                    interface Magic {
+                        public function __get(string $name): mixed;
+                    }
+
+                    /**
+                     * @param HasLabel&object{foo: int} $l
+                     */
+                    function viaShape(object $l): mixed {
+                        return $l->foo;
+                    }
+
+                    function viaMagic(HasLabel&Magic $l): mixed {
+                        return $l->label;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&HasLabel $l
+                     */
+                    function viaTemplate(object $l): mixed {
+                        return $l->anything;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'allowPropertiesOnIntersectionsWithEnumInterfaces' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1444,6 +1477,19 @@ final class EnumTest extends TestCase
                         return $l->value;
                     }',
                 'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithAnInterfaceWithoutIt' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    interface Labelled {}
+
+                    function viaIntersection(HasLabel&Labelled $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Instance property HasLabel::$value is not defined',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
