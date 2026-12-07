@@ -31,7 +31,6 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -429,19 +428,12 @@ final class TypeTemplateLowerBounds
      */
     public static function join(Codebase $codebase, Union $inferred, Union $lower_bound): Union
     {
-        // a type variable the lower bound stands for (of a class created without type arguments) is compared only by
-        // taking a bound, which these comparisons do not record: the join keeps both
-        if (!array_any(
-            $lower_bound->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
-        )) {
-            if (LowerBoundProof::isContainedBy($codebase, $inferred, $lower_bound)) {
-                return $lower_bound;
-            }
+        if (LowerBoundProof::isContainedBy($codebase, $inferred, $lower_bound)) {
+            return $lower_bound;
+        }
 
-            if (LowerBoundProof::isContainedBy($codebase, $lower_bound, $inferred)) {
-                return $inferred;
-            }
+        if (LowerBoundProof::isContainedBy($codebase, $lower_bound, $inferred)) {
+            return $inferred;
         }
 
         return Type::combineUnionTypes($inferred, $lower_bound, $codebase);

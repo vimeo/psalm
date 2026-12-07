@@ -22,21 +22,19 @@ final class LowerBoundProof
      */
     private static int $depth = 0;
 
+    /**
+     * A comparison that holds only by constraining a type variable (of an object created without type arguments)
+     * proves nothing: the constraint is not recorded
+     */
     public static function isContainedBy(Codebase $codebase, Union $input_type, Union $container_type): bool
     {
         self::$depth++;
+        $result = new TypeComparisonResult();
 
         try {
-            return UnionTypeComparator::isContainedBy(
-                $codebase,
-                $input_type,
-                $container_type,
-                false,
-                false,
-                null,
-                false,
-                false,
-            );
+            return UnionTypeComparator::isContainedBy($codebase, $input_type, $container_type, false, false, $result)
+                && !$result->type_variable_lower_bounds
+                && !$result->type_variable_upper_bounds;
         } finally {
             self::$depth--;
         }

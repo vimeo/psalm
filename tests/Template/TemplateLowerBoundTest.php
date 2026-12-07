@@ -2184,6 +2184,26 @@ final class TemplateLowerBoundTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            // a lower bound contains an argument only when no type variable of the argument has to be constrained
+            'typeVariableInsideArgumentIsNoProof' => [
+                'code' => '<?php
+                    /** @template E */
+                    final class Box {
+                        /** @param E $v */
+                        public function __construct(public mixed $v) {}
+                    }
+                    /**
+                     * @template T super Box<DateTimeImmutable>
+                     * @param T $x
+                     * @return T
+                     */
+                    function keep(mixed $x): mixed { return $x; }
+                    $b = keep(new Box(new stdClass()));
+                    $b->v->format("Y");',
+                'error_message' => 'PossiblyUndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'methodCallbackBelowLowerBound' => [
                 'code' => self::ANIMALS . '
                     final class Each {
