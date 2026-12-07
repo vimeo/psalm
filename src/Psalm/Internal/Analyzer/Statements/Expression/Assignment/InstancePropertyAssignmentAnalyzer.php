@@ -79,11 +79,14 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_map;
 use function array_merge;
 use function array_pop;
+use function array_unique;
 use function array_values;
 use function count;
 use function explode;
+use function implode;
 use function in_array;
 use function reset;
 use function str_ends_with;
@@ -290,7 +293,15 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
+        $name_for_message = null;
+
         if (count($prop_names) > 1) {
+            $name_for_message = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+                ?? implode('|', array_unique(array_map(
+                    static fn(AssignedProperty $property): string => $property->id,
+                    $assigned_properties,
+                )));
+
             $property_type = null;
 
             foreach ($assigned_properties as $assigned_property) {
@@ -314,9 +325,7 @@ final class InstancePropertyAssignmentAnalyzer
             $context,
             $assigned_properties,
             null,
-            count($prop_names) > 1
-                ? ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
-                : null,
+            $name_for_message,
         );
     }
 

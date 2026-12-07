@@ -9289,6 +9289,23 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with declared type \'string\' cannot be assigned type',
             ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAnObjectWithoutAName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public int $i = 0;
+                    }
+
+                    function getA(): A {
+                        return new A();
+                    }
+
+                    /** @param "a"|"i" $n */
+                    function set(string $n): void {
+                        getA()->$n = [];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - A::$a|A::$i with declared type',
+            ],
             'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOnlyPartlyTaken' => [
                 'code' => '<?php
                     final class A {
