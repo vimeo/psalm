@@ -8,6 +8,7 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\ClassConstFetch;
@@ -24,8 +25,10 @@ use PhpParser\Node\Param;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\Node\Stmt\Trait_;
@@ -448,9 +451,12 @@ final class StringStartScanner
             }
         }
 
-        // a parameter holds the items the caller gives it
+        // a parameter holds the items the caller gives it, unless the function first sets it to a literal list
         foreach ($function_like->params as $param) {
-            if ($param->var instanceof Variable && $param->var->name === $name) {
+            if ($param->var instanceof Variable
+                && $param->var->name === $name
+                && !self::isFirstSetToAList($stmts, $body, $name)
+            ) {
                 return null;
             }
         }
@@ -463,6 +469,35 @@ final class StringStartScanner
         }
 
         return $starts === [] ? null : implode(self::START_SEPARATOR, $starts);
+    }
+
+    /**
+     * Whether the first use of the variable is a statement setting it to a literal list
+     *
+     * @param list<Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function isFirstSetToAList(array $stmts, StringStartBody $body, string $name): bool
+    {
+        foreach ($body->variables as $variable) {
+            if ($variable->name !== $name) {
+                continue;
+            }
+
+            foreach ($stmts as $stmt) {
+                if ($stmt instanceof Expression
+                    && $stmt->expr instanceof Assign
+                    && $stmt->expr->var === $variable
+                    && $stmt->expr->expr instanceof Array_
+                ) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
     }
 
     /**
