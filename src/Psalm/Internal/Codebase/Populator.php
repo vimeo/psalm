@@ -147,7 +147,8 @@ final class Populator
         }
 
         // the overridden methods are populated now, whatever the order the classes were populated in
-        $signature_inheritor = new MethodSignatureInheritor(ProjectAnalyzer::getInstance()->getCodebase());
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $signature_inheritor = new MethodSignatureInheritor($codebase);
 
         foreach ($this->populated_storages as $class_storage) {
             $signature_inheritor->inherit($class_storage);
@@ -171,7 +172,7 @@ final class Populator
 
         // only the taint analysis reads the descendants of a class from dependent_classlikes, which otherwise
         // lists the classes extending or implementing it directly
-        if (ProjectAnalyzer::getInstance()->getCodebase()->mayRunTaintAnalysis()) {
+        if ($codebase->mayRunTaintAnalysis()) {
             foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
                 $dependents = $class_storage->dependent_classlikes;
                 $level = $dependents;
