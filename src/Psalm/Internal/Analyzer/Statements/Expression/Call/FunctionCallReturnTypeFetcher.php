@@ -82,6 +82,7 @@ use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_match_all;
+use function preg_quote;
 use function range;
 use function reset;
 use function str_contains;
@@ -90,6 +91,7 @@ use function str_replace;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function trim;
@@ -2445,6 +2447,7 @@ final class FunctionCallReturnTypeFetcher
                     && $second_stmt_type->isSingleStringLiteral()
                 ) {
                     $first_arg_value = $first_stmt_type->getSingleStringLiteral()->value;
+                    $second_arg_value = $second_stmt_type->getSingleStringLiteral()->value;
 
                     $pattern = substr($first_arg_value, 1, -1);
                     if (strlen(trim($pattern)) > 0) {
@@ -2455,13 +2458,19 @@ final class FunctionCallReturnTypeFetcher
                         ) {
                             $pattern = substr($pattern, 2, -1);
 
-                            if (self::simpleExclusion($pattern, $first_arg_value[0])) {
+                            // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
+                            if (self::simpleExclusion($pattern, $first_arg_value[0])
+                                && strspn($second_arg_value, self::SIMPLE_REPLACEMENT_CHARACTERS)
+                                    === strlen($second_arg_value)
+                            ) {
                                 $removed_taints |= TaintKind::INPUT_HTML;
                                 $removed_taints |= TaintKind::INPUT_HAS_QUOTES;
                                 $removed_taints |= TaintKind::INPUT_SQL;
                                 // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
                                 $removed_taints |= PatternCharacters::getTaintsRemoved(
-                                    $first_arg_value[0] . '^[' . $pattern . ']*\\z' . substr($first_arg_value, -1),
+                                    $first_arg_value[0] . '^[' . $pattern
+                                        . preg_quote($second_arg_value, $first_arg_value[0])
+                                        . ']*\\z' . substr($first_arg_value, -1),
                                 ) & TaintKind::INPUT_SQL_UNQUOTED;
                             }
                         }
@@ -3431,6 +3440,12 @@ final class FunctionCallReturnTypeFetcher
             }
         }
     }
+
+    /**
+     * The characters simpleExclusion() lets a negated class keep, which a preg_replace() replacement can also add
+     */
+    private const SIMPLE_REPLACEMENT_CHARACTERS
+        = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-|:#. ()[]' . " \t\n\r\x0B\x0C";
 
     /**
      * @psalm-pure
