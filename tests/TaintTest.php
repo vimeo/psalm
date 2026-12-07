@@ -26534,6 +26534,16 @@ final class TaintTest extends TestCase
                     echo $author;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheItemOfANestedDestructuringUnderAKey' => [
+                'code' => '<?php // --taint-analysis
+                    function getComment(): array {
+                        return ["author" => (string) $_GET["author"], "text" => "safe"];
+                    }
+
+                    ["comment" => ["author" => $author], "ok" => $ok] = ["comment" => getComment(), "ok" => true];
+                    echo $author;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheStringConversionOfAnObjectWhoseToStringReturnsItsTaint' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
