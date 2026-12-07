@@ -3900,6 +3900,8 @@ final class ArrayAssignmentTest extends TestCase
                     function bound(): string { return "min"; }
                     /** @return array<class-string, string> */
                     function labels(): array { return []; }
+                    /** @return \'05\'|\'x\' */
+                    function stringKey(): string { return "x"; }
 
                     $attrs = ["class" => "btn", name() => "x"];
                     $range = ["min" => 0, "max" => 10, bound() => "n/a"];
@@ -3908,6 +3910,7 @@ final class ArrayAssignmentTest extends TestCase
                     $tenRows = [tens() => "first", "second"];
                     $afterAString = [name() => "first", "second"];
                     $labelled = [stdClass::class => 1, ...labels()];
+                    $afterStringsOnly = [stringKey() => "first", "second"];
                 ',
                 'assertions' => [
                     '$attrs===' => "array{class: 'btn'|'x', ...<string, 'x'>}",
@@ -3917,6 +3920,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$tenRows===' => "non-empty-array<int<10, max>, 'first'|'second'>",
                     '$afterAString===' => "non-empty-array<int|string, 'first'|'second'>",
                     '$labelled===' => 'array{stdClass::class: 1|string, ...<class-string, string>}',
+                    '$afterStringsOnly===' => "array{0: 'second', ...<'05'|'x'|0, 'first'>}",
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',

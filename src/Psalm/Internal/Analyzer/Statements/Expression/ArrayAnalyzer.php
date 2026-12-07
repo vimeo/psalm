@@ -906,10 +906,10 @@ final class ArrayAnalyzer
                         Type::getNumericString(),
                         $key_type,
                     ))
+                && ($min_key = self::getMinIntKey($key_type)) !== false
             ) {
                 $array_creation_info->int_offset_known = false;
 
-                $min_key = self::getMinIntKey($key_type);
                 $negative_key_counts = !$array_creation_info->int_key_seen
                     && $codebase->analysis_php_version_id >= 8_00_00;
 
@@ -1050,28 +1050,31 @@ final class ArrayAnalyzer
     }
 
     /**
-     * The least integer a key of type $key_type may be, or null if it has no lower bound
+     * The least integer a key of type $key_type may be, null if it has no lower bound, or false if none of its values
+     * is an integer key (`'05'|'x'` stays a string)
      *
      * @psalm-pure
      */
-    private static function getMinIntKey(Union $key_type): ?int
+    private static function getMinIntKey(Union $key_type): int|false|null
     {
-        $min_key = PHP_INT_MAX;
+        $min_key = false;
 
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt) {
-                $min_key = min($min_key, $atomic_type->value);
+                $int_key = $atomic_type->value;
             } elseif ($atomic_type instanceof TIntRange && $atomic_type->min_bound !== null) {
-                $min_key = min($min_key, $atomic_type->min_bound);
+                $int_key = $atomic_type->min_bound;
             } elseif ($atomic_type instanceof TLiteralString) {
                 $int_key = self::getLiteralArrayKeyInt($atomic_type->value);
 
-                if ($int_key !== false) {
-                    $min_key = min($min_key, $int_key);
+                if ($int_key === false) {
+                    continue;
                 }
             } else {
                 return null;
             }
+
+            $min_key = $min_key === false ? $int_key : min($min_key, $int_key);
         }
 
         return $min_key;
