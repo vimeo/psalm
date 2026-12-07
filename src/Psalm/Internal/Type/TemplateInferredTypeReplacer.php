@@ -14,6 +14,7 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -48,6 +49,7 @@ use function array_filter;
 use function array_merge;
 use function array_shift;
 use function array_values;
+use function count;
 use function str_starts_with;
 use function strtolower;
 
@@ -66,7 +68,11 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Union {
-        $union = self::replaceTypes($union, $template_result, $codebase);
+        $union = self::replaceTypes(
+            self::distributeIntersectedTemplates($union, $template_result, $codebase),
+            $template_result,
+            $codebase,
+        );
 
         if (!$codebase
             || !array_any($union->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TIntersection)
@@ -92,6 +98,87 @@ final class TemplateInferredTypeReplacer
         return $union->getBuilder()
             ->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
             ->freeze();
+    }
+
+    /**
+     * Splits a type intersected with a template inferred as a union into one type per member of the union: `Foo&T`
+     * with `T` inferred as `A|B` is `(Foo&A)|(Foo&B)`, not `Foo&A&B`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function distributeIntersectedTemplates(
+        Union $union,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Union {
+        $types = [];
+        $distributed = false;
+
+        foreach ($union->getAtomicTypes() as $type) {
+            if (($type instanceof TNamedObject
+                    || $type instanceof TTemplateParam
+                    || $type instanceof TIterable
+                    || $type instanceof TObjectWithProperties
+                    || $type instanceof TCallableObject)
+                && $type->extra_types
+            ) {
+                $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
+                $distributed = $distributed || $parts !== [$type];
+                $types = [...$types, ...$parts];
+            } else {
+                $types[] = $type;
+            }
+        }
+
+        return $distributed ? $union->getBuilder()->setTypes($types)->freeze() : $union;
+    }
+
+    /**
+     * @template TType of TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject
+     * @param TType $type
+     * @return non-empty-list<TType>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function getIntersectionsOfInferredTemplates(
+        Atomic $type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $parts = [$type];
+
+        foreach ($type->extra_types as $key => $extra_type) {
+            $lower_bounds = $extra_type instanceof TTemplateParam
+                ? $template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class] ?? null
+                : null;
+
+            if ($lower_bounds === null) {
+                continue;
+            }
+
+            $members = array_filter(
+                TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase)->getAtomicTypes(),
+                static fn(Atomic $member): bool => $member instanceof TNamedObject || $member instanceof TTemplateParam,
+            );
+
+            if (count($members) < 2) {
+                continue;
+            }
+
+            $next_parts = [];
+
+            foreach ($parts as $part) {
+                foreach ($members as $member) {
+                    $extra_types = $part->extra_types;
+                    unset($extra_types[$key]);
+                    $extra_types[$member->getKey()] = $member;
+                    $next_parts[] = $part->setIntersectionTypes($extra_types);
+                }
+            }
+
+            $parts = $next_parts;
+        }
+
+        return $parts;
     }
 
     /**
