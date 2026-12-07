@@ -38,6 +38,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -875,7 +876,7 @@ final class FunctionCallReturnTypeFetcher
                 );
                 $graph->addNode($return_node);
 
-                foreach ($atomic->return_type?->parent_nodes ?? [] as $parent_node) {
+                foreach ($atomic->return_type->parent_nodes ?? [] as $parent_node) {
                     $graph->addPath($parent_node, $return_node, 'callable-return');
                 }
 
@@ -1940,7 +1941,7 @@ final class FunctionCallReturnTypeFetcher
             $sources = $storage->callable_param_argument_sources[$callable_offset] ?? [];
             foreach ($sources as $source_offset => $path_type) {
                 foreach (self::callableArgIndices($params, $args, $source_offset) as $arg_offset) {
-                    foreach ($node_data->getType($args[$arg_offset]->value)?->parent_nodes ?? [] as $parent_node) {
+                    foreach ($node_data->getType($args[$arg_offset]->value)->parent_nodes ?? [] as $parent_node) {
                         $argument_source_nodes[] = [$parent_node, $path_type];
                     }
                 }
@@ -2303,7 +2304,11 @@ final class FunctionCallReturnTypeFetcher
                             if (self::simpleExclusion($pattern, $first_arg_value[0])) {
                                 $removed_taints |= TaintKind::INPUT_HTML;
                                 $removed_taints |= TaintKind::INPUT_HAS_QUOTES;
-                                $removed_taints |= TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED;
+                                $removed_taints |= TaintKind::INPUT_SQL;
+                                // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
+                                $removed_taints |= PatternCharacters::getTaintsRemoved(
+                                    $first_arg_value[0] . '^[' . $pattern . ']*\\z' . substr($first_arg_value, -1),
+                                ) & TaintKind::INPUT_SQL_UNQUOTED;
                             }
                         }
                     }
