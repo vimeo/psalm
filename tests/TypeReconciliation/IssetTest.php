@@ -974,6 +974,92 @@ final class IssetTest extends TestCase
                         return $a["k"];
                     }',
             ],
+            'isTypeCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (is_array($attributes[$key] ?? null)) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+            ],
+            'isTypeCheckOfAnIssetOffsetInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (isset($attributes[$key]) && is_array($attributes[$key])) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'isTypeCheckOfAnIssetVariableInALoopKeepsItsType' => [
+                'code' => '<?php
+                    /** @return non-empty-list<int> */
+                    function getValues(): array {
+                        return [1];
+                    }
+                    foreach (getValues() as $value) {
+                        if (isset($x) && is_array($x)) {
+                            $x[] = $value;
+                        } else {
+                            $x = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'isStringCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getValues(): array {
+                        return [1];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $_) {
+                        if (is_string($attributes[$key] ?? null)) {
+                            $previous = $attributes[$key];
+                            $attributes[$key] = $previous;
+                        } else {
+                            $attributes[$key] = "a";
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, \'a\'>',
+                ],
+            ],
             'isNullCheckOfACoalesceToNullIsNotIsset' => [
                 'code' => '<?php
                     /** @return int|string */

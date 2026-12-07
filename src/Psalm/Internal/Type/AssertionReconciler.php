@@ -432,6 +432,18 @@ final class AssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
+        // what `isset()` finds on the first pass of a loop is what a later iteration puts there: the next pass knows
+        // its type, and the asserted type (`array<array-key, mixed>` for `is_array()`) would widen it
+        if ($inside_loop
+            && !$is_negation
+            && $assertion->getAtomicType() !== null
+            && $existing_var_type->isSingleAtomic()
+            && ($existing_mixed = $existing_var_type->getSingleAtomic()) instanceof TMixed
+            && $existing_mixed->from_loop_isset
+        ) {
+            return $existing_var_type;
+        }
+
         $old_var_type_string = $existing_var_type->getId();
 
         $type_variables = [];
