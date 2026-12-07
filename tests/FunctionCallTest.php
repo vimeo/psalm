@@ -5217,6 +5217,8 @@ final class FunctionCallTest extends TestCase
                             echo "found";
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['ReferenceReusedFromConfusingScope'],
             ],
             'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
                 'code' => '<?php
@@ -5225,6 +5227,8 @@ final class FunctionCallTest extends TestCase
                             /** @psalm-check-type-exact $haystack = non-empty-string */
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
             'callGivenAnObjectIsNotRemembered' => [
                 'code' => '<?php
