@@ -861,6 +861,51 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeOfANonFinalClassIsTheExactClass' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    function f(A $x): void {
+                        if (get_debug_type($x) === A::class) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function g(A|int $x): void {
+                        if (get_debug_type($x) !== A::class) {
+                            /** @psalm-check-type-exact $x = A|int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class numeric {
+                        public function foo(): void {}
+                    }
+
+                    final class scalar {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|numeric $x, int|scalar $y): void {
+                        if (get_debug_type($x) === "numeric") {
+                            $x->foo();
+                        }
+
+                        if (is_object($y) && get_class($y) === scalar::class) {
+                            $y->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getDebugTypeComparedWithSelfParentStaticClass' => [
                 'code' => '<?php
                     class Base {}

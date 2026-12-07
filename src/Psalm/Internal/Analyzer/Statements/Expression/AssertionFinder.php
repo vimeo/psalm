@@ -3722,13 +3722,12 @@ final class AssertionFinder
                 return [];
             }
 
-            $assertion = new IsType($atomic);
+            // the class get_debug_type() returns is the exact one, not a parent of it
+            $assertion = $atomic instanceof TNamedObject ? new IsClassEqual($atomic->value) : new IsType($atomic);
         }
 
         if ($var_name === null) {
-            // the class get_debug_type() returns is the exact one, which a type check of a subclass doesn't tell
             if ($assertion instanceof IsType
-                && !$assertion->type instanceof TNamedObject
                 && $source instanceof StatementsAnalyzer
                 && ($argument_type = $source->node_data->getType($argument))
             ) {
