@@ -37,6 +37,7 @@ use Psalm\StatementsSource;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -155,6 +156,12 @@ final class ArithmeticOpAnalyzer
             if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
                 $right_type_parts = self::expandDisjointShapes($right_type_parts);
                 $left_type_parts = self::expandDisjointShapes($left_type_parts);
+            }
+
+            // a bitwise operation on two strings gives a string, on an int and a numeric string an int
+            if (self::isBitwiseOperator($parent)) {
+                $right_type_parts = self::expandArrayKeys($right_type_parts);
+                $left_type_parts = self::expandArrayKeys($left_type_parts);
             }
 
             if ($context !== null
@@ -283,6 +290,37 @@ final class ArithmeticOpAnalyzer
         }
 
         return $parts;
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function expandArrayKeys(array $parts): array
+    {
+        $expanded_parts = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TArrayKey) {
+                $expanded_parts[] = new TInt();
+                $expanded_parts[] = new TString();
+            } else {
+                $expanded_parts[] = $part;
+            }
+        }
+
+        return $expanded_parts;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isBitwiseOperator(PhpParser\Node $operation): bool
+    {
+        return $operation instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $operation instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $operation instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor;
     }
 
     /**
@@ -500,6 +538,19 @@ final class ArithmeticOpAnalyzer
 
         if ($left_type_part instanceof TFalse || $right_type_part instanceof TFalse) {
             // null case is handled above
+            return null;
+        }
+
+        // a bitwise operation on two strings works on their bytes
+        if ($left_type_part instanceof TString
+            && $right_type_part instanceof TString
+            && self::isBitwiseOperator($parent)
+        ) {
+            $result_type = Type::combineUnionTypes(Type::getString(), $result_type);
+
+            $has_valid_left_operand = true;
+            $has_valid_right_operand = true;
+
             return null;
         }
 

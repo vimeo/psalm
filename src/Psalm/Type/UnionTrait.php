@@ -922,14 +922,13 @@ trait UnionTrait
      */
     public function hasString(): bool
     {
-        return isset($this->types['string'])
-            || isset($this->types['class-string'])
-            || isset($this->types['trait-string'])
-            || isset($this->types['numeric-string'])
-            || isset($this->types['callable-string'])
-            || isset($this->types['array-key'])
-            || $this->literal_string_types
-            || $this->typed_class_strings;
+        foreach ($this->types as $type) {
+            if ($type instanceof TString || $type instanceof TArrayKey) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

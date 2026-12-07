@@ -2432,6 +2432,70 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'bitwiseOperationOfValuesThatMayBeIntsOrStringsMayGiveEither' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int|string */
+                    function intOrString() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    /** @return array-key */
+                    function arrayKey() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    $a = intOrString();
+                    $b = intOrString();
+                    $and = $a & $b;
+                    $or = $a | $b;
+                    $xor = $a ^ $b;
+                    $keys = arrayKey() & arrayKey();
+                    $assigned = intOrString();
+                    $assigned |= intOrString();
+                    $strings = (string) $a & (string) $b;
+                    PHP,
+                'assertions' => [
+                    '$and===' => 'int|string',
+                    '$or===' => 'int|string',
+                    '$xor===' => 'int|string',
+                    '$keys===' => 'int|string',
+                    '$assigned===' => 'int|string',
+                    '$strings===' => 'string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
+            'bitwiseOperationOnStringsOfAnyKindGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-decimal-int-string $a
+                     * @param non-decimal-int-string $b
+                     * @param interface-string $i
+                     * @param enum-string $e
+                     * @return list<string>
+                     */
+                    function f(int $id, string $mask, string $a, string $b, string $i, string $e): array {
+                        return [(string) $id | $mask, $a | $b, $i ^ $mask, $e & $mask];
+                    }
+                    PHP,
+            ],
+            'incrementOfANonDecimalIntStringIsAStringIncrement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return non-decimal-int-string */
+                    function column() {
+                        return "A";
+                    }
+
+                    $a = column();
+                    $a++;
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['StringIncrement'],
+            ],
             'bitwiseOperationsOfNonNumbersGiveIntsOrStrings' => [
                 'code' => <<<'PHP'
                     <?php
