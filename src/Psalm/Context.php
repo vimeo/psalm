@@ -2117,6 +2117,7 @@ final class Context
             return;
         }
 
+        // an id that only uses a property of the object, like `$a[$this->p]`, changes with it too
         $property_prefix = $object_var_id === null ? null : $object_var_id . '->';
 
         $vars_to_remove = [];
@@ -2127,7 +2128,7 @@ final class Context
                 && (($forget_properties
                         && ($property_prefix === null
                             ? str_contains($var_id, '->')
-                            : str_starts_with($var_id, $property_prefix)))
+                            : str_contains($var_id, $property_prefix)))
                     || ($forget_statics && (str_contains($var_id, '::') || self::isInSuperGlobal($var_id))))
                 && (!$methods_only || strpos($var_id, '()'))
             ) {
@@ -2162,7 +2163,7 @@ final class Context
                     && (($forget_properties
                             && ($property_prefix === null
                                 ? str_contains($key, '->')
-                                : str_starts_with($key, $property_prefix)))
+                                : str_contains($key, $property_prefix)))
                         || ($forget_statics && (str_contains($key, '::') || self::isInSuperGlobal($key))))
                     && (!$methods_only || strpos($key, '()'))
                 ) {
