@@ -1234,6 +1234,33 @@ final class ForTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'postExpressionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetBeforeTheLastContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
+                            continue;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
         ];
     }
 }
