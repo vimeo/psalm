@@ -5899,7 +5899,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $i = array_unique($objects, (int) $mixed[0]);
                     $j = array_unique($objects, ...[SORT_REGULAR]);',
                 'assertions' => [
-                    '$a===' => 'array{0?: string, ...<int<0, max>, string>}',
+                    '$a===' => 'array<int<0, max>, string>',
                 ],
                 'ignored_issues' => ['DeprecatedConstant', 'MixedArgumentTypeCoercion', 'MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.0',
