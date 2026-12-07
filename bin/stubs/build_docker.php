@@ -26,6 +26,7 @@ use Composer\Semver\VersionParser;
  *   php build_docker.php --phpstorm-stubs         print the locked phpstorm-stubs commit
  *   php build_docker.php --stale                  print the versions whose reflected callmaps don't match the lock (JSON)
  *   php build_docker.php --stale-plain            the same, space separated
+ *   php build_docker.php --check [<version>...]  fail on stale callmaps, allowing missing stamps only for listed versions
  *   php build_docker.php --record <version>...    stamp the reflected callmaps of versions as matching the lock
  *   php build_docker.php --lock-part [<version>]  print the installer, phpstorm-stubs and version entries of the lock (JSON)
  *   php build_docker.php --merge-lock <dir>       merge the JSON lock parts in a directory into the lock
@@ -252,6 +253,7 @@ const SOURCES = [
 const PECL_SINCE = [
     'imap' => '8.4',
     'pspell' => '8.4',
+    'oci8' => '8.4',
 ];
 
 const INSTALLER_REPOSITORY = 'mlocati/docker-php-extension-installer';
@@ -881,13 +883,17 @@ function normalizedHash(string $path): string
     return hash('sha256', str_replace("\r\n", "\n", $contents));
 }
 
-/** @return list<string> the versions whose reflected callmaps weren't generated from the locked inputs */
-function staleVersions(array $lock): array
+/**
+ * @param list<string> $allowUnrecorded Versions allowed to have no stamp during the initial rollout.
+ * @return list<string> the versions whose reflected callmaps weren't generated from the locked inputs
+ */
+function staleVersions(array $lock, array $allowUnrecorded = []): array
 {
     $stamps = loadPhpData(CALLMAP_INPUTS);
     return array_values(array_filter(
         VERSIONS,
-        static fn(string $version): bool => ($stamps[$version] ?? null) !== (stamp($version, $lock) ?? false),
+        static fn(string $version): bool => (!in_array($version, $allowUnrecorded, true) || array_key_exists($version, $stamps))
+            && ($stamps[$version] ?? null) !== (stamp($version, $lock) ?? false),
     ));
 }
 
@@ -1181,6 +1187,19 @@ if ($arg === '--stale') {
 
 if ($arg === '--stale-plain') {
     echo implode(' ', staleVersions(loadLock())) . PHP_EOL;
+    exit(0);
+}
+
+if ($arg === '--check') {
+    $allowUnrecorded = array_map(
+        static fn(string $version): string => supportedVersion($version, '--check [<version>...]'),
+        array_slice($args, 1),
+    );
+    $stale = staleVersions(loadLock(), $allowUnrecorded);
+    if ($stale !== []) {
+        fail('The reflected callmaps of PHP ' . implode(' ', $stale)
+            . ' do not match bin/stubs/image_lock.php. Run the "Build docker image for stubs" workflow to regenerate them.');
+    }
     exit(0);
 }
 

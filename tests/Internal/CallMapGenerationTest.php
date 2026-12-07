@@ -28,6 +28,7 @@ use function substr_count;
 use function sys_get_temp_dir;
 use function trim;
 use function uniqid;
+use function var_export;
 
 use const FILE_APPEND;
 use const PHP_BINARY;
@@ -193,6 +194,7 @@ final class CallMapGenerationTest extends TestCase
     {
         $directory = self::createRepositoryCopy();
         $repository = $directory . '/repository with spaces';
+        $stamps = $repository . '/dictionaries/autogen/CallMapInputs.php';
 
         try {
             $process = self::generate(
@@ -229,6 +231,16 @@ final class CallMapGenerationTest extends TestCase
 
             file_put_contents($repository . '/dictionaries/autogen/CallMap_83.php', "\n", FILE_APPEND);
             self::assertSame('8.3', self::staleVersions($repository));
+            $check = self::buildDocker($repository, '--check', '8.3');
+            self::assertSame(1, $check->getExitCode());
+            self::assertStringContainsString('The reflected callmaps of PHP 8.3 do not match', $check->getErrorOutput());
+
+            $data = require $stamps;
+            unset($data['8.3']);
+            file_put_contents($stamps, '<?php return ' . var_export($data, true) . ';');
+            self::assertSame('8.3', self::staleVersions($repository));
+            self::assertSame(1, self::buildDocker($repository, '--check')->getExitCode());
+            self::assertSame(0, self::buildDocker($repository, '--check', '8.3')->getExitCode());
         } finally {
             (new Filesystem())->remove($directory);
         }
@@ -274,6 +286,7 @@ final class CallMapGenerationTest extends TestCase
             register_shutdown_function(static function (): void {
                 echo json_encode([
                     'bundled imap' => isset(lockedExtensions('8.3')['imap']),
+                    'bundled oci8' => isset(lockedExtensions('8.3')['oci8']),
                     'released imap' => isset(lockedExtensions('8.4')['imap']),
                     'pinned commit' => specMatches('8.6', 'igbinary', 'git@$commit:3.2.17'),
                     'moved commit' => specMatches('8.6', 'igbinary', 'git@' . str_repeat('c', 40) . ':3.2.17'),
@@ -293,6 +306,7 @@ final class CallMapGenerationTest extends TestCase
         self::assertSame(
             [
                 'bundled imap' => false,
+                'bundled oci8' => false,
                 'released imap' => true,
                 'pinned commit' => true,
                 'moved commit' => false,
