@@ -6801,6 +6801,34 @@ final class TypeAlgebraTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'offsetAssignedBeforeATryIsForgottenInItsCatchWhenTheTryCallsAMethodWritingIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, string|null> */
+                        public array $a = [];
+
+                        public function f(): void {
+                            $this->a["k"] = "a";
+
+                            try {
+                                $this->reset();
+                            } catch (Exception $e) {
+                                echo strlen($this->a["k"]);
+                            }
+                        }
+
+                        public function reset(): void {
+                            $this->a["k"] = null;
+
+                            if (rand(0, 1)) {
+                                throw new Exception();
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assignedAlwaysTrueCallKeepsItsClauses' => [
                 'code' => <<<'PHP'
                     <?php
