@@ -510,6 +510,83 @@ final class ClassTemplateExtendsTest extends TestCase
                     '$b===' => 'Arrayable<string, string>&SwappedImpl<string>',
                 ],
             ],
+            'classAssertedOfAGenericParentKeepsItsTemplateBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Base {}
+
+                    /**
+                     * @template V of int
+                     * @implements Base<V>
+                     */
+                    final class IntBase implements Base {}
+
+                    /** @return Base<string> */
+                    function strings(): Base {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Base<int> */
+                    function ints(): Base {
+                        throw new RuntimeException();
+                    }
+
+                    $a = strings();
+                    assert($a instanceof IntBase);
+                    $b = ints();
+                    assert($b instanceof IntBase);',
+                'assertions' => [
+                    '$a===' => 'Base<string>&IntBase<int>',
+                    '$b===' => 'IntBase<int>',
+                ],
+            ],
+            'classAssertedInAGenericClassTakesItsTemplatesAsTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     */
+                    abstract class Middle implements Arrayable {
+                        /**
+                         * @param Arrayable<TKey, TValue> $other
+                         * @return TValue
+                         */
+                        public function firstOf(Arrayable $other): mixed {
+                            assert($other instanceof Leaf);
+
+                            return $other->first();
+                        }
+
+                        /** @return TValue */
+                        public function ownFirst(): mixed {
+                            assert($this instanceof Leaf);
+
+                            return $this->first();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Middle<TKey, TValue>
+                     */
+                    final class Leaf extends Middle {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classAssertedOfAUnionOfGenericTypesKeepsTheirTypeArguments' => [
                 'code' => '<?php
                     /**

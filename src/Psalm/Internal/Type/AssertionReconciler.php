@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -1790,13 +1791,15 @@ final class AssertionReconciler extends Reconciler
 
                 // a grandparent's arguments are those of the class in between (`Arrayable<TKey, TValue>` of an
                 // `Enumerable` the child implements): follow them down to the child's templates
-                while ($extended_atomic instanceof TTemplateParam
-                    && $extended_atomic->defining_class !== $child_storage->name
-                    && ($next_type = $child_storage->template_extended_params[$extended_atomic->defining_class]
-                        [$extended_atomic->param_name] ?? null) !== null
-                    && $next_type->isSingleAtomic()
-                ) {
-                    $extended_atomic = $next_type->getSingleAtomic();
+                if ($extended_atomic instanceof TTemplateParam) {
+                    $child_atomics = Methods::getExtendedTemplatedTypes(
+                        $extended_atomic,
+                        $child_storage->template_extended_params,
+                    );
+
+                    if (count($child_atomics) === 1) {
+                        $extended_atomic = $child_atomics[0];
+                    }
                 }
 
                 if ($extended_atomic instanceof TTemplateParam
@@ -1809,6 +1812,9 @@ final class AssertionReconciler extends Reconciler
 
                     if ($projection?->isUnknown()) {
                         $projections[count($type_params)] = $projection;
+                    } elseif (!UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))) {
+                        // an argument outside the child's bound: no such child has it
+                        return $child;
                     }
 
                     break;
@@ -2850,6 +2856,14 @@ final class AssertionReconciler extends Reconciler
             // to a `Child` that `@extends Pair<int, T>` is a `Child<*>`, not one of the template's bound
             if ($type_1_atomic->hasUnknownArgument()) {
                 return self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic, true);
+            }
+
+            // a `Child` that `@extends Pair<K, V>` is contained by a `Pair<K, V>` of the templates of a class it is
+            // narrowed in, and keeps them
+            $inferred = self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic);
+
+            if ($inferred instanceof TGenericObject) {
+                return $inferred;
             }
         }
 
