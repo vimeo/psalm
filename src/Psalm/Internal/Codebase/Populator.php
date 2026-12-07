@@ -169,7 +169,7 @@ final class Populator
             $this->populateFileStorage($file_storage);
         }
 
-        $this->type_template_lower_bounds->expand();
+        $this->type_template_lower_bounds->rebuild();
 
         Perf\Collector::step('populate.dependents');
 

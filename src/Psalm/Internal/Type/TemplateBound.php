@@ -83,8 +83,8 @@ final class TemplateBound
     public bool $from_constraint_fallback = false;
 
     /**
-     * True for the constraint fallback that is the default of a template the call did not infer: unlike another
-     * fallback, a type the template may take, as it contains the template's lower bound
+     * True for the constraint fallback that is the default of a template the call did not infer. Unlike another
+     * fallback, the template may take this type: a default contains the template's lower bound.
      */
     public bool $from_default = false;
 

@@ -233,7 +233,8 @@ abstract class TypeMismatchReporter
     }
 
     /**
-     * Whether a template the expected type is takes the value whatever it stands for (its lower bound has it)
+     * Whether the expected type is a template whose lower bound contains the value, so it takes the value whatever
+     * type it stands for
      */
     private function templateAccepts(TNull|TFalse $value): bool
     {

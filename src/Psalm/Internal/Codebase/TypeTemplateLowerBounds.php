@@ -46,11 +46,11 @@ use function str_starts_with;
 use function strtolower;
 
 /**
- * The lower bounds of the type templates (`@template T super Cat`) of the codebase, by what a template is identified
- * by in its types (`TTemplateParam::$defining_class`, `fn-…` for a function-like, and its name): a comparison meeting
- * a template finds its lower bound wherever the template was declared. The storages hold the lower bounds as declared
- * (by the declaration that wins, a stub over the code it overrides); this index holds them expanded in the scope of
- * their declaration, without the invalid ones, rebuilt each time the codebase is populated.
+ * The lower bounds of the type templates (`@template T super Cat`) of the codebase, keyed by
+ * `TTemplateParam::$defining_class` (`fn-…` for a function-like) and the template name, so a comparison that meets a
+ * template finds its lower bound wherever the template was declared. The storages hold the lower bounds as declared,
+ * by the declaration that wins (a stub over the code it overrides). This index holds them expanded in the scope of
+ * their declaration, without the invalid ones, and is rebuilt each time the codebase is populated.
  *
  * @internal
  */
@@ -78,10 +78,10 @@ final class TypeTemplateLowerBounds
     }
 
     /**
-     * Parses the lower bounds of a declaration's templates, with the issues dropping the unusable ones: empty, invalid,
-     * or naming a template of the declaration itself (`T super U`, `T super T`), which is not supported, nor is a lower
-     * bound of a template whose upper bound names one. A lower bound may name the templates of the scope (a method's
-     * class).
+     * Parses the lower bounds of a declaration's templates, and returns an issue for each one it drops: an empty or
+     * invalid one, or one naming a template of the same declaration (`T super U`, `T super T`), which is not
+     * supported. A template whose upper bound names a template of the same declaration can't have a lower bound
+     * either. A lower bound may name the templates of the scope (a method's class).
      *
      * @param array<string, array{type: string, line_number: int}> $entries
      * @param array<string, non-empty-array<string, Union>> $template_types the templates of the declaration
@@ -158,11 +158,11 @@ final class TypeTemplateLowerBounds
     }
 
     /**
-     * Rebuilds the index from the storages, now that the codebase is populated (again, as what the lower bounds name
-     * may have changed): expands each lower bound in the scope of its declaration, then leaves out the invalid ones,
-     * with the issue to report for each
+     * Rebuilds the index from the storages once the codebase is populated, again after each population as what the
+     * lower bounds name may have changed. Each lower bound is expanded in the scope of its declaration; an invalid one
+     * is left out, and its issue kept for the analysis to report.
      */
-    public function expand(): void
+    public function rebuild(): void
     {
         $this->bounds = [];
         $this->issues = [];
@@ -444,9 +444,9 @@ final class TypeTemplateLowerBounds
     }
 
     /**
-     * A type restricting a template from above must contain its lower bound. A type variable it is (of a `Box`
-     * created without type arguments) gets the lower bound as one more of its lower bounds, as a value the callee may
-     * write to it.
+     * A type restricting a template from above must contain its lower bound. If the upper bound is a type variable (a
+     * `Box` created without type arguments), the lower bound is added to its lower bounds: the callee may write such a
+     * value to it.
      */
     private static function checkUpperBound(
         StatementsAnalyzer $statements_analyzer,
@@ -493,10 +493,10 @@ final class TypeTemplateLowerBounds
     }
 
     /**
-     * The issue of an invalid lower bound, if it is: a class it is is undefined (in a trait, `self`, `static` and
-     * `parent` are the class using it), it names a template of the class of its method the position does not allow,
-     * it is outside the upper bound, or outside the default. The top level of the lower bound of a method template is
-     * a covariant position, and a template nested in it must be invariant (its position is not worked out).
+     * Returns the issue for an invalid lower bound, or null. A lower bound is invalid if it names an undefined class
+     * (in a trait, `self`, `static` and `parent` stand for the class using it), if it names a class template at a
+     * position its variance forbids, or if it is not within the upper bound or the default. The top level of the
+     * lower bound of a method template is a covariant position; a class template nested deeper must be invariant.
      */
     private function getIssue(
         Union $lower_bound,

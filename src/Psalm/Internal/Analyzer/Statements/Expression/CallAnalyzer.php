@@ -2449,9 +2449,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * What the call infers for the templates of the function-like called that have a lower bound, by
-     * {@see TypeTemplateLowerBounds::infer()}: the templates of a class are bound by the object, not inferred by a call
-     * of its method
+     * Infers the templates of the called function-like that have a lower bound, with
+     * {@see TypeTemplateLowerBounds::infer()}. The templates of a class are not inferred here: the object binds them.
      */
     private static function inferTemplatesWithLowerBounds(
         StatementsAnalyzer $statements_analyzer,
