@@ -55,6 +55,33 @@ final class TypeCoverageTest extends TestCase
                     }
                     function f(A $o, string $n): void { $o->$n; }',
             ],
+            'foreachOverIteratorAggregate' => [
+                '<?php
+                    /** @implements IteratorAggregate<int, int> */
+                    final class Agg implements IteratorAggregate {
+                        public function getIterator(): Iterator { return new ArrayIterator([1]); }
+                    }
+                    function f(Agg $a): void { foreach ($a as $_v) {} }',
+            ],
+            'flowProxyCall' => [
+                '<?php
+                    function identity(string $value): string { return $value; }
+
+                    /** @psalm-flow proxy identity($value) -> return */
+                    function proxy(string $value): string { return ""; }
+
+                    function f(string $s): string { return proxy($s); }',
+            ],
+            'userWrittenMixedIsKept' => [
+                '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        /** @psalm-suppress MixedAssignment */
+                        $_x = $m;
+                        array_map(\strtolower(...), ["A"]);
+                    }',
+                1,
+            ],
             'callableArrayCall' => [
                 '<?php
                     class C {

@@ -1438,7 +1438,16 @@ final class FunctionCallReturnTypeFetcher
                 $fake_call->setAttributes($attributes);
             }
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context) === false) {
+            // the arguments were counted already
+            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+
+            if ($analyzed === false) {
                 continue;
             }
 

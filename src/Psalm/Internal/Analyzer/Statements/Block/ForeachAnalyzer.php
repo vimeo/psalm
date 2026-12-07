@@ -1352,7 +1352,14 @@ final class ForeachAnalyzer
                 new Union([$atomic_type], ['parent_nodes' => $aggregate_type->parent_nodes]),
             );
 
+            // the aggregate was counted already
+            $analyzer = $codebase->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             $iterator_type = self::getFakeMethodCallType($statements_analyzer, $aggregate, $context, 'getIterator');
+
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
             if ($iterator_type === null) {
                 continue;
