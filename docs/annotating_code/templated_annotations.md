@@ -305,7 +305,7 @@ function f(Repository $users): void {
 
 Psalm uses the default where the type argument is left out:
 
-* in a generic type that gives only the first type arguments, such as `Result<string>` in a `@param`, `@return`, `@var` or property type;
+* in a class name written without type arguments, such as `Result` in a parameter, return, `@var` or property type, when a value is read from it, and in a generic type that gives only the first type arguments, such as `Result<string>`;
 * in `@extends`, `@implements` and `@use` that leave out trailing templates;
 * in a class that extends, implements or uses a templated one without that tag. A template without a default gets its constraint there, and Psalm reports [MissingTemplateParam](../running_psalm/issues/MissingTemplateParam.md);
 * in `new`, for a template that the constructor arguments don't infer;
@@ -334,19 +334,40 @@ final class IntResult extends Result {}
 final class EmptyResult extends Result {}
 
 /** @param Result<string> $partial */
-function f(Result $partial, IntResult $int, EmptyResult $empty, Result $bare): void {
+function f(Result $partial, IntResult $int, EmptyResult $empty, Result $bare, object $object): void {
     $partial->error; // RuntimeException|null
     $int->error; // RuntimeException|null
     $empty->value; // null
     $empty->error; // RuntimeException|null
-    $bare->error; // Throwable|null
+    $bare->error; // RuntimeException|null
+
+    if ($object instanceof Result) {
+        $object->error; // Throwable|null
+    }
 }
 
 $result = new Result(); // Result<null, RuntimeException>
 $result = new Result(null, new LogicException()); // Result<null, LogicException>
 ```
 
-A class name without type arguments does not use the defaults (PHPStan uses them there). `Result` alone stands for [its constraints](#template-constraints), so `$bare->error` is `Throwable|null`.
+A class name without type arguments accepts the same values as without defaults: a parameter, return or property written `Result` accepts what [its constraints](#template-constraints) accept. Psalm then reads the defaults from it, even if the value has other type arguments. A check of the class (`instanceof Result`, `is_a()`, `@psalm-assert Result`) says nothing of the type arguments, so the narrowed type stands for the constraints.
+
+```php
+<?php
+/**
+ * @template-covariant T of int|string = string
+ */
+final class Box {
+    /** @param T $value */
+    public function __construct(public readonly int|string $value) {}
+}
+
+function read(Box $box): void {
+    $box->value; // string
+}
+
+read(new Box(42)); // no issue, but read() gets an int
+```
 
 For an invariant or covariant template, `new` does not use the default if a public method parameter or a public writable property takes the template. The class must declare that method or property itself: inherited, trait, `@method` and `@property` members don't count. Later code in the function can still fix such a template (see [Type variables](type_variables.md)). If no code does, the template stands for its constraint. `new` never leaves a [contravariant](#template-contravariance) template to later code.
 
