@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -107,6 +108,33 @@ final class NativeSymbolAvailabilityTest extends TestCase
     {
         yield 'imageavif' => ['imageavif'];
         yield 'clamp' => ['clamp'];
+    }
+
+    /**
+     * opcache, which the callmaps only list from PHP 7.2 on, is still dated for the functions later versions add.
+     * Psalm knows such a function only through a runtime that has it.
+     */
+    public function testOpcacheFunctionBelowItsVersion(): void
+    {
+        if (!function_exists('opcache_jit_blacklist')) {
+            $this->markTestSkipped('opcache_jit_blacklist() needs opcache on PHP 8.4 or later');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                opcache_jit_blacklist(function (): void {});
+            ',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'Function opcache_jit_blacklist is not defined for the analysed PHP version 8.3 (it was introduced in PHP 8.4',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     /**
@@ -1262,16 +1290,6 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'error_message' => 'ImmutableDependency',
             'error_levels' => [],
             'php_version' => '8.6',
-        ];
-
-        yield 'opcacheFunctionBelowItsVersion' => [
-            'code' => '<?php
-                opcache_jit_blacklist(function (): void {});
-            ',
-            'error_message' => 'Function opcache_jit_blacklist is not defined for the analysed PHP version 8.3'
-                . ' (it was introduced in PHP 8.4',
-            'error_levels' => [],
-            'php_version' => '8.3',
         ];
 
         yield 'stubbedMethodBelowItsVersion' => [

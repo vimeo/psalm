@@ -25,6 +25,7 @@ use function is_array;
 use function is_int;
 use function json_encode;
 use function ksort;
+use function preg_match;
 use function str_contains;
 use function strncmp;
 use function strtolower;
