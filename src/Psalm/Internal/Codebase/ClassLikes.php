@@ -3168,6 +3168,7 @@ final class ClassLikes
      * @param array<T, bool> $into
      * @param-out array<T, bool> $into
      * @param array<T, bool> $new
+     * @psalm-capabilities write-refs
      */
     private static function mergeThreadData(array &$into, array $new): void
     {
@@ -3183,6 +3184,7 @@ final class ClassLikes
      * @param array<T, int-mask-of<self::KIND_*>> $into
      * @param-out array<T, int-mask-of<self::KIND_*>> $into
      * @param array<T, int-mask-of<self::KIND_*>> $new
+     * @psalm-capabilities write-refs
      */
     private static function mergeKinds(array &$into, array $new): void
     {
