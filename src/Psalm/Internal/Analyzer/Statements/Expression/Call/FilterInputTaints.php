@@ -746,7 +746,7 @@ final class FilterInputTaints
         return FunctionCallReturnTypeFetcher::getConditionallyRemovedTaints(
             $codebase,
             $storage,
-            ConditionalTaintSinks::getTemplateResult($storage, $types_by_param),
+            ConditionalTaintSinks::getTemplateResult($codebase, $storage, $types_by_param),
         );
     }
 

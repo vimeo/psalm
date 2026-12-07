@@ -2666,19 +2666,9 @@ final class ClassLikes
                                 continue;
                             }
 
-                            if ($method_storage->params[$offset]->default_type) {
-                                if ($method_storage->params[$offset]->default_type instanceof Union) {
-                                    $default_type = $method_storage->params[$offset]->default_type;
-                                } else {
-                                    $default_type_atomic = ConstantTypeResolver::resolve(
-                                        $codebase->classlikes,
-                                        $method_storage->params[$offset]->default_type,
-                                        null,
-                                    );
+                            $default_type = $method_storage->params[$offset]->getDefaultType($codebase);
 
-                                    $default_type = new Union([$default_type_atomic]);
-                                }
-
+                            if ($default_type) {
                                 $possible_type = Type::combineUnionTypes(
                                     $possible_type,
                                     $default_type,
@@ -3229,24 +3219,31 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                $resolved_from_calculation = false;
-                $resolved_atomic = ConstantTypeResolver::resolve(
-                    $this,
+                $codebase = $statements_analyzer?->getCodebase() ?? ProjectAnalyzer::getInstance()->getCodebase();
+                $inferred_type = ConstantTypeResolver::resolveToUnion(
+                    $codebase,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                    $resolved_from_calculation,
                 );
+
+                // the storage is cached for its own contents, so what is read from other files is not kept in it
+                if ($codebase->scanner->is_scanning) {
+                    $scanned_type = $late_static_binding
+                        ? ($constant_storage->type?->from_docblock
+                            ? $constant_storage->type
+                            : $constant_storage->signature_type ?? $inferred_type)
+                        : $inferred_type;
+                    $new_atomic_types[] = $scanned_type->getAtomicTypes();
+                    $from_calculation = $from_calculation || $scanned_type->from_calculation;
+                    continue;
+                }
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union(
-                    [$resolved_atomic],
-                    ['from_calculation' => $resolved_from_calculation],
-                );
-
+                $constant_storage->inferred_type = $inferred_type;
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
                     /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                    $constant_storage->type = $constant_storage->inferred_type;
+                    $constant_storage->type = $inferred_type;
                 }
             }
 
