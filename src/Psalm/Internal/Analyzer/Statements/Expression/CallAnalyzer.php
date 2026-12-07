@@ -2460,26 +2460,30 @@ abstract class CallAnalyzer
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($codebase->type_template_lower_bounds->isEmpty()) {
+        if ($codebase->type_template_lower_bounds->isEmpty() && $template_result->type_lower_bounds === []) {
             return;
         }
 
         foreach ($template_result->template_types as $template_name => $type_map) {
             foreach ($type_map as $defining_id => $_) {
-                $lower_bound = str_starts_with($defining_id, 'fn-')
-                    ? $codebase->type_template_lower_bounds->get($defining_id, $template_name)
-                    : null;
+                $lower_bound = TypeTemplateLowerBounds::getLowerBound(
+                    $codebase,
+                    $template_result,
+                    $defining_id,
+                    $template_name,
+                );
 
                 if ($lower_bound === null) {
                     continue;
                 }
 
                 $lower_bound = TypeTemplateLowerBounds::resolveFor($codebase, $lower_bound, $function_id);
+                $upper_bound = $template_result->upper_bounds[$template_name][$defining_id] ?? null;
                 $type = TypeTemplateLowerBounds::infer(
                     $statements_analyzer,
                     TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase),
                     $template_result->lower_bounds[$template_name][$defining_id] ?? [],
-                    [],
+                    $upper_bound === null ? [] : [$upper_bound],
                     false,
                     $template_name,
                     $code_location,

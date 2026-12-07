@@ -2614,10 +2614,18 @@ final class ArgumentsAnalyzer
                         $context->calling_method_id ?: $context->calling_function_id,
                     );
 
-                    if ($template_result->lower_bounds) {
+                    // what the call infers for a template with a lower bound, as for the out type
+                    $joined_template_result = TypeTemplateLowerBounds::withLowerBounds(
+                        $codebase,
+                        $template_result,
+                        $method_id,
+                        true,
+                    );
+
+                    if ($joined_template_result->lower_bounds) {
                         $original_by_ref_type = TemplateInferredTypeReplacer::replace(
                             $original_by_ref_type,
-                            $template_result,
+                            $joined_template_result,
                             $codebase,
                         );
 
@@ -2639,10 +2647,17 @@ final class ArgumentsAnalyzer
                         $context->calling_method_id ?: $context->calling_function_id,
                     );
 
-                    if ($template_result->lower_bounds) {
+                    $joined_template_result = TypeTemplateLowerBounds::withLowerBounds(
+                        $codebase,
+                        $template_result,
+                        $method_id,
+                        true,
+                    );
+
+                    if ($joined_template_result->lower_bounds) {
                         $original_by_ref_out_type = TemplateInferredTypeReplacer::replace(
                             $original_by_ref_out_type,
-                            TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result, $method_id),
+                            $joined_template_result,
                             $codebase,
                         );
 

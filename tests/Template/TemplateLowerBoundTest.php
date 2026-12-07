@@ -1309,7 +1309,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             // the call of a first-class callable binds no default: a template it gives nothing is its lower bound
-            'firstClassCallableIsTheLowerBoundNotTheDefault' => [
+            'firstClassCallableTakesTheDefaultAsACallDoes' => [
                 'code' => self::ANIMALS . '
                     /**
                      * @template T super Cat = Animal
@@ -1327,8 +1327,8 @@ final class TemplateLowerBoundTest extends TestCase
                     $h = optional(...);
                     $y = $h(null);',
                 'assertions' => [
-                    '$x===' => 'list<Cat>',
-                    '$y===' => 'list<Cat>',
+                    '$x===' => 'list<Animal>',
+                    '$y===' => 'list<Animal>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1384,6 +1384,115 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureLiteralKeepsLowerBound' => [
+                'code' => self::ANIMALS . '
+                    $f =
+                        /**
+                         * @template T super Cat
+                         * @param T $v
+                         * @return T
+                         */
+                        function (mixed $v): mixed { return $v; };
+                    $x = $f(1);',
+                'assertions' => [
+                    '$x===' => '1|Cat',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            // the closure of a method keeps the lower bounds of its templates as the receiver types them
+            'firstClassCallableOfClassTemplateOnlyInLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template E */
+                    final class Holder {
+                        /**
+                         * @template T super E
+                         * @param T $v
+                         * @return T
+                         */
+                        public function orValue(mixed $v): mixed { return $v; }
+                    }
+                    /** @return Holder<Animal> */
+                    function holder(): Holder { return new Holder(); }
+                    $g = holder()->orValue(...);
+                    $x = $g(1);',
+                'assertions' => [
+                    '$x===' => '1|Animal',
+                ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableThroughTypedReceiver' => [
+                'code' => self::ANIMALS . '
+                    /** @template T */
+                    class Base {
+                        /**
+                         * @template U super T
+                         * @param U $v
+                         * @return U
+                         */
+                        public function pick(mixed $v): mixed { return $v; }
+                    }
+                    /** @return Base<Cat> */
+                    function base(): Base { return new Base(); }
+                    $base = base();
+                    $g = $base->pick(...);
+                    $x = $g(1);',
+                'assertions' => [
+                    '$x===' => '1|Cat',
+                ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfStaticLowerBound' => [
+                'code' => '<?php
+                    class Keeper {
+                        /**
+                         * @template T super static
+                         * @param T $v
+                         * @return T
+                         */
+                        public function keep(mixed $v): mixed { return $v; }
+                    }
+                    $x = (new Keeper())->keep(...)(1);',
+                'assertions' => [
+                    '$x===' => '1|Keeper',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'implicitByReferenceJoinsLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @param T $x
+                     */
+                    function fill(mixed &$x): void {}
+                    $x = 1;
+                    fill($x);',
+                'assertions' => [
+                    '$x===' => '1|Cat',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            // what a by-reference parameter is left as is the type the return gets
+            'paramOutWithoutInputIsTheLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @param-out T $out
+                     * @return T
+                     */
+                    function get(mixed &$out = null): mixed { $out = new Cat(); return $out; }
+                    $r = get($o);',
+                'assertions' => [
+                    '$o===' => 'Cat',
+                    '$r===' => 'Cat',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // a callable given to a higher-order function infers its templates with their lower bounds
             'higherOrderCallableKeepsLowerBound' => [
                 'code' => self::ANIMALS . '
@@ -1413,7 +1522,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'assertions' => [
                     '$a===' => 'Lst<1|2|Cat>',
                     '$b===' => 'Lst<1|2|Cat>',
-                    '$c===' => 'list{mixed, mixed}',
+                    '$c===' => 'list{1|2|Cat, 1|2|Cat}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2008,7 +2117,38 @@ final class TemplateLowerBoundTest extends TestCase
                     function each(callable $f): void {}
 
                     each(function (int $i): void {});',
-                'error_message' => 'Type Cat should be a subtype of int',
+                'error_message' => 'int does not contain its lower bound Cat',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            // the type of a callback restricts its template from above, as a parameter type does
+            'callbackUpperBoundMustContainLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T super Stringable
+                     * @param callable(T): void $f
+                     */
+                    function each(callable $f): void {}
+
+                    each(function (string $s): void {});',
+                'error_message' => 'string does not contain its lower bound Stringable',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callableArrayJoinsLowerBound' => [
+                'code' => self::ANIMALS . '
+                    final class H {
+                        /**
+                         * @template T super Cat
+                         * @param T $v
+                         * @return T
+                         */
+                        public static function orCat(mixed $v): mixed { return $v; }
+                    }
+                    /** @param callable(int): int $f */
+                    function run(callable $f): void {}
+                    run([H::class, "orCat"]);',
+                'error_message' => 'expects callable[impure](int):int, but callable[impure](Cat|int):(Cat|int) provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2035,7 +2175,7 @@ final class TemplateLowerBoundTest extends TestCase
                      */
                     function withDefault(callable $f): array { return []; }
                     withDefault(function (Dog $d): void {});',
-                'error_message' => 'Type Cat should be a subtype of Dog',
+                'error_message' => 'Dog does not contain its lower bound Cat',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

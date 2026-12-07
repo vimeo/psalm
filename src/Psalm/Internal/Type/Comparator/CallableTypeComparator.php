@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\CallableTemplates;
@@ -614,6 +615,7 @@ final class CallableTypeComparator
                     $callable,
                     $method_storage->template_types,
                     $container_type_part,
+                    (string) $method_id,
                 );
             }
 
@@ -659,7 +661,8 @@ final class CallableTypeComparator
 
     /**
      * The templates of a method passed as a callable take the types of the expected callable: those of its return
-     * type, and the types its params are called with for a template only the params name
+     * type, and the types its params are called with for a template only the params name. A template with a lower bound
+     * is joined with it, as a call of the method infers it.
      *
      * @param array<string, non-empty-array<string, Union>> $method_template_types
      */
@@ -668,6 +671,7 @@ final class CallableTypeComparator
         TCallable $callable,
         array $method_template_types,
         TCallable $container_type_part,
+        string $method_id,
     ): TCallable {
         $template_result = new TemplateResult($method_template_types, []);
 
@@ -714,7 +718,7 @@ final class CallableTypeComparator
 
         $replaced = TemplateInferredTypeReplacer::replace(
             new Union([$callable]),
-            $template_result,
+            TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result, $method_id, true),
             $codebase,
         )->getSingleAtomic();
 
@@ -1094,6 +1098,7 @@ final class CallableTypeComparator
                             $callable,
                             $method_storage->template_types,
                             $container_type_part,
+                            (string) $invoke_id,
                         );
                     }
 

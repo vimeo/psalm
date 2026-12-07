@@ -325,6 +325,7 @@ final class TemplateInferredTypeReplacer
             $replaced_template = $template->replace(
                 self::replace($template->as, $template_result, $codebase),
                 $template->default ? self::replace($template->default, $template_result, $codebase) : null,
+                $template->lower_bound ? self::replace($template->lower_bound, $template_result, $codebase) : null,
             );
             $replaced = $replaced || $replaced_template !== $template;
             $replaced_templates[] = $replaced_template;

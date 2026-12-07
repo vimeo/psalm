@@ -8,6 +8,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\CallableTemplateNameCollector;
 use Psalm\Internal\TypeVisitor\CallableTemplateNumberer;
@@ -70,8 +71,8 @@ final class CallableTemplates
      * @template TCallableType of TCallable|TClosure
      * @param TCallableType $callable
      * @param array<string, string> $names the new names of the templates renamed, by their names
-     * @return array{TCallableType, list<TTemplateParam>, list<?Union>} the callable without templates of its own,
-     *     its templates and their defaults
+     * @return array{TCallableType, list<TTemplateParam>, list<?Union>, list<?Union>} the callable without templates
+     *     of its own, its templates, their defaults and their lower bounds
      */
     public static function open(
         ?Codebase $codebase,
@@ -81,12 +82,14 @@ final class CallableTemplates
     ): array {
         [$renamed, $template_params] = self::rename($codebase, $callable, $names, $owner);
         $defaults = [];
+        $lower_bounds = [];
 
         foreach ($renamed->templates ?? [] as $template) {
             $defaults[] = $template->default;
+            $lower_bounds[] = $template->lower_bound;
         }
 
-        return [$renamed->setTemplates(null), $template_params, $defaults];
+        return [$renamed->setTemplates(null), $template_params, $defaults, $lower_bounds];
     }
 
     /**
@@ -163,6 +166,9 @@ final class CallableTemplates
                 TemplateInferredTypeReplacer::replace($template->as, $inferred, $codebase),
                 $template->default
                     ? TemplateInferredTypeReplacer::replace($template->default, $inferred, $codebase)
+                    : null,
+                $template->lower_bound
+                    ? TemplateInferredTypeReplacer::replace($template->lower_bound, $inferred, $codebase)
                     : null,
             );
         }
@@ -358,7 +364,7 @@ final class CallableTemplates
 
     /**
      * The closure of a closure literal declaring `@template`, with the templates it declares bound: its type is
-     * generic, as `Closure<T>(T): T` is
+     * generic, as `Closure<T>(T): T` is, and keeps their lower bounds
      *
      * @param TClosure $closure the closure as its storage types it, its templates of the owner the storage gives them
      */
@@ -375,7 +381,12 @@ final class CallableTemplates
                 }
 
                 $owner = $defining_class;
-                $templates[] = new CallableTemplateParam($name, $bound, $storage->template_defaults[$name] ?? null);
+                $templates[] = new CallableTemplateParam(
+                    $name,
+                    $bound,
+                    $storage->template_defaults[$name] ?? null,
+                    $codebase->type_template_lower_bounds->get($defining_class, $name),
+                );
             }
         }
 
@@ -466,7 +477,8 @@ final class CallableTemplates
 
     /**
      * The callable that a call with arguments of the given types calls: its templates inferred from the
-     * arguments, else their defaults, else their bounds. Null if an inferred type is outside a bound.
+     * arguments, else their defaults, else their bounds. A template with a lower bound is inferred as a call of a
+     * function infers it ({@see TypeTemplateLowerBounds::bind()}). Null if an inferred type is outside a bound.
      *
      * @template TCallableType of TCallable|TClosure
      * @param TCallableType $callable
@@ -480,7 +492,7 @@ final class CallableTemplates
         array $arg_types,
         bool $use_defaults = true,
     ): TCallable|TClosure|null {
-        [$opened, $template_params, $defaults] = self::open($codebase, $callable, self::OPEN_OWNER);
+        [$opened, $template_params, $defaults, $lower_bounds] = self::open($codebase, $callable, self::OPEN_OWNER);
 
         $template_types = [];
 
@@ -516,10 +528,19 @@ final class CallableTemplates
         $inferred = new TemplateResult([], []);
 
         foreach ($template_params as $offset => $template_param) {
-            $lower_bounds = $template_result->lower_bounds[$template_param->param_name][self::OPEN_OWNER] ?? null;
+            $bounds = $template_result->lower_bounds[$template_param->param_name][self::OPEN_OWNER] ?? null;
+            // a caller knowing nothing of the templates takes their bounds
+            $type = ($lower_bounds[$offset] ?? null) !== null && ($bounds !== null || $use_defaults)
+                ? TypeTemplateLowerBounds::bind(
+                    $codebase,
+                    TemplateInferredTypeReplacer::replace($lower_bounds[$offset], $inferred, $codebase),
+                    $bounds ?? [],
+                    $use_defaults && ($defaults[$offset] ?? null) !== null,
+                )
+                : null;
 
-            if ($lower_bounds !== null) {
-                $type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase);
+            if ($bounds !== null) {
+                $type ??= TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase);
 
                 if (!UnionTypeComparator::isContainedBy(
                     $codebase,
@@ -529,7 +550,7 @@ final class CallableTemplates
                     return null;
                 }
             } else {
-                $type = TemplateInferredTypeReplacer::replace(
+                $type ??= TemplateInferredTypeReplacer::replace(
                     $use_defaults ? $defaults[$offset] ?? $template_param->as : $template_param->as,
                     $inferred,
                     $codebase,
@@ -634,6 +655,9 @@ final class CallableTemplates
                 $as,
                 $template->default
                     ? TemplateInferredTypeReplacer::replace($template->default, $result, $codebase)
+                    : null,
+                $template->lower_bound
+                    ? TemplateInferredTypeReplacer::replace($template->lower_bound, $result, $codebase)
                     : null,
             );
             $template_params[] = $template_param;

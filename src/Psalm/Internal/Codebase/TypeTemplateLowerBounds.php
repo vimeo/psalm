@@ -37,7 +37,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
-use function array_any;
 use function array_key_first;
 use function array_keys;
 use function array_search;
@@ -309,19 +308,9 @@ final class TypeTemplateLowerBounds
         CodeLocation $code_location,
         ?string $function_id,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
-        $argument_bounds = [];
-        $pinned = false;
-
         foreach ($bounds as $bound) {
             if ($bound->equality_bound_classlike !== null) {
                 $upper_bounds[] = $bound;
-                $pinned = true;
-            } elseif (!$bound->from_constraint_fallback) {
-                $argument_bounds[] = $bound;
-            } elseif ($bound->from_default) {
-                // the default contains the lower bound, as checked where it is declared
-                $default_applies = true;
             }
         }
 
@@ -338,8 +327,32 @@ final class TypeTemplateLowerBounds
             }
         }
 
-        if ($pinned) {
-            return null;
+        return self::bind($statements_analyzer->getCodebase(), $lower_bound, $bounds, $default_applies);
+    }
+
+    /**
+     * What a call infers for a template with a lower bound by Hack's rule, without the checks of
+     * {@see self::infer()}: the join of the lower bound and what the arguments give the template, else the lower
+     * bound, else (null) the bounds the template is left to: the type an invariant argument pins it to, or its default
+     * when it applies
+     *
+     * @param list<TemplateBound> $bounds what the call gives the template
+     */
+    public static function bind(Codebase $codebase, Union $lower_bound, array $bounds, bool $default_applies): ?Union
+    {
+        $argument_bounds = [];
+
+        foreach ($bounds as $bound) {
+            if ($bound->equality_bound_classlike !== null) {
+                return null;
+            }
+
+            if (!$bound->from_constraint_fallback) {
+                $argument_bounds[] = $bound;
+            } elseif ($bound->from_default) {
+                // the default contains the lower bound, as checked where it is declared
+                $default_applies = true;
+            }
         }
 
         if ($argument_bounds === []) {
@@ -351,6 +364,24 @@ final class TypeTemplateLowerBounds
             TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($argument_bounds, $codebase),
             $lower_bound,
         );
+    }
+
+    /**
+     * The lower bound a template of a call is declared with: that of a generic callable called, else that of the
+     * codebase's index
+     *
+     * @psalm-mutation-free
+     */
+    public static function getLowerBound(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        string $defining_id,
+        string $template_name,
+    ): ?Union {
+        return $template_result->type_lower_bounds[$template_name][$defining_id]
+            ?? (str_starts_with($defining_id, 'fn-')
+                ? $codebase->type_template_lower_bounds->get($defining_id, $template_name)
+                : null);
     }
 
     /**
@@ -400,45 +431,52 @@ final class TypeTemplateLowerBounds
     }
 
     /**
-     * The template result with the lower bound of each template of the called function-like joined into what the
-     * arguments gave it so far, for the types the arguments get from the call before it is checked: a closure's
-     * parameters, and what a by-reference parameter is left as (`@param-out T`). A template an invariant argument pins
-     * is left as it is. The template result is returned unchanged when no template has a lower bound.
+     * The template result with each template of the called function-like that has a lower bound bound as the call
+     * infers it from the arguments so far ({@see self::bind()}), for the types the arguments get from the call before
+     * it is checked: those they are checked against, a closure's parameters, and what a by-reference parameter is
+     * left as. The template result is returned unchanged when no template has a lower bound.
+     *
+     * @param bool $with_unbound whether a template the arguments gave nothing yet takes its lower bound, as for what a
+     *     by-reference parameter is left as; else it stands for its bound, which a closure's parameter or what
+     *     the argument passes restricts
      */
     public static function withLowerBounds(
         Codebase $codebase,
         TemplateResult $template_result,
         ?string $method_id,
+        bool $with_unbound = false,
     ): TemplateResult {
-        if ($codebase->type_template_lower_bounds->isEmpty()) {
+        if ($codebase->type_template_lower_bounds->isEmpty() && $template_result->type_lower_bounds === []) {
             return $template_result;
         }
 
         $joined = null;
 
-        foreach ($template_result->lower_bounds as $template_name => $type_map) {
-            foreach ($type_map as $defining_id => $bounds) {
-                $lower_bound = str_starts_with($defining_id, 'fn-')
-                    ? $codebase->type_template_lower_bounds->get($defining_id, $template_name)
-                    : null;
+        foreach ($template_result->template_types as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $_) {
+                $lower_bound = self::getLowerBound($codebase, $template_result, $defining_id, $template_name);
 
                 if ($lower_bound === null
-                    || array_any(
-                        $bounds,
-                        static fn(TemplateBound $bound): bool => $bound->equality_bound_classlike !== null
-                            || $bound->from_constraint_fallback,
-                    )
+                    || (!$with_unbound && !isset($template_result->lower_bounds[$template_name][$defining_id]))
                 ) {
                     continue;
                 }
 
-                $lower_bound = self::resolveFor($codebase, $lower_bound, $method_id);
-                $joined ??= clone $template_result;
-                $joined->lower_bounds[$template_name][$defining_id] = [new TemplateBound(self::join(
+                $type = self::bind(
                     $codebase,
-                    TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase),
-                    TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase),
-                ))];
+                    TemplateInferredTypeReplacer::replace(
+                        self::resolveFor($codebase, $lower_bound, $method_id),
+                        $template_result,
+                        $codebase,
+                    ),
+                    $template_result->lower_bounds[$template_name][$defining_id] ?? [],
+                    false,
+                );
+
+                if ($type !== null) {
+                    $joined ??= clone $template_result;
+                    $joined->lower_bounds[$template_name][$defining_id] = [new TemplateBound($type)];
+                }
             }
         }
 

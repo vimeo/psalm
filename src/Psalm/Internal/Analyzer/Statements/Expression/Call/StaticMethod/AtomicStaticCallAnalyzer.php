@@ -545,7 +545,7 @@ final class AtomicStaticCallAnalyzer
                             $codebase->methods->getMethodParams($method_id),
                             $codebase->getMethodReturnType($method_id, $self_fq_class_name),
                             $declaring_method_storage->capabilities,
-                            callable_id: MethodCallReturnTypeFetcher::getCallableId($codebase, $method_id),
+                            callable_id: strtolower((string) $declaring_method_id),
                         );
                         $method_template_types = $declaring_method_storage->template_types ?? [];
                     } else {

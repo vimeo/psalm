@@ -3530,9 +3530,7 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The closure of a first-class callable of a function: generic, as `Closure<T>(T): T` is, if the function
-     * declares templates its signature can keep, else with the bounds of those templates. A generic closure has no
-     * lower bounds, so the closure of a function with one keeps the bounds, and its call infers the templates as a
-     * call of the function does.
+     * declares templates its signature can keep, else with the bounds of those templates
      *
      * @param TClosure $closure the closure with the bounds of the templates
      */
@@ -3541,11 +3539,7 @@ final class FunctionCallReturnTypeFetcher
         TClosure $closure,
         ?FunctionLikeStorage $storage,
     ): TClosure {
-        if ($storage === null
-            || $storage->template_types === null
-            || $storage->template_types === []
-            || $storage->type_template_lower_bounds !== []
-        ) {
+        if ($storage === null || $storage->template_types === null || $storage->template_types === []) {
             return $closure;
         }
 
