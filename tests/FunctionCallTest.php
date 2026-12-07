@@ -5244,6 +5244,20 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
             ],
+            'scopeReadingBuiltinIsNotRemembered' => [
+                'code' => '<?php
+                    function fill(): void {
+                        if (get_defined_vars() !== []) {
+                            return;
+                        }
+
+                        $name = "x";
+
+                        if (get_defined_vars() === []) {
+                            echo "empty";
+                        }
+                    }',
+            ],
             'pregReplaceCallbackWithNamedUnmatchedAsNullFlag' => [
                 'code' => '<?php
                     preg_replace_callback(
