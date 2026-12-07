@@ -1024,6 +1024,44 @@ final class TemplateStandinTypeReplacer
                 $template_result,
             );
 
+            // the bounds of the templates a generic callable declares take what the call inferred of its templates
+            if (($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+                && $atomic_type->templates !== null
+                && $template_result->lower_bounds
+            ) {
+                $atomic_type = CallableTemplates::withInferredBounds($codebase, $atomic_type, $template_result);
+            }
+
+            $template_result_before = null;
+            $rigid_names = [];
+            $is_generic_callable = ($matching_atomic_type instanceof TCallable
+                    || $matching_atomic_type instanceof TClosure)
+                && $matching_atomic_type->templates !== null
+                && ($atomic_type instanceof TCallable || $atomic_type instanceof TClosure);
+
+            // a generic callable is given as the instance the parameter calls, which infers no template of its own:
+            // the templates of a generic parameter are rigid for it
+            if ($is_generic_callable) {
+                $rigid_params = CallableTemplates::rigid($codebase, $atomic_type, $matching_atomic_type)->params;
+
+                foreach ($rigid_params ?? [] as $rigid_param) {
+                    foreach ($rigid_param->type?->getTemplateTypes() ?? [] as $template) {
+                        if ($template->defining_class === CallableTemplates::RIGID_OWNER) {
+                            $rigid_names[$template->param_name] = true;
+                        }
+                    }
+                }
+
+                $template_result_before = clone $template_result;
+                // a callable that can't take the parameters is reported where it is compared
+                $matching_atomic_type = CallableTemplates::instantiateFor(
+                    $codebase,
+                    $matching_atomic_type,
+                    $rigid_params,
+                    $template_result,
+                ) ?? CallableTemplates::atBounds($codebase, $matching_atomic_type);
+            }
+
             $replaced_atomic_type = $atomic_type->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
@@ -1039,6 +1077,10 @@ final class TemplateStandinTypeReplacer
 
             if ($upper_bounds_before !== []) {
                 $template_result->restoreUpperBounds($upper_bounds_before);
+            }
+
+            if ($template_result_before && $rigid_names) {
+                self::forgetRigidBounds($template_result, $template_result_before, $rigid_names);
             }
 
             // not where another alternative stays in the union: what it holds is not given by the inferred template
@@ -1075,6 +1117,69 @@ final class TemplateStandinTypeReplacer
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * Forgets the bounds that a generic callable given for one records in terms of the rigid templates
+     * `$rigid_names` of the generic callable it is given for: what the call infers can't name them. The bounds
+     * recorded before stay, as those in terms of the rigid templates of a comparison around this one.
+     *
+     * @param array<string, true> $rigid_names
+     */
+    private static function forgetRigidBounds(
+        TemplateResult $template_result,
+        TemplateResult $before,
+        array $rigid_names,
+    ): void {
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $bounds_before = $before->lower_bounds[$template_name][$defining_class] ?? [];
+                $kept = array_values(array_filter(
+                    $bounds,
+                    static fn(TemplateBound $bound): bool => in_array($bound, $bounds_before, true)
+                        || !self::namesRigidTemplate($bound->type, $rigid_names),
+                ));
+
+                if ($kept) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = $kept;
+                } else {
+                    unset($template_result->lower_bounds[$template_name][$defining_class]);
+                }
+            }
+
+            if (!$template_result->lower_bounds[$template_name]) {
+                unset($template_result->lower_bounds[$template_name]);
+            }
+        }
+
+        foreach ($template_result->upper_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bound) {
+                if ($bound !== ($before->upper_bounds[$template_name][$defining_class] ?? null)
+                    && self::namesRigidTemplate($bound->type, $rigid_names)
+                ) {
+                    unset($template_result->upper_bounds[$template_name][$defining_class]);
+                }
+            }
+
+            if (!$template_result->upper_bounds[$template_name]) {
+                unset($template_result->upper_bounds[$template_name]);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, true> $rigid_names
+     * @psalm-pure
+     */
+    private static function namesRigidTemplate(Union $type, array $rigid_names): bool
+    {
+        foreach ($type->getTemplateTypes() as $template) {
+            if ($template->defining_class === CallableTemplates::RIGID_OWNER && isset($rigid_names[$template->param_name])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1207,13 +1312,17 @@ final class TemplateStandinTypeReplacer
             }
         }
 
-        if ($base_type instanceof TCallable) {
-            $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
-                $codebase,
-                $atomic_input_type,
-                null,
-                $statements_analyzer,
-            );
+        if ($base_type instanceof TCallable
+            || ($base_type instanceof TCallableObject && $base_type->callable !== null)
+        ) {
+            $matching_atomic_type = $atomic_input_type instanceof TCallableObject
+                ? $atomic_input_type->callable
+                : CallableTypeComparator::getCallableFromAtomic(
+                    $codebase,
+                    $atomic_input_type,
+                    null,
+                    $statements_analyzer,
+                );
 
             if ($matching_atomic_type) {
                 $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;

@@ -484,7 +484,10 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
             }
-        } elseif ($return_type instanceof TTemplateParam) {
+        } elseif ($return_type instanceof TTemplateParam
+            // a template a callable type declares is no type of its own until the callable is called
+            && $return_type->defining_class !== CallableTemplates::OWNER
+        ) {
             $new_as_type = self::expandUnion(
                 $codebase,
                 $return_type->as,
@@ -1091,6 +1094,34 @@ final class TypeExpander
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 ));
+            }
+
+            if ($return_type->templates !== null) {
+                $templates = [];
+
+                foreach ($return_type->templates as $template) {
+                    $expanded = ['as' => $template->as, 'default' => $template->default];
+
+                    foreach ($expanded as $key => $type) {
+                        $expanded[$key] = $type === null ? null : self::expandUnion(
+                            $codebase,
+                            $type,
+                            $self_class,
+                            $static_class_type,
+                            $parent_class,
+                            $evaluate_class_constants,
+                            $evaluate_conditional_types,
+                            $final,
+                            $expand_generic,
+                            $expand_templates,
+                            $throw_on_unresolvable_constant,
+                        );
+                    }
+
+                    $templates[] = $template->replace($expanded['as'] ?? $template->as, $expanded['default']);
+                }
+
+                $return_type = $return_type->setTemplates($templates);
             }
         }
 

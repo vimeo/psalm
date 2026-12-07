@@ -627,6 +627,7 @@ final class Methods
                         return new Union([new TClosure(
                             $callable_type->params,
                             $callable_type->return_type,
+                            templates: $callable_type->templates,
                         )]);
                     }
 
