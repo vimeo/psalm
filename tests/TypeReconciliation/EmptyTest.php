@@ -1119,6 +1119,31 @@ final class EmptyTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'UndefinedGlobalVariable'],
             ],
+            'comparisonWithAnEmptyArrayNarrowsToTheEmptyArray' => [
+                'code' => '<?php
+                    final class Data {}
+
+                    /** @return array<int, int>|Data */
+                    function arrayOrData(): array|Data {
+                        return [];
+                    }
+
+                    function anything(): mixed {
+                        return [];
+                    }
+
+                    $array_or_data = arrayOrData();
+                    $identical = $array_or_data === [] ? $array_or_data : null;
+
+                    $value = anything();
+                    $not_identical_else = $value !== [] ? null : $value;',
+                'assertions' => [
+                    '$identical===' => 'array<never, never>|null',
+                    '$not_identical_else===' => 'array<never, never>|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'identicalToEmptyArrayLeavesOnlyTheEmptyArray' => [
                 'code' => '<?php
                     final class Data {}
