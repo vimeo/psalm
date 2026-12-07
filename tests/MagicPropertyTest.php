@@ -420,6 +420,43 @@ final class MagicPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'magicSetterAnalysesTheAssignedValueOnce' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function plain(S $s): void {
+                        $i = 0;
+                        $s->a = ++$i;
+                        /** @psalm-check-type-exact $i = 1 */
+                    }
+
+                    function dynamic(S $s, string $name): void {
+                        $i = 0;
+                        $s->$name = ++$i;
+                        /** @psalm-check-type-exact $i = 1 */
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function byLiteralName(S $s): void {
+                        $i = 0;
+                        $s->{"a"} = ++$i;
+                        /** @psalm-check-type-exact $i = 1 */
+                    }',
+            ],
+            'magicSetterKeepsTheClosureAssignedToIt' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, callable $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $s->handler = static fn(int $x): int => $x + 1;
+                    }',
+            ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
                     final class Bag {
@@ -2365,6 +2402,19 @@ final class MagicPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'magicSetterStillRejectsAWrongTypeAssignedOnce' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s, string $text): void {
+                        $s->a = $text;
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
+                'error_levels' => [],
+            ],
             'propertyAnnotationWithATemplateRejectsAnotherTypeThroughAGenericObject' => [
                 'code' => '<?php
                     /**
@@ -2753,7 +2803,7 @@ final class MagicPropertyTest extends TestCase
 
                     $a = new A();
                     echo count($a->foo);',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
             ],
             'psalmPropertyReadInvalidFetch' => [
                 'code' => '<?php
@@ -2771,7 +2821,7 @@ final class MagicPropertyTest extends TestCase
 
                     $a = new A();
                     echo count($a->foo);',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
             ],
             'propertySealedDocblockUndefinedPropertyFetch' => [
                 'code' => '<?php
