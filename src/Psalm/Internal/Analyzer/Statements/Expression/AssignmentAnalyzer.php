@@ -52,6 +52,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -196,7 +197,11 @@ final class AssignmentAnalyzer
             $storage->params,
         );
 
-        return new Union([new TClosure($params, $storage->return_type, $storage->capabilities)]);
+        return new Union([CallableTemplates::bind(
+            $codebase,
+            new TClosure($params, $storage->return_type, $storage->capabilities),
+            $storage,
+        )]);
     }
 
     /**
