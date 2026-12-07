@@ -2523,6 +2523,133 @@ final class CallableTest extends TestCase
                     '$b' => 'ArrayList<list{int}>',
                 ],
             ],
+            'untypedClosureParamTakesTheTemplateOfTheCaller' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue> $array
+                     * @param callable(TValue, TKey): bool $callback
+                     * @return array<TKey, TValue>
+                     */
+                    function where(array $array, callable $callback): array {
+                        return array_filter($array, $callback, ARRAY_FILTER_USE_BOTH);
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue> $array
+                     * @param callable(TValue, TKey): bool $callback
+                     * @return array<TKey, TValue>
+                     */
+                    function reject(array $array, callable $callback): array {
+                        return where($array, fn ($value, $key) => !$callback($value, $key));
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @param array<TKey, mixed> $array
+                     * @param callable(TKey): bool $callback
+                     * @return array<TKey, mixed>
+                     */
+                    function rejectKeys(array $array, callable $callback): array {
+                        return array_filter($array, fn ($key) => !$callback($key), ARRAY_FILTER_USE_KEY);
+                    }',
+            ],
+            'untypedClosureParamTakesTheClassTemplateOfTheCaller' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /**
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return self<TKey, TValue>
+                         */
+                        public function filter(callable $callback): self {
+                            return $this;
+                        }
+
+                        /**
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return self<TKey, TValue>
+                         */
+                        public function reject(callable $callback): self {
+                            return $this->filter(function ($value, $key) use ($callback) {
+                                return !$callback($value, $key);
+                            });
+                        }
+                    }',
+            ],
+            'untypedClosureParamInATraitTakesTheClassTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    trait Enumerates {
+                        /**
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return static
+                         */
+                        public function reject(callable $callback) {
+                            return $this->filter(function ($value, $key) use ($callback) {
+                                return !$callback($value, $key);
+                            });
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @use Enumerates<TKey, TValue> */
+                        use Enumerates;
+
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return static
+                         */
+                        public function filter(callable $callback) {
+                            return new static(array_filter($this->items, $callback, ARRAY_FILTER_USE_BOTH));
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'untypedClosureParamOfAStaticCallTakesTheTemplateOfTheCaller' => [
+                'code' => '<?php
+                    final class Arr {
+                        /**
+                         * @template TKey of array-key
+                         * @template TValue
+                         * @param array<TKey, TValue> $array
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return array<TKey, TValue>
+                         */
+                        public static function where(array $array, callable $callback): array {
+                            return array_filter($array, $callback, ARRAY_FILTER_USE_BOTH);
+                        }
+
+                        /**
+                         * @template TKey of array-key
+                         * @template TValue
+                         * @param array<TKey, TValue> $array
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return array<TKey, TValue>
+                         */
+                        public static function reject(array $array, callable $callback): array {
+                            return static::where($array, fn ($value, $key) => !$callback($value, $key));
+                        }
+                    }',
+            ],
             'inferArgByPreviousMethodArg' => [
                 'code' => '<?php
                     final class ArrayList
