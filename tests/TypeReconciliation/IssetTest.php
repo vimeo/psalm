@@ -5279,6 +5279,35 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'issetOfADocblockPropertyOfANonNullReceiverIsStillRedundant' => [
+                'code' => '<?php
+                    final class Post {
+                        /** @var string */
+                        public $title = "";
+
+                        public function __isset(string $key): bool
+                        {
+                            return true;
+                        }
+
+                        public function __get(string $key): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Post $post */
+                    function f($post): bool {
+                        if (isset($post->title)) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 }

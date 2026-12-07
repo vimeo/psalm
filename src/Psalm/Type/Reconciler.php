@@ -368,6 +368,8 @@ class Reconciler
                 && !$result_type->hasMixed()
                 && ($receiver_end = strrpos($key, '->')) !== false
                 && strpbrk(substr($key, $receiver_end), '[]') === false
+                && ($receiver_type_before = $types_before_reconciling[substr($key, 0, $receiver_end)] ?? null) !== null
+                && ($receiver_type_before->isNullable() || $receiver_type_before->hasMixed())
                 && self::isOnlyNarrowedToNotNull($new_types[substr($key, 0, $receiver_end)] ?? [])
             ) {
                 $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
