@@ -12,6 +12,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Type;
+use Psalm\Type\Union;
 
 use function assert;
 
