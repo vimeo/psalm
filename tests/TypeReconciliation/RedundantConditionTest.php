@@ -310,6 +310,43 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isSubclassOfIsFalseForTheClassItself' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    function negated(A $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function positive(A $x): void {
+                        if (is_subclass_of($x, A::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    /** @param A|C $x */
+                    function onlyTheSubclassesGo(object $x): void {
+                        if (!is_subclass_of($x, B::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    /** @template T of A */
+                    final class Box {
+                        /** @param T $x */
+                        public function f(A $x): void {
+                            if (!is_subclass_of($x, A::class)) {
+                                /** @psalm-check-type-exact $x = T */;
+                            }
+                        }
+                    }',
+            ],
             'gettypeAndGetDebugTypeOfAnExpressionThatMayHoldAreNotReported' => [
                 'code' => '<?php
                     function f(mixed $m, int|string $u): void {
@@ -3347,6 +3384,30 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'negatedIsSubclassOfASubclassIsImpossible' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+                    function f(B $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type B for $x'
+                    . ' is always subclass-string-A, so its negation can never be true',
+            ],
+            'isSubclassOfASubclassIsRedundant' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+                    function f(B $x): void {
+                        if (is_subclass_of($x, A::class)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Type B for $x'
+                    . ' is always subclass-string-A',
+            ],
             'comparisonOfAClassConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
                 'code' => '<?php
                     final class C {
