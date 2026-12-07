@@ -3229,6 +3229,7 @@ class Reconciler
 
         $offset_type = null;
         $possibly_undefined = false;
+        $is_generic = false;
 
         foreach ($existing_types[$base_key]->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
@@ -3255,6 +3256,7 @@ class Reconciler
 
                 $value_type = $atomic_type->type_params[1];
                 $possibly_undefined = true;
+                $is_generic = true;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3284,7 +3286,9 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        if ($result_type->isNever()) {
+        // an offset of a generic array that is missing or null is what its value type says already: an optional one
+        // would make a read of it after the branches possibly undefined
+        if ($result_type->isNever() || ($is_generic && $result_type->isNull())) {
             return null;
         }
 
