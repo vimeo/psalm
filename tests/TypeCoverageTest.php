@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+
+use function getcwd;
+
+use const DIRECTORY_SEPARATOR;
+
+final class TypeCoverageTest extends TestCase
+{
+    /**
+     * Calls Psalm builds and analyzes to learn a return type or taints of the user's code
+     * don't count in the type coverage, so it's the same whether taint analysis runs or not.
+     *
+     * @param int $expected_mixed the mixed expressions the code writes itself
+     */
+    #[DataProvider('providerSyntheticAnalysisIsNotCounted')]
+    public function testSyntheticAnalysisIsNotCounted(string $code, int $expected_mixed = 0): void
+    {
+        $with_taints = $this->getMixedCounts($code, true);
+        $without_taints = $this->getMixedCounts($code, false);
+
+        $this->assertSame($without_taints, $with_taints);
+        $this->assertSame($expected_mixed, $without_taints[0]);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1?: int}>
+     * @psalm-pure
+     */
+    public static function providerSyntheticAnalysisIsNotCounted(): array
+    {
+        return [
+            'arrayMapFirstClassCallable' => [
+                '<?php array_map(\strtolower(...), ["A"]);',
+            ],
+            'arrayMapFirstClassCallableTwoArrays' => [
+                '<?php array_map(\max(...), [1], [2]);',
+            ],
+            'arrayMapStringCallable' => [
+                '<?php array_map("strtolower", ["A"]);',
+            ],
+            'arrayFilterStringCallable' => [
+                '<?php array_filter(["A", 1], "is_string");',
+            ],
+            'magicGet' => [
+                '<?php
+                    class A {
+                        public function __get(string $name): string { return $name; }
+                    }
+                    function f(A $o, string $n): void { $o->$n; }',
+            ],
+            'callableArrayCall' => [
+                '<?php
+                    class C {
+                        public function m(string $s): string { return $s; }
+                    }
+                    function f(string $x): string {
+                        $cb = [new C(), "m"];
+                        return $cb($x);
+                    }',
+            ],
+            'classMethodStringCall' => [
+                '<?php
+                    class C {
+                        public static function m(string $s): string { return $s; }
+                    }
+                    function f(string $x): string {
+                        $cb = "C::m";
+                        return $cb($x);
+                    }',
+            ],
+        ];
+    }
+
+    /**
+     * @return list{int, int}
+     */
+    private function getMixedCounts(string $code, bool $taint_analysis): array
+    {
+        $this->setUp();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context(), true, $taint_analysis);
+
+        return $this->project_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path);
+    }
+}

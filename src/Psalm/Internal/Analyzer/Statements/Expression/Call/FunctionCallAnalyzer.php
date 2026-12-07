@@ -1008,10 +1008,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->startTrial();
             IssueBuffer::startRecording();
 
+            // the call's arguments were counted already
+            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             try {
                 ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
                 $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
             } finally {
+                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
                 IssueBuffer::clearRecordingLevel();
                 IssueBuffer::stopRecording();
                 $statements_analyzer->node_data->rollbackTrial();
