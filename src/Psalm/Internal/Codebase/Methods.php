@@ -276,6 +276,7 @@ final class Methods
 
     /**
      * @param  list<PhpParser\Node\Arg> $args
+     * @param  ?MethodIdentifier $mixin_user_method_id the method as called on the class whose `@mixin` has it
      * @return list<FunctionLikeParameter>
      */
     public function getMethodParams(
@@ -284,14 +285,44 @@ final class Methods
         ?array $args = null,
         ?Context $context = null,
         ?CodeLocation $code_location = null,
+        ?MethodIdentifier $mixin_user_method_id = null,
     ): array {
-        $fq_class_name = $method_id->fq_class_name;
+        return $this->findMethodParams(
+            $method_id,
+            $source,
+            $args,
+            $context,
+            $code_location,
+            $mixin_user_method_id,
+        ) ?? throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+    }
+
+    /**
+     * @param  list<PhpParser\Node\Arg> $args
+     * @param  ?MethodIdentifier $mixin_user_method_id the method as called on the class whose `@mixin` has it
+     * @return list<FunctionLikeParameter>|null null when neither a params provider nor any storage knows the method
+     */
+    public function findMethodParams(
+        MethodIdentifier $method_id,
+        ?StatementsSource $source = null,
+        ?array $args = null,
+        ?Context $context = null,
+        ?CodeLocation $code_location = null,
+        ?MethodIdentifier $mixin_user_method_id = null,
+    ): ?array {
         $method_name = $method_id->method_name;
 
-        if ($this->params_provider->has($fq_class_name)) {
+        // a provider of the class using a `@mixin` is asked about the methods it forwards to the mixin first
+        $provider_ids = $mixin_user_method_id !== null ? [$mixin_user_method_id, $method_id] : [$method_id];
+
+        foreach ($provider_ids as $provider_id) {
+            if (!$this->params_provider->has($provider_id->fq_class_name)) {
+                continue;
+            }
+
             $method_params = $this->params_provider->getMethodParams(
-                $fq_class_name,
-                $method_name,
+                $provider_id->fq_class_name,
+                $provider_id->method_name,
                 $args,
                 $source,
                 $context,
@@ -364,7 +395,7 @@ final class Methods
             return $storage->params;
         }
 
-        throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+        return null;
     }
 
     public static function localizeType(

@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_replace_recursive;
 use function array_slice;
 use function count;
 use function explode;
@@ -69,6 +70,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  ?string $mixin_user_class the class whose `@mixin` the method was found through
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
+     * @param  ?TNamedObject $mixin_user_type the receiver before it became the `@mixin` the method was found through
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -86,6 +88,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ?TemplateResult $inferred_template_result = null,
         ?string $mixin_user_class = null,
         array $intersection_method_ids = [],
+        ?TNamedObject $mixin_user_type = null,
     ): Union {
         $config = $codebase->config;
 
@@ -218,6 +221,27 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
+        // the method as called on the class using a `@mixin`, whose providers come first
+        $mixin_user_method_id = $mixin_user_type !== null
+            ? new MethodIdentifier($mixin_user_class ?? $mixin_user_type->value, $method_name_lc)
+            : null;
+
+        // the params a provider of the class using a `@mixin` describes use the templates of that class
+        if ($mixin_user_method_id !== null) {
+            $mixin_user_storage = $codebase->classlike_storage_provider->get($mixin_user_method_id->fq_class_name);
+
+            $class_template_params = array_replace_recursive(
+                $class_template_params ?? [],
+                ClassTemplateParamCollector::collect(
+                    $codebase,
+                    $mixin_user_storage,
+                    $mixin_user_storage,
+                    null,
+                    $mixin_user_type,
+                ) ?? [],
+            );
+        }
+
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         try {
@@ -311,6 +335,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        // the params of the class using a `@mixin` come first, they are the ones the call is checked with
+        $method_params = $mixin_user_method_id !== null && !$is_first_class_callable && $overload === null
+            ? $codebase->methods->findMethodParams(
+                $method_id,
+                $statements_analyzer,
+                $args,
+                $context,
+                $name_location,
+                $mixin_user_method_id,
+            )
+            : null;
+
         $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
             $args,
@@ -321,6 +357,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $overload,
             $intersection_method_ids,
+            $method_params,
         ) !== false;
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
@@ -345,7 +382,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $method_id,
             $declaring_method_id,
             // a return type provider of the class whose `@mixin` the method was found through types the call first
-            $mixin_user_class !== null ? new MethodIdentifier($mixin_user_class, $method_name_lc) : $method_id,
+            $mixin_user_method_id ?? $method_id,
             $cased_method_id,
             $lhs_type_part,
             $static_type,
@@ -353,6 +390,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $result,
             $template_result,
             $overload,
+            $mixin_user_type,
         );
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
@@ -518,14 +556,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             if (!$has_packed_arg) {
+                $call_params = $method_params ?? $method_storage->params;
                 $has_variadic_param = $method_storage->variadic;
 
-                foreach ($method_storage->params as $param) {
+                foreach ($call_params as $param) {
                     $has_variadic_param = $has_variadic_param || $param->is_variadic;
                 }
 
-                for ($i = count($args), $j = count($method_storage->params); $i < $j; ++$i) {
-                    $param = $method_storage->params[$i];
+                for ($i = count($args), $j = count($call_params); $i < $j; ++$i) {
+                    $param = $call_params[$i];
 
                     if (!$param->is_optional
                         && !$param->is_variadic
@@ -536,7 +575,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     }
                 }
 
-                if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {
+                if ($has_variadic_param || count($call_params) >= count($args) || $in_call_map) {
                     $result->too_many_arguments = false;
                 } else {
                     $result->too_many_arguments_method_ids[] = $declaring_method_id ?? $method_id;

@@ -468,6 +468,7 @@ final class AtomicStaticCallAnalyzer
                     $mixin_context,
                     '__tmp_mixin_var__',
                     true,
+                    $fq_class_name,
                 );
             }
         }
@@ -1480,6 +1481,7 @@ final class AtomicStaticCallAnalyzer
      *
      * @param string $virtual_var_name Temporary var name to use for create the fake MethodCall statement.
      * @param bool $always_set_node_type If true, when the method has no declared typed, mixed will be set on node.
+     * @param ?string $mixin_user the class using the `@mixin` the call is forwarded to the mixin of
      * @return bool Result of analysis. False if the call is invalid.
      * @see MethodCallAnalyzer::analyze()
      */
@@ -1490,12 +1492,17 @@ final class AtomicStaticCallAnalyzer
         Context $context,
         string $virtual_var_name = 'this',
         bool $always_set_node_type = false,
+        ?string $mixin_user = null,
     ): bool {
         $fake_method_call_expr = new VirtualMethodCall(
             new VirtualVariable($virtual_var_name, $stmt->class->getAttributes()),
             $stmt_name,
             $stmt->args,
-            [...$stmt->getAttributes(), CallAnalyzer::FORWARDED_STATIC_CALL_ATTRIBUTE => $stmt],
+            [
+                ...$stmt->getAttributes(),
+                CallAnalyzer::FORWARDED_STATIC_CALL_ATTRIBUTE => $stmt,
+                CallAnalyzer::FORWARDED_STATIC_CALL_MIXIN_USER_ATTRIBUTE => $mixin_user,
+            ],
         );
 
         if (MethodCallAnalyzer::analyze(

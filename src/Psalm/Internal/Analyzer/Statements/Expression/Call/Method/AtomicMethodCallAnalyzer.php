@@ -317,6 +317,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_method_exists = false;
         // the class whose @mixin the method is found through, as the call goes through its __call()
         $mixin_user_class = null;
+        // the receiver of the class using the @mixin: the providers of that class come first
+        $mixin_user_type = null;
+        $forwarded_mixin_user = (string) $stmt->getAttribute(self::FORWARDED_STATIC_CALL_MIXIN_USER_ATTRIBUTE, '');
         $mixin_method_id = null;
         // the mixin whose `@method` is called
         $pseudo_method_mixin = null;
@@ -381,6 +384,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($mixin !== null) {
                     if ($mixin_method_exists || $class_storage->is_interface) {
                         $mixin_user_class = $fq_class_name;
+                        $mixin_user_type = $lhs_type_part;
                         $return_type_provider_asked = false;
                         ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                         $fq_class_name = $class_storage->name;
@@ -398,6 +402,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     }
                 }
             }
+        } elseif ($forwarded_mixin_user !== '') {
+            $mixin_user_type = new TNamedObject($forwarded_mixin_user);
+            $mixin_method_id = $method_id;
         }
 
         $all_intersection_return_type = null;
@@ -580,6 +587,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $method_id,
                 [...$intersection_siblings, ...array_values($intersection_types)],
             ),
+            $method_id === $mixin_method_id ? $mixin_user_type : null,
         );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);

@@ -96,8 +96,104 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * The return type of `getCode()` of a class implementing Throwable is `int`, bar those of the classes that declare
+     * it otherwise
+     *
+     * @psalm-pure
+     */
+    private static function isGetCodeOfThrowable(Codebase $codebase, string $fq_class_name, string $method_name): bool
+    {
+        return $method_name === 'getcode'
+            && $fq_class_name !== Exception::class
+            && $fq_class_name !== RuntimeException::class
+            && $fq_class_name !== PDOException::class
+            && (
+                $codebase->classImplements($fq_class_name, Throwable::class)
+                || $codebase->interfaceExtends($fq_class_name, Throwable::class)
+            );
+    }
+
+    /**
+     * What the return type provider of the class declaring an inherited method gives the call
+     */
+    private static function getProvidedReturnTypeOfDeclaringMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?MethodIdentifier $declaring_method_id,
+        Atomic $lhs_type_part,
+    ): ?Union {
+        if (!$declaring_method_id
+            || $declaring_method_id === $method_id
+            || !$codebase->methods->return_type_provider->has($declaring_method_id->fq_class_name)
+        ) {
+            return null;
+        }
+
+        return $codebase->methods->return_type_provider->getReturnType(
+            $statements_analyzer,
+            $declaring_method_id->fq_class_name,
+            $declaring_method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+            $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+            $method_id->fq_class_name,
+            $method_id->method_name,
+        );
+    }
+
+    /**
+     * What the return type provider of the class using a `@mixin` gives the call, with the type params of that class,
+     * else what the one of the mixin gives it
+     *
+     * @param Atomic $premixin_lhs_type_part the receiver before it became the `@mixin` the method was found through
+     */
+    private static function getProvidedReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        MethodIdentifier $premixin_method_id,
+        Atomic $premixin_lhs_type_part,
+        Atomic $lhs_type_part,
+    ): ?Union {
+        $providers = [[$premixin_method_id, $premixin_lhs_type_part]];
+
+        if ($premixin_method_id !== $method_id) {
+            $providers[] = [$method_id, $lhs_type_part];
+        }
+
+        foreach ($providers as [$provider_method_id, $provider_lhs_type_part]) {
+            if (!$codebase->methods->return_type_provider->has($provider_method_id->fq_class_name)) {
+                continue;
+            }
+
+            $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
+                $statements_analyzer,
+                $provider_method_id->fq_class_name,
+                $provider_method_id->method_name,
+                $stmt,
+                $context,
+                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                $provider_lhs_type_part instanceof TGenericObject ? $provider_lhs_type_part->type_params : null,
+            );
+
+            if ($return_type_candidate) {
+                return $return_type_candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
+     * @param ?Atomic $premixin_lhs_type_part the receiver before it became the `@mixin` the method was found through
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -114,6 +210,7 @@ final class MethodCallReturnTypeFetcher
         AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
+        ?Atomic $premixin_lhs_type_part = null,
     ): Union {
         $call_map_id = $declaring_method_id ?? $method_id;
 
@@ -131,6 +228,7 @@ final class MethodCallReturnTypeFetcher
                     $method_id,
                     $method_storage,
                     $statements_analyzer,
+                    $premixin_method_id !== $method_id ? $premixin_method_id : null,
                 );
 
                 $closure_type = self::getFirstClassCallableType(
@@ -163,75 +261,45 @@ final class MethodCallReturnTypeFetcher
             return Type::getClosure();
         }
 
-        if ($codebase->methods->return_type_provider->has($premixin_method_id->fq_class_name)) {
-            $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
+        $return_type_candidate = self::getProvidedReturnType(
+            $statements_analyzer,
+            $codebase,
+            $stmt,
+            $context,
+            $method_id,
+            $premixin_method_id,
+            $premixin_lhs_type_part ?? $lhs_type_part,
+            $lhs_type_part,
+        );
+
+        if ($return_type_candidate === null) {
+            if (self::isGetCodeOfThrowable($codebase, $fq_class_name, $method_name)) {
+                return Type::getInt();
+            }
+
+            $return_type_candidate = self::getProvidedReturnTypeOfDeclaringMethod(
                 $statements_analyzer,
-                $premixin_method_id->fq_class_name,
-                $premixin_method_id->method_name,
+                $codebase,
                 $stmt,
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+                $method_id,
+                $declaring_method_id,
+                $lhs_type_part,
             );
-
-            if ($return_type_candidate) {
-                return self::taintReturnType(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $method_id,
-                    $declaring_method_id,
-                    $cased_method_id,
-                    $args,
-                    $template_result,
-                    $return_type_candidate,
-                );
-            }
         }
 
-        if ($premixin_method_id->method_name === 'getcode'
-            && $premixin_method_id->fq_class_name !== Exception::class
-            && $premixin_method_id->fq_class_name !== RuntimeException::class
-            && $premixin_method_id->fq_class_name !== PDOException::class
-            && (
-                $codebase->classImplements($premixin_method_id->fq_class_name, Throwable::class)
-                || $codebase->interfaceExtends($premixin_method_id->fq_class_name, Throwable::class)
-            )
-        ) {
-            return Type::getInt();
-        }
-
-        if ($declaring_method_id && $declaring_method_id !== $method_id) {
-            $declaring_fq_class_name = $declaring_method_id->fq_class_name;
-            $declaring_method_name = $declaring_method_id->method_name;
-
-            if ($codebase->methods->return_type_provider->has($declaring_fq_class_name)) {
-                $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
-                    $statements_analyzer,
-                    $declaring_fq_class_name,
-                    $declaring_method_name,
-                    $stmt,
-                    $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                    $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
-                    $fq_class_name,
-                    $method_name,
-                );
-
-                if ($return_type_candidate) {
-                    return self::taintReturnType(
-                        $statements_analyzer,
-                        $stmt,
-                        $context,
-                        $method_id,
-                        $declaring_method_id,
-                        $cased_method_id,
-                        $args,
-                        $template_result,
-                        $return_type_candidate,
-                    );
-                }
-            }
+        if ($return_type_candidate) {
+            return self::taintReturnType(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $declaring_method_id,
+                $cased_method_id,
+                $args,
+                $template_result,
+                $return_type_candidate,
+            );
         }
 
         // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
@@ -1339,6 +1407,7 @@ final class MethodCallReturnTypeFetcher
      * of the parent that documents it (the one a call of the method uses), with the templates that type refers to;
      * its parameters are those of a call, the method's own with the parent's docblock types.
      *
+     * @param ?MethodIdentifier $mixin_user_method_id the method as called on the class whose `@mixin` has it
      * @return array{TClosure, array<string, non-empty-array<string, Union>>} the closure and its method templates
      */
     public static function getInheritedClosure(
@@ -1346,8 +1415,9 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         MethodStorage $method_storage,
         StatementsAnalyzer $statements_analyzer,
+        ?MethodIdentifier $mixin_user_method_id = null,
     ): array {
-        $params = $codebase->methods->getMethodParams($method_id);
+        $params = $codebase->methods->getMethodParams($method_id, mixin_user_method_id: $mixin_user_method_id);
         $callable_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
 
         // a signature return type without a docblock one inherits the docblock return type of the parent, as a

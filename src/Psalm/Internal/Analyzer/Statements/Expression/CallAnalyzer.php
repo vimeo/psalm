@@ -123,6 +123,12 @@ abstract class CallAnalyzer
     /** Set on the instance call a static call is analysed as, to the static call */
     public const FORWARDED_STATIC_CALL_ATTRIBUTE = 'psalmForwardedStaticCall';
 
+    /**
+     * Set on the instance call a static call on a class using a `@mixin` is analysed as, to the name of that class:
+     * its providers are asked about the call first
+     */
+    public const FORWARDED_STATIC_CALL_MIXIN_USER_ATTRIBUTE = 'psalmForwardedStaticCallMixinUser';
+
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
         string $method_name,
@@ -538,6 +544,7 @@ abstract class CallAnalyzer
      * @param  list<PhpParser\Node\Arg>   $args
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
+     * @param  ?list<FunctionLikeParameter> $method_params the params of the method, when the caller has them already
      */
     public static function checkMethodArgs(
         ?MethodIdentifier $method_id,
@@ -549,10 +556,22 @@ abstract class CallAnalyzer
         bool $static_is_called_class = false,
         ?FunctionLikeStorage $overload = null,
         array $intersection_method_ids = [],
+        ?array $method_params = null,
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        if (!$method_id) {
+        // reached through `__call` or `__callStatic`, a method has params only if a provider supplies them
+        $method_params ??= $method_id === null
+            ? null
+            : ($overload !== null ? [] : $codebase->methods->findMethodParams(
+                $method_id,
+                $statements_analyzer,
+                $args,
+                $context,
+                $code_location,
+            ));
+
+        if ($method_id === null || $method_params === null) {
             return ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $args,
@@ -562,14 +581,6 @@ abstract class CallAnalyzer
                 $template_result,
             ) !== false;
         }
-
-        $method_params = $overload !== null ? [] : $codebase->methods->getMethodParams(
-            $method_id,
-            $statements_analyzer,
-            $args,
-            $context,
-            $code_location,
-        );
 
         $fq_class_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
