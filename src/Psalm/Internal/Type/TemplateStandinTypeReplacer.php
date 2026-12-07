@@ -1351,7 +1351,7 @@ final class TemplateStandinTypeReplacer
             // a trait method is analysed as a method of the using class,
             // so its own templates don't match the `fn-` id of the calling function
             && !isset(
-                ($statements_analyzer?->getTemplateTypeMap() ?? [])[$template->param_name][$template->defining_class],
+                ($statements_analyzer?->getTemplateTypeMapInScope() ?? [])[$template->param_name][$template->defining_class],
             );
     }
 

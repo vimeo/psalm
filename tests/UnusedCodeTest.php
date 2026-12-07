@@ -1085,6 +1085,38 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testReadInAClosureMakesConstructorReadPropertyUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    private int $value = 1;
+
+                    public function __construct() {
+                        echo $this->value;
+                    }
+
+                    /** @return Closure(): int */
+                    public function reader(): Closure {
+                        return function (): int {
+                            return $this->value;
+                        };
+                    }
+                }
+
+                $reader = (new A())->reader();
+                echo $reader();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
     public function testParamsOfMethodWithUnanalysedBodyAreNotReportedUnused(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -2433,6 +2465,23 @@ final class UnusedCodeTest extends TestCase
 
                     array_map(function($i) { echo $i;}, $a);',
             ],
+            'classOnlyInstantiatedInAClosureOfAnotherClass' => [
+                'code' => '<?php
+                    final class Item {
+                        public function name(): string {
+                            return "item";
+                        }
+                    }
+
+                    final class Factory {
+                        /** @return Closure(): Item */
+                        public function maker(): Closure {
+                            return fn (): Item => new Item();
+                        }
+                    }
+
+                    echo ((new Factory)->maker())()->name();',
+            ],
             'usedAssertFunction' => [
                 'code' => '<?php
                     /**
@@ -2646,6 +2695,67 @@ final class UnusedCodeTest extends TestCase
                     }
                     $methodRef = "\A::b";
                     $methodRef();',
+            ],
+            'privateMethodNamedByAReturnedCallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        public function handler(): callable {
+                            return [$this, "handle"];
+                        }
+
+                        private function handle(): void {}
+                    }
+
+                    $handler = (new Command)->handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableArrayStoredInAProperty' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @var list<callable> */
+                        public array $handlers = [];
+
+                        public function register(): void {
+                            $this->handlers[] = [$this, "handle"];
+                        }
+
+                        private function handle(): void {}
+                    }
+
+                    $command = new Command;
+                    $command->register();
+                    foreach ($command->handlers as $handler) {
+                        $handler();
+                    }',
+            ],
+            'privateMethodNamedByAReturnedCallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        public static function handler(): string {
+                            return "Command::handle";
+                        }
+
+                        private static function handle(): void {}
+                    }
+
+                    $handler = Command::handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableStringForATemplatedCallableParam' => [
+                'code' => '<?php
+                    final class Sorter {
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort("Sorter::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    (new Sorter)->sort(new ArrayObject([2, 1]));',
+                'ignored_issues' => ['UnusedReturnValue'],
             ],
             'arrayPushFunctionCall' => [
                 'code' => '<?php
@@ -4503,6 +4613,24 @@ final class UnusedCodeTest extends TestCase
                             }
 
                             return $this->count($id - 1) > 0 ? $id : 0;
+                        }
+                    }
+
+                    (new Counter)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfACallInAClosureIsUnused' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function run(): void {
+                            $count = function (): void {
+                                $this->next();
+                            };
+                            $count();
+                        }
+
+                        private function next(): int {
+                            return 1;
                         }
                     }
 

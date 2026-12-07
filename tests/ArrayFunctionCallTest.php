@@ -1514,6 +1514,35 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterFirstClassCallableKeepsTheReceiverTemplate' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @template T of object */
+                    final class Checker {
+                        /** @var class-string<T> */
+                        private string $class;
+
+                        /** @param class-string<T> $class */
+                        public function __construct(string $class) {
+                            $this->class = $class;
+                        }
+
+                        /** @psalm-assert-if-true T $value */
+                        public function accepts(mixed $value): bool {
+                            return $value instanceof $this->class;
+                        }
+                    }
+
+                    /** @var list<Item|stdClass|int> $items */
+                    $items = [];
+                    $filtered = array_filter($items, (new Checker(Item::class))->accepts(...));',
+                'assertions' => [
+                    '$filtered===' => 'array<int<0, max>, Item>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayFilterFirstClassCallableMethodOfTheSameClass' => [
                 'code' => '<?php
                     class Base {}

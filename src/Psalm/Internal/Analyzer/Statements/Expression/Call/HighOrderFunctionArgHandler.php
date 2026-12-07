@@ -136,6 +136,23 @@ final class HighOrderFunctionArgHandler
             return;
         }
 
+        $callable_id = $high_order_callable_info->getCallableId();
+        if ($high_order_callable_info->getType() === HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE
+            && $callable_id !== null
+            && str_contains($callable_id, '::')
+        ) {
+            // the method the string names is used, which its callable form no longer tells
+            $statements_analyzer->getCodebase()->methodExists(
+                $callable_id,
+                $context->calling_method_id,
+                new CodeLocation($statements_analyzer->getSource(), $arg_expr),
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+                true,
+                $context->insideUse(),
+            );
+        }
+
         // the closure of a method has the class templates of its object bound and `static` expanded, unlike its storage
         $callable_type = $high_order_callable_info->getType() === HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
             && ($arg_expr instanceof PhpParser\Node\Expr\MethodCall

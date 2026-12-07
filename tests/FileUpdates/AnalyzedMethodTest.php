@@ -253,6 +253,67 @@ final class AnalyzedMethodTest extends TestCase
                     ],
                 ],
             ],
+            'invalidateAfterPropertyChangeReadInAClosure' => [
+                'start_files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                        namespace Foo;
+
+                        class A {
+                            /** @var string */
+                            public $foo = "bar";
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                        namespace Foo;
+
+                        class B {
+                            public function foo() : string {
+                                $read = function (): string {
+                                    return (new A)->foo;
+                                };
+                                return $read();
+                            }
+
+                            public function bar() : void {
+                                $a = new A();
+                            }
+                        }',
+                ],
+                'end_files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                        namespace Foo;
+
+                        class A {
+                            /** @var int */
+                            public $foo = 5;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                        namespace Foo;
+
+                        class B {
+                            public function foo() : string {
+                                $read = function (): string {
+                                    return (new A)->foo;
+                                };
+                                return $read();
+                            }
+
+                            public function bar() : void {
+                                $a = new A();
+                            }
+                        }',
+                ],
+                'initial_analyzed_methods' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
+                        'foo\b::foo' => 1,
+                        'foo\b::bar' => 1,
+                    ],
+                ],
+                'unaffected_analyzed_methods' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
+                        'foo\b::bar' => 1,
+                    ],
+                ],
+            ],
             'invalidateAfterStaticPropertyChange' => [
                 'start_files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php

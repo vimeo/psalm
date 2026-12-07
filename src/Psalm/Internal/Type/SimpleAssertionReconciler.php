@@ -3171,7 +3171,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($mixed_atomic_type::class === TMixed::class) {
                 unset($types['mixed']);
-                $types []= new TNonEmptyMixed();
+                $types []= new TNonEmptyMixed($mixed_atomic_type->from_loop_isset);
             }
         }
 
