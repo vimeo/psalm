@@ -1901,6 +1901,39 @@ final class ArrayFunctionCallTest extends TestCase
                     '$r===' => "array{a: 1, b: 'x'}",
                 ],
             ],
+            'arrayReplaceKeepsIntKeysOfGenericArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $a
+                     * @param array<int, string> $b
+                     */
+                    function f(array $a, array $b): void {
+                        $r = array_replace($a, $b);
+                        /** @psalm-check-type-exact $r = array<int, string> */
+                    }
+
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     */
+                    function g(array $a, array $b): void {
+                        $r = array_replace($a, $b);
+                        /** @psalm-check-type-exact $r = list<string> */
+                    }',
+            ],
+            'arrayReplaceKeepsKeysOfNonListShapes' => [
+                'code' => '<?php
+                    $a = array_replace([1 => "a"], [0 => "b"]);
+                    /** @psalm-check-type-exact $a = array{0: \'b\', 1: \'a\'} */
+
+                    /**
+                     * @param array{0: string, ...<int, string>} $s
+                     */
+                    function f(array $s): void {
+                        $r = array_replace($s, ["y"]);
+                        /** @psalm-check-type-exact $r = array{0: \'y\', ...<int, string>} */
+                    }',
+            ],
             'arrayReplaceRecursiveMergesNestedArrays' => [
                 'code' => '<?php
                     $r = array_replace_recursive(["x" => ["a" => 1]], ["x" => ["b" => "y"]]);',
@@ -2027,16 +2060,6 @@ final class ArrayFunctionCallTest extends TestCase
                      */
                     function b(array $opts): array {
                         return array_replace(["host" => 5], $opts);
-                    }',
-            ],
-            'arrayReplaceListResultWithArray' => [
-                'code' => '<?php
-                    /**
-                     * @param array<int, string> $list
-                     * @return list<string>
-                     */
-                    function bar(array $list) : array {
-                        return array_replace($list, ["test"]);
                     }',
             ],
             'arrayReplaceListResultWithList' => [
