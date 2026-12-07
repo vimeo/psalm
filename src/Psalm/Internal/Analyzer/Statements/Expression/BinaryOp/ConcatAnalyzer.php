@@ -513,12 +513,6 @@ final class ConcatAnalyzer
                     $numeric_type,
                 );
 
-                $right_is_numeric = UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $right_type,
-                    $numeric_type,
-                );
-
                 if ($left_is_numeric) {
                     $right_uint = Type::getListKey();
                     $right_is_uint = UnionTypeComparator::isContainedBy(
