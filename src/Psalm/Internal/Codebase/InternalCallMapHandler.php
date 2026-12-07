@@ -383,8 +383,8 @@ final class InternalCallMapHandler
     }
 
     /**
-     * Whether the stubs of a PHP version (`stubs/Php84.phpstub`) give the method a docblock type, such as a template,
-     * where the callmap has a native one
+     * Whether the stubs of a PHP version (`stubs/Php84.phpstub`) give the method a docblock return type, such as a
+     * template, where the callmap has a native one
      */
     private static function isRefinedByAVersionedStub(string $method_id_lc): bool
     {
@@ -415,7 +415,8 @@ final class InternalCallMapHandler
                     foreach ($class_like->getMethods() as $method) {
                         $doc_comment = $method->getDocComment()?->getText() ?? '';
 
-                        if (!str_contains($doc_comment, '@param') && !str_contains($doc_comment, '@return')) {
+                        // a parameter type it refines is narrower than the callmap's, which still accepts the arguments
+                        if (!preg_match('/@(?:psalm-)?return\b/', $doc_comment)) {
                             continue;
                         }
 

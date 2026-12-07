@@ -156,6 +156,37 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    /**
+     * `stubs/Php84.phpstub` only refines the parameter of `ReflectionClass::isUninitializedLazyObject()`, so the
+     * callmap of 8.4 still gives its return type
+     */
+    public function testNativeMethodOfALaterPhpVersionWhoseStubOnlyRefinesAParamKeepsItsReturnTypeInAGuardedBranch(): void
+    {
+        if (!method_exists(ReflectionClass::class, 'isUninitializedLazyObject')) {
+            // Psalm reflects ReflectionClass from the running PHP, which has no such method before 8.4
+            $this->markTestSkipped('ReflectionClass::isUninitializedLazyObject() exists from PHP 8.4');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(ReflectionClass $r, object $o): bool {
+                    if (PHP_VERSION_ID >= 80400) {
+                        $lazy = $r->isUninitializedLazyObject($o);
+                        /** @psalm-check-type-exact $lazy = bool */;
+
+                        return $lazy;
+                    }
+
+                    return false;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNewOfAnObjectOrAClassStringOfTheSameClassIsReportedOnce(): void
     {
         $this->testConfig->throw_exception = false;
