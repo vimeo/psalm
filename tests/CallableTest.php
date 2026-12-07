@@ -2892,6 +2892,176 @@ final class CallableTest extends TestCase
                     '$result' => 'list<int>',
                 ],
             ],
+            'inferTemplateOfHighOrderFunctionArgWrittenWithSelfOrStatic' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $ab
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $ab): array {
+                        return array_map($ab, $items);
+                    }
+
+                    final class Wrapper {
+                        public const FN = "Wrapper::wrap";
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public static function wrap(mixed $x): array {
+                            return [$x];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public function __invoke(mixed $x): array {
+                            return [$x];
+                        }
+
+                        /** @return array{list<list<int>>, list<list<int>>, list<list<int>>, list<list<int>>, list<list<int>>} */
+                        public static function run(): array {
+                            return [
+                                map([1, 2], self::wrap(...)),
+                                map([1, 2], static::wrap(...)),
+                                map([1, 2], new self()),
+                                map([1, 2], new static()),
+                                map([1, 2], self::FN),
+                            ];
+                        }
+                    }',
+            ],
+            'inferTemplateOfHighOrderFunctionArgWrittenWithParent' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $ab
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $ab): array {
+                        return array_map($ab, $items);
+                    }
+
+                    abstract class Base {
+                        public const FN = "Base::wrap";
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public static function wrap(mixed $x): array {
+                            return [$x];
+                        }
+                    }
+
+                    final class Child extends Base {
+                        /** @return array{list<list<int>>, list<list<int>>} */
+                        public static function run(): array {
+                            return [map([1, 2], parent::wrap(...)), map([1, 2], parent::FN)];
+                        }
+                    }',
+            ],
+            'inferTemplateOfAStringCallableNamingAnAliasOfAClassInheritingTheMethod' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $ab
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $ab): array {
+                        return array_map($ab, $items);
+                    }
+
+                    class Base {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public static function wrap(mixed $x): array {
+                            return [$x];
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    class_alias(Child::class, "ChildAlias");
+
+                    $a = map([1, 2], "ChildAlias::wrap");',
+                'assertions' => [
+                    '$a===' => 'list<list<1|2>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferTemplateOfHighOrderFunctionArgInheritedFromAParent' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param list<A> $items
+                     * @param callable(A): B $ab
+                     * @return list<B>
+                     */
+                    function map(array $items, callable $ab): array {
+                        return array_map($ab, $items);
+                    }
+
+                    class Base {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public static function wrap(mixed $x): array {
+                            return [$x];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public function inst(mixed $x): array {
+                            return [$x];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public function __invoke(mixed $x): array {
+                            return [$x];
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    $o = new Child();
+                    $a = map([1, 2], Child::wrap(...));
+                    $b = map([1, 2], $o->inst(...));
+                    $c = map([1, 2], "Child::wrap");
+                    $d = map([1, 2], new Child());',
+                'assertions' => [
+                    '$a===' => 'list<list<1|2>>',
+                    '$b===' => 'list<list<1|2>>',
+                    '$c===' => 'list<list<1|2>>',
+                    '$d===' => 'list<list<1|2>>',
+                ],
+            ],
             'inferInvokableClassCallable' => [
                 'code' => '<?php
                     /**
