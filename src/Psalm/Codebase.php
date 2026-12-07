@@ -3666,7 +3666,7 @@ final class Codebase
         }
 
         $graph->addNode($write_node);
-        foreach ($value_type?->parent_nodes ?? [] as $parent_node) {
+        foreach ($value_type->parent_nodes ?? [] as $parent_node) {
             $graph->addPath($parent_node, $write_node, $path_type);
         }
 
@@ -3822,7 +3822,7 @@ final class Codebase
         $guarded = null;
 
         foreach ([Context::PHP_VERSION_ID_VAR_ID, Context::PHP_SYMBOL_GUARD_VAR_ID] as $var_id) {
-            $type = $context?->vars_in_scope[$var_id] ?? null;
+            $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type === null) {
                 continue;

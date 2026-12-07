@@ -218,7 +218,7 @@ final class StringStartScanner
     public static function getMethodStart(Codebase $codebase, string $class, string $method): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['m:' . strtolower($method)] ?? null;
+        $encoded = $storage->string_starts['m:' . strtolower($method)] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -257,7 +257,7 @@ final class StringStartScanner
         }
 
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
+        $encoded = $storage->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
 
         return $storage === null || $encoded === null
             ? null
@@ -270,7 +270,7 @@ final class StringStartScanner
     public static function getPropertyStart(Codebase $codebase, string $class, string $property): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['p:' . $property] ?? null;
+        $encoded = $storage->string_starts['p:' . $property] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -621,7 +621,7 @@ final class StringStartScanner
             }
         }
 
-        foreach ($class->getMethod('__construct')?->params ?? [] as $param) {
+        foreach ($class->getMethod('__construct')->params ?? [] as $param) {
             if (($param->isPrivate() || $param->isReadonly())
                 && $param->var instanceof Variable
                 && is_string($param->var->name)

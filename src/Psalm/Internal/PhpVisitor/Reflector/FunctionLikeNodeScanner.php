@@ -1268,7 +1268,7 @@ final class FunctionLikeNodeScanner
         $property_name = $hook->getAttribute('propertyName');
 
         return is_string($property_name)
-            ? $this->classlike_storage?->properties[$property_name] ?? null
+            ? $this->classlike_storage->properties[$property_name] ?? null
             : null;
     }
 

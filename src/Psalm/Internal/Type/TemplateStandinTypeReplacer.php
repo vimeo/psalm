@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
@@ -230,6 +231,44 @@ final class TemplateStandinTypeReplacer
                 );
             }
 
+            // a class string outside the bound of `class-string<T>` is not one of its values when another atom of
+            // the union takes it (`Foo::class` for `class-string<T>|string`, `T of Bar`), so it binds nothing
+            if ($atomic_input_type
+                && $atomic_type instanceof TTemplateParamClass
+                && count($original_atomic_types) > 1
+                && ($bound_class_strings = self::getBoundClassStrings($atomic_type, $template_result)) !== null
+            ) {
+                // a bare template takes what its bound takes
+                $other_atomic_types = [];
+
+                foreach ($original_atomic_types as $other_atomic_type) {
+                    if ($other_atomic_type === $atomic_type) {
+                        continue;
+                    }
+
+                    if ($other_atomic_type instanceof TTemplateParam) {
+                        $other_atomic_types = [
+                            ...$other_atomic_types,
+                            ...array_values($other_atomic_type->as->getAtomicTypes()),
+                        ];
+                    } else {
+                        $other_atomic_types[] = $other_atomic_type;
+                    }
+                }
+
+                $bounded_input_type = $atomic_input_type->getBuilder();
+
+                foreach ($atomic_input_type->getAtomicTypes() as $input_key => $input_atomic_type) {
+                    if (!self::isContainedByAny($codebase, $input_atomic_type, $bound_class_strings)
+                        && self::isContainedByAny($codebase, $input_atomic_type, $other_atomic_types)
+                    ) {
+                        $bounded_input_type->removeType($input_key);
+                    }
+                }
+
+                $atomic_input_type = $bounded_input_type->isUnionEmpty() ? null : $bounded_input_type->freeze();
+            }
+
             // nothing is left to infer the other atoms from, so keep them as they are
             if ($input_type && !$atomic_input_type) {
                 $atomic_types[] = $atomic_type;
@@ -285,6 +324,54 @@ final class TemplateStandinTypeReplacer
         }
 
         return $union_type;
+    }
+
+    /**
+     * The class strings of the classes the declared bound of `T` in `class-string<T>` allows, whatever their type
+     * arguments (`Box` for `T of Box<U>`), or null when the bound is not made of classes
+     *
+     * @return ?non-empty-list<TClassString>
+     * @psalm-capabilities read-props
+     */
+    private static function getBoundClassStrings(
+        TTemplateParamClass $atomic_type,
+        TemplateResult $template_result,
+    ): ?array {
+        $bound = $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class] ?? null;
+
+        if ($bound === null) {
+            return null;
+        }
+
+        $class_strings = [];
+
+        foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
+            if ($bound_atomic_type instanceof TGenericObject) {
+                $bound_atomic_type = new TNamedObject(
+                    $bound_atomic_type->value,
+                    $bound_atomic_type->is_static,
+                    false,
+                    $bound_atomic_type->extra_types,
+                );
+            }
+
+            if ($bound_atomic_type instanceof TNamedObject) {
+                $class_strings[] = new TClassString($bound_atomic_type->value, $bound_atomic_type);
+            } elseif ($bound_atomic_type instanceof TObject) {
+                $class_strings[] = new TClassString();
+            } elseif (!$bound_atomic_type instanceof TNull) {
+                return null;
+            }
+        }
+
+        if (!$class_strings) {
+            return null;
+        }
+
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverseArray($class_strings);
+
+        return $template_collector->getTemplateTypes() ? null : $class_strings;
     }
 
     /**

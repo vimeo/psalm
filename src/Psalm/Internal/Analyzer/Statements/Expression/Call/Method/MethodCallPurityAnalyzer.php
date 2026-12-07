@@ -911,7 +911,7 @@ final class MethodCallPurityAnalyzer
             $context->resetMutatedStaticProperties(
                 $method_storage->static_property_mutations,
                 $method_id->fq_class_name,
-                $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name ?? $method_id->fq_class_name,
+                $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
             );
         }
