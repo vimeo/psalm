@@ -2623,7 +2623,7 @@ final class ArrayAssignmentAnalyzer
      * Forgets what is known about the offsets of an array that the write may overwrite. A known offset at some
      * depth may be overwritten when, at every depth down to it, its key and the written one may be the same: they
      * are equal, or their types may hold the same key. What is under the written offset is overwritten with it. An
-     * appended offset is a new one, so no known offset is under it.
+     * appended offset is a new one, so no known offset is under it, but a known offset it may be appended to grows.
      *
      * @param list<array{string, Union}|null> $written_offsets each written key with the keys it may write to (see
      *     getArrayKeysOfOffsetType()), with the offsets of a string it may write to when what it is written to may
@@ -2648,7 +2648,11 @@ final class ArrayAssignmentAnalyzer
 
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
-                    continue 2;
+                    if ($is_written_path || $position < strlen($var_id)) {
+                        continue 2;
+                    }
+
+                    break;
                 }
 
                 [$written_key, $written_key_type] = $written_offset;
