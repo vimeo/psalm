@@ -14,7 +14,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
-use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
@@ -602,8 +601,9 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A method the class
-     * declares and the caller can't access isn't the one called: only a params provider gives its parameters.
+     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. Only a params
+     * provider gives their parameters: the class declares no such method, or declares one the caller can't access,
+     * which isn't the one called.
      */
     public static function checkMagicCallArgs(
         StatementsAnalyzer $statements_analyzer,
@@ -613,19 +613,6 @@ final class MissingMethodCallHandler
         Context $context,
     ): void {
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-        if ($codebase->methods->getDeclaringMethodId($method_id) === null) {
-            CallAnalyzer::checkMethodArgs(
-                $method_id,
-                $stmt->getArgs(),
-                new TemplateResult([], []),
-                $context,
-                $code_location,
-                $statements_analyzer,
-            );
-
-            return;
-        }
 
         $params = $codebase->methods->params_provider->has($method_id->fq_class_name)
             ? $codebase->methods->params_provider->getMethodParams(
