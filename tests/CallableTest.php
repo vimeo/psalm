@@ -155,6 +155,49 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'errorHandlerWithFourRequiredParams' => [
+                'code' => '<?php
+                    final class ErrorHandler {
+                        public function __invoke(int $type, string $message, string $file, int $line): bool {
+                            return false;
+                        }
+                    }
+
+                    set_error_handler(new ErrorHandler());
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line): bool => false,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'errorHandlerWithFewerOrOptionalParams' => [
+                'code' => '<?php
+                    set_error_handler(static fn(): bool => false);
+                    set_error_handler(static fn(int $type, string $message): bool => false);
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file = "", int $line = 0): bool => false,
+                    );
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line, array $context = []): bool => false,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'errorHandlerWithOptionalContextParamOnPhp7' => [
+                'code' => '<?php
+                    final class ErrorHandler {
+                        public function __invoke(int $type, string $message, string $file, int $line, array $context = []): bool {
+                            return false;
+                        }
+                    }
+
+                    set_error_handler(new ErrorHandler());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -5609,6 +5652,29 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'errorHandlerRequiringTheRemovedContextParam' => [
+                'code' => '<?php
+                    final class ErrorHandler {
+                        public function __invoke(int $type, string $message, string $file, int $line, array $context): bool {
+                            return false;
+                        }
+                    }
+
+                    set_error_handler(new ErrorHandler());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'previousErrorHandlerCalledWithoutFileAndLine' => [
+                'code' => '<?php
+                    $previous = set_error_handler(null);
+                    if ($previous !== null) {
+                        $previous(E_WARNING, "message");
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}

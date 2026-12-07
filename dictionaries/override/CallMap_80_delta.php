@@ -32347,14 +32347,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-        'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+        0 => 'callable[impure](int, string, string, int, array<array-key, mixed>=):bool|null',
+        'error_handler' => 'callable[impure](int, string, string, int, array<array-key, mixed>=):bool|null',
         'error_types=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-        'callback' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+        0 => 'callable[impure](int, string, string, int):bool|null',
+        'callback' => 'callable[impure](int, string, string, int):bool|null',
         'error_levels=' => 'int',
       ),
     ),
