@@ -6,6 +6,7 @@ namespace Psalm\Internal\TypeVisitor;
 
 use Override;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -32,6 +33,7 @@ final class ContainsLiteralVisitor extends TypeVisitor
             || $type instanceof TLiteralFloat
             || $type instanceof TTrue
             || $type instanceof TFalse
+            || $type instanceof TEnumCase
         ) {
             $this->contains_literal = true;
             return self::STOP_TRAVERSAL;

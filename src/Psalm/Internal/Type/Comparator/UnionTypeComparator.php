@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_map;
@@ -556,7 +557,8 @@ final class UnionTypeComparator
 
     /**
      * The parts of the input to compare: key-of<T> and value-of<T> are within their bound, but only key-of<T> and
-     * value-of<T> are within them, and against a container without templates a template stands for its `as`
+     * value-of<T> are within them, against a container without templates a template stands for its `as`, and an
+     * enum stands for its cases when the container has every one of them
      *
      * @param list<Atomic> $container_parts
      * @return list<Atomic>
@@ -593,10 +595,44 @@ final class UnionTypeComparator
                 continue;
             }
 
+            if ($input_part::class === TNamedObject::class
+                && !$input_part->extra_types
+                && self::hasEveryCaseOf($codebase, $input_part->value, $container_parts)
+            ) {
+                $enum_cases = $codebase->classlike_storage_provider->get($input_part->value)->enum_cases;
+                foreach ($enum_cases as $case_name => $_) {
+                    $parts[] = new TEnumCase($input_part->value, $case_name);
+                }
+
+                continue;
+            }
+
             $parts[] = $input_part;
         }
 
         return $parts;
+    }
+
+    /**
+     * @param list<Atomic> $container_parts
+     * @psalm-capabilities read-props
+     */
+    private static function hasEveryCaseOf(Codebase $codebase, string $enum_name, array $container_parts): bool
+    {
+        $container_cases = [];
+        foreach ($container_parts as $container_part) {
+            if ($container_part instanceof TEnumCase && $container_part->value === $enum_name) {
+                $container_cases[$container_part->case_name] = true;
+            }
+        }
+
+        if (!$container_cases || !$codebase->classlike_storage_provider->has($enum_name)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($enum_name);
+
+        return $storage->is_enum && !array_diff_key($storage->enum_cases, $container_cases);
     }
 
     /**
