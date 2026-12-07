@@ -397,7 +397,8 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * The storage of the method, declared in the class or one it inherits it from
+     * The storage of the method, declared in the class or one it inherits it from; for a class that doesn't exist
+     * (`'self::m'` too), getStorage() throws the UnexpectedValueException the caller catches
      *
      * @psalm-capabilities read-props
      */
@@ -405,9 +406,12 @@ final class HighOrderFunctionArgHandler
         StatementsAnalyzer $statements_analyzer,
         MethodIdentifier $method_id,
     ): MethodStorage {
-        $methods = $statements_analyzer->getCodebase()->methods;
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_method_id = $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            ? $codebase->methods->getDeclaringMethodId($method_id)
+            : null;
 
-        return $methods->getStorage($methods->getDeclaringMethodId($method_id) ?? $method_id);
+        return $codebase->methods->getStorage($declaring_method_id ?? $method_id);
     }
 
     /**
