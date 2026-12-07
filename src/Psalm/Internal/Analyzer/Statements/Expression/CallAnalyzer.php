@@ -130,8 +130,8 @@ abstract class CallAnalyzer
     public const STATIC_MIXIN_HOST_ATTRIBUTE = 'psalmStaticMixinHost';
 
     /**
-     * Set on the instance call a static call through a generic `@mixin` is analysed as, to the mixin the static call
-     * found the method on
+     * Set on the instance call a static call through a generic `@mixin` is analysed as, to the class the static call
+     * names and the mixin it found the method on
      */
     public const STATIC_MIXIN_ATTRIBUTE = 'psalmStaticMixin';
 

@@ -918,14 +918,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         /**
-         * @var array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
-         *     $static_mixin set by AtomicStaticCallAnalyzer
+         * @var array{
+         *     class: string,
+         *     mixin: array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam},
+         * }|null $static_mixin set by AtomicStaticCallAnalyzer
          */
         $static_mixin = $stmt->getAttribute(CallAnalyzer::STATIC_MIXIN_ATTRIBUTE);
 
-        // a static call forwarded here reaches the method through the mixin its own lookup found
-        if ($static_mixin !== null && $method_exists($static_mixin['storage'])) {
-            return [$static_mixin, true];
+        // a static call forwarded here reaches the method through the mixin its own lookup found on the class, not on
+        // the other members of an intersection
+        if ($static_mixin !== null
+            && strtolower($static_mixin['class']) === strtolower($class_storage->name)
+            && $method_exists($static_mixin['mixin']['storage'])
+        ) {
+            return [$static_mixin['mixin'], true];
         }
 
         $mixin_method_exists = false;

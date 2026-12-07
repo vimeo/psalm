@@ -493,7 +493,7 @@ final class AtomicStaticCallAnalyzer
                     $mixin_context,
                     '__tmp_mixin_var__',
                     true,
-                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => $mixin],
+                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => ['class' => $fq_class_name, 'mixin' => $mixin]],
                 );
             }
 

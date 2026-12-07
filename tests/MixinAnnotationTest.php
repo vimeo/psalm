@@ -3546,6 +3546,45 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallThroughAGenericMixinOnAnIntersectionKeepsTheMixinOfTheOtherMember' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @return T */
+                        abstract public function read(): mixed;
+                    }
+
+                    final class Narrow
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @mixin Narrow */
+                    interface NarrowReader {}
+
+                    /** @mixin Box<int|string> */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int|string
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @param Host&NarrowReader $host */
+                    function read(Host $host): int
+                    {
+                        return $host::read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
