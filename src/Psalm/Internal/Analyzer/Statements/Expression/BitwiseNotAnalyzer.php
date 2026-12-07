@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Issue\ImplicitFloatToIntCast;
 use Psalm\Issue\InvalidOperand;
@@ -19,12 +20,24 @@ use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonspecificLiteralInt;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
+
+use function array_shift;
+use function array_values;
 
 /**
  * @internal
@@ -49,13 +62,42 @@ final class BitwiseNotAnalyzer
             $unacceptable_type = null;
             $has_valid_operand = false;
 
-            $stmt_expr_type = $stmt_expr_type->getBuilder();
-            foreach ($stmt_expr_type->getAtomicTypes() as $type_string => $type_part) {
-                if ($type_part instanceof TInt || $type_part instanceof TString) {
+            $type_parts = array_values($stmt_expr_type->getAtomicTypes());
+            while ($type_part = array_shift($type_parts)) {
+                if ($type_part instanceof TTemplateParam && !$type_part->as->isMixed()) {
+                    $type_parts = [...$type_parts, ...array_values($type_part->as->getAtomicTypes())];
+                } elseif ($type_part instanceof TNumeric) {
+                    $type_parts = [...$type_parts, new TInt(), new TNumericString()];
+                } elseif ($type_part instanceof TInt || $type_part instanceof TString) {
                     if ($type_part instanceof TLiteralInt) {
                         $type_part = new TLiteralInt(~$type_part->value);
                     } elseif ($type_part instanceof TLiteralString) {
                         $type_part = Type::getAtomicStringFromLiteral(~$type_part->value);
+                    } elseif ($type_part instanceof TIntRange) {
+                        // ~$i is -$i - 1
+                        $type_part = new TIntRange(
+                            $type_part->max_bound === null ? null : ~$type_part->max_bound,
+                            $type_part->min_bound === null ? null : ~$type_part->min_bound,
+                        );
+                    } elseif ($type_part instanceof TInt) {
+                        if (!$type_part instanceof TNonspecificLiteralInt) {
+                            $type_part = new TInt();
+                        }
+                    } elseif (!$type_part instanceof TSingleLetter) {
+                        // every byte is flipped, only the length is kept
+                        $non_empty = AtomicTypeComparator::isContainedBy(
+                            $statements_analyzer->getCodebase(),
+                            $type_part,
+                            new TNonEmptyString(),
+                        );
+
+                        if ($type_part instanceof TNonspecificLiteralString) {
+                            $type_part = $non_empty
+                                ? new TNonEmptyNonspecificLiteralString()
+                                : new TNonspecificLiteralString();
+                        } else {
+                            $type_part = $non_empty ? new TNonEmptyString() : new TString();
+                        }
                     }
 
                     $acceptable_types[] = $type_part;
@@ -74,9 +116,6 @@ final class BitwiseNotAnalyzer
 
                     $int = $type_part instanceof TLiteralFloat ? LiteralCast::toInt($type_part->value) : null;
                     $type_part = $int === null ? new TInt : new TLiteralInt(~$int);
-
-                    $stmt_expr_type->removeType($type_string);
-                    $stmt_expr_type->addType($type_part);
 
                     $acceptable_types[] = $type_part;
                     $has_valid_operand = true;

@@ -2515,6 +2515,65 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'bitwiseNotOfAnIntRangeIsTheMirroredRange' => [
+                'code' => '<?php
+                    /**
+                     * @param positive-int $positive
+                     * @param int<0, 255> $byte
+                     * @param int<min, -1> $negative
+                     * @param int-mask<1, 2> $mask
+                     */
+                    function f(int $positive, int $byte, int $negative, int $mask, int $flags): void {
+                        $a = ~$positive;
+                        $b = ~$byte;
+                        $c = ~$negative;
+                        $d = ~$mask;
+                        $e = $flags & ~$positive;
+                        /** @psalm-check-type-exact $a = int<min, -2> */
+                        /** @psalm-check-type-exact $b = int<-256, -1> */
+                        /** @psalm-check-type-exact $c = int<0, max> */
+                        /** @psalm-check-type-exact $d = -4|-3|-2|-1 */
+                        /** @psalm-check-type-exact $e = int */
+                    }',
+            ],
+            'bitwiseNotOfAStringKeepsOnlyItsLength' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $digits
+                     * @param class-string $class
+                     * @param non-falsy-string $nonFalsy
+                     * @param non-empty-literal-string $literal
+                     * @param literal-int $literalInt
+                     */
+                    function f(string $digits, string $class, string $nonFalsy, string $s, string $literal, int $literalInt): void {
+                        $a = ~$digits;
+                        $b = ~$class;
+                        $c = ~$nonFalsy;
+                        $d = ~$s;
+                        $e = ~$literal;
+                        $f = ~$literalInt;
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                        /** @psalm-check-type-exact $b = non-empty-string */
+                        /** @psalm-check-type-exact $c = non-empty-string */
+                        /** @psalm-check-type-exact $d = string */
+                        /** @psalm-check-type-exact $e = non-empty-literal-string */
+                        /** @psalm-check-type-exact $f = literal-int */
+                    }',
+            ],
+            'bitwiseNotOfATemplateOrANumberUsesItsType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of positive-int
+                     * @param T $t
+                     * @param numeric $n
+                     */
+                    function f(int $t, $n): void {
+                        $a = ~$t;
+                        $b = ~$n;
+                        /** @psalm-check-type-exact $a = int<min, -2> */
+                        /** @psalm-check-type-exact $b = int|non-empty-string */
+                    }',
+            ],
             'decrementedStrings' => [
                 'code' => '<?php
                     $empty = "";
