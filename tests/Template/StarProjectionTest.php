@@ -1744,6 +1744,44 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'starProjectionReadThroughAnInvariantMixinReadsANestedCovariantArgument' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Post extends Model {}
+
+                    /** @template-covariant T of Model */
+                    final class Items {
+                        /** @return T */
+                        public function first(): Model {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template T */
+                    final class Payload {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of Post
+                     * @mixin Payload<Items<T>>
+                     */
+                    final class Proxy {}
+
+                    /** @var Proxy<*> $proxy */
+                    $proxy = new Proxy();
+                    $items = $proxy->get();
+                    $first = $items->first();',
+                'assertions' => [
+                    '$items===' => 'Items<Post>',
+                    '$first===' => 'Post',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionReadThroughOffsetGetKeepsTheStar' => [
                 'code' => '<?php
                     /** @template T of object */

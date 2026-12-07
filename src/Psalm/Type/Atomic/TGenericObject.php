@@ -372,8 +372,17 @@ final class TGenericObject extends TNamedObject
     #[Override]
     public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
     {
+        // the projection of an argument of a receiver already keeps its methods from writing into what it mentions, so
+        // inside it a covariant argument reads what the template is read as
+        $args_template_result = $template_result;
+
+        if ($template_result->star_receiver) {
+            $args_template_result = clone $template_result;
+            $args_template_result->star_receiver = false;
+        }
+
         $type_params = $this->replaceTypeParamsTemplateTypesWithArgTypes(
-            $template_result,
+            $args_template_result,
             $codebase,
         );
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes(
