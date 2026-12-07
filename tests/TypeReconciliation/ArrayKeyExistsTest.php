@@ -1190,6 +1190,15 @@ final class ArrayKeyExistsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'arrayKeyExistsTakesAnObjectBeforePhp8' => [
+                'code' => '<?php
+                    function f(stdClass $o): bool {
+                        return array_key_exists("k", $o);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayKeyExistsKeepsAnArrayAccessOfAKnownTypeBeforePhp8' => [
                 'code' => '<?php
                     /**
@@ -1242,14 +1251,14 @@ final class ArrayKeyExistsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'arrayKeyExistsDoesNotTakeAnotherObjectBeforePhp8' => [
+            'arrayKeyExistsDoesNotTakeAnObjectFromPhp8' => [
                 'code' => '<?php
                     function f(stdClass $o): void {
                         array_key_exists("k", $o);
                     }',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
-                'php_version' => '7.4',
+                'php_version' => '8.0',
             ],
             'arrayKeyExistsOfAStringInAnArrayOfIntKeysDoesNotMakeAnyOffsetValid' => [
                 'code' => '<?php

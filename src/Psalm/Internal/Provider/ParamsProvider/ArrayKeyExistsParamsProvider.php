@@ -9,10 +9,10 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
-use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
 
 /**
- * Before PHP 8.0, array_key_exists() also takes an object (the one a check of it narrows a value to)
+ * Before PHP 8.0, array_key_exists() also takes an object, and reads its properties
  *
  * @internal
  */
@@ -52,7 +52,7 @@ final class ArrayKeyExistsParamsProvider implements FunctionParamsProviderInterf
         foreach ($codebase->functions->getStorage($statements_source, 'array_key_exists')->params as $param) {
             if ($param->name === 'array' && $param->type) {
                 $param = $param->setType(
-                    $param->type->getBuilder()->addType(new TNamedObject('ArrayAccess'))->freeze(),
+                    $param->type->getBuilder()->addType(new TObject())->freeze(),
                 );
             }
 
