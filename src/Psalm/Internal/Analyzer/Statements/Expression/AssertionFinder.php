@@ -2938,7 +2938,7 @@ final class AssertionFinder
             return $set_type_passes ? null : [$var_id, [[new IsNotIsset(), ...$assertions]]];
         }
 
-        if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $default_type, $checked_type, false)) {
+        if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $default_type, $checked_type)) {
             return [$var_id, $set_type_passes ? [[new IsIsset()]] : [[new IsIsset()], $assertions]];
         }
 
@@ -3394,6 +3394,7 @@ final class AssertionFinder
 
             $if_types = [[$var_name => [[self::withPolarity($assertion, $negated)]]]];
         } elseif ($strict
+            && $base_conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
             && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                 $base_conditional,
                 [new IsType($value ? new TTrue() : new TFalse())],
@@ -5496,13 +5497,15 @@ final class AssertionFinder
                 )) !== null
             ) {
                 $if_types[$coalesced_var_name] = $coalesced_assertions;
-            } elseif (($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
-                $conditional->expr,
-                $instanceof_assertions,
-                $this_class_name,
-                $source,
-                $codebase,
-            )) !== null) {
+            } elseif (count($instanceof_assertions) === 1
+                && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
+                    $conditional->expr,
+                    $instanceof_assertions,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                )) !== null
+            ) {
                 $if_types[$coalesced_with_default[0]] = $coalesced_with_default[1];
             } elseif ($codebase
                 && $source instanceof StatementsAnalyzer
