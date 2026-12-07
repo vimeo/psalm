@@ -111,6 +111,26 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a: MyDoc, kind: \'a\'}|array{b: int, kind: \'b\'}',
                 ],
             ],
+            'nonEmptyShapeGivenInExtendsKeepsNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<non-empty-array{a?: int, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: int, b?: int}',
+                ],
+            ],
             'shapesBesideTheEmptyArrayAreKeptApart' => [
                 'code' => '<?php
                     /** @return array<never, never>|array{b: 1, t: "b"}|array{c: 1, t: "c"} */

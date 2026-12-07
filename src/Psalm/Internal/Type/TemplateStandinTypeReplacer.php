@@ -2331,8 +2331,11 @@ final class TemplateStandinTypeReplacer
     private static function replaceStatic(Union $type, TNamedObject $object): Union
     {
         $atomic_types = [];
+        $changed = false;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
+            $original = $atomic_type;
+
             if ($atomic_type instanceof TNamedObject && ($atomic_type->is_static || $atomic_type->value === 'static')) {
                 $atomic_type = $object;
             } elseif ($atomic_type instanceof TClosure || $atomic_type instanceof TCallable) {
@@ -2376,10 +2379,14 @@ final class TemplateStandinTypeReplacer
                 $atomic_type = self::replaceStaticInShape($atomic_type, $object);
             }
 
+            if ($atomic_type !== $original) {
+                $changed = true;
+            }
+
             $atomic_types[] = $atomic_type;
         }
 
-        return $type->setTypes($atomic_types);
+        return $changed ? $type->setTypes($atomic_types) : $type;
     }
 
     /**
