@@ -12,7 +12,7 @@ use Psalm\CodeLocation;
 final class LegacySyntax extends CodeIssue
 {
     public const ERROR_LEVEL = 2;
-    public const SHORTCODE = 393;
+    public const SHORTCODE = 396;
 
     /**
      * @param string $replacement what Psalter writes in place of the code at $code_location
