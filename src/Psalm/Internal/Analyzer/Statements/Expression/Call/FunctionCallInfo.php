@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -77,6 +78,14 @@ final class FunctionCallInfo
      * $callable_template_types
      */
     public ?Union $callable_return_type = null;
+
+    /**
+     * What the class a first-class callable of a method was made through binds the templates of the class declaring
+     * the method to, which the method's lower bounds may name
+     *
+     * @var array<string, array<string, non-empty-list<TemplateBound>>>
+     */
+    public array $callable_class_bounds = [];
 
     /**
      * The defaults of the templates of $callable_template_types that have one

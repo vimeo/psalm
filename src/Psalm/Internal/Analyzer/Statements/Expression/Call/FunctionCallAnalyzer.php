@@ -345,6 +345,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                 ] = $generic_signature;
+                $function_call_info->callable_class_bounds = $generic_signature[3] ?? [];
             }
         }
 
@@ -449,6 +450,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $already_inferred_lower_bounds = $template_result->lower_bounds;
 
         $template_result = new TemplateResult($function_call_info->callable_template_types, []);
+        $template_result->lower_bounds = $function_call_info->callable_class_bounds;
 
         // do this here to allow closure param checks
         if (!$is_first_class_callable && $function_call_info->function_params !== null) {
@@ -1501,7 +1503,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * call infers them from its arguments, as a call of the function or method does. A closure whose type changed
      * since it was made has no such signature.
      *
-     * @return array{list<FunctionLikeParameter>, Union, array<string, non-empty-array<string, Union>>}|null
+     * @return array{
+     *     list<FunctionLikeParameter>,
+     *     Union,
+     *     array<string, non-empty-array<string, Union>>,
+     *     array<string, array<string, non-empty-list<TemplateBound>>>,
+     * }|null
      */
     private static function getGenericCallableSignature(
         StatementsAnalyzer $statements_analyzer,
@@ -1531,7 +1538,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && $generic->params !== null
                 && $generic->return_type !== null
             ) {
-                return [$generic->params, $generic->return_type, $template_types];
+                // a closure of a method through a class binding the templates of the class declaring it (see
+                // MethodCallReturnTypeFetcher::getCallableId()) comes with that binding, for the method's lower bounds
+                $codebase = $statements_analyzer->getCodebase();
+                $class_bounds = [];
+                $method_id = str_contains($closure->callable_id, '::')
+                    ? MethodIdentifier::wrap($closure->callable_id)
+                    : null;
+
+                $declaring_method_id = $method_id !== null
+                    ? $codebase->methods->getDeclaringMethodId($method_id)
+                    : null;
+
+                if ($method_id !== null
+                    && $declaring_method_id !== null
+                    && (string) $declaring_method_id !== (string) $method_id
+                ) {
+                    foreach ($codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                        ->template_extended_params ?? [] as $extended_class => $type_map
+                    ) {
+                        foreach ($type_map as $template_name => $type) {
+                            $class_bounds[$template_name][$extended_class] = [new TemplateBound($type)];
+                        }
+                    }
+                }
+
+                return [$generic->params, $generic->return_type, $template_types, $class_bounds];
             }
         }
 
@@ -1715,15 +1747,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): array {
         $codebase = $statements_analyzer->getCodebase();
         $method_id = MethodIdentifier::wrap($callable_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
 
-        if (!$codebase->methods->hasStorage($method_id)) {
+        if (!$codebase->methods->hasStorage($declaring_method_id)) {
             return [];
         }
 
         [$closure, $method_template_types] = MethodCallReturnTypeFetcher::getInheritedClosure(
             $codebase,
             $method_id,
-            $codebase->methods->getStorage($method_id),
+            $codebase->methods->getStorage($declaring_method_id),
             $statements_analyzer,
         );
 

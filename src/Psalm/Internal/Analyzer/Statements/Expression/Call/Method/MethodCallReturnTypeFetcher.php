@@ -1385,6 +1385,38 @@ final class MethodCallReturnTypeFetcher
     public const CALL_ARGUMENT_ATTRIBUTE = 'first_class_callable_argument';
 
     /**
+     * The id of the closure of a method for a first-class callable: the declaring method, or the method as the class
+     * of $method_id has it when a lower bound of the method's templates names a template of the declaring class that
+     * this class binds (`@extends Base<Cat>`), for a call of the closure to read the binding
+     *
+     * @return non-empty-lowercase-string
+     * @psalm-capabilities read-props
+     */
+    public static function getCallableId(Codebase $codebase, MethodIdentifier $method_id): string
+    {
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+
+        if ($declaring_method_id->fq_class_name !== $method_id->fq_class_name
+            && $codebase->methods->hasStorage($declaring_method_id)
+        ) {
+            $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->name;
+
+            foreach ($codebase->methods->getStorage($declaring_method_id)->type_template_lower_bounds as $lower_bound) {
+                foreach ($lower_bound->getTemplateTypes() as $template_type) {
+                    if ($template_type->defining_class === $declaring_class
+                        && isset($codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                            ->template_extended_params[$declaring_class])
+                    ) {
+                        return strtolower((string) $method_id);
+                    }
+                }
+            }
+        }
+
+        return strtolower((string) $declaring_method_id);
+    }
+
+    /**
      * The closure of a method for a first-class callable. A method without a return type of its own inherits the type
      * of the parent that documents it (the one a call of the method uses), with the templates that type refers to;
      * its parameters are those of a call, the method's own with the parent's docblock types.
@@ -1398,7 +1430,7 @@ final class MethodCallReturnTypeFetcher
         StatementsAnalyzer $statements_analyzer,
     ): array {
         $params = $codebase->methods->getMethodParams($method_id);
-        $callable_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
+        $callable_id = self::getCallableId($codebase, $method_id);
 
         // a signature return type without a docblock one inherits the docblock return type of the parent, as a
         // call does

@@ -1444,6 +1444,36 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'firstClassMethodCallableKeepsReceiverLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T */
+                    class Base {
+                        /**
+                         * @template U super T
+                         * @param U $v
+                         * @return U
+                         */
+                        public function keep(mixed $v): mixed { return $v; }
+                        /**
+                         * @template U super T
+                         * @param U $v
+                         * @return U
+                         */
+                        public static function staticKeep(mixed $v): mixed { return $v; }
+                    }
+                    /** @extends Base<Cat> */
+                    final class WithCat extends Base {}
+                    $f = (new WithCat())->keep(...);
+                    $x = $f(1);
+                    $g = WithCat::staticKeep(...);
+                    $y = $g(1);',
+                'assertions' => [
+                    '$x===' => '1|Cat',
+                    '$y===' => '1|Cat',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // the lower bound is in what the call gives a by-reference argument and a closure's parameters
             'paramOutJoinsLowerBound' => [
                 'code' => self::ANIMALS . '
