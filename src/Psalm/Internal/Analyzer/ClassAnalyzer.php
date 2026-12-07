@@ -857,7 +857,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $declaring_storage = $declaring_class_name !== null
                 ? $codebase->classlikes->getStorageFor($declaring_class_name)
                 : null;
-            $inherited = $declaring_storage?->properties[$property_name] ?? null;
+            $inherited = $declaring_storage->properties[$property_name] ?? null;
 
             if ($declaring_storage !== null
                 && $inherited !== null
