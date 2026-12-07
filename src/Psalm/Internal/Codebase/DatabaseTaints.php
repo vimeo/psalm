@@ -922,7 +922,7 @@ final class DatabaseTaints
 
         foreach ($value['holes'] as $hole) {
             $hole_type = isset($holes[$hole]) ? $statements_analyzer->node_data->getType($holes[$hole]) : null;
-            foreach ($hole_type?->parent_nodes ?? [] as $parent) {
+            foreach ($hole_type->parent_nodes ?? [] as $parent) {
                 $graph->addPath($parent, $node, '=');
                 $has_parents = true;
             }
@@ -1073,7 +1073,7 @@ final class DatabaseTaints
         DataFlowNode $node,
         string $path_type,
     ): bool {
-        $parents = $statements_analyzer->node_data->getType($arg->value)?->parent_nodes ?? [];
+        $parents = $statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [];
 
         foreach ($parents as $parent) {
             $graph->addPath($parent, $node, $path_type);

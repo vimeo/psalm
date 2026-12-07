@@ -88,6 +88,12 @@ final class UnsetAnalyzer
         foreach ($stmt->vars as $var) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
 
+            // unsetting an element of a variable captured by reference changes the array the reference shares, while
+            // unsetting the variable only drops the closure's binding
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $context, $var);
+            }
+
             $var->setAttribute(self::TARGET_ATTRIBUTE, true);
 
             $chain_node = $var;
@@ -178,6 +184,7 @@ final class UnsetAnalyzer
                     );
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
+                    $context->forgetFunctionCallsDependingOn($root_var_id);
                     $context->releaseKeysBoundToList($root_var_id);
                     $context->removeVarFromConflictingClauses(
                         $root_var_id,

@@ -55,6 +55,7 @@ use function array_merge;
 use function array_pop;
 use function array_search;
 use function array_splice;
+use function assert;
 use function count;
 use function explode;
 use function in_array;
@@ -146,7 +147,8 @@ final class Populator
         }
 
         // the overridden methods are populated now, whatever the order the classes were populated in
-        $signature_inheritor = new MethodSignatureInheritor(ProjectAnalyzer::getInstance()->getCodebase());
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $signature_inheritor = new MethodSignatureInheritor($codebase);
 
         foreach ($this->populated_storages as $class_storage) {
             $signature_inheritor->inherit($class_storage);
@@ -168,28 +170,32 @@ final class Populator
 
         Perf\Collector::step('populate.dependents');
 
-        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-            $dependents = $class_storage->dependent_classlikes;
-            $level = $dependents;
+        // only the taint analysis reads the descendants of a class from dependent_classlikes, which otherwise
+        // lists the classes extending or implementing it directly
+        if ($codebase->mayRunTaintAnalysis()) {
+            foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+                $dependents = $class_storage->dependent_classlikes;
+                $level = $dependents;
 
-            while ($level !== []) {
-                $next_level = [];
+                while ($level !== []) {
+                    $next_level = [];
 
-                foreach ($level as $dependent_classlike_lc => $_) {
-                    try {
-                        $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
-                    } catch (InvalidArgumentException) {
-                        continue;
+                    foreach ($level as $dependent_classlike_lc => $_) {
+                        try {
+                            $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
+                        } catch (InvalidArgumentException) {
+                            continue;
+                        }
+
+                        $next_level += $dependee_storage->dependent_classlikes;
                     }
 
-                    $next_level += $dependee_storage->dependent_classlikes;
+                    $level = array_diff_key($next_level, $dependents);
+                    $dependents += $level;
                 }
 
-                $level = array_diff_key($next_level, $dependents);
-                $dependents += $level;
+                $class_storage->dependent_classlikes = $dependents;
             }
-
-            $class_storage->dependent_classlikes = $dependents;
         }
 
         $this->progress->debug('FileStorage is populated' . "\n");
@@ -300,7 +306,7 @@ final class Populator
 
         foreach ($storage->purity_from_templates as $template_name) {
             $bounds = $storage->template_types[$template_name]
-                ?? $class_storage?->template_types[$template_name]
+                ?? $class_storage->template_types[$template_name]
                 ?? [];
 
             foreach ($bounds as $defining_class => $bound) {
@@ -887,6 +893,7 @@ final class Populator
                 $dependencies = [strtolower($dependency->name) => true];
                 do {
                     $current_dependency_name = key(array_splice($dependencies, 0, 1)); // Key shift
+                    assert($current_dependency_name !== null);
                     $current_dependency = $storage_provider->get($current_dependency_name);
                     $dependencies += $current_dependency->dependent_classlikes;
 
@@ -2440,7 +2447,7 @@ final class Populator
                 }
             }
 
-            $documenting_class = $parent_storage?->declaring_property_ids[$property_name] ?? null;
+            $documenting_class = $parent_storage->declaring_property_ids[$property_name] ?? null;
 
             if ($parent_storage === null
                 || $documenting_class === null

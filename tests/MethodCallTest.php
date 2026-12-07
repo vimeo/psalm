@@ -2881,6 +2881,9 @@ final class MethodCallTest extends TestCase
                      * @template TValue
                      */
                     class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(array $items = []) {}
+
                         /**
                          * @template TMakeKey of array-key
                          * @template TMakeValue
@@ -2889,7 +2892,7 @@ final class MethodCallTest extends TestCase
                          */
                         public static function make(array $items = []): static {
                             /** @psalm-suppress UnsafeInstantiation */
-                            return new static();
+                            return new static($items);
                         }
 
                         public function check(): void {

@@ -331,12 +331,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodComparator.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$guide_param_signature_type]]></code>
-      <code><![CDATA[$guide_signature_return_type]]></code>
-      <code><![CDATA[$guide_signature_return_type]]></code>
-      <code><![CDATA[$implementer_param_signature_type]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$guide_classlike_storage->template_types]]></code>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
@@ -499,8 +493,6 @@
       <code><![CDATA[$get_debug_type_position]]></code>
       <code><![CDATA[$getclass_position]]></code>
       <code><![CDATA[$gettype_position]]></code>
-      <code><![CDATA[$if_false_assertions]]></code>
-      <code><![CDATA[$if_true_assertions]]></code>
       <code><![CDATA[$other_var_name]]></code>
       <code><![CDATA[$true_position]]></code>
       <code><![CDATA[$typed_value_position]]></code>
@@ -1953,11 +1945,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMapReturnTypeProvider.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$callable_method_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMergeReturnTypeProvider.php">
     <InvalidArgument>
       <code><![CDATA[$class_strings ?: null]]></code>
@@ -2199,7 +2186,6 @@
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$const_name]]></code>
       <code><![CDATA[$const_name]]></code>
-      <code><![CDATA[$parse_tree->children[0]]]></code>
       <code><![CDATA[array_keys($offset_template_data)[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$array_param_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$class_name])[0]]]></code>
@@ -2324,8 +2310,12 @@
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
+      <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$server]]></code>
+      <code><![CDATA[self::$trial_recording_levels]]></code>
+      <code><![CDATA[self::$trial_recording_levels]]></code>
+      <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
@@ -3359,28 +3349,6 @@
       <code><![CDATA[static::$ignoredReturnTypeOnlyFunctions]]></code>
       <code><![CDATA[static::$ignoredUnreflectableFunctions]]></code>
     </ImpureStaticProperty>
-  </file>
-  <file src="tests/Internal/Provider/CountingParserCacheProvider.php">
-    <InvalidExtendClass>
-      <code><![CDATA[ParserCacheProvider]]></code>
-    </InvalidExtendClass>
-    <MethodSignatureMismatch>
-      <code><![CDATA[#[Override]]]></code>
-    </MethodSignatureMismatch>
-  </file>
-  <file src="tests/Internal/Provider/FakeParserCacheProvider.php">
-    <InvalidExtendClass>
-      <code><![CDATA[ParserCacheProvider]]></code>
-    </InvalidExtendClass>
-    <MethodSignatureMismatch>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[#[Override]]]></code>
-      <code><![CDATA[public function __construct()]]></code>
-      <code><![CDATA[public function __construct()]]></code>
-    </MethodSignatureMismatch>
   </file>
   <file src="tests/MutationStatementsCacheTest.php">
     <ImmutableDependency>

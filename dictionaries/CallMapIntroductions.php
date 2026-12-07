@@ -3201,6 +3201,7 @@ return array (
   'swoole\\curl\\handler::hasheader' => 71,
   'swoole\\curl\\handler::invokeprereqfunction' => 82,
   'swoole\\curl\\handler::isavailable' => 71,
+  'swoole\\curl\\handler::readcallbackupload' => 82,
   'swoole\\curl\\handler::remainingtimeout' => 82,
   'swoole\\curl\\handler::removedotsegments' => 82,
   'swoole\\curl\\handler::reset' => 71,
