@@ -194,9 +194,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private int $block_start = 0;
 
     /**
-     * The assignments made before the statements being analysed that a check in them typed, by offset
+     * The assignments made before the statements being analysed that a check in them typed, by offset: the variable,
+     * and whether to remove what the enclosing loops recorded too
      *
-     * @var array<int, string>
+     * @var array<int, array{string, bool}>
      */
     private array $outer_mixed_assignments = [];
 
@@ -1509,8 +1510,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
      * the statements being analysed may reach the code after them another way: it is only not reported if it does not
      * leave the variable mixed after the statement around them
+     *
+     * @param bool $enclosing_loops see IssueBuffer::remove()
      */
-    public function removeMixedAssignments(Context $context, string $var_id): void
+    public function removeMixedAssignments(Context $context, string $var_id, bool $enclosing_loops = true): void
     {
         $first_appearance = $this->getFirstAppearance($var_id);
 
@@ -1520,16 +1523,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         foreach (self::getAssignmentOffsets($context, $var_id) ?: [$first_appearance->raw_file_start] as $offset) {
             if ($offset >= $this->block_start) {
-                $this->removeMixedAssignment($context, $offset);
+                $this->removeMixedAssignment($context, $offset, $enclosing_loops);
             } else {
-                $this->outer_mixed_assignments[$offset] = $var_id;
+                $this->outer_mixed_assignments[$offset] = [$var_id, $enclosing_loops];
             }
         }
     }
 
     private function removeOuterMixedAssignments(Context $context): void
     {
-        foreach ($this->outer_mixed_assignments as $offset => $var_id) {
+        foreach ($this->outer_mixed_assignments as $offset => [$var_id, $enclosing_loops]) {
             if ($offset < $this->block_start) {
                 continue;
             }
@@ -1542,18 +1545,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 || !$context->vars_in_scope[$var_id]->hasMixed()
                 || !in_array($offset, self::getAssignmentOffsets($context, $var_id), true)
             ) {
-                $this->removeMixedAssignment($context, $offset);
+                $this->removeMixedAssignment($context, $offset, $enclosing_loops);
             }
         }
     }
 
-    private function removeMixedAssignment(Context $context, int $offset): void
+    private function removeMixedAssignment(Context $context, int $offset, bool $enclosing_loops): void
     {
         if ($this->shouldCountMixed($context)) {
             $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
         }
 
-        IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset);
+        IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset, $enclosing_loops);
     }
 
     /**
@@ -1705,6 +1708,30 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function setFQCLN(string $fake_this_class): void
     {
         $this->fake_this_class = $fake_this_class;
+    }
+
+    /**
+     * The templates the analysed code can name, and also, in a trait method, those of the class using the trait
+     *
+     * @psalm-mutation-free
+     * @return array<string, array<string, Union>>
+     */
+    public function getTemplateTypeMapInScope(): array
+    {
+        $template_types = $this->getTemplateTypeMap() ?? [];
+
+        $source = $this->source;
+        while ($source instanceof FunctionLikeAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        if ($source instanceof TraitAnalyzer) {
+            foreach ($source->getUsingClassTemplateTypes() as $param_name => $type_map) {
+                $template_types[$param_name] = ($template_types[$param_name] ?? []) + $type_map;
+            }
+        }
+
+        return $template_types;
     }
 
     /**

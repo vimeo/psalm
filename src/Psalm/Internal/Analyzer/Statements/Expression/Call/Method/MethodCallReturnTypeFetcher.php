@@ -98,6 +98,7 @@ final class MethodCallReturnTypeFetcher
     /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
+     * @param ?non-empty-list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -114,6 +115,7 @@ final class MethodCallReturnTypeFetcher
         AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
+        ?array $premixin_type_params = null,
     ): Union {
         $call_map_id = $declaring_method_id ?? $method_id;
 
@@ -171,7 +173,7 @@ final class MethodCallReturnTypeFetcher
                 $stmt,
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+                $premixin_type_params,
             );
 
             if ($return_type_candidate) {
@@ -706,7 +708,7 @@ final class MethodCallReturnTypeFetcher
 
         return (($var_id !== null && isset($context->vars_in_scope[$var_id])
             ? $context->vars_in_scope[$var_id]
-            : $statements_analyzer->node_data->getType($var_expr))?->parent_nodes ?? []);
+            : $statements_analyzer->node_data->getType($var_expr))->parent_nodes ?? []);
     }
 
     /**
@@ -1633,7 +1635,7 @@ final class MethodCallReturnTypeFetcher
         return [
             $template_type->defining_class => [
                 new TemplateBound(
-                    $static_call_class_storage?->template_extended_params
+                    $static_call_class_storage->template_extended_params
                         [$template_type->defining_class][$template_type->param_name]
                     ?? Type::getNever(),
                 ),

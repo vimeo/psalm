@@ -111,6 +111,193 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedType' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        $list = (new ListHolder($ints))->get();
+                        /** @psalm-check-type-exact $list = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeByName' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        $named = (new ListHolder(value: $ints))->get();
+                        /** @psalm-check-type-exact $named = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorBindsTheTemplatesOfAMapGivenInsideAnExtendedType' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @extends Holder<array<K, V>>
+                     */
+                    final class MapHolder extends Holder {}
+
+                    /** @param array<string, float> $map */
+                    function f(array $map): void {
+                        $result = (new MapHolder($map))->get();
+                        /** @psalm-check-type-exact $result = array<string, float> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorAcceptsAnArgumentOfATemplateGivenInsideAnExtendedTypeOfACallback' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Handler {
+                        /** @param Closure(A): void $callback */
+                        public function __construct(private Closure $callback) {}
+
+                        /** @param A $x */
+                        public function handle(mixed $x): void { ($this->callback)($x); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Handler<list<T>>
+                     */
+                    final class ListHandler extends Handler {}
+
+                    /** @param Closure(list<int>): void $callback */
+                    function f(Closure $callback): void {
+                        (new ListHandler($callback))->handle([1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateGivenToAParentBothInsideAnotherTypeAndBare' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    class Pair {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public function __construct(public mixed $a, public mixed $b) {}
+
+                        /** @return B */
+                        public function second(): mixed { return $this->b; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<list<T>, T>
+                     */
+                    final class Inherited extends Pair {}
+
+                    /**
+                     * @template T
+                     * @extends Pair<list<T>, T>
+                     */
+                    final class Declared extends Pair {
+                        /**
+                         * @param list<T> $a
+                         * @param T $b
+                         */
+                        public function __construct(mixed $a, mixed $b) { parent::__construct($a, $b); }
+                    }
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        $inherited = (new Inherited($ints, "x"))->second();
+                        /** @psalm-check-type-exact $inherited = \'x\'|int */;
+                        $declared = (new Declared($ints, "x"))->second();
+                        /** @psalm-check-type-exact $declared = \'x\'|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverBoundInsideAnExtendedTypeGivesTheTemplateToAMethodOfTheParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param ListHolder<int> $h */
+                    function f(ListHolder $h): void {
+                        $h->set([1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'extendsFillingATemplateBoundByStaticWithTheFinalClassItself' => [
                 'code' => '<?php
                     /** @template T of static */
@@ -170,6 +357,351 @@ final class ClassTemplateExtendsTest extends TestCase
                     $value = expectSuccess($r);',
                 'assertions' => [
                     '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGenericGrandparentInterfaceTakesItsTypeArgumentsThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     */
+                    interface Enumerable extends Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    final class Collection implements Enumerable {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function first(Arrayable $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /** @return Arrayable<int, string> */
+                    function arrayable(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    $a = arrayable();
+                    $value = first($a);
+                    assert($a instanceof Collection);',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$a===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGenericGrandparentClassTakesItsTypeArgumentsThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class AbstractCollection {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends AbstractCollection<TKey, TValue>
+                     */
+                    abstract class MiddleCollection extends AbstractCollection {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends MiddleCollection<TKey, TValue>
+                     */
+                    final class Collection extends MiddleCollection {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param AbstractCollection<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function first(AbstractCollection $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /** @return AbstractCollection<int, string> */
+                    function collection(): AbstractCollection {
+                        throw new RuntimeException();
+                    }
+
+                    $a = collection();
+                    $value = first($a);
+                    assert($a instanceof Collection);',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$a===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAGrandparentWithReorderedTypeArgumentsMapsThemThroughTheChain' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template A
+                     * @template B of array-key
+                     * @extends Arrayable<B, A>
+                     */
+                    interface Swapped extends Arrayable {}
+
+                    /**
+                     * @template V
+                     * @implements Swapped<V, int>
+                     */
+                    final class SwappedImpl implements Swapped {}
+
+                    /** @return Arrayable<int, string> */
+                    function intKeys(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Arrayable<string, string> */
+                    function stringKeys(): Arrayable {
+                        throw new RuntimeException();
+                    }
+
+                    $a = intKeys();
+                    assert($a instanceof SwappedImpl);
+                    $b = stringKeys();
+                    assert($b instanceof SwappedImpl);',
+                'assertions' => [
+                    '$a===' => 'SwappedImpl<string>',
+                    // a SwappedImpl only has int keys
+                    '$b===' => 'Arrayable<string, string>&SwappedImpl<string>',
+                ],
+            ],
+            'classAssertedOfAGenericParentKeepsItsTemplateBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Base {}
+
+                    /**
+                     * @template V of int
+                     * @implements Base<V>
+                     */
+                    final class IntBase implements Base {}
+
+                    /** @return Base<string> */
+                    function strings(): Base {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Base<int> */
+                    function ints(): Base {
+                        throw new RuntimeException();
+                    }
+
+                    $a = strings();
+                    assert($a instanceof IntBase);
+                    $b = ints();
+                    assert($b instanceof IntBase);',
+                'assertions' => [
+                    '$a===' => 'Base<string>&IntBase<int>',
+                    '$b===' => 'IntBase<int>',
+                ],
+            ],
+            'classAssertedInAGenericClassTakesItsTemplatesAsTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     */
+                    abstract class Middle implements Arrayable {
+                        /**
+                         * @param Arrayable<TKey, TValue> $other
+                         * @return TValue
+                         */
+                        public function firstOf(Arrayable $other): mixed {
+                            assert($other instanceof Leaf);
+
+                            return $other->first();
+                        }
+
+                        /** @return TValue */
+                        public function ownFirst(): mixed {
+                            assert($this instanceof Leaf);
+
+                            return $this->first();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Middle<TKey, TValue>
+                     */
+                    final class Leaf extends Middle {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfAUnionOfGenericTypesKeepsTheirTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Enumerable extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Enumerable<TKey, TValue>
+                     */
+                    final class Collection implements Enumerable {
+                        /** @return TValue */
+                        public function first(): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        public function getIterator(): Iterator {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Collection<TKey, TValue>|null $items
+                     * @return TValue
+                     */
+                    function fromCollection(?Collection $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $items
+                     * @return TValue
+                     */
+                    function fromIterable(iterable $items): mixed {
+                        assert($items instanceof Collection);
+
+                        return $items->first();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Collection<TKey, TValue>|Arrayable<TKey, TValue>|iterable<TKey, TValue>|null $items
+                     * @return Collection<TKey, TValue>
+                     */
+                    function fromAny($items): Collection {
+                        assert($items instanceof Collection);
+
+                        return $items;
+                    }
+
+                    /** @var Collection<int, string>|null $c */
+                    $c = null;
+                    $value_from_collection = fromCollection($c);
+                    /** @var iterable<int, string> $i */
+                    $i = [];
+                    $value_from_iterable = fromIterable($i);
+                    /** @var Arrayable<int, string> $a */
+                    $a = new Collection();
+                    $collection = fromAny($a);',
+                'assertions' => [
+                    '$value_from_collection===' => 'string',
+                    '$value_from_iterable===' => 'string',
+                    '$collection===' => 'Collection<int, string>',
+                ],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'classAssertedOfItselfKeepsItsTypeArgumentsWithStaticAndShapes' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return T */
+                        abstract public function get(): mixed;
+
+                        /** @param Box<mixed> $b */
+                        public function fromStatic(Box $b): void {
+                            if ($b instanceof static) {
+                                $this->takesStatic($b);
+                            }
+                        }
+
+                        /** @param static $_s */
+                        private function takesStatic(Box $_s): void {}
+                    }
+
+                    /** @psalm-assert Box&object{b: string} $x */
+                    function assertBoxWithB(mixed $x): void {}
+
+                    /** @return Box<mixed>&object{a: int} */
+                    function boxWithA(): Box {
+                        throw new RuntimeException();
+                    }
+
+                    $x = boxWithA();
+                    assertBoxWithB($x);',
+                'assertions' => [
+                    '$x===' => 'Box<mixed>&object{a:int, b:string}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -3091,12 +3623,12 @@ final class ClassTemplateExtendsTest extends TestCase
                     class ArrayCollection implements Collection
                     {
                         /**
-                         * @psalm-var T[]
+                         * @psalm-var array<TKey, T>
                          */
                         private $elements;
 
                         /**
-                         * @psalm-param array<T> $elements
+                         * @psalm-param array<TKey, T> $elements
                          */
                         public function __construct(array $elements = [])
                         {
@@ -7042,6 +7574,79 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeOfACallback' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Handler {
+                        /** @param Closure(A): void $callback */
+                        public function __construct(private Closure $callback) {}
+
+                        /** @param A $x */
+                        public function handle(mixed $x): void { ($this->callback)($x); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Handler<list<T>>
+                     */
+                    final class ListHandler extends Handler {}
+
+                    /** @param Closure(list<int>): void $callback */
+                    function f(Closure $callback): void {
+                        (new ListHandler($callback))->handle(["not an int"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverBoundInsideAnExtendedTypeRejectsAnArgumentOfAnotherTypeForAMethodOfTheParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param ListHolder<int> $h */
+                    function f(ListHolder $h): void {
+                        $h->set(["a"]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorChecksTheConstraintOfATemplateGivenInsideAnExtendedType' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Holder<list<T>>
+                     */
+                    final class ObjectList extends Holder {}
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        new ObjectList($ints);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:40 - Argument 1 of'
+                    . ' ObjectList::__construct expects list<object>, but list<int> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'traitMethodImplementingATemplatedInterfaceMethodWithAnotherType' => [
                 'code' => '<?php
                     /** @template T */
@@ -7340,6 +7945,35 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['UnsafeGenericInstantiation'],
                 'php_version' => '8.3',
+            ],
+            'classAssertedOfAGenericInterfaceOfFunctionTemplatesIsTheClassWithTheirTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     */
+                    final class Collection implements Arrayable {}
+
+                    function takesInt(int $_i): void {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue> $items
+                     */
+                    function g(Arrayable $items): void {
+                        assert($items instanceof Collection);
+                        takesInt($items);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of'
+                    . ' takesInt expects int, but Collection<TKey:fn-g as array-key, TValue:fn-g as mixed> provided',
             ],
             'extendsFillsThePartialGenericInAGeneratedDefault' => [
                 'code' => '<?php

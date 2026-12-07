@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ParseTree\TemplateIsTree;
 use Psalm\Internal\Type\ParseTree\UnionTree;
 use Psalm\Internal\Type\ParseTree\Value;
 use Psalm\Internal\Type\PurityWildcard;
+use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -94,6 +95,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
 use function array_keys;
@@ -760,7 +762,7 @@ final class TypeParser
     ): Atomic|Union {
         $generic_type = $parse_tree->value;
 
-        $purity_trees = $parse_tree->purity?->children ?? [];
+        $purity_trees = $parse_tree->purity->children ?? [];
 
         // `T[K]`, with templates T and K: an indexed access
         if ($parse_tree->children === []
@@ -1776,10 +1778,15 @@ final class TypeParser
                     <=> ($member_2[0] instanceof TTemplateParam),
             );
         } elseif ($only_object_types
+            && self::isListWithAShapeHoldingNoValue($members, $codebase, $from_docblock)
+        ) {
+            throw new TypeParseTreeException('No value has all the types of the intersection');
+        } elseif ($only_object_types
             && !array_all(
                 $members,
                 static fn(array $member): bool => $member[0] instanceof TArray,
             )
+            && !self::isIntersectedByKeysAndValues($members)
         ) {
             // keyed arrays are merged, with a generic array as their fallback
             return self::intersectObjectTypes(
@@ -1806,6 +1813,91 @@ final class TypeParser
         return count($atomic_types) === 1
             ? $atomic_types[0]
             : TypeCombiner::combine($atomic_types)->setProperties(['from_docblock' => $from_docblock]);
+    }
+
+    /**
+     * Whether the members are a generic array and a shape that are intersected by what keys and values each allows:
+     * not when either holds a type only known once the codebase is scanned, a class-string key, or when the array is
+     * non-empty and the shape may be empty, which are merged
+     *
+     * @param array<array-key, non-empty-list<Atomic>> $members
+     * @psalm-capabilities read-props
+     */
+    private static function isIntersectedByKeysAndValues(array $members): bool
+    {
+        if (count($members) !== 2) {
+            return false;
+        }
+
+        $array = null;
+        $shape = null;
+
+        foreach ($members as $member) {
+            if ($member[0] instanceof TArray) {
+                $array = $member[0];
+            } elseif ($member[0] instanceof TKeyedArray) {
+                $shape = $member[0];
+            }
+        }
+
+        if ($array === null
+            || $shape === null
+            || $shape->is_list
+            || $shape->disjoint_shapes !== null
+            || ($shape->class_strings ?? []) !== []
+            || ($array instanceof TNonEmptyArray && !$shape->isNonEmpty())
+        ) {
+            return false;
+        }
+
+        $visitor = new ContainsUnresolvedReferenceVisitor();
+        $visitor->traverseArray([$array, $shape]);
+
+        return !$visitor->matches();
+    }
+
+    /**
+     * Whether the members are a list of a generic type and a shape with a key that no list has or a value the list
+     * doesn't allow: `list<int>&array{user_id: int}`, whose merge is otherwise a shape that no value has
+     *
+     * @param array<array-key, non-empty-list<Atomic>> $members
+     */
+    private static function isListWithAShapeHoldingNoValue(
+        array $members,
+        Codebase $codebase,
+        bool $from_docblock,
+    ): bool {
+        if (count($members) !== 2) {
+            return false;
+        }
+
+        $list = reset($members)[0];
+        $shape = end($members)[0];
+
+        if ($shape instanceof TKeyedArray && $shape->is_list && $shape->fallback_params !== null) {
+            [$list, $shape] = [$shape, $list];
+        }
+
+        if (!$list instanceof TKeyedArray
+            || !$list->is_list
+            || $list->fallback_params === null
+            || !$shape instanceof TKeyedArray
+            || $shape->is_list
+            || $shape->disjoint_shapes !== null
+        ) {
+            return false;
+        }
+
+        try {
+            return self::intersectArrayWithKeyedArray(
+                new TArray([Type::getListKey(), $list->getGenericValueType()], $from_docblock),
+                $shape,
+                $codebase,
+                $from_docblock,
+            ) === [];
+        } catch (TypeParseTreeException) {
+            return false;
+        }
     }
 
     /**
@@ -2335,11 +2427,15 @@ final class TypeParser
         $properties = [];
 
         foreach ($keyed_array->properties as $key => $property_type) {
-            if (!UnionTypeComparator::isContainedBy(
-                $codebase,
-                new Union([is_int($key) ? new TLiteralInt($key) : TLiteralString::make($key)]),
-                $key_type,
-            )) {
+            if (is_int($key)) {
+                $key_atomic = new TLiteralInt($key);
+            } elseif (isset($keyed_array->class_strings[$key])) {
+                $key_atomic = new TLiteralClassString($key);
+            } else {
+                $key_atomic = TLiteralString::make($key);
+            }
+
+            if (!UnionTypeComparator::isContainedBy($codebase, new Union([$key_atomic]), $key_type)) {
                 if ($property_type->possibly_undefined) {
                     continue;
                 }
@@ -2373,7 +2469,9 @@ final class TypeParser
         return [
             TKeyedArray::make(
                 $properties,
-                null,
+                $keyed_array->class_strings !== null
+                    ? array_intersect_key($keyed_array->class_strings, $properties)
+                    : null,
                 $fallback_params[0]->isNever() || $fallback_params[1]->isNever() ? null : $fallback_params,
                 false,
                 $from_docblock,
@@ -3293,7 +3391,7 @@ final class TypeParser
 
             $visited[$type->getId()] = true;
             $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
-            $atomic_types = $declaring_storage?->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
+            $atomic_types = $declaring_storage->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
 
             if ($atomic_types === null || $atomic_types === []) {
                 return $type_alias;

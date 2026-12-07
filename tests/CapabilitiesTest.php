@@ -445,7 +445,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheBranch' => [
@@ -1866,7 +1866,7 @@ final class CapabilitiesTest extends TestCase
                     }
 
                     /** @psalm-capabilities time */
-                    function today(): DateTimeImmutable|false {
+                    function today(): DateTimeImmutable {
                         return date_create_immutable("today");
                     }
 

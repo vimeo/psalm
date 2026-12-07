@@ -282,6 +282,15 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             foreach ($closure->byref_uses as $use_name => $_) {
                 $var_id = '$' . $use_name;
 
+                // a closure analysed here records the variables it writes through the references (see
+                // FunctionLikeAnalyzer): one it only reads is left as it is by the call
+                if (isset($closure->byref_use_scopes[$use_name])
+                    && !isset($closure->byref_use_types[$use_name])
+                    && !isset($context->references_to_external_scope[$var_id])
+                ) {
+                    continue;
+                }
+
                 if (!isset($closure->byref_use_scopes[$use_name])
                     || in_array($scope_id, $closure->byref_use_scopes[$use_name], true)
                     || isset($context->references_to_external_scope[$var_id])
@@ -333,11 +342,21 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                             ->setParentNodes($written_type->parent_nodes);
                     }
 
-                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $new_type = Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $written_type,
                         $codebase,
                     );
+
+                    // what depends on its value (`$a[$k]`, `strlen($k)`) is stale once the closure wrote it
+                    $context->removeDescendents(
+                        $var_id,
+                        $context->vars_in_scope[$var_id],
+                        $new_type,
+                        $statements_analyzer,
+                    );
+
+                    $context->vars_in_scope[$var_id] = $new_type;
                 }
             }
         }
@@ -729,15 +748,23 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $use_context->phantom_classes = $context->phantom_classes;
 
         $byref_vars = [];
-        $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
+        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph->enterEscapingCode();
+        try {
+            $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
+        } finally {
+            $code_use_graph->leaveEscapingCode();
+        }
 
         foreach ($byref_vars as $key => $value) {
             // the variable is shared with the closure, but is still this scope's own unless it
             // was a reference already
             $context->vars_in_scope[$key] = $value->setByRef($was_by_ref[$key] ?? false);
 
-            // the closure may change it whenever it is called
-            $context->removeVarFromConflictingClauses($key, $context->vars_in_scope[$key], $statements_analyzer);
+            // the closure may change it whenever it is called, if it writes it
+            if (isset($closure_analyzer->captured_by_ref_writes[$key])) {
+                $context->removeVarFromConflictingClauses($key, $context->vars_in_scope[$key], $statements_analyzer);
+            }
         }
 
         // the closure writes variables it shares with this scope: when such a variable is
@@ -757,6 +784,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             if ($enclosing_closure !== null) {
                 $enclosing_closure->signalling_by_ref_capture = true;
+                $enclosing_closure->captured_by_ref_writes[$var_id] = true;
             }
 
             $statements_analyzer->signalMutation(

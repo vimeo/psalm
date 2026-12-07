@@ -283,6 +283,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $fq_trait_name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
+                $this->fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {

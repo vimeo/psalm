@@ -69,6 +69,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  ?string $mixin_user_class the class whose `@mixin` the method was found through
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
+     * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -86,6 +87,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ?TemplateResult $inferred_template_result = null,
         ?string $mixin_user_class = null,
         array $intersection_method_ids = [],
+        ?array $mixin_user_type_params = null,
     ): Union {
         $config = $codebase->config;
 
@@ -127,6 +129,13 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($fq_class_name === 'Closure' && $method_name_lc === '__invoke') {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
             $fake_function_call = new VirtualFuncCall(
                 $stmt->var,
                 $args,
@@ -149,6 +158,13 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && !$args[0]->unpack
             && $args[0]->name === null
         ) {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
             return self::analyzeClosureCall($statements_analyzer, $stmt, $args, $context);
         }
 
@@ -162,14 +178,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name,
                 $method_id . '()',
             );
-        }
-
-        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
-            && $context->collect_initializations
-            && $stmt->var->name === 'this'
-            && $source instanceof FunctionLikeAnalyzer
-        ) {
-            self::collectSpecialInformation($source, $stmt_name->name, $context);
         }
 
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
@@ -305,7 +313,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if (!$is_first_class_callable && self::checkMethodArgs(
+        $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
             $args,
             $template_result,
@@ -315,7 +323,19 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $overload,
             $intersection_method_ids,
-        ) === false) {
+        ) !== false;
+
+        // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
+        // sets it
+        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
+            && $context->collect_initializations
+            && $stmt->var->name === 'this'
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            self::collectSpecialInformation($source, $stmt_name->name, $context);
+        }
+
+        if (!$args_checked) {
             return Type::getMixed();
         }
 
@@ -335,6 +355,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $result,
             $template_result,
             $overload,
+            // the provider of the class using the `@mixin` gets the template params of that class
+            $mixin_user_class !== null
+                ? $mixin_user_type_params
+                : ($lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null),
         );
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
@@ -343,16 +367,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
-        if ($is_first_class_callable) {
-            return $return_type_candidate;
-        }
-
-        if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
-        }
-
         $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
 
+        // a closure of the method (`$o->m(...)`) gives the same access to it as a call
         if ($in_call_map) {
             MethodCallProhibitionAnalyzer::checkBuiltinDeprecation(
                 $statements_analyzer,
@@ -360,6 +377,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $name_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
+            );
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
             );
         } else {
             MethodCallProhibitionAnalyzer::analyze(
@@ -370,7 +393,17 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $name_location,
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
 
+        if ($is_first_class_callable) {
+            return $return_type_candidate;
+        }
+
+        if ($method_storage) {
+            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+        }
+
+        if (!$in_call_map) {
             $getter_return_type = self::getMagicGetterOrSetterProperty(
                 $statements_analyzer,
                 $stmt,
