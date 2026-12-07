@@ -1167,6 +1167,48 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['InvalidArrayOffset'],
                 'php_version' => '8.1',
             ],
+            'offsetUnderSeveralLiteralKeysAShapeDoesNotListIsWhatItsOtherKeysHold' => [
+                'code' => '<?php
+                    /**
+                     * @param array{status: int, ...<string, string>} $data
+                     * @param "x"|"y" $field
+                     */
+                    function unlisted(array $data, string $field): string {
+                        if (isset($data[$field])) {
+                            return $data[$field];
+                        }
+                        return "";
+                    }
+
+                    /**
+                     * @param array{status: int, x?: non-empty-string, ...<string, string>} $data
+                     * @param "x"|"y" $field
+                     */
+                    function listedAndUnlisted(array $data, string $field): string {
+                        if (isset($data[$field])) {
+                            return $data[$field];
+                        }
+                        return "";
+                    }
+
+                    function getData(): array {
+                        return [];
+                    }
+
+                    $data = getData();
+                    if ($data["status"] !== "spam") {
+                        $data["status"] = 1;
+                    }
+                    $field = rand(0, 1) ? "x" : "y";
+                    if (!isset($data[$field])) {
+                        exit;
+                    }
+                    $value = $data[$field];',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'stringWithACharacterAtAnOffsetIsNonEmpty' => [
                 'code' => '<?php
                     /** @return non-empty-string */

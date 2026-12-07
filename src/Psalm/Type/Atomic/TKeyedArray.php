@@ -585,6 +585,24 @@ final class TKeyedArray extends Atomic
     }
 
     /**
+     * The value read under a key that is not known: any value when the keys the shape doesn't list hold any value,
+     * whatever its listed keys hold
+     */
+    public function getValueTypeOfUnknownKey(bool $possibly_undefined = false): Union
+    {
+        $value_type = $this->getGenericValueType($possibly_undefined);
+
+        if ($this->fallback_params === null || !$this->fallback_params[1]->isVanillaMixed()) {
+            return $value_type;
+        }
+
+        return $this->fallback_params[1]->setProperties([
+            'parent_nodes' => $value_type->parent_nodes,
+            'possibly_undefined' => $possibly_undefined,
+        ]);
+    }
+
+    /**
      * @return TArray|TNonEmptyArray
      */
     public function getGenericArrayType(?string $list_var_id = null): TArray
