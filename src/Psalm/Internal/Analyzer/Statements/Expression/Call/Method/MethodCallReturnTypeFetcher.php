@@ -98,7 +98,7 @@ final class MethodCallReturnTypeFetcher
     /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
-     * @param ?list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
+     * @param ?non-empty-list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,

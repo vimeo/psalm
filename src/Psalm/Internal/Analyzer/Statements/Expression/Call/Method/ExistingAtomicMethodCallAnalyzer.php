@@ -69,7 +69,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  ?string $mixin_user_class the class whose `@mixin` the method was found through
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
-     * @param  ?list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
+     * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,

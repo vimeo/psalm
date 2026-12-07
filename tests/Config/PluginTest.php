@@ -2210,6 +2210,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 return ['Relation'];
             }
 
+            /** @psalm-capabilities read-props */
             #[Override]
             public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
             {
