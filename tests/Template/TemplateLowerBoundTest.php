@@ -171,6 +171,44 @@ final class TemplateLowerBoundTest extends TestCase
                 'issue_type' => 'InvalidDocblock',
                 'message' => 'The lower bound Cat of template T is not within its bound int',
             ],
+            'classLowerBoundWithInvalidTypeArgument' => [
+                'code' => '<?php
+                    /** @template E of object */
+                    final class Box {}
+
+                    /** @template T super Box<int> */
+                    final class Wrap {}',
+                'issue_type' => 'InvalidTemplateParam',
+                'message' => 'Extended template param E of Box<int> expects type object, type int given',
+            ],
+            'functionLowerBoundWithInvalidTypeArgument' => [
+                'code' => '<?php
+                    /** @template E of object */
+                    final class Box {}
+
+                    /**
+                     * @template T super Box<int>
+                     * @param T $v
+                     */
+                    function f(mixed $v): void {}',
+                'issue_type' => 'InvalidTemplateParam',
+                'message' => 'Extended template param E of Box<int> expects type object, type int given',
+            ],
+            'methodLowerBoundWithNestedInvalidTypeArgument' => [
+                'code' => '<?php
+                    /** @template E of object */
+                    final class Box {}
+
+                    final class C {
+                        /**
+                         * @template T super list<Box<int>>
+                         * @param T $v
+                         */
+                        public function f(mixed $v): void {}
+                    }',
+                'issue_type' => 'InvalidTemplateParam',
+                'message' => 'Extended template param E of Box<int> expects type object, type int given',
+            ],
 
             // explicit type arguments
             'sinkOfInt' => [
@@ -1064,6 +1102,27 @@ final class TemplateLowerBoundTest extends TestCase
                     '$x===' => '1|Cat',
                 ],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invalidTypeArgumentDropsTheLowerBound' => [
+                'code' => '<?php
+                    /** @template E of object */
+                    final class Box {}
+
+                    /**
+                     * @template T super Box<int>
+                     * @param T $v
+                     * @return T
+                     */
+                    function keep(mixed $v): mixed {
+                        return $v;
+                    }
+
+                    $x = keep(1);',
+                'assertions' => [
+                    '$x===' => '1',
+                ],
+                'ignored_issues' => ['InvalidTemplateParam'],
                 'php_version' => '8.1',
             ],
             'noEvidenceIsTheLowerBound' => [

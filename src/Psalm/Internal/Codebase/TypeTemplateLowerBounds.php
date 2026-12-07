@@ -19,7 +19,9 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\GenericObjectCollector;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidArgument;
@@ -495,8 +497,9 @@ final class TypeTemplateLowerBounds
     /**
      * Returns the issue for an invalid lower bound, or null. A lower bound is invalid if it names an undefined class
      * (in a trait, `self`, `static` and `parent` stand for the class using it), if it names a class template at a
-     * position its variance forbids, or if it is not within the upper bound or the default. The top level of the
-     * lower bound of a method template is a covariant position; a class template nested deeper must be invariant.
+     * position its variance forbids, if a type argument in it is invalid as in any other type, or if it is not within
+     * the upper bound or the default. The top level of the lower bound of a method template is a covariant position;
+     * a class template nested deeper must be invariant.
      */
     private function getIssue(
         Union $lower_bound,
@@ -550,6 +553,25 @@ final class TypeTemplateLowerBounds
                         . ' template ' . $template_name . ' of ' . $owner,
                     $location,
                 );
+            }
+        }
+
+        $generic_objects = new GenericObjectCollector();
+        $generic_objects->traverse($lower_bound);
+
+        foreach ($generic_objects->getGenericObjects() as $generic_object) {
+            $class_name_lc = strtolower($generic_object->value);
+            $type_argument_issue = $this->codebase->classlike_storage_provider->has($class_name_lc)
+                ? TypeChecker::getTypeArgumentIssues(
+                    $this->codebase,
+                    $generic_object,
+                    $this->codebase->classlike_storage_provider->get($class_name_lc),
+                    $location,
+                )[0] ?? null
+                : null;
+
+            if ($type_argument_issue !== null) {
+                return $type_argument_issue;
             }
         }
 
