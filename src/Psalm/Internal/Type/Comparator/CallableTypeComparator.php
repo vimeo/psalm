@@ -739,6 +739,11 @@ final class CallableTypeComparator
             return $input_type_part;
         }
 
+        // `object&callable(int): string`
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            return $input_type_part->callable;
+        }
+
         if ($input_type_part instanceof TLiteralString && $input_type_part->value) {
             $method_separator = strpos($input_type_part->value, '::');
 
