@@ -437,7 +437,8 @@ final class Php84Test extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.4',
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with hooks
+                'php_version' => '8.5',
             ],
             'propertyHookWithMethodAttribute' => [
                 'code' => '<?php
