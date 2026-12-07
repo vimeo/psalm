@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -613,11 +614,22 @@ final class Reflection
      */
     public function getFunctionStorage(string $function_id): FunctionStorage
     {
-        if (isset(self::$builtin_functions[$function_id])) {
-            return self::$builtin_functions[$function_id];
+        $storage = self::$builtin_functions[$function_id]
+            ?? throw new UnexpectedValueException('Expecting to have a function for ' . $function_id);
+
+        if (!$storage->builtin && !InternalCallMapHandler::inCallMap($function_id) && function_exists($function_id)) {
+            // A function defined before Psalm collected the predefined functions can also have a scanned
+            // declaration. Read it here so that a later scan or reload can replace it.
+            $file_path = (new ReflectionFunction($function_id))->getFileName();
+            if ($file_path !== false) {
+                $file_storage = FileStorageProvider::getAll()[strtolower($file_path)] ?? null;
+                if ($file_storage?->file_path === $file_path) {
+                    return $file_storage->functions[$function_id] ?? $storage;
+                }
+            }
         }
 
-        throw new UnexpectedValueException('Expecting to have a function for ' . $function_id);
+        return $storage;
     }
 
     /**

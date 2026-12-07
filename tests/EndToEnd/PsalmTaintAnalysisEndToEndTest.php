@@ -6,8 +6,12 @@ namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
+use function array_column;
 use function copy;
+use function file_put_contents;
+use function json_decode;
 
+use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 
 /**
@@ -51,6 +55,80 @@ final class PsalmTaintAnalysisEndToEndTest extends PsalmEndToEndTestCase
 
         $result = $this->runPartialTaintAnalysis(['src/Use.php', 'src/Child.php']);
         $this->assertStringContainsString('TaintedHtml', $result);
+    }
+
+    public function testTaintTraceUsesTheScannedDeclarationOfAPreloadedFunction(): void
+    {
+        file_put_contents(self::$tmpDir . '/psalm.xml', <<<'XML'
+            <psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="src" /></projectFiles>
+            </psalm>
+            XML);
+        $definition = self::$tmpDir . '/src/Preloaded.php';
+        file_put_contents($definition, <<<'PHP'
+            <?php
+            function format_input(string $value): string
+            {
+                return $value;
+            }
+
+            /** @psalm-taint-source system_secret */
+            function preloaded_secret(): string
+            {
+                return 'secret';
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP'
+            <?php
+            $value = $_GET['value'] ?? '';
+            if (is_string($value)) {
+                echo format_input($value);
+                if ($value === preloaded_secret()) {
+                    echo 'match';
+                }
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/Other.php', '<?php function other(): void {}');
+
+        $first_output = null;
+        foreach ([1, 2] as $threads) {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    '-d',
+                    'auto_prepend_file=' . $definition,
+                    $this->psalm,
+                    '--taint-analysis',
+                    '--no-cache',
+                    '--no-progress',
+                    '--output-format=json',
+                    '--threads=' . $threads,
+                    '--scan-threads=1',
+                ],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+            $output = $process->getOutput();
+            $this->assertSame(2, $process->getExitCode(), $output . $process->getErrorOutput());
+            if ($first_output !== null) {
+                $this->assertSame($first_output, $output);
+            }
+            $first_output = $output;
+
+            /** @var list<array{type: string, taint_trace: list<array{label: string, file_name?: string}>}> $issues */
+            $issues = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+            $taint = array_column($issues, 'taint_trace', 'type');
+            $this->assertArrayHasKey('TaintedHtml', $taint);
+            $trace = array_column($taint['TaintedHtml'], 'file_name', 'label');
+            $file_name = 'src/Preloaded.php';
+            $this->assertSame($file_name, $trace['format_input#1'] ?? null);
+            $this->assertSame($file_name, $trace['format_input'] ?? null);
+
+            $this->assertArrayHasKey('TaintedTimingComparison', $taint);
+            $trace = array_column($taint['TaintedTimingComparison'], 'file_name', 'label');
+            $this->assertSame($file_name, $trace['preloaded_secret'] ?? null);
+        }
     }
 
     public function testTaintingWithoutInit(): void
