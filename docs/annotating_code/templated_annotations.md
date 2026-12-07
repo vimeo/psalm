@@ -371,7 +371,7 @@ function keep(mixed $value): mixed { return $value; }
 
 $cat = keep(new Kitten()); // Cat
 $animal = keep(new Animal()); // Animal
-$mixed = keep(1); // 1|Cat
+$joined = keep(1); // 1|Cat
 
 /**
  * @template T of Animal super Cat
@@ -442,7 +442,7 @@ $cats = new ImmutableList([new Cat()]); // ImmutableList<Cat>
 $pets = $cats->with(new Dog()); // ImmutableList<Cat|Dog>
 ```
 
-An override may lower or drop the lower bound of a method template, but not raise it or add one: it must take every type the parent's template may be, wherever the template appears. The templates of the two methods correspond by position. Psalm reports [MethodSignatureMismatch](../running_psalm/issues/MethodSignatureMismatch.md) otherwise.
+An override may lower or drop the lower bound of a method template, but not raise it or add one: it must take every type the parent's template may be, wherever the template appears. The templates of the two methods correspond by position, and a template the parent method lacks is not compared. Psalm reports [MethodSignatureMismatch](../running_psalm/issues/MethodSignatureMismatch.md) otherwise.
 
 Psalm does not support a lower bound naming a template of the same `@template` list (itself included), nor one on a template whose constraint names such a template. It reports [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md) and ignores the lower bound, though Hack accepts some of these:
 
