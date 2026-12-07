@@ -11,7 +11,6 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
@@ -55,6 +54,7 @@ use function count;
 use function filter_var;
 use function is_int;
 use function is_string;
+use function min;
 use function substr;
 
 use const FILTER_VALIDATE_INT;
@@ -898,6 +898,45 @@ final class ArrayAnalyzer
                     $codebase->analysis_php_version_id >= 8_00_00,
                 );
 
+            // a key of unknown value that may be an integer moves the next implicit key to an unknown one
+            if ($item_key_value === null
+                && (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getInt(), $key_type)
+                    || UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        Type::getNumericString(),
+                        $key_type,
+                    ))
+            ) {
+                $array_creation_info->int_offset_known = false;
+
+                $min_key = self::getMinIntKey($key_type);
+                $negative_key_counts = !$array_creation_info->int_key_seen
+                    && $codebase->analysis_php_version_id >= 8_00_00;
+
+                if ($key_type->isInt()) {
+                    // the next implicit key is past this one
+                    if ($min_key === null) {
+                        $array_creation_info->int_offset_bounded = $array_creation_info->int_offset_bounded
+                            && !$negative_key_counts;
+                    } elseif ($negative_key_counts
+                        || !$array_creation_info->int_offset_bounded
+                        || $min_key > $array_creation_info->int_offset
+                    ) {
+                        $array_creation_info->int_offset = $min_key;
+                        $array_creation_info->int_offset_bounded = true;
+                    }
+
+                    $array_creation_info->int_key_seen = true;
+                } elseif ($negative_key_counts) {
+                    // the next implicit key is past this one if it is an integer
+                    if ($min_key === null) {
+                        $array_creation_info->int_offset_bounded = false;
+                    } elseif ($min_key < $array_creation_info->int_offset) {
+                        $array_creation_info->int_offset = $min_key;
+                    }
+                }
+            }
+
             return [$item_key_value, $key_type, $item_is_list_item];
         }
 
@@ -917,9 +956,9 @@ final class ArrayAnalyzer
             $item_key_value = ++$array_creation_info->int_offset;
             $key_atomic_type = new TLiteralInt($item_key_value);
         } else {
-            // appended after an unpacked array of unknown length, so at an unknown index past the known ones
+            // appended after an unpacked array of unknown length or a key of unknown value, so at an unknown index
             $item_key_value = null;
-            $key_atomic_type = new TIntRange($array_creation_info->int_offset + 1, null);
+            $key_atomic_type = $array_creation_info->getAppendedIntKeyType();
         }
 
         $array_creation_info->item_key_atomic_types[] = $key_atomic_type;
@@ -963,9 +1002,79 @@ final class ArrayAnalyzer
             }
         }
 
+        // a key of unknown value may be one of the known keys, and overwrite its value
+        if ($item_key_value === null && !$item_is_list_item) {
+            foreach ($array_creation_info->property_types as $known_key => $known_value) {
+                if (self::mayBeKey($codebase, $array_creation_info, $known_key, $key_type)) {
+                    $array_creation_info->property_types[$known_key] = Type::combineUnionTypes(
+                        $known_value,
+                        $item_value_type,
+                        $codebase,
+                    );
+                }
+            }
+        }
+
         $array_creation_info->can_create_objectlike = false;
         $array_creation_info->addItemKeyTypes($key_type);
         $array_creation_info->addItemValueTypes($item_value_type);
+    }
+
+    /**
+     * Whether a key of type $key_type may be $key, which a numeric string is cast to
+     */
+    private static function mayBeKey(
+        Codebase $codebase,
+        ArrayCreationInfo $array_creation_info,
+        int|string $key,
+        Union $key_type,
+    ): bool {
+        if (is_int($key)) {
+            return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getInt(false, $key), $key_type)
+                || UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    Type::getString((string) $key),
+                    $key_type,
+                );
+        }
+
+        return UnionTypeComparator::canExpressionTypesBeIdentical(
+            $codebase,
+            new Union([
+                isset($array_creation_info->class_strings[$key])
+                    ? new TLiteralClassString($key)
+                    : Type::getAtomicStringFromLiteral($key),
+            ]),
+            $key_type,
+        );
+    }
+
+    /**
+     * The least integer a key of type $key_type may be, or null if it has no lower bound
+     *
+     * @psalm-pure
+     */
+    private static function getMinIntKey(Union $key_type): ?int
+    {
+        $min_key = PHP_INT_MAX;
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralInt) {
+                $min_key = min($min_key, $atomic_type->value);
+            } elseif ($atomic_type instanceof TIntRange && $atomic_type->min_bound !== null) {
+                $min_key = min($min_key, $atomic_type->min_bound);
+            } elseif ($atomic_type instanceof TLiteralString) {
+                $int_key = self::getLiteralArrayKeyInt($atomic_type->value);
+
+                if ($int_key !== false) {
+                    $min_key = min($min_key, $int_key);
+                }
+            } else {
+                return null;
+            }
+        }
+
+        return $min_key;
     }
 
     /**
@@ -1096,10 +1205,8 @@ final class ArrayAnalyzer
                         }
                         if (!$array_creation_info->int_offset_known) {
                             // renumbered after an unpacked array of unknown length, so at an unknown index
-                            $array_creation_info->item_key_atomic_types[] = new TIntRange(
-                                $array_creation_info->int_offset + 1,
-                                null,
-                            );
+                            $array_creation_info->item_key_atomic_types[] =
+                                $array_creation_info->getAppendedIntKeyType();
                             $array_creation_info->addItemValueTypes($property_value);
                             continue;
                         }
@@ -1192,10 +1299,7 @@ final class ArrayAnalyzer
                 if (is_int($prop_key_val)) {
                     continue;
                 }
-                $prop_key = new Union([ConstantTypeResolver::getLiteralTypeFromScalarValue($prop_key_val)]);
-                // Since $prop_key is a single literal type, the types intersect iff $prop_key is contained by the
-                // template type (ie $prop_key cannot overlap with the template type without being contained by it).
-                if (UnionTypeComparator::isContainedBy($codebase, $prop_key, $iterable_type->type_params[0])) {
+                if (self::mayBeKey($codebase, $array_creation_info, $prop_key_val, $iterable_type->type_params[0])) {
                     $new_prop_val = Type::combineUnionTypes($prop_val, $iterable_type->type_params[1]);
                     $array_creation_info->property_types[$prop_key_val] = $new_prop_val;
                 }

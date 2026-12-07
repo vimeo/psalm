@@ -3890,6 +3890,52 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => "list{'OR', 'a', 'b', 'x'}",
                 ],
             ],
+            'itemWithAKeyOfUnknownValueMayOverwriteTheKnownKeysAndMovesTheNextKey' => [
+                'code' => '<?php
+                    function name(): string { return "class"; }
+                    function start(): int { return 5; }
+                    /** @return int<10, 20> */
+                    function tens(): int { return 10; }
+                    /** @return \'min\'|\'max\' */
+                    function bound(): string { return "min"; }
+                    /** @return array<class-string, string> */
+                    function labels(): array { return []; }
+
+                    $attrs = ["class" => "btn", name() => "x"];
+                    $range = ["min" => 0, "max" => 10, bound() => "n/a"];
+                    $numbered = [5 => "a", name() => "b"];
+                    $rows = [start() => "first", "second"];
+                    $tenRows = [tens() => "first", "second"];
+                    $afterAString = [name() => "first", "second"];
+                    $labelled = [stdClass::class => 1, ...labels()];
+                ',
+                'assertions' => [
+                    '$attrs===' => "array{class: 'btn'|'x', ...<string, 'x'>}",
+                    '$range===' => "array{max: 'n/a'|10, min: 'n/a'|0, ...<'max'|'min', 'n/a'>}",
+                    '$numbered===' => "array{5: 'a'|'b', ...<string, 'b'>}",
+                    '$rows===' => "non-empty-array<int, 'first'|'second'>",
+                    '$tenRows===' => "non-empty-array<int<10, max>, 'first'|'second'>",
+                    '$afterAString===' => "non-empty-array<int|string, 'first'|'second'>",
+                    '$labelled===' => 'array{stdClass::class: 1|string, ...<class-string, string>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'knownKeyMayBeOverwrittenByAnUnpackedArrayWithTemplateKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template K of string
+                     * @param array<K, string> $overrides
+                     */
+                    function mode(array $overrides): string {
+                        $options = ["mode" => "default", ...$overrides];
+                        return $options["mode"] === "default" ? "default" : "custom";
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackNonObjectlike' => [
                 'code' => '<?php
                     /** @return list<mixed> */
@@ -4917,6 +4963,15 @@ final class ArrayAssignmentTest extends TestCase
                         return $payload;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'knownKeyOverwrittenByAnItemWithAKeyOfUnknownValue' => [
+                'code' => '<?php
+                    /** @param \'min\'|\'max\' $bound */
+                    function width(string $bound): int {
+                        $range = ["min" => 0, "max" => 10, $bound => "n/a"];
+                        return $range["max"] - $range["min"];
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
             ],
             'invalidArrayOffsetShowsTheFullKeyType' => [
                 'code' => '<?php
