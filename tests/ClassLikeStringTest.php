@@ -360,6 +360,41 @@ final class ClassLikeStringTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'isAWithStringsOfAnObjectOrAStringIsNotRedundant' => [
+                'code' => '<?php
+                    interface X {}
+
+                    /** @param X|string $w */
+                    function f(object|string $w): void {
+                        if (is_a($w, X::class, true)) {
+                            /** @psalm-check-type-exact $w = X|class-string<X> */;
+                        } else {
+                            /** @psalm-check-type-exact $w = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isAWithStringsNarrowsANullableUnionOfObjectsAndClassStrings' => [
+                'code' => '<?php
+                    interface X {}
+                    interface Y {}
+
+                    /** @param X|class-string<X>|null $v */
+                    function f(object|string|null $v): void {
+                        if (is_a($v, Y::class, true)) {
+                            /** @psalm-check-type-exact $v = X&Y|class-string<X&Y> */;
+                        }
+
+                        if (!is_a($v, Y::class, true)) {
+                            /** @psalm-check-type-exact $v = X|class-string<X>|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getClassCombinedWithOtherStringsIsNonFalsy' => [
                 'code' => '<?php
                     interface Shape {}
