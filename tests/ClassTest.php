@@ -1558,6 +1558,111 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'methodCallOnAClassAFileLevelClassExistsNamesKeepsItsReturnType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface TranslatorInterface {
+                        public function trans(string $id): string;
+                    }
+
+                    class_exists(TranslatorInterface::class);
+
+                    final class Ext {
+                        public function __construct(private TranslatorInterface $translator) {}
+
+                        public function trans(string $m): string {
+                            return $this->translator->trans($m);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOfAClassAfterAReturnGuardUsesTheMissingClass' => [
+                'code' => '<?php
+                    if (!class_exists(\\Missing\\Dep::class)) {
+                        return;
+                    }
+
+                    final class UsesDep {
+                        public function make(): void {
+                            \\Missing\\Dep::create();
+                            new \\Missing\\Dep();
+                        }
+                    }',
+            ],
+            'classImplementingAMissingInterfaceAfterAReturnOfTheFileInANamespace' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+            ],
+            'classExtendingAMissingClassAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!class_exists(\\Missing\\Base::class)) {
+                        return;
+                    }
+
+                    final class Child extends \\Missing\\Base {}',
+            ],
+            'classAfterAReturnOfTheFileDoesNotDependOnTheMissingInterface' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Plain implements \\Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }',
+            ],
+            'interfaceAndEnumExtendingAMissingInterfaceAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\J::class)) {
+                        return;
+                    }
+
+                    interface I extends \\Missing\\J {}
+
+                    enum E: int implements \\Missing\\J {
+                        case A = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classImplementingAMissingInterfaceAfterAThrowOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        throw new \\LogicException("missing");
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+            ],
+            'functionAndClassWithoutParentAfterAReturnOfTheFileAreStillDeclared' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}
+
+                    final class Plain {
+                        public function run(): int {
+                            return helper();
+                        }
+                    }
+
+                    function helper(): int {
+                        return 1;
+                    }',
+            ],
             'classImplementingAMissingInterfaceUnderInterfaceExists' => [
                 'code' => '<?php
                     if (interface_exists(\Missing\CacheException::class)) {
@@ -2550,6 +2655,72 @@ final class ClassTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classImplementingAnotherMissingInterfaceAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Other\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classAfterAReturnOfAnotherNamespaceOfTheFileIsStillAnalysed' => [
+                'code' => '<?php
+                    namespace First {
+                        if (!class_exists(\\Missing\\Dep::class)) {
+                            return;
+                        }
+                    }
+
+                    namespace Second {
+                        final class InSecond implements \\Countable {
+                            public function count(): int {
+                                return "not an int";
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'classImplementingAMissingInterfaceAfterAReturnOfAFunction' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                            return;
+                        }
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classImplementingAMissingInterfaceAfterAReturnOfTheFileInsideACondition' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                            return;
+                        }
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classAfterAReturnGuardOfAnInterfaceDeclaredEarlierInTheFileIsDeclared' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (!interface_exists(Known::class)) {
+                        return;
+                    }
+
+                    final class Runner implements Known {
+                        public function f(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\Runner::f',
+            ],
             'parentConstructorOfAClassDeclaredInAnIfInANamespaceDoesNotSetThePropertyOfTheChild' => [
                 'code' => '<?php
                     namespace Foo;
