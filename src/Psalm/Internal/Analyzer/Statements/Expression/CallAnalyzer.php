@@ -92,7 +92,6 @@ use UnexpectedValueException;
 use function array_any;
 use function array_count_values;
 use function array_filter;
-use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -1594,7 +1593,7 @@ abstract class CallAnalyzer
 
     /**
      * The variables after a call with several possible targets, each of them analysed from the context the call
-     * starts in: what any target that can run leaves in a variable they all have
+     * starts in: what any target that can run leaves in a variable, possibly undefined when only some of them have it
      *
      * @param non-empty-list<array<string, Union>> $targets_vars
      * @return array<string, Union>
@@ -1603,15 +1602,24 @@ abstract class CallAnalyzer
     public static function combineTargetVars(array $targets_vars, Codebase $codebase): array
     {
         $vars = [];
+        $target_counts = [];
 
-        foreach (array_intersect_key(...$targets_vars) as $var_id => $type) {
-            foreach ($targets_vars as $target_vars) {
-                if ($target_vars[$var_id] !== $type) {
-                    $type = Type::combineUnionTypes($type, $target_vars[$var_id], $codebase, false, false);
+        foreach ($targets_vars as $target_vars) {
+            foreach ($target_vars as $var_id => $type) {
+                $target_counts[$var_id] = ($target_counts[$var_id] ?? 0) + 1;
+
+                if (!isset($vars[$var_id])) {
+                    $vars[$var_id] = $type;
+                } elseif ($vars[$var_id] !== $type) {
+                    $vars[$var_id] = Type::combineUnionTypes($vars[$var_id], $type, $codebase, false, false);
                 }
             }
+        }
 
-            $vars[$var_id] = $type;
+        foreach ($target_counts as $var_id => $target_count) {
+            if ($target_count < count($targets_vars)) {
+                $vars[$var_id] = $vars[$var_id]->setPossiblyUndefined(true);
+            }
         }
 
         return $vars;
