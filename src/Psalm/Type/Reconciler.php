@@ -1654,6 +1654,8 @@ class Reconciler
     /**
      * Whether what is known of `$descendant_id`, an offset or a property of `$var_id`, still holds after `$var_id` was
      * narrowed from `$before` to `$after`
+     *
+     * @internal
      */
     public static function narrowingKeepsDescendant(
         Codebase $codebase,
@@ -1705,7 +1707,7 @@ class Reconciler
      * Whether what is known of `$property_var_id` still holds after its object was narrowed: the object is the same,
      * unless it was narrowed to one of several classes or to a class that redeclares the property
      */
-    private static function narrowingKeepsProperty(
+    public static function narrowingKeepsProperty(
         Codebase $codebase,
         ?Union $before,
         ?Union $after,
