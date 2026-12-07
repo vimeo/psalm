@@ -460,6 +460,43 @@ final class CallableTest extends TestCase
                     }
                 ',
             ],
+            'templatesAreInferredFromTheSignatureOfACallableObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $f
+                     * @param list<T> $l
+                     * @return list<U>
+                     */
+                    function mapList(callable $f, array $l): array { return []; }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $f
+                     * @return T
+                     */
+                    function call0(callable $f) { return $f(); }
+
+                    /** @return object&callable(int): string */
+                    function toString(): object { return fn (int $i): string => (string) $i; }
+
+                    /** @return object&callable(): int */
+                    function makeInt(): object { return fn (): int => 1; }
+
+                    /** @return list<int> */
+                    function ints(): array { return [1, 2]; }
+
+                    $r = mapList(toString(), ints());
+                    $m = array_map(toString(), ints());
+                    $i = call0(makeInt());
+                ',
+                'assertions' => [
+                    '$r===' => 'list<string>',
+                    '$m===' => 'list<string>',
+                    '$i===' => 'int',
+                ],
+            ],
             'isCallableOnAShapeWhoseOtherElementsAreOptionalKeepsTheCallableArray' => [
                 'code' => '<?php
                     /**
@@ -5944,6 +5981,26 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Cannot resolve types for $c - callable[impure] does not contain Fin',
+            ],
+            'callableObjectWhoseSignatureDoesNotAcceptTheTemplateArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $f
+                     * @param list<T> $l
+                     * @return list<U>
+                     */
+                    function mapList(callable $f, array $l): array { return []; }
+
+                    /**
+                     * @param object&callable(string): string $wrong
+                     * @param list<int> $ints
+                     */
+                    function f(object $wrong, array $ints): void {
+                        mapList($wrong, $ints);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'isCallableOfAnArrayWhoseKeysAreTemplatesBoundByStringIsImpossible' => [
                 'code' => '<?php
