@@ -3047,7 +3047,41 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                     }',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeBesideALiteralOfItsArmNarrowsNothing' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x): void {
+                        $t = rand(0, 1) ? gettype($x) : "string";
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeAfterALiteralOfItsArmNarrowsNothing' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x): void {
+                        $t = rand(0, 1) ? "string" : get_debug_type($x);
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -3064,7 +3098,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                     }',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
