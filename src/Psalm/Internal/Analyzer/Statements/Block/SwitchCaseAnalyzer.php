@@ -1111,7 +1111,7 @@ final class SwitchCaseAnalyzer
         ];
 
         foreach ($case_scope->break_vars as $var_id => $type) {
-            if (!isset($context->vars_in_scope[$var_id])) {
+            if (!isset($context->vars_in_scope[$var_id]) && isset($case_context->assigned_var_ids[$var_id])) {
                 $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
                     $type,
                     $switch_scope->partial_new_vars[$var_id] ?? null,
@@ -1303,10 +1303,12 @@ final class SwitchCaseAnalyzer
 
             // the case leaves the switch through its end
             foreach ($context_new_vars as $var_id => $type) {
-                $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
-                    $type,
-                    $switch_scope->partial_new_vars[$var_id] ?? null,
-                );
+                if (isset($case_context->assigned_var_ids[$var_id])) {
+                    $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->partial_new_vars[$var_id] ?? null,
+                    );
+                }
             }
 
             if ($switch_scope->new_vars_in_scope === null) {
