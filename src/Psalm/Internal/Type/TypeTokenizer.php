@@ -440,8 +440,6 @@ final class TypeTokenizer
     /**
      * Replaces each `empty` or `falsy` of an assertion with the values `empty()` is true for, instead of `never`
      *
-     * `array<empty, empty>` stays the empty array.
-     *
      * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
      * @return list<array{0: string, 1: int, 2?: string}>
      * @psalm-pure
@@ -453,7 +451,6 @@ final class TypeTokenizer
         foreach ($type_tokens as $i => $type_token) {
             if (($type_token[0] === 'empty' || $type_token[0] === 'falsy')
                 && !self::isShapeKey($type_tokens, $i)
-                && !self::isInEmptyArray($type_tokens, $i)
                 && ($i === 0 || $type_tokens[$i - 1][0] !== '::')
             ) {
                 foreach (self::FALSY_TOKENS as $falsy_token) {
@@ -465,25 +462,6 @@ final class TypeTokenizer
         }
 
         return $replaced_tokens;
-    }
-
-    /**
-     * Whether the token at `$i` is one of the `empty` of `array<empty, empty>`
-     *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
-     * @psalm-pure
-     */
-    private static function isInEmptyArray(array $type_tokens, int $i): bool
-    {
-        $start = isset($type_tokens[$i - 1]) && $type_tokens[$i - 1][0] === '<' ? $i - 2 : $i - 4;
-
-        foreach (['array', '<', 'empty', ',', 'empty', '>'] as $offset => $expected_token) {
-            if (!isset($type_tokens[$start + $offset]) || $type_tokens[$start + $offset][0] !== $expected_token) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /**

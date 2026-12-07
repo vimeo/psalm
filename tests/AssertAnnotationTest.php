@@ -6314,22 +6314,22 @@ final class AssertAnnotationTest extends TestCase
                     '$l===' => 'array<never, never>',
                 ],
             ],
-            'emptyArrayOfEmptyInAssertion' => [
+            'arrayOfEmptyInAssertion' => [
                 'code' => '<?php
                     /**
                      * @param mixed $value
-                     * @psalm-assert array<empty, empty>|null $value
+                     * @psalm-assert array<empty, empty> $value
                      */
-                    function isEmptyArrayOrNull($value): void {}
+                    function allEmpty($value): void {}
 
-                    /** @return array<string, int>|null */
-                    function get(): ?array {
-                        return null;
+                    /** @return array<array-key, mixed> */
+                    function get(): array {
+                        return [];
                     }
                     $a = get();
-                    isEmptyArrayOrNull($a);',
+                    allEmpty($a);',
                 'assertions' => [
-                    '$a===' => 'array<never, never>|null',
+                    '$a===' => "array<''|0, ''|'0'|0|array<never, never>|false|float(0)|null>",
                 ],
             ],
             'constantsNamedEmptyAndFalsyInAssertion' => [
