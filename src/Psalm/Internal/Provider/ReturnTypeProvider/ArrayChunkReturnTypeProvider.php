@@ -40,17 +40,23 @@ final class ArrayChunkReturnTypeProvider implements FunctionReturnTypeProviderIn
             && $array_arg_type->hasArray()
             && ($array_type = ArrayType::infer($array_arg_type->getArray()))
         ) {
-            $preserve_keys = isset($call_args[2])
-                && ($preserve_keys_arg_type = $statements_source->getNodeTypeProvider()->getType($call_args[2]->value))
-                && !$preserve_keys_arg_type->isFalse();
+            $preserve_keys_arg_type = isset($call_args[2])
+                ? $statements_source->getNodeTypeProvider()->getType($call_args[2]->value)
+                : null;
 
-            return Type::getList(
-                new Union([
-                    $preserve_keys
-                        ? new TNonEmptyArray([$array_type->key, $array_type->value])
-                        : Type::getNonEmptyListAtomic($array_type->value),
-                ]),
-            );
+            if (!$preserve_keys_arg_type || $preserve_keys_arg_type->isAlwaysFalsy()) {
+                $chunk_type = Type::getNonEmptyListAtomic($array_type->value);
+            } elseif ($preserve_keys_arg_type->isAlwaysTruthy()) {
+                $chunk_type = new TNonEmptyArray([$array_type->key, $array_type->value]);
+            } else {
+                // either a list or the original keys
+                $chunk_type = new TNonEmptyArray([
+                    Type::combineUnionTypes($array_type->key, Type::getListKey()),
+                    $array_type->value,
+                ]);
+            }
+
+            return Type::getList(new Union([$chunk_type]));
         }
 
         return new Union([Type::getListAtomic(Type::getArray())]);

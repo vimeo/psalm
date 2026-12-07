@@ -145,6 +145,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [PossiblyNullOperand](issues/PossiblyNullOperand.md)
  - [RedundantFlag](issues/RedundantFlag.md)
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
+ - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [Trace](issues/Trace.md)
 
 ## Errors at level 2 and below
@@ -241,6 +242,7 @@ These issues become info (non-blocking) at level 4 and higher.
 
 These issues become info (non-blocking) at level 5 and higher.
 
+ - [ContinueTargetingSwitch](issues/ContinueTargetingSwitch.md)
  - [FalseOperand](issues/FalseOperand.md)
  - [ForbiddenCode](issues/ForbiddenCode.md)
  - [HiddenGeneratorReturn](issues/HiddenGeneratorReturn.md)
@@ -388,6 +390,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedSql](issues/TaintedSql.md)
  - [TaintedSystemSecret](issues/TaintedSystemSecret.md)
  - [TaintedTextWithQuotes](issues/TaintedTextWithQuotes.md)
+ - [TaintedTimingComparison](issues/TaintedTimingComparison.md)
  - [TaintedUnserialize](issues/TaintedUnserialize.md)
  - [TaintedUrlComponent](issues/TaintedUrlComponent.md)
  - [TaintedUrlPath](issues/TaintedUrlPath.md)

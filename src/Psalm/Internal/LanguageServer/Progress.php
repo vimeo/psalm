@@ -21,7 +21,7 @@ final class Progress extends Base
     /**
      * @psalm-external-mutation-free
      */
-    public function setServer(LanguageServer $server): void
+    public function setServer(?LanguageServer $server): void
     {
         $this->server = $server;
     }
