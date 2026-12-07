@@ -43,6 +43,15 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
 
         $storage = $file_storage->functions[$function_id];
 
+        // the scanner skipped this declaration, e.g. under a false `PHP_VERSION_ID` guard, and took another one
+        if ($storage->stmt_location !== null
+            && $storage->stmt_location->raw_file_start !== (int) $function->getAttribute('startFilePos')
+        ) {
+            throw new UnexpectedValueException(
+                'Function ' . $function_id . ' is defined by another declaration in ' . $source->getFilePath(),
+            );
+        }
+
         parent::__construct($function, $source, $storage);
     }
 
@@ -99,7 +108,9 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             $config = Config::getInstance();
             $function_context->collect_exceptions = $config->check_for_throws_docblock;
 
-            if ($function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name)) {
+            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name);
+
+            if ($function_analyzer && $function_analyzer->getFunctionNode() === $stmt) {
                 $function_analyzer->analyze(
                     $function_context,
                     $statements_analyzer->node_data,

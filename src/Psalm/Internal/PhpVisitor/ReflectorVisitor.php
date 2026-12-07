@@ -88,9 +88,28 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     private ?Name $namespace_name = null;
 
-    private ?Expr $exists_cond_expr = null;
+    /**
+     * Whether the statements being visited are not scanned, because they do not run at the analysed PHP version or
+     * when the dependencies they check for exist
+     */
+    private bool $skip_if_descendants = false;
 
-    private ?int $skip_if_descendants = null;
+    /**
+     * The node that ends the skipped statements: entering an elseif or else, or leaving an if. Null when they last
+     * until the end of the file.
+     */
+    private ?PhpParser\Node $skip_until = null;
+
+    /**
+     * @var list<array{PhpParser\Node\Stmt\If_, bool}> the top-level ifs being visited, each with whether one of its
+     *      branches is known to run
+     */
+    private array $if_chains = [];
+
+    /**
+     * How many of the statements counted by $conditional_depth are ifs whose branch being visited is known to run
+     */
+    private int $running_branch_depth = 0;
 
     /**
      * How many statements that may not run (an `if`, a loop, a `switch` or a `try`) enclose the node
@@ -152,6 +171,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         if (self::mayNotRun($node)) {
             $this->conditional_depth++;
+        }
+
+        if ($node === $this->skip_until && !$node instanceof PhpParser\Node\Stmt\If_) {
+            $this->skip_if_descendants = false;
+            $this->skip_until = null;
         }
 
         foreach ($node->getComments() as $comment) {
@@ -497,35 +521,37 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\If_ && !$this->skip_if_descendants) {
             if (!$this->functionlike_node_scanners) {
-                $this->exists_cond_expr = $node->cond;
+                $this->if_chains[] = [$node, false];
 
-                if (ExpressionResolver::enterConditional(
-                    $this->codebase,
-                    $this->file_path,
-                    $this->exists_cond_expr,
-                    $this->declared_classlikes,
-                ) === false
-                ) {
-                    // the else node should terminate the agreement
-                    $this->skip_if_descendants = $node->else ? $node->else->getLine() : $node->getLine();
+                $this->enterBranch($node->cond, $node->elseifs[0] ?? $node->else ?? $node);
+            }
+        } elseif ($node instanceof PhpParser\Node\Stmt\ElseIf_ && !$this->skip_if_descendants) {
+            $if_chain = end($this->if_chains);
+
+            if ($if_chain !== false) {
+                foreach ($if_chain[0]->elseifs as $i => $elseif) {
+                    if ($elseif === $node) {
+                        $this->enterBranch(
+                            $node->cond,
+                            $if_chain[0]->elseifs[$i + 1] ?? $if_chain[0]->else ?? $if_chain[0],
+                        );
+                    }
                 }
             }
-        } elseif ($node instanceof PhpParser\Node\Stmt\Else_) {
-            if ($this->skip_if_descendants === $node->getLine()) {
-                $this->skip_if_descendants = null;
-                $this->exists_cond_expr = null;
-            } elseif (!$this->skip_if_descendants) {
-                if ($this->exists_cond_expr
-                    && ExpressionResolver::enterConditional(
-                        $this->codebase,
-                        $this->file_path,
-                        $this->exists_cond_expr,
-                        $this->declared_classlikes,
-                    ) === true
-                ) {
-                    $this->skip_if_descendants = $node->getLine();
-                }
+        } elseif ($node instanceof PhpParser\Node\Stmt\Else_ && !$this->skip_if_descendants) {
+            $if_chain = end($this->if_chains);
+
+            if ($if_chain !== false && $if_chain[0]->else === $node && $if_chain[1]) {
+                $this->skip_if_descendants = true;
+                $this->skip_until = $if_chain[0];
             }
+        } elseif ($node instanceof PhpParser\Node\Stmt\Return_
+            && !$this->skip_if_descendants
+            && !$this->functionlike_node_scanners
+            && $this->conditional_depth === $this->running_branch_depth
+        ) {
+            // the rest of the file does not run
+            $this->skip_if_descendants = true;
         } elseif ($node instanceof Expr) {
             $functionlike_storage = null;
 
@@ -1159,15 +1185,55 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     StringStartScanner::scanFunction($node, $functionlike_node_scanner->storage, $this->aliases);
                 }
             }
-        } elseif ($node instanceof PhpParser\Node\Stmt\If_ && $node->getLine() === $this->skip_if_descendants) {
-            $this->exists_cond_expr = null;
-            $this->skip_if_descendants = null;
-        } elseif ($node instanceof PhpParser\Node\Stmt\Else_ && $node->getLine() === $this->skip_if_descendants) {
-            $this->exists_cond_expr = null;
-            $this->skip_if_descendants = null;
+        } elseif ($node instanceof PhpParser\Node\Stmt\If_) {
+            if ($node === $this->skip_until) {
+                $this->skip_if_descendants = false;
+                $this->skip_until = null;
+            }
+
+            $if_chain = end($this->if_chains);
+
+            if ($if_chain !== false && $if_chain[0] === $node) {
+                array_pop($this->if_chains);
+
+                if ($if_chain[1]) {
+                    $this->running_branch_depth--;
+                }
+            }
         }
 
         return null;
+    }
+
+    /**
+     * Enters a branch of the innermost top-level if, skipping it until $next_branch if it does not run
+     */
+    private function enterBranch(Expr $cond, PhpParser\Node $next_branch): void
+    {
+        $chain_index = count($this->if_chains) - 1;
+        [$if, $has_running_branch] = $this->if_chains[$chain_index];
+
+        if ($has_running_branch) {
+            $this->skip_if_descendants = true;
+            $this->skip_until = $if;
+
+            return;
+        }
+
+        $enter = ExpressionResolver::enterConditional(
+            $this->codebase,
+            $this->file_path,
+            $cond,
+            $this->declared_classlikes,
+        );
+
+        if ($enter === false) {
+            $this->skip_if_descendants = true;
+            $this->skip_until = $next_branch;
+        } elseif ($enter === true) {
+            $this->if_chains[$chain_index][1] = true;
+            $this->running_branch_depth++;
+        }
     }
 
     /** @psalm-mutation-free */
