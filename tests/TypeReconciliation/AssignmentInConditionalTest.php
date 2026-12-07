@@ -1141,6 +1141,24 @@ final class AssignmentInConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'firstOperandAssigningACheckIsNotRedundantAfterALaterOneNarrows' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function f($x, bool $gate): bool {
+                        return ($b = is_int($x)) && $x === 1 && $gate;
+                    }',
+            ],
+            'offsetCheckedUnderAnAssignedIndexKeepsItsTypeInLaterOperands' => [
+                'code' => '<?php
+                    function takesString(string $s): bool {
+                        return $s !== "";
+                    }
+
+                    /** @param array{0: int, ...<int, int|string>} $a */
+                    function f(int $k, array $a): bool {
+                        return ($p = $k) && is_string($a[$p]) && $p > 1 && takesString($a[$p]);
+                    }',
+            ],
             'elseifConditionAssigningAMixedVariableInALoopDefinesItInTheElse' => [
                 'code' => '<?php
                     /**
@@ -1661,6 +1679,15 @@ final class AssignmentInConditionalTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - array<array-key, mixed> can never be null',
                 'error_levels' => ['MixedAssignment'],
+            ],
+            'negatedAssignedCheckThatAlwaysHoldsIsReported' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if (!($b = is_string($s))) {
+                            echo "no";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - Type string for $s is always string, so its negation can never be true',
             ],
             'variableAssignedInSkippedOperandOfOrIsPossiblyUndefinedInNextAndOperand' => [
                 'code' => '<?php
