@@ -2508,6 +2508,14 @@ final class AssertionReconciler extends Reconciler
         );
 
         if ($atomic_contained_by) {
+            // a template is contained by a class when one part of its bound is, so the other parts are filtered out
+            if ($type_1_atomic instanceof TTemplateParam
+                && $type_2_atomic instanceof TNamedObject
+                && !$type_1_atomic->as->isSingleAtomic()
+            ) {
+                return self::refineContainedAtomicWithAnother($type_1_atomic, $type_2_atomic, $codebase, false);
+            }
+
             return self::refineContainedAtomicWithAnother(
                 $type_2_atomic,
                 $type_1_atomic,
