@@ -3201,6 +3201,36 @@ final class FunctionTemplateTest extends TestCase
                         return $t;
                     }',
             ],
+            'templateNarrowedWithinABoundHoldingAnotherTemplateIsStillTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of float
+                     * @template T of U|int
+                     * @param T $i
+                     * @return T
+                     */
+                    function notFloat($i) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template T of U|int
+                     * @param T $i
+                     * @return T
+                     */
+                    function eitherBranch($i) {
+                        if (is_int($i)) {
+                            return $i;
+                        }
+
+                        return $i;
+                    }',
+            ],
             'typeWithNestedTemplates' => [
                 'code' => '<?php
                     /**
@@ -6172,6 +6202,25 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'templateNarrowedWithinABoundHoldingAnotherTemplateIsNotAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of float
+                     * @template T of U|int
+                     * @template V of U|int
+                     * @param T $i
+                     * @param V $_v
+                     * @return V
+                     */
+                    function notFloat($i, $_v) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'catchInvalidTemplateTypeWithNestedTemplates' => [
                 'code' => '<?php

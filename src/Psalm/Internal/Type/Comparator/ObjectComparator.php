@@ -146,19 +146,16 @@ final class ObjectComparator
     private static function getIntersectionTypes(Atomic $type_part): array
     {
         if (!$type_part->extra_types) {
-            if ($type_part instanceof TTemplateParam) {
-                $intersection_types = [];
+            // T1 as T2 as object becomes (T1 as object) & (T2 as object); T1 as T2|int is either
+            if ($type_part instanceof TTemplateParam
+                && $type_part->as->isSingleAtomic()
+                && ($as_atomic_type = $type_part->as->getSingleAtomic()) instanceof TTemplateParam
+            ) {
+                $intersection_types = self::getIntersectionTypes($as_atomic_type);
+                $type_part = $type_part->replaceAs($as_atomic_type->as);
+                $intersection_types[$type_part->getKey()] = $type_part;
 
-                foreach ($type_part->as->getAtomicTypes() as $as_atomic_type) {
-                    // T1 as T2 as object becomes (T1 as object) & (T2 as object)
-                    if ($as_atomic_type instanceof TTemplateParam) {
-                        $intersection_types += self::getIntersectionTypes($as_atomic_type);
-                        $type_part = $type_part->replaceAs($as_atomic_type->as);
-                        $intersection_types[$type_part->getKey()] = $type_part;
-
-                        return $intersection_types;
-                    }
-                }
+                return $intersection_types;
             }
 
             return [$type_part->getKey() => $type_part];
