@@ -2572,11 +2572,12 @@ final class SimpleAssertionReconciler extends Reconciler
                     } else {
                         $array_types[] = Type::getListAtomic($type->type_params[1]);
                     }
-                }
-
-                if ($type->isEmptyArray()) {
+                } elseif ($type->isEmptyArray()) {
                     //we allow an empty array to pass as a list. We keep the type as empty array though (more precise)
                     $array_types[] = $type;
+                } elseif (!$type instanceof TNonEmptyArray && !$is_non_empty) {
+                    // an array whose keys can't be ints is a list only when it is empty
+                    $array_types[] = Type::getEmptyArrayAtomic();
                 }
 
                 $redundant = false;
