@@ -1137,10 +1137,22 @@ final class ArrayAssignmentAnalyzer
                 foreach ($type->disjoint_shapes as $shape) {
                     $properties = $shape->properties;
                     foreach ($key_values as $key_value) {
-                        $properties[$key_value->value] = isset($properties[$key_value->value])
-                            || count($key_values) === 1
-                                ? $current_type
-                                : $current_type->setPossiblyUndefined(true);
+                        if (count($key_values) > 1
+                            && isset($properties[$key_value->value])
+                            && !$properties[$key_value->value]->possibly_undefined
+                        ) {
+                            // another of the keys may be the one written: the item there may stay
+                            $properties[$key_value->value] = Type::combineUnionTypes(
+                                $properties[$key_value->value],
+                                $current_type,
+                                $codebase,
+                            );
+                        } else {
+                            $properties[$key_value->value] = isset($properties[$key_value->value])
+                                || count($key_values) === 1
+                                    ? $current_type
+                                    : $current_type->setPossiblyUndefined(true);
+                        }
                     }
                     $written_shapes[] = $shape->setProperties($properties);
                 }
@@ -1156,7 +1168,11 @@ final class ArrayAssignmentAnalyzer
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
 
-                        $properties[$key_value->value] = $current_type;
+                        // with several keys, another one may be the one written: an item that is there may stay
+                        $properties[$key_value->value] = count($key_values) > 1
+                            && !$properties[$key_value->value]->possibly_undefined
+                                ? Type::combineUnionTypes($properties[$key_value->value], $current_type, $codebase)
+                                : $current_type;
                     }
                 }
 

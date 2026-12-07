@@ -2094,6 +2094,37 @@ final class ArrayAssignmentTest extends TestCase
                     '$result===' => 'array{a::class: true, b::class: true}',
                 ],
             ],
+            'writeUnderOneOfSeveralKeysKeepsTheOtherItems' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "b";
+                    $a = ["a" => null, "b" => null, "c" => null];
+                    $a[$k] = 1;',
+                'assertions' => [
+                    '$a===' => 'array{a: 1|null, b: 1|null, c: null}',
+                ],
+            ],
+            'writeUnderOneOfSeveralKeysOfDisjointShapesKeepsTheOtherItems' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "b";
+                    $a = rand(0, 1) ? ["a" => null, "b" => null] : ["a" => "x", "b" => "y", "c" => null];
+                    $a[$k] = 1;',
+                'assertions' => [
+                    '$a===' => 'array{a: \'x\'|1, b: \'y\'|1, c: null}|array{a: 1|null, b: 1|null}',
+                ],
+            ],
+            'writeUnderAKeyOfTheShapeInALoopKeepsTheOtherItems' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $found = ["a" => null, "b" => null];
+                        foreach ($names as $name) {
+                            if (array_key_exists($name, $found)) {
+                                $found[$name] = 1;
+                            }
+                        }
+                        /** @psalm-check-type-exact $found = array{a: 1|null, b: 1|null} */;
+                    }',
+            ],
             'genericArrayCreationWithSingleIntValue' => [
                 'code' => '<?php
                     $out = [];
