@@ -3339,6 +3339,58 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnAClassStringWithTemplateParamsOutsideTheMixinBoundReachesTheBound' => [
+                'code' => '<?php
+                    interface Tagged {}
+
+                    class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class A extends Reader implements Tagged {}
+
+                    final class B extends Reader implements Tagged {}
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @var class-string<Host<A|B>> $union */
+                    $union = Host::class;
+                    $from_union = $union::read();
+
+                    /** @var class-string<Host<Tagged&Reader>> $intersection */
+                    $intersection = Host::class;
+                    $from_intersection = $intersection::read();
+
+                    /**
+                     * @template U of Reader
+                     * @param class-string<Host<U>> $class
+                     */
+                    function read(string $class): int
+                    {
+                        return $class::read();
+                    }',
+                'assertions' => [
+                    '$from_union===' => 'int',
+                    '$from_intersection===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -4344,6 +4396,85 @@ final class MixinAnnotationTest extends TestCase
 
                 $payload = Host::read(new Payload());
                 /** @psalm-check-type-exact $payload = Payload */',
+        );
+    }
+
+    public function testProviderOfTheClassIsNotAskedForTheMagicMethodOfItsMixin(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === '__call'
+                ? Type::getString()
+                : null,
+        );
+
+        $this->analyzeCode(
+            '<?php
+                /** @psalm-no-seal-methods */
+                final class Mixin
+                {
+                    private function read(): int
+                    {
+                        return 1;
+                    }
+
+                    /** @param list<mixed> $arguments */
+                    public function __call(string $name, array $arguments): int
+                    {
+                        return $this->read();
+                    }
+                }
+
+                /** @mixin Mixin */
+                final class Host
+                {
+                    /**
+                     * @param list<mixed> $arguments
+                     * @return mixed
+                     */
+                    public static function __callStatic(string $name, array $arguments)
+                    {
+                        return null;
+                    }
+
+                    /** @param list<mixed> $arguments */
+                    public function __call(string $name, array $arguments): string
+                    {
+                        return "host";
+                    }
+                }
+
+                $value = Host::read();
+                /** @psalm-check-type-exact $value = int */',
+        );
+    }
+
+    public function testStaticCallOfGetCodeThroughAnExceptionMixinIsAnInt(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(): ?Union => null,
+        );
+
+        $this->analyzeCode(
+            '<?php
+                final class Failure extends Exception {}
+
+                /** @mixin Failure */
+                final class Host
+                {
+                    /**
+                     * @param list<mixed> $arguments
+                     * @return mixed
+                     */
+                    public static function __callStatic(string $name, array $arguments)
+                    {
+                        return null;
+                    }
+                }
+
+                $value = Host::getCode();
+                /** @psalm-check-type-exact $value = int */',
         );
     }
 

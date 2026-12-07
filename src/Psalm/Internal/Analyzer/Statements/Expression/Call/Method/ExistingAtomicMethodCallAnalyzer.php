@@ -349,7 +349,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($mixin_user_class !== null) {
             $premixin_method_id = new MethodIdentifier($mixin_user_class, $method_name_lc);
             $premixin_type_params = $mixin_user_type_params;
-        } elseif ($static_mixin_host !== null) {
+        } elseif ($static_mixin_host !== null && $method_name_lc === strtolower($stmt_name->name)) {
             $premixin_method_id = new MethodIdentifier($static_mixin_host->value, $method_name_lc);
             $premixin_type_params = $static_mixin_host instanceof TGenericObject
                 ? $static_mixin_host->type_params

@@ -443,24 +443,31 @@ final class AtomicStaticCallAnalyzer
                 === null
             && $provided_return_type === null
         ) {
-            $mixin = MixinLookup::findMember(
-                $codebase,
-                $class_storage,
-                $receiver,
-                static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
-                    new MethodIdentifier($mixin_storage->name, $method_name_lc),
-                    $context->calling_method_id,
-                    $codebase->collect_locations
-                        ? new CodeLocation($statements_analyzer, $stmt_name)
-                        : null,
-                    !$context->collect_initializations
-                        ? $statements_analyzer
-                        : null,
-                    $statements_analyzer->getFilePath(),
-                    true,
-                    $context->insideUse(),
-                ),
+            $has_member = static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
+                new MethodIdentifier($mixin_storage->name, $method_name_lc),
+                $context->calling_method_id,
+                $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer, $stmt_name)
+                    : null,
+                !$context->collect_initializations
+                    ? $statements_analyzer
+                    : null,
+                $statements_analyzer->getFilePath(),
+                true,
+                $context->insideUse(),
             );
+
+            $mixin = MixinLookup::findMember($codebase, $class_storage, $receiver, $has_member);
+
+            // a `@mixin T` bound to what is not a single class (`Host<A|B>`) is looked up as `T`'s bound, as without
+            // template params
+            if ($mixin === null && $receiver !== $lhs_type_part) {
+                $mixin = MixinLookup::findMember($codebase, $class_storage, $lhs_type_part, $has_member);
+
+                if ($mixin !== null) {
+                    $receiver = $lhs_type_part;
+                }
+            }
 
             // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
             // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
