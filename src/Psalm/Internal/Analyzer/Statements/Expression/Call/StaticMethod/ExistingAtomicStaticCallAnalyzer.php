@@ -257,7 +257,7 @@ final class ExistingAtomicStaticCallAnalyzer
         if ($static_property_mutations !== null
             && !$context->collect_initializations
         ) {
-            $appearing_class = $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name
+            $appearing_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                 ?? $declaring_method_id->fq_class_name;
 
             // parent::, self:: and static:: forward the late static binding of the caller

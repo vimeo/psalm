@@ -194,6 +194,8 @@ final class IssetAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
     ): void {
+        NullsafeAnalyzer::markIssetChain($stmt);
+
         $context->inside_isset = true;
         $context->isset_root_id = spl_object_id($stmt);
 
