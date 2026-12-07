@@ -7508,6 +7508,46 @@ final class ClassTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'methodTemplateDefaultReadingConstantsThatDependOnEachOther' => [
+                'code' => '<?php
+                    final class A {
+                        public const Y = self::Z;
+                        public const Z = self::Y;
+                    }
+
+                    final class B {
+                        /**
+                         * @template T
+                         * @param T $i
+                         * @return T
+                         */
+                        public function m($i = A::Y) {
+                            return $i;
+                        }
+                    }
+
+                    (new B)->m();',
+                'error_message' => 'CircularReference',
+            ],
+            'templateDefaultReadingConstantsThatDependOnEachOther' => [
+                'code' => '<?php
+                    final class A {
+                        public const Y = self::Z;
+                        public const Z = self::Y;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $i
+                     * @return T
+                     */
+                    function f($i = A::Y) {
+                        return $i;
+                    }
+
+                    f();',
+                'error_message' => 'CircularReference',
+            ],
             'classStringOfTheTemplateGivenToAnotherInstanceOfTheClassIsNotItsTypeArgument' => [
                 'code' => '<?php
                     /** @template T of object */

@@ -7,6 +7,7 @@ namespace Psalm\Storage;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -94,12 +95,17 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 
     /**
      * The type of the default value. A default reading constants of classes is resolved when it is asked for, so that
-     * it follows the constants of other files.
+     * it follows the constants of other files. A default that reads constants that depend on each other has no type:
+     * that is reported where the constants are declared.
      */
     public function getDefaultType(Codebase $codebase, ?StatementsAnalyzer $statements_analyzer = null): ?Union
     {
         if ($this->default_type instanceof UnresolvedConstantComponent) {
-            return ConstantTypeResolver::resolveToUnion($codebase, $this->default_type, $statements_analyzer);
+            try {
+                return ConstantTypeResolver::resolveToUnion($codebase, $this->default_type, $statements_analyzer);
+            } catch (CircularReferenceException) {
+                return null;
+            }
         }
 
         return $this->default_type;

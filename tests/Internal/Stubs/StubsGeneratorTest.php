@@ -649,15 +649,28 @@ final class StubsGeneratorTest extends TestCase
         self::assertTrue($process->isSuccessful(), $process->getOutput() . $process->getErrorOutput() . $stub);
     }
 
+    public function testADefaultReadingConstantsThatDependOnEachOtherIsLeftOutOfTheStub(): void
+    {
+        $stub = $this->getStub('<?php
+            final class A { public const Y = self::Z; public const Z = self::Y; }
+
+            function f(int $i = A::Y): void {}', ['CircularReference']);
+
+        self::assertStringContainsString('function f(int $i', $stub);
+    }
+
     public function testABackedEnumCaseWithoutAResolvedValueGetsAUniquePlaceholder(): void
     {
         $stub = $this->getStub('<?php
-            enum Late: string { case A = self::P . "c"; case B = "Psalm could not infer this type: A"; const P = "x"; }
+            enum Late: string { case A = \Missing\K::U; case B = "Psalm could not infer this type: A"; }
+            enum Declared: string { case A = self::P . "c"; const P = "x"; }
 
             enum Unknown: int { case A = \Missing\K::V; case B = 0; case C = \Missing\K::W; case D = 2; }
             enum Big: int { case A = 9223372036854775807; case B = \Missing\K::V; }', ['InvalidEnumCaseValue', 'UndefinedClass']);
 
         self::assertStringContainsString("case A = 'Psalm could not infer this type: A_';", $stub);
+        // a constant of the enum that is declared after the case is known once the file is scanned
+        self::assertStringContainsString("case A = 'xc';", $stub);
         self::assertStringContainsString("case B = 'Psalm could not infer this type: A';", $stub);
         self::assertStringContainsString('enum Unknown : int
     {

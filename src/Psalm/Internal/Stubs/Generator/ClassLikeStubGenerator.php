@@ -4,6 +4,7 @@ namespace Psalm\Internal\Stubs\Generator;
 
 use PhpParser;
 use Psalm\Codebase;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInt;
@@ -298,12 +299,17 @@ final class ClassLikeStubGenerator
             }
 
             if ($constant_storage->unresolved_node) {
-                $type = new Union([
-                    ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $constant_storage->unresolved_node
-                    )
-                ]);
+                try {
+                    $type = new Union([
+                        ConstantTypeResolver::resolve(
+                            $codebase->classlikes,
+                            $constant_storage->unresolved_node
+                        )
+                    ]);
+                } catch (CircularReferenceException) {
+                    // reported where the constants are declared
+                    $type = Type::getMixed();
+                }
             } elseif ($constant_storage->type) {
                 $type = $constant_storage->type;
             } else {
