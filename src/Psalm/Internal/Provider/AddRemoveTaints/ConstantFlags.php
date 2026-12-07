@@ -52,6 +52,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Type\IntMask;
 use Psalm\StatementsSource;
@@ -505,7 +506,10 @@ final class ConstantFlags
 
         $called_id = strtolower($name instanceof Name\FullyQualified
             ? $name->toString()
-            : $functions->getFullyQualifiedFunctionNameFromString($name->toString(), $statements_analyzer));
+            : Functions::getFullyQualifiedFunctionNameFromString(
+                $name->toString(),
+                $statements_analyzer->getAliases(),
+            ));
 
         if ($called_id === $function_id) {
             return true;

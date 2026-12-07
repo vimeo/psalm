@@ -562,6 +562,36 @@ final class CallableTypeComparator
     }
 
     /**
+     * The closure that `$function_id(...)` creates, or null if the function is unknown.
+     *
+     * @param non-empty-string $function_id
+     */
+    public static function getClosureFromFunctionId(
+        Codebase $codebase,
+        string $function_id,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        ?Context $context = null,
+    ): ?TClosure {
+        $callable = self::getCallableFromAtomic(
+            $codebase,
+            Type::getAtomicStringFromLiteral($function_id),
+            null,
+            $statements_analyzer,
+            $context,
+            true,
+        );
+
+        return $callable
+            ? new TClosure(
+                $callable->params,
+                $callable->return_type,
+                $callable->purity,
+                callable_id: strtolower($function_id),
+            )
+            : null;
+    }
+
+    /**
      * The templates of a method passed as a callable take the types of the expected callable: those of its return
      * type, and the types its params are called with for a template only the params name
      *

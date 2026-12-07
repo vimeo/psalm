@@ -850,9 +850,9 @@ final class TaintStore
         }
 
         $function_id = strtolower(
-            $statements_analyzer->getCodebase()->functions->getFullyQualifiedFunctionNameFromString(
+            Functions::getFullyQualifiedFunctionNameFromString(
                 $name->toString(),
-                $statements_analyzer,
+                $statements_analyzer->getAliases(),
             ),
         );
 

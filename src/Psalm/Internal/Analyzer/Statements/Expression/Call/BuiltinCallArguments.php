@@ -9,6 +9,7 @@ use PhpParser\NodeFinder;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -90,7 +91,10 @@ final class BuiltinCallArguments
 
         if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
             $qualified_id = strtolower(
-                $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
+                Functions::getFullyQualifiedFunctionNameFromString(
+                    $function_name->toString(),
+                    $statements_analyzer->getAliases(),
+                ),
             );
 
             if ($functions->functionExists($statements_analyzer, $qualified_id)) {
