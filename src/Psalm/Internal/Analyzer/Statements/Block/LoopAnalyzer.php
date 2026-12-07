@@ -214,7 +214,13 @@ final class LoopAnalyzer
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
-            self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
+            self::updateLoopScopeContexts(
+                $loop_scope,
+                $loop_context,
+                $continue_context,
+                $loop_parent_context,
+                $body_end_is_reached,
+            );
 
             // a body that always breaks never gets to the condition or the post-expressions
             if (self::analyzeLoopEnd(
@@ -328,7 +334,13 @@ final class LoopAnalyzer
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
-            self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
+            self::updateLoopScopeContexts(
+                $loop_scope,
+                $loop_context,
+                $continue_context,
+                $original_parent_context,
+                $body_end_is_reached,
+            );
 
             $continue_context->protected_var_ids = $original_protected_var_ids;
 
@@ -660,7 +672,13 @@ final class LoopAnalyzer
                 // the conditions and the next pass don't run right after what the body assigned
                 $loop_scope->pass_assigned_types = [];
 
-                self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
+                self::updateLoopScopeContexts(
+                    $loop_scope,
+                    $loop_context,
+                    $continue_context,
+                    $original_parent_context,
+                    $body_end_is_reached,
+                );
 
                 $continue_context->protected_var_ids = $original_protected_var_ids;
 
@@ -2257,11 +2275,16 @@ final class LoopAnalyzer
             && !VariableFetchAnalyzer::isSuperGlobal($var_id);
     }
 
+    /**
+     * @param bool $body_end_is_reached whether an iteration can go on from the end of the body, not only from a
+     *                                  `continue`
+     */
     private static function updateLoopScopeContexts(
         LoopScope $loop_scope,
         Context $loop_context,
         Context $continue_context,
         Context $pre_outer_context,
+        bool $body_end_is_reached,
     ): void {
         if (!in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true)) {
             $loop_context->vars_in_scope = $pre_outer_context->vars_in_scope;
@@ -2315,8 +2338,7 @@ final class LoopAnalyzer
                 foreach ($loop_scope->vars_at_continues as $var => $at_continues) {
                     if (!isset($continue_context->vars_in_scope[$var]) && self::isLoopVar($var)) {
                         $continue_context->vars_in_scope[$var] = $at_continues->setPossiblyUndefined(
-                            $at_continues->possibly_undefined
-                                || in_array(ScopeAnalyzer::ACTION_NONE, $loop_scope->final_actions, true),
+                            $at_continues->possibly_undefined || $body_end_is_reached,
                         );
                     }
                 }

@@ -1699,6 +1699,37 @@ final class WhileTest extends TestCase
                 'ignored_issues' => ['RedundantCondition', 'MixedAssignment'],
                 'php_version' => '8.2',
             ],
+            'variableOnlyDefinedInAWhileIsNarrowedByTheConditionBeingFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function withIsset(): int {
+                        while (!isset($a['k'])) {
+                            $a = rand(0, 1) ? ['k' => 1] : [];
+                        }
+                        return $a['k'];
+                    }
+
+                    $f = function (): int {
+                        while (!isset($b)) {
+                            $b = rand(0, 1) ? 1 : null;
+                        }
+                        return $b;
+                    };
+                PHP,
+            ],
+            'whileConditionOnAnOffsetNarrowsTheArrayAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return 1 */
+                    function f(): int {
+                        $a = [];
+                        while (!isset($a['k'])) {
+                            $a = rand(0, 1) ? ['k' => 1] : [];
+                        }
+                        return $a['k'];
+                    }
+                PHP,
+            ],
             'variableAssignedInTheWhileConditionIsDefinedAfterTheLoop' => [
                 'code' => '<?php
                     function next_int(): int {
@@ -3047,45 +3078,6 @@ final class WhileTest extends TestCase
                     }
                 PHP,
             ],
-            'variableOnlyDefinedInAWhileIsNarrowedByTheConditionBeingFalse' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @return int<1, max> */
-                    function notEmpty(): int {
-                        while (empty($a['k'])) {
-                            $a = ['k' => rand(0, 1)];
-                        }
-                        return $a['k'];
-                    }
-
-                    function withIsset(): int {
-                        while (!isset($a['k'])) {
-                            $a = rand(0, 1) ? ['k' => 1] : [];
-                        }
-                        return $a['k'];
-                    }
-
-                    $f = function (): int {
-                        while (!isset($b)) {
-                            $b = rand(0, 1) ? 1 : null;
-                        }
-                        return $b;
-                    };
-                PHP,
-            ],
-            'whileConditionOnAnOffsetNarrowsTheArrayAfterTheLoop' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @return 1 */
-                    function f(): int {
-                        $a = [];
-                        while (!isset($a['k'])) {
-                            $a = rand(0, 1) ? ['k' => 1] : [];
-                        }
-                        return $a['k'];
-                    }
-                PHP,
-            ],
         ];
     }
 
@@ -3419,6 +3411,37 @@ final class WhileTest extends TestCase
                     echo $value;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
             ],
+            'offsetOfAVariableOnlyDefinedInAWhileIsNotEmptyAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): int {
+                        while (empty($a['k'])) {
+                            $a = ['k' => rand(0, 1)];
+                        }
+                        if ($a['k'] === 0) {
+                            return 0;
+                        }
+                        return 1;
+                    }
+                PHP,
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'variableOnlyDefinedInAWhileLeftByABreakIsNotNarrowedByTheCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int<1, max> */
+                    function f(): int {
+                        while (empty($a['k'])) {
+                            $a = ['k' => rand(0, 1)];
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        return $a['k'];
+                    }
+                PHP,
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'variableAssignedInTheRightOperandOfAnAndInTheWhileConditionIsPossiblyUndefined' => [
                 'code' => '<?php
                     function next_int(): int {
@@ -3679,37 +3702,6 @@ final class WhileTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'PossiblyUndefinedVariable',
-            ],
-            'offsetOfAVariableOnlyDefinedInAWhileIsNotEmptyAfterTheLoop' => [
-                'code' => <<<'PHP'
-                    <?php
-                    function f(): int {
-                        while (empty($a['k'])) {
-                            $a = ['k' => rand(0, 1)];
-                        }
-                        if ($a['k'] === 0) {
-                            return 0;
-                        }
-                        return 1;
-                    }
-                PHP,
-                'error_message' => 'TypeDoesNotContainType',
-            ],
-            'variableOnlyDefinedInAWhileLeftByABreakIsNotNarrowedByTheCondition' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @return int<1, max> */
-                    function f(): int {
-                        while (empty($a['k'])) {
-                            $a = ['k' => rand(0, 1)];
-                            if (rand(0, 1)) {
-                                break;
-                            }
-                        }
-                        return $a['k'];
-                    }
-                PHP,
-                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }
