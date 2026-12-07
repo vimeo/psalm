@@ -25,8 +25,8 @@ use function is_array;
 use function is_int;
 use function json_encode;
 use function ksort;
-use function preg_match;
 use function str_contains;
+use function str_ends_with;
 use function strncmp;
 use function strtolower;
 use function substr;
@@ -323,9 +323,8 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
             }
             foreach ($callMap as $key => $_) {
                 // the oldest callmaps list some constructors under their PHP 4 name (`finfo::finfo`)
-                $old_style_constructor = preg_match('/^([^:]+)::__construct$/', $key, $matches) === 1
-                    ? $matches[1] . '::' . $matches[1]
-                    : null;
+                $class = str_ends_with($key, '::__construct') ? substr($key, 0, -13) : null;
+                $old_style_constructor = $class !== null ? $class . '::' . $class : null;
                 if (!isset($callMaps[$oldest][$key])
                     && ($old_style_constructor === null || !isset($callMaps[$oldest][$old_style_constructor]))
                 ) {
