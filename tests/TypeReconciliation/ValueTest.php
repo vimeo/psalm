@@ -257,6 +257,39 @@ final class ValueTest extends TestCase
                         }
                     }',
             ],
+            'looseEqualityOfAnIntWithANonNumericStringIsNeverTrueFromPhp8' => [
+                'code' => '<?php
+                    function f(int|string $x): void {
+                        if ($x == "a") {
+                            /** @psalm-check-type-exact $x = "a" */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfAnIntWithANonNumericStringComparesTheNumberItStartsWithBeforePhp8' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $x
+                     * @param int<1, 5>|string $y
+                     * @param 0|1|string $z
+                     */
+                    function f($x, $y, $z): void {
+                        if ($x == "a") {
+                            /** @psalm-check-type-exact $x = "a"|0 */
+                        }
+                        if ($y == "a") {
+                            /** @psalm-check-type-exact $y = "a" */
+                        }
+                        if ($z == "1abc") {
+                            /** @psalm-check-type-exact $z = "1abc"|1 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'looseEqualityWithValueOfAUnionOrBoolBound' => [
                 'code' => '<?php
                     /**

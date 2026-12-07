@@ -3358,10 +3358,12 @@ final class AssertionReconciler extends Reconciler
         if ($existing_type instanceof TLiteralInt
             || ($existing_type instanceof TLiteralFloat && !is_nan($existing_type->value))
         ) {
-            // PHP compares a number and a numeric string by their numbers: `1 == "01"`, `10 == "1e1"`
+            // PHP compares a number and a numeric string by their numbers: `1 == "01"`, `10 == "1e1"`, and before
+            // PHP 8 also a number and the number a non-numeric string starts with: `0 == "a"`
             if ($assertion_type instanceof TLiteralString) {
                 return (string) $existing_type->value === $value
                     || ($value_is_numeric && $existing_type->value == $value)
+                    || ($codebase->analysis_php_version_id < 8_00_00 && $existing_type->value == (float) $value)
                     ? $existing_type
                     : null;
             }
@@ -3384,6 +3386,20 @@ final class AssertionReconciler extends Reconciler
                     ? LiteralCast::toInt($existing_type->value)
                     : (float) $existing_type->value) === $value
                 ? $existing_type
+                : null;
+        }
+
+        // from PHP 8 an int is compared with a non-numeric string as a string, which an int never is
+        if (($existing_type instanceof TInt || $existing_type instanceof TIntRange)
+            && $assertion_type instanceof TLiteralString
+            && !$value_is_numeric
+        ) {
+            $number = (float) $value;
+
+            return $codebase->analysis_php_version_id < 8_00_00
+                && $number === (float) (int) $number
+                && (!$existing_type instanceof TIntRange || $existing_type->contains((int) $number))
+                ? new TLiteralInt((int) $number)
                 : null;
         }
 
