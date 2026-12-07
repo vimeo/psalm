@@ -6719,7 +6719,7 @@ final class AssertAnnotationTest extends TestCase
             'emptyInInlineAliasOfAssertionIsNever' => [
                 'code' => '<?php
                     /**
-                     * @psalm-type NoItems = list<empty>
+                     * @psalm-type NoItems = iterable<empty>
                      */
                     final class A {
                         /**
