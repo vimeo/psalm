@@ -2607,6 +2607,71 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame(['InvalidScalarArgument on line 20', 'InvalidScalarArgument on line 21'], $issues);
     }
 
+    public function testMethodAnnotationChecksTheArgumentsOfAMethodOnlyMagicCallHandles(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(): Union => Type::getString(),
+        );
+        // a params provider that gives no parameters leaves them to the `@method`
+        $codebase->methods->params_provider->registerClosure(
+            'Host',
+            static fn(): ?array => null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /**
+             * @method mixed read(int $id)
+             * @method static mixed find(int $id)
+             */
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            $result = (new Host())->read("a");
+            $static_result = Host::find("a");',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$result']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$static_result']->getId());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' on line ' . $issue->line_from;
+        }
+        $this->assertSame(['InvalidArgument on line 24', 'InvalidArgument on line 25'], $issues);
+    }
+
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

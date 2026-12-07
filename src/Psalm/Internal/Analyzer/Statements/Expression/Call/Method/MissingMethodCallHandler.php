@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
@@ -601,9 +602,9 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. Only a params
-     * provider gives their parameters: the class declares no such method, or declares one the caller can't access,
-     * which isn't the one called.
+     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A params provider,
+     * or else a `@method` of the class, gives their parameters. A method the class declares and the caller can't access
+     * isn't the one called: only a params provider gives its parameters.
      */
     public static function checkMagicCallArgs(
         StatementsAnalyzer $statements_analyzer,
@@ -613,6 +614,21 @@ final class MissingMethodCallHandler
         Context $context,
     ): void {
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        if ($codebase->methods->getDeclaringMethodId($method_id) === null
+            && $codebase->methods->getDeclaringMethodId($method_id, true) !== null
+        ) {
+            CallAnalyzer::checkMethodArgs(
+                $method_id,
+                $stmt->getArgs(),
+                new TemplateResult([], []),
+                $context,
+                $code_location,
+                $statements_analyzer,
+            );
+
+            return;
+        }
 
         $params = $codebase->methods->params_provider->has($method_id->fq_class_name)
             ? $codebase->methods->params_provider->getMethodParams(
@@ -624,6 +640,15 @@ final class MissingMethodCallHandler
                 $code_location,
             )
             : null;
+
+        // a `@method static` isn't a declaring pseudo-method, so getMethodParams() doesn't find it
+        if ($params === null
+            && $stmt instanceof PhpParser\Node\Expr\StaticCall
+            && $codebase->methods->getDeclaringMethodId($method_id) === null
+        ) {
+            $params = $codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                ->pseudo_static_methods[$method_id->method_name]->params ?? null;
+        }
 
         if (ArgumentsAnalyzer::analyze(
             $statements_analyzer,
