@@ -144,11 +144,10 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {
         foreach (['type', 'signature_type', 'out_type', 'closure_this_type', 'default_type'] as $key) {
-            if (!$node->{$key} instanceof TypeNode) {
+            if (!$node->{$key} instanceof Union) {
                 continue;
             }
 
-            /** @var TypeNode */
             $value = $node->{$key};
             $value_orig = $value;
             $result = $visitor->traverse($value);

@@ -63,6 +63,131 @@ final class IssetTest extends TestCase
         );
     }
 
+    public function testNullsafeFetchesOfAnIssetChainAreRedundantOnlyAsFetches(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Foo {
+                public string $bar = "";
+                public ?Foo $next = null;
+                public null $nothing = null;
+                /** @var array<string, int> */
+                public array $items = [];
+                public function m(): ?Foo {
+                    return null;
+                }
+            }
+
+            function f(): ?Foo {
+                return null;
+            }
+
+            function inIsset(?Foo $foo): bool {
+                return isset($foo?->bar) ? true : false;
+            }
+
+            function inCoalesce(?Foo $foo): string {
+                return $foo?->bar ?? "d";
+            }
+
+            function inEmpty(?Foo $foo): bool {
+                return empty($foo?->next);
+            }
+
+            function twoLinks(?Foo $foo): string {
+                return $foo?->next?->bar ?? "d";
+            }
+
+            function afterAFetch(?Foo $foo): bool {
+                return isset($foo->next?->bar);
+            }
+
+            function afterACall(?Foo $foo): string {
+                return $foo?->m()?->bar ?? "d";
+            }
+
+            function onACallResult(): string {
+                return f()?->bar ?? "d";
+            }
+
+            function nullsafeCallAtTheRoot(?Foo $foo): ?Foo {
+                return $foo?->m() ?? null;
+            }
+
+            function nullsafeCallInTheChain(?Foo $foo): bool {
+                return isset($foo?->m()->bar);
+            }
+
+            function offsetOfTheChain(?Foo $foo, array $arr): bool {
+                return isset($arr[(string) $foo?->bar]);
+            }
+
+            function plainFetch(?Foo $foo): ?string {
+                return $foo?->bar;
+            }
+
+            function nextKey(): string {
+                return "k";
+            }
+
+            function computedOffsetIsSkipped(?Foo $foo): int {
+                return $foo?->items[nextKey()] ?? 0;
+            }
+
+            function interpolatedOffsetIsSkipped(?Foo $foo, string $k): int {
+                return $foo?->items["{$k}"] ?? 0;
+            }
+
+            function variableVariableOffsetIsSkipped(?Foo $foo, string $k): int {
+                return $foo?->items[$$k] ?? 0;
+            }
+
+            function castBreaksTheChain(?Foo $foo): bool {
+                return empty((string) $foo?->bar);
+            }
+
+            function nothingIsSet(?Foo $foo): bool {
+                return isset($foo?->nothing) ? true : false;
+            }
+
+            function rootIsNotAChainLink(?Foo $foo, Foo $d): string {
+                $a = ($x = $foo?->next)->bar ?? "d";
+                $b = ($foo?->next ?: $d)->bar ?? "d";
+                $c = [$foo?->bar][0] ?? "d";
+
+                return $a . $b . $c . isset(($foo?->next ?: $d)->bar);
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . '-' . $issue->column_to;
+        }
+
+        sort($issues);
+
+        self::assertSame(
+            [
+                'MixedArrayOffset 74:24-41',
+                'RedundantNullsafeOperator 18:30-40',
+                'RedundantNullsafeOperator 22:24-34',
+                'RedundantNullsafeOperator 26:30-41',
+                'RedundantNullsafeOperator 30:24-35',
+                'RedundantNullsafeOperator 30:24-41',
+                'RedundantNullsafeOperator 34:30-46',
+                'RedundantNullsafeOperator 38:24-40',
+                'RedundantNullsafeOperator 42:24-33',
+                'RedundantNullsafeOperator 82:30-44',
+                'TypeDoesNotContainType 82:24-45',
+            ],
+            $issues,
+        );
+    }
+
     public function testIssetOfSeveralNonNullableVariablesIsOneRedundantConditionEach(): void
     {
         $this->testConfig->throw_exception = false;
@@ -435,6 +560,33 @@ final class IssetTest extends TestCase
                         return $value_type?->parent_nodes ?? [];
                     }',
                 'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'arrayKeyExistsOfAKeyThatReadsAProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $type = "";
+                    }
+
+                    /**
+                     * @param list<Row> $rows
+                     * @return array<string, int>
+                     */
+                    function countTypes(array $rows): array {
+                        $counts = [];
+
+                        foreach ($rows as $row) {
+                            if (array_key_exists($row->type, $counts)) {
+                                $counts[$row->type]++;
+                            } else {
+                                $counts[$row->type] = 1;
+                            }
+                        }
+
+                        return $counts;
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -694,7 +846,7 @@ final class IssetTest extends TestCase
                         return $r?->p ?? [];
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'nullsafeFetchOnTheLeftOfCoalesceStaysInIssetMode' => [
@@ -718,7 +870,7 @@ final class IssetTest extends TestCase
                         return $arr["a"]?->w ?? -1;
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetInALoopOverLiteralKeysOfAnIntersectionShape' => [
@@ -1143,7 +1295,7 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.1',
             ],
             'nullsafeCallCoalescedWithAnEmptyStringOrAZeroKeepsTheReceiverNullableWhereItIsFalsy' => [
@@ -3881,7 +4033,7 @@ final class IssetTest extends TestCase
                         return $box->items["k"];
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafeChainOfAPossiblyUndefinedReceiverIsNotRedundant' => [
@@ -3910,7 +4062,7 @@ final class IssetTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable'],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafeMethodChainNarrowsANullableVariableReceiver' => [
@@ -3968,7 +4120,7 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
         ];
@@ -5089,7 +5241,7 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
-                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'error_levels' => ['RiskyTruthyFalsyComparison', 'RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafePropertyOffsetDoesNotNarrowTheReceiverElsewhere' => [
@@ -5107,6 +5259,52 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'issetOfADocblockPropertyOfANarrowedReceiverIsStillContradictory' => [
+                'code' => '<?php
+                    final class Post {
+                        /** @var string */
+                        public $filter = "";
+                    }
+
+                    /** @param Post|string|null $post */
+                    function f($post = null): void {
+                        if (!$post instanceof Post || !isset($post->filter)) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADocblockPropertyOfANonNullReceiverIsStillRedundant' => [
+                'code' => '<?php
+                    final class Post {
+                        /** @var string */
+                        public $title = "";
+
+                        public function __isset(string $key): bool
+                        {
+                            return true;
+                        }
+
+                        public function __get(string $key): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Post $post */
+                    function f($post): bool {
+                        if (isset($post->title)) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
