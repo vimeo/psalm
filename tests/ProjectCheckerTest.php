@@ -347,6 +347,442 @@ final class Bat
         yield 'explicit paths' => [true];
     }
 
+    #[DataProvider('diffIntroducesClassProvider')]
+    public function testDiffFindsPreviouslyUndefinedClasses(bool $create_file): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedPsalmSuppress="true">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $file = $root . DIRECTORY_SEPARATOR . 'DiffUnchanged.php';
+        $new_file = $root . DIRECTORY_SEPARATOR . 'DiffNewFile.php';
+        if (!$create_file) {
+            $this->file_provider->registerFile($new_file, '<?php');
+        }
+        $this->file_provider->registerFile($file, '<?php
+            /** @psalm-suppress InvalidReturnStatement */
+            function diffUnchanged(): int { return 1; }
+            function diffPreviouslyUndefined(): int { return DiffIntroduced::read(); }
+        ');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->trackUnusedSuppressions();
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $this->assertContains(
+            'UndefinedClass',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
+        );
+
+        RuntimeCaches::clearAll();
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->trackUnusedSuppressions();
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $this->assertContains(
+            'UnusedPsalmSuppress',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
+        );
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($new_file, '<?php
+            final class DiffIntroduced {
+                public static function read(): int { return 1; }
+            }
+            function diffNewFile(): int { return "new"; }
+        ');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->trackUnusedSuppressions();
+        $project_analyzer->check($root, true);
+
+        $this->assertFalse($project_analyzer->getCodebase()->diff_run);
+        $this->assertSame(
+            ['UnusedPsalmSuppress'],
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
+        );
+        $this->assertContains(
+            'InvalidReturnStatement',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($new_file)),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function diffIntroducesClassProvider(): iterable
+    {
+        yield 'new file' => [true];
+        yield 'existing file' => [false];
+    }
+
+    public function testDiffDropsCachedResultsForDeletedFiles(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $deleted = $root . DIRECTORY_SEPARATOR . 'DiffDeleted.php';
+        $kept = $root . DIRECTORY_SEPARATOR . 'DiffKept.php';
+        $this->file_provider->registerFile($deleted, '<?php function diffDeleted(): int { return "deleted"; }');
+        $this->file_provider->registerFile($kept, '<?php function diffKept(): int { return "kept"; }');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        $cache = $providers->file_reference_provider->cache;
+        $this->assertNotNull($cache);
+        $this->assertArrayHasKey($deleted, $cache->getCachedIssues() ?? []);
+        $this->assertArrayHasKey($kept, $cache->getCachedIssues() ?? []);
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->deleteFile($deleted);
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        $this->assertArrayNotHasKey($deleted, $cache->getCachedIssues() ?? []);
+        $this->assertArrayNotHasKey($deleted, $cache->getCachedFileReferences() ?? []);
+        $coverage = $cache->getTypeCoverage();
+        $this->assertIsArray($coverage);
+        $this->assertArrayNotHasKey($deleted, $coverage);
+        $this->assertArrayHasKey($kept, $cache->getCachedIssues() ?? []);
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($deleted));
+        $this->assertNotSame([], IssueBuffer::getIssuesDataForFile($kept));
+    }
+
+    public function testDiffSelectsTransitiveCallersOfChangedFunctions(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false" allFunctionsGlobal="true">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $leaf = $root . DIRECTORY_SEPARATOR . 'DiffLeaf.php';
+        $middle = $root . DIRECTORY_SEPARATOR . 'DiffMiddle.php';
+        $entry = $root . DIRECTORY_SEPARATOR . 'DiffEntry.php';
+        $unrelated = $root . DIRECTORY_SEPARATOR . 'DiffUnrelated.php';
+        $this->file_provider->registerFile($leaf, '<?php function diffLeaf(): int { return 1; }');
+        $this->file_provider->registerFile($middle, '<?php function diffMiddle(): int { return diffLeaf(); }');
+        $this->file_provider->registerFile($entry, '<?php function diffEntry(): int { return diffMiddle(); }');
+        $this->file_provider->registerFile($unrelated, '<?php function diffUnrelated(): int { return 1; }');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->getCodebase()->all_functions_global = true;
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        RuntimeCaches::clearAll();
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $this->assertTrue($providers->file_reference_provider->loadReferenceCache(true));
+        $this->assertSame(
+            [$leaf => $leaf, $middle => $middle, $entry => $entry],
+            $project_analyzer->getReferencedFilesFromDiff([$leaf]),
+        );
+    }
+
+    public function testPartialRunInvalidatesTheFullAnalysisSnapshot(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $changed = $root . DIRECTORY_SEPARATOR . 'DiffChanged.php';
+        $this->file_provider->registerFile($changed, '<?php function diffChanged(): int { return 1; }');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $cache = $providers->file_reference_provider->cache;
+        $this->assertNotNull($cache);
+        $this->assertArrayHasKey($changed, $cache->getAnalysisSnapshot()['project'] ?? []);
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($changed, '<?php function diffChanged(): int { return "changed"; }');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->checkPaths([$changed]);
+        $this->assertNull($cache->getAnalysisSnapshot());
+
+        RuntimeCaches::clearAll();
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $this->assertFalse($project_analyzer->getCodebase()->diff_run);
+        $this->assertContains(
+            'InvalidReturnStatement',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($changed)),
+        );
+    }
+
+    public function testDiffResolvesNewUseOfAnUnchangedClass(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $caller = $root . DIRECTORY_SEPARATOR . 'DiffCaller.php';
+        $service = $root . DIRECTORY_SEPARATOR . 'DiffService.php';
+        $this->file_provider->registerFile($caller, '<?php function diffCaller(): int { return 1; }');
+        $this->file_provider->registerFile(
+            $service,
+            '<?php final class DiffService { public static function value(): string { return "new"; } }',
+        );
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($caller, '<?php function diffCaller(): int { return DiffService::value(); }');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $types = array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($caller),
+        );
+        $this->assertContains('InvalidReturnStatement', $types);
+        $this->assertNotContains('UndefinedClass', $types);
+    }
+
+    public function testDiffRechecksFilesThatIncludeAChangedFile(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false" allowFileIncludes="true">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $dependency = $root . DIRECTORY_SEPARATOR . 'DiffDependency.php';
+        $caller = $root . DIRECTORY_SEPARATOR . 'DiffInclude.php';
+        $this->file_provider->registerFile($dependency, '<?php const DIFF_INCLUDE_VALUE = 1;');
+        $this->file_provider->registerFile($caller, <<<'PHP_SOURCE'
+            <?php
+            require __DIR__ . '/DiffDependency.php';
+            function readDiffInclude(): int { return DIFF_INCLUDE_VALUE; }
+            PHP_SOURCE);
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($caller));
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($dependency, '<?php const DIFF_INCLUDE_VALUE = "changed";');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $this->assertContains(
+            'InvalidReturnStatement',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($caller)),
+        );
+    }
+
+    public function testTaintInfersCrossClassCliOutputOnlyForExclusivePaths(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $entry = $root . DIRECTORY_SEPARATOR . 'CliEntry.php';
+        $reporter = $root . DIRECTORY_SEPARATOR . 'CliReporter.php';
+        $this->file_provider->registerFile($entry, <<<'PHP'
+            <?php
+            namespace App;
+
+            final class Command {
+                /** @psalm-cli-only */
+                public static function run(): void {
+                    Reporter::summary();
+                    Reporter::shared();
+                    Reporter::deferred();
+                    Reporter::polymorphic();
+                    Reporter::exported();
+                    Reporter::cliEntry();
+                    Reporter::cliCallback();
+                    (new DynamicReporter())->cliEntry();
+                }
+            }
+
+            /** @psalm-cli-only */
+            function command(): void {
+                (new Reporter())->inline();
+                Reporter::create()->factory();
+            }
+
+            Reporter::shared();
+            Reporter::dispatch();
+            $callback = Reporter::deferred(...);
+            $callback();
+            PHP);
+        $this->file_provider->registerFile($reporter, <<<'PHP'
+            <?php
+            namespace App;
+
+            abstract class BaseReporter {
+                public static function dispatch(): void { static::polymorphic(); }
+                abstract public static function polymorphic(): void;
+            }
+
+            final class Reporter extends BaseReporter {
+                public static function summary(): void { self::printSummary(); }
+                private static function printSummary(): void { echo (string) $_GET['cli']; }
+                public function inline(): void { echo (string) $_GET['inline']; }
+                public static function create(): static { return new static(); }
+                public function factory(): void { echo (string) $_GET['factory']; }
+                public static function shared(): void { self::printShared(); }
+                private static function printShared(): void { echo (string) $_GET['shared']; }
+                public static function deferred(): void { echo (string) $_GET['deferred']; }
+                public static function polymorphic(): void { echo (string) $_GET['override']; }
+                /** @psalm-api */
+                public static function exported(): void { echo (string) $_GET['external']; }
+                /** @psalm-cli-only */
+                public static function cliEntry(): void { (new self())->onlyCli(); }
+                private function onlyCli(): void { echo (string) $_GET['private']; }
+
+                /** @psalm-cli-only */
+                public static function cliCallback(): void { self::maybeWeb(); }
+                private static function maybeWeb(): void { echo (string) $_GET['callback']; }
+                public static function handler(): callable { return \Closure::fromCallable('self::maybeWeb'); }
+            }
+
+            final class DynamicReporter {
+                /** @psalm-cli-only */
+                public function cliEntry(): void { $this->write(); }
+                public function dispatch(string $method): void { call_user_func([$this, $method]); }
+                private function write(): void { echo (string) $_GET['dynamic']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->check($root);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($reporter) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertEqualsCanonicalizing([11, 12, 14, 16, 17, 18, 20, 27, 35], $tainted_lines);
+    }
+
+    public function testTaintKeepsHtmlDiagnosticsInClassesWithPropertyHooks(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm phpVersion="8.4"><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $file = $root . DIRECTORY_SEPARATOR . 'CliPropertyHooks.php';
+        $this->file_provider->registerFile($file, <<<'PHP'
+            <?php
+            final class DeclaredHookReporter {
+                public string $title { get => 'report'; }
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['declared']; DownstreamReporter::run(); }
+            }
+
+            final class PromotedHookReporter {
+                public function __construct(public string $title { set => $value; }) {}
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['promoted']; }
+            }
+
+            final class DownstreamReporter {
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['downstream']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->check($root);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertEqualsCanonicalizing([6, 13, 19], $tainted_lines);
+    }
+
+    public function testPathScopedTaintKeepsHtmlDiagnosticsForApiMethods(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $file = $root . DIRECTORY_SEPARATOR . 'ScopedCliApi.php';
+        $this->file_provider->registerFile($file, <<<'PHP'
+            <?php
+            /** @psalm-api */
+            final class ApiReporter {
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['class']; }
+            }
+
+            final class ReporterWithApiMethod {
+                /** @psalm-cli-only */
+                public static function run(): void { self::showApi(); self::showPrivate(); }
+
+                /** @psalm-api */
+                private static function showApi(): void { echo (string) $_GET['method']; }
+                private static function showPrivate(): void { echo (string) $_GET['private']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->checkPaths([$file]);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertEqualsCanonicalizing([6, 14], $tainted_lines);
+    }
+
     public function testCheckFileReportsIssueWithoutInitialisedProjectFiles(): void
     {
         // Regression test: checkFile() is a single-file entry point that may run

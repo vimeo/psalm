@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
@@ -19,6 +20,7 @@ use Psalm\Report\ReportOptions;
 use function array_keys;
 use function ksort;
 use function microtime;
+use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function sort;
@@ -142,6 +144,36 @@ final class IssueBufferTest extends TestCase
         IssueBuffer::clear();
     }
 
+    #[DataProvider('providerWorkerOrders')]
+    #[RunInSeparateProcess]
+    public function testBaselinePicksTheSameIssueAtOneLocationRegardlessOfWorkerOrder(bool $reverse): void
+    {
+        $first = self::issue('one.php', 3, 4, 'same code', 'Alpha', type: 'UndefinedClass', group_key: null);
+        $second = self::issue('one.php', 3, 4, 'same code', 'Beta', type: 'UndefinedClass', group_key: null);
+        $second->severity = IssueData::SEVERITY_INFO;
+        IssueBuffer::clear();
+        foreach ($reverse ? [$second, $first] : [$first, $second] as $issue) {
+            IssueBuffer::addIssues(['/path/one.php' => [$issue]]);
+        }
+
+        $project_analyzer = $this->project_analyzer;
+        $project_analyzer->getCodebase()->config->find_unused_issue_handler_suppression = false;
+        $project_analyzer->stdout_report_options = self::reportOptions(Report::TYPE_JSON);
+        $project_analyzer->stdout_report_options->show_info = true;
+
+        ob_start();
+        try {
+            IssueBuffer::finish($project_analyzer, false, microtime(true), false, [
+                'one.php' => ['UndefinedClass' => ['o' => 1, 's' => ['same code']]],
+            ]);
+            self::assertSame([$first, $second], IssueBuffer::getIssuesDataForFile('/path/one.php'));
+            self::assertSame(IssueData::SEVERITY_INFO, $first->severity);
+        } finally {
+            ob_end_clean();
+            IssueBuffer::clear();
+        }
+    }
+
     public function testTheUnusedBaselineEntriesAreKeyedByTheirFile(): void
     {
         $entries = IssueBuffer::getUnusedBaselineEntries([
@@ -234,6 +266,18 @@ final class IssueBufferTest extends TestCase
      * The issues of a group that two workers send, in either order, leave the one at the earliest location: by file
      * path, then line, then column. An issue of another type or message, or of no group, stays.
      */
+    public function testCachedTaintReportsKeepDistinctTracesAtTheSameSink(): void
+    {
+        $first = self::issue('a.php', 3, 4, 'first', group_key: null, type: 'TaintedHtml');
+        $second = self::issue('a.php', 3, 4, 'second', group_key: null, type: 'TaintedHtml');
+        $first->taint_trace = [['label' => 'first source', 'entry_path_type' => '']];
+        $second->taint_trace = [['label' => 'second source', 'entry_path_type' => '']];
+
+        IssueBuffer::clear();
+        IssueBuffer::addIssues(['/path/a.php' => [$first, $second]]);
+        self::assertSame([$first, $second], IssueBuffer::getIssuesDataForFile('/path/a.php'));
+    }
+
     #[DataProvider('providerWorkerOrders')]
     public function testGroupedIssuesOfTwoWorkersLeaveTheEarliest(bool $reverse): void
     {

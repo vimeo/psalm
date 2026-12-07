@@ -750,7 +750,11 @@ final class IssueBuffer
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        $merged = self::$unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            $merged[$file] = ($merged[$file] ?? []) + $offsets;
+        }
+        self::$unused_suppressions = $merged;
     }
 
     /**
@@ -918,7 +922,7 @@ final class IssueBuffer
      * @param array<string, list<IssueData>> $issues_data
      * @psalm-external-mutation-free
      */
-    public static function addIssues(array $issues_data): void
+    public static function addIssues(array $issues_data, bool $count_fixable = false): void
     {
         foreach ($issues_data as $file_path => $file_issues) {
             foreach ($file_issues as $issue) {
@@ -928,8 +932,11 @@ final class IssueBuffer
                     . ':' . $issue->column_from
                     . ' ' . ($issue->dupe_key ?? $issue->message);
 
-                if (!self::alreadyEmitted($emitted_key)) {
-                    self::addIssueData($file_path, $issue);
+                if ($issue->taint_trace !== null || !self::alreadyEmitted($emitted_key)) {
+                    $added = self::addIssueData($file_path, $issue);
+                    if ($added && $count_fixable && $issue->is_fixable) {
+                        self::addFixableIssue($issue->type);
+                    }
                 }
             }
         }
@@ -995,9 +1002,11 @@ final class IssueBuffer
             foreach (self::$issues_data as $file_path => $file_issues) {
                 usort(
                     $file_issues,
-                    static fn(IssueData $d1, IssueData $d2): int => [$d1->file_path, $d1->line_from, $d1->column_from]
+                    // A baseline entry can cover just one of several issues at the same location.
+                    static fn(IssueData $d1, IssueData $d2): int =>
+                        [$d1->file_path, $d1->line_from, $d1->column_from, $d1->type, $d1->message]
                         <=>
-                        [$d2->file_path, $d2->line_from, $d2->column_from],
+                        [$d2->file_path, $d2->line_from, $d2->column_from, $d2->type, $d2->message],
                 );
                 self::$issues_data[$file_path] = $file_issues;
             }
@@ -1039,7 +1048,7 @@ final class IssueBuffer
         }
 
         if ($codebase->config->find_unused_issue_handler_suppression) {
-            if ($is_full && !$codebase->diff_run) {
+            if ($is_full && (!$codebase->diff_run || $codebase->analyzer->track_issue_handler_suppressions)) {
                 foreach (self::getUnusedIssueHandlerSuppressions($codebase->config) as $issue_data) {
                     $issues_data['config'][] = $issue_data;
                 }
@@ -1282,7 +1291,9 @@ final class IssueBuffer
 
     private static function printUnusedIssueHandlerNotice(Codebase $codebase, bool $is_full): void
     {
-        if ($codebase->config->find_unused_issue_handler_suppression && (!$is_full || $codebase->diff_run)) {
+        if ($codebase->config->find_unused_issue_handler_suppression
+            && (!$is_full || ($codebase->diff_run && !$codebase->analyzer->track_issue_handler_suppressions))
+        ) {
             fwrite(
                 STDERR,
                 PHP_EOL . 'To whom it may concern: Psalm cannot detect unused issue handler suppressions when'

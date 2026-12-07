@@ -304,7 +304,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ClassLikeStorage $storage,
         PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class,
     ): void {
-        if ($codebase->taint_flow_graph && $class instanceof PhpParser\Node\Stmt\Class_) {
+        if ($codebase->taint_flow_graph && $codebase->inferred_cli_methods === null
+            && $class instanceof PhpParser\Node\Stmt\Class_
+        ) {
             $this->inferred_cli_methods = CliOutput::inferPrivateMethods($codebase, $storage, $class);
         }
     }

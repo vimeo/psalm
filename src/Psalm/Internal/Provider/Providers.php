@@ -32,7 +32,7 @@ final class Providers
      */
     public function __construct(
         public FileProvider $file_provider,
-        public ?ParserCacheProvider $parser_cache_provider = null,
+        ?ParserCacheProvider $parser_cache_provider = null,
         ?FileStorageCacheProvider $file_storage_cache_provider = null,
         ?ClassLikeStorageCacheProvider $classlike_storage_cache_provider = null,
         ?FileReferenceCacheProvider $file_reference_cache_provider = null,

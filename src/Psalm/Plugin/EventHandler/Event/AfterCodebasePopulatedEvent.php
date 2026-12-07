@@ -7,11 +7,13 @@ namespace Psalm\Plugin\EventHandler\Event;
 use Psalm\Codebase;
 
 /**
- * @psalm-immutable
  * @api
  */
 final class AfterCodebasePopulatedEvent
 {
+    /** @var array<string, array<string, string>> */
+    private array $file_analysis_fingerprints = [];
+
     /**
      * Called after codebase has been populated
      *
@@ -23,6 +25,29 @@ final class AfterCodebasePopulatedEvent
     ) {
     }
 
+    /**
+     * Registers a provider's complete map of analysis inputs, including an empty map.
+     * These inputs may change analysis results without changing scanned declarations.
+     *
+     * @param array<string, string> $fingerprints Absolute project file paths and stable fingerprints.
+     * @psalm-capabilities write-this-props
+     */
+    public function registerFileAnalysisFingerprints(string $provider, array $fingerprints): void
+    {
+        $this->file_analysis_fingerprints[$provider] = $fingerprints;
+    }
+
+    /**
+     * @internal
+     * @return array<string, array<string, string>>
+     * @psalm-capabilities read-props
+     */
+    public function getFileAnalysisFingerprints(): array
+    {
+        return $this->file_analysis_fingerprints;
+    }
+
+    /** @psalm-mutation-free */
     public function getCodebase(): Codebase
     {
         return $this->codebase;

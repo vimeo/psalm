@@ -34,6 +34,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Provider\TaintAnalysisCacheProvider;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
@@ -45,6 +46,8 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -82,6 +85,7 @@ use const PHP_INT_MAX;
  *      2: array<int, array{0: int, 1: non-empty-string, 2: int}>
  * }
  *
+ * @psalm-type IssueHandlerUses = list<array{type: string, index: int, count: int}>
  * @psalm-type  WorkerData = array{
  *      issues: array<string, list<IssueData>>,
  *      fixable_issue_counts: array<string, int>,
@@ -100,7 +104,8 @@ use const PHP_INT_MAX;
  *      used_suppressions: array<string, array<int, bool>>,
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      mutable_classes: array<string, CapabilitySet>,
- *      issue_handlers: array{type: string, index: int, count: int}[],
+ *      issue_handlers: IssueHandlerUses,
+ *      file_issue_handlers: array<string, IssueHandlerUses>,
  *      perf?: WorkerPerf,
  * }
  */
@@ -171,6 +176,20 @@ final class Analyzer
      * @var array<string, array<int, IssueData>>
      */
     private array $existing_issues = [];
+
+    public ?TaintAnalysisCacheProvider $taint_cache = null;
+    public string $taint_cache_version = '';
+
+    /** @var array<string, string> */
+    public array $taint_file_versions = [];
+
+    public bool $track_issue_handler_suppressions = false;
+
+    /** @var array<string, IssueHandlerUses> */
+    public array $file_issue_handler_uses = [];
+
+    /** @var array<string, IssueHandlerUses> */
+    public array $cached_issue_handler_uses = [];
 
     /**
      * @var array<string, array<int, array{0: int, 1: non-empty-string}>>
@@ -311,11 +330,19 @@ final class Analyzer
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
+        if ($codebase->diff_run && $this->track_issue_handler_suppressions) {
+            $cached_uses = array_diff_key($this->cached_issue_handler_uses, $this->files_to_analyze);
+            foreach ($cached_uses as $uses) {
+                $this->config->combineIssueHandlerSuppressions($uses);
+            }
+            $this->file_issue_handler_uses += $cached_uses;
+        }
+
         $scanned_files = $codebase->scanner->getScannedFiles();
 
         if ($codebase->taint_flow_graph) {
             Perf\Collector::stage('taint');
-            $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
+            $this->resolveTaint($codebase);
         }
 
         Perf\Collector::stage('analysis.finish');
@@ -328,6 +355,12 @@ final class Analyzer
 
         if ($consolidate_analyzed_data) {
             $project_analyzer->consolidateAnalyzedData();
+        }
+
+        Perf\Collector::step('unused_suppressions');
+
+        if ($codebase->track_unused_suppressions) {
+            IssueBuffer::processUnusedSuppressions($codebase->file_provider);
         }
 
         Perf\Collector::step('reference_cache.write');
@@ -344,12 +377,6 @@ final class Analyzer
         $codebase->file_reference_provider->setFileMaps($this->getFileMaps());
         $codebase->file_reference_provider->setTypeCoverage($this->mixed_counts);
         $codebase->file_reference_provider->updateReferenceCache($codebase, $scanned_files);
-
-        Perf\Collector::step('unused_suppressions');
-
-        if ($codebase->track_unused_suppressions) {
-            IssueBuffer::processUnusedSuppressions($codebase->file_provider);
-        }
 
         if ($codebase->diff_methods) {
             $codebase->statements_provider->resetDiffs();
@@ -382,6 +409,53 @@ final class Analyzer
                         . $this->config->shortenFileName($to) . "\n";
                 }
             }
+        }
+    }
+
+    private function resolveTaint(Codebase $codebase): void
+    {
+        $graph = $codebase->taint_flow_graph;
+        if ($graph === null) {
+            return;
+        }
+        if ($this->taint_cache === null) {
+            $graph->connectSinksAndSources($codebase->progress);
+            return;
+        }
+
+        $recomputed = array_fill_keys(array_keys($this->files_to_analyze), $this->taint_cache_version);
+        $this->taint_file_versions = $recomputed + ($codebase->diff_run ? $this->taint_file_versions : []);
+        ksort($this->taint_file_versions);
+
+        Perf\Collector::step('taint.fingerprint');
+        $mutation_levels = $codebase->code_use_graph->getMutationLevels();
+        ksort($mutation_levels);
+        $reportable_files = $codebase->getReportableFiles();
+        ksort($reportable_files);
+        $fingerprint = $this->taint_cache->resolutionFingerprint(
+            $this->taint_file_versions,
+            $graph,
+            $mutation_levels,
+            $reportable_files,
+            $codebase->getInputTaints(),
+            $codebase->custom_taints,
+        );
+        unset($mutation_levels, $reportable_files);
+        if ($fingerprint !== null && $codebase->diff_run
+            && $this->taint_cache->replayResolution($fingerprint, $this->file_provider)
+        ) {
+            Perf\Collector::step('taint.replayed');
+            return;
+        }
+
+        Perf\Collector::step('taint.merge');
+        foreach ($this->taint_file_versions as $file => $version) {
+            $graph->addGraph($this->taint_cache->load($file, $version));
+        }
+        $report = $fingerprint === null ? null : new TaintResolutionReport();
+        $graph->connectSinksAndSources($codebase->progress, $report);
+        if ($fingerprint !== null && $report !== null && $report->captureFiles($this->file_provider)) {
+            $this->taint_cache->saveResolution($fingerprint, $report);
         }
     }
 
@@ -517,6 +591,7 @@ final class Analyzer
 
         if ($codebase->config->find_unused_issue_handler_suppression) {
             $codebase->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
+            $this->file_issue_handler_uses += $pool_data['file_issue_handlers'];
         }
 
         if ($codebase->taint_flow_graph && $pool_data['taint_data']) {
@@ -612,10 +687,27 @@ final class Analyzer
         $file_reference_provider = $codebase->file_reference_provider;
 
         // Load cached data from disk
-        if ($codebase->diff_methods) {
+        if ($codebase->diff_methods || $codebase->diff_run) {
             $this->analyzed_methods = $file_reference_provider->getAnalyzedMethods();
             $this->existing_issues = $file_reference_provider->getExistingIssues();
             $file_maps = $file_reference_provider->getFileMaps();
+
+            if (!$codebase->diff_methods) {
+                // A selected file is reanalyzed in full, even if it contains unchanged methods.
+                $this->analyzed_methods = array_diff_key($this->analyzed_methods, $this->files_to_analyze);
+                $this->existing_issues = array_diff_key($this->existing_issues, $this->files_to_analyze);
+                if ($this->taint_cache !== null) {
+                    // Taint diagnostics are attributed to sinks and are rebuilt from the combined graph.
+                    foreach ($this->existing_issues as $file => $issues) {
+                        $this->existing_issues[$file] = array_filter(
+                            $issues,
+                            static fn(IssueData $issue): bool => $issue->taint_trace === null,
+                        );
+                        $file_reference_provider->clearExistingIssuesForFile($file);
+                    }
+                }
+                $file_maps = array_diff_key($file_maps, $this->files_to_analyze);
+            }
 
             foreach ($file_maps as $file_path => [$reference_map, $type_map, $argument_map]) {
                 $this->reference_map[$file_path] = $reference_map;
@@ -822,7 +914,7 @@ final class Analyzer
                 unset($this->existing_issues[$file_path]);
 
                 if ($this->file_provider->fileExists($file_path)) {
-                    IssueBuffer::addIssues([$file_path => array_values($issues)]);
+                    IssueBuffer::addIssues([$file_path => array_values($issues)], count_fixable: true);
                 }
             }
         }
@@ -1783,6 +1875,10 @@ final class Analyzer
 
         $file_name = $config->shortenFileName($file_path);
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $analyzer = $codebase->analyzer;
+        $before = $analyzer->track_issue_handler_suppressions ? $config->getIssueHandlerSuppressions() : [];
+
         $filetype_analyzers = $config->getFiletypeAnalyzers();
         if (isset($filetype_analyzers[$extension])) {
             $file_analyzer = new $filetype_analyzers[$extension](
@@ -1798,17 +1894,39 @@ final class Analyzer
 
         $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
+        $previous_graph = $codebase->taint_flow_graph;
+        if ($analyzer->taint_cache !== null) {
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+        }
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
             CrashContext::recordFile($e, 'analysing', $file_path);
             throw $e;
+        } finally {
+            $file_graph = $codebase->taint_flow_graph;
+            $codebase->taint_flow_graph = $previous_graph;
+        }
+        if ($analyzer->taint_cache !== null && $file_graph !== null) {
+            $analyzer->taint_cache->save($file_path, $analyzer->taint_cache_version, $file_graph);
         }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
 
-        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        if ($before !== []) {
+            $uses = [];
+            foreach ($config->getIssueHandlerSuppressions() as $i => $filter) {
+                $filter['count'] -= $before[$i]['count'];
+                if ($filter['count'] > 0) {
+                    $uses[] = $filter;
+                }
+            }
+            if ($uses !== []) {
+                $analyzer->file_issue_handler_uses[$file_path] = $uses;
+            }
+        }
+
         // the statements of the file are only needed again by the few analyses of other files that look into it, which
         // fetch them again. A diff run compares the next version of the file with them, and an editor analyses the file
         // again on each change.

@@ -23,9 +23,12 @@ use const DIRECTORY_SEPARATOR;
  */
 final class FileStorageCacheProvider
 {
+    /** @var Cache<FileStorage> */
     private readonly Cache $cache;
 
     private const FILE_STORAGE_CACHE_DIRECTORY = 'file_cache';
+
+    private string $analysis_inputs_hash = '';
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
@@ -60,9 +63,16 @@ final class FileStorageCacheProvider
         $this->cache->consolidate();
     }
     
+    /** @psalm-capabilities read-props|write-this-props|write-refs */
+    public function setAnalysisInputsHash(string $hash): void
+    {
+        $this->analysis_inputs_hash = $hash;
+    }
+
     public function writeToCache(FileStorage $storage, string $file_contents): void
     {
-        $this->cache->saveItem(strtolower($storage->file_path), $storage, hash('xxh128', $file_contents));
+        $hash = hash('xxh128', $file_contents) . $this->analysis_inputs_hash;
+        $this->cache->saveItem(strtolower($storage->file_path), $storage, $hash);
     }
 
     /**
@@ -88,7 +98,8 @@ final class FileStorageCacheProvider
 
     public function getLatestFromCache(string $file_path, string $file_contents): ?FileStorage
     {
-        return $this->cache->getItem(strtolower($file_path), hash('xxh128', $file_contents));
+        $hash = hash('xxh128', $file_contents) . $this->analysis_inputs_hash;
+        return $this->cache->getItem(strtolower($file_path), $hash);
     }
 
     /**
@@ -99,6 +110,6 @@ final class FileStorageCacheProvider
     {
         $hash = $this->cache->getHash(strtolower($file_path));
 
-        return $hash !== null && $hash === $file_provider->getContentsHash($file_path);
+        return $hash !== null && $hash === $file_provider->getContentsHash($file_path) . $this->analysis_inputs_hash;
     }
 }

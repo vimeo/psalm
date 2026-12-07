@@ -89,6 +89,7 @@ use function array_merge;
 use function array_pad;
 use function array_pop;
 use function array_shift;
+use function array_unique;
 use function array_values;
 use function assert;
 use function basename;
@@ -110,6 +111,7 @@ use function function_exists;
 use function get_debug_type;
 use function get_defined_constants;
 use function get_defined_functions;
+use function get_included_files;
 use function getcwd;
 use function getenv;
 use function glob;
@@ -119,6 +121,7 @@ use function in_array;
 use function interface_exists;
 use function is_a;
 use function is_array;
+use function is_callable;
 use function is_dir;
 use function is_file;
 use function is_readable;
@@ -131,6 +134,7 @@ use function libxml_get_errors;
 use function libxml_use_internal_errors;
 use function ltrim;
 use function max;
+use function method_exists;
 use function mkdir;
 use function phpversion;
 use function preg_match;
@@ -141,6 +145,7 @@ use function reset;
 use function rmdir;
 use function rtrim;
 use function scandir;
+use function serialize;
 use function simplexml_import_dom;
 use function sort;
 use function str_contains;
@@ -2520,6 +2525,72 @@ final class Config
         $socket->registerHooksFromClass(JsonFunctionTainter::class);
     }
 
+    /** @return list<string> */
+    private function getPhpStormMetaFiles(): array
+    {
+        if (!$this->use_phpstorm_meta_path) {
+            return [];
+        }
+
+        $path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+        if (is_file($path)) {
+            return [$path];
+        }
+
+        if (!is_dir($path)) {
+            return [];
+        }
+
+        $path = (string) realpath($path);
+        $files = [];
+        $entries = glob($path . '/*.meta.php', GLOB_NOSORT);
+        foreach ($entries === false ? [] : $entries as $file) {
+            if (is_file($file) && realpath(dirname($file)) === $path) {
+                $files[] = $file;
+            }
+        }
+        return $files;
+    }
+
+    /**
+     * @internal
+     * @return list<string>|null null means some inputs cannot be tracked
+     */
+    public function getIncrementalAnalysisFiles(ProjectAnalyzer $project_analyzer): ?array
+    {
+        if ($this->filetype_scanner_paths !== [] || $this->filetype_analyzer_paths !== []) {
+            return null;
+        }
+
+        $inputs = [
+            ...get_included_files(),
+            ...$this->getPhpStormMetaFiles(),
+            ...$this->plugin_paths,
+            $this->getProjectVendorDir() . '/composer/autoload_files.php',
+        ];
+        if ($this->autoloader !== null) {
+            // A Composer bootstrap already used by the CLI has a finite set of tracked inputs.
+            if (basename($this->autoloader) !== 'autoload.php'
+                || !isset(ClassLoader::getRegisteredLoaders()[dirname($this->autoloader)])
+                || !in_array($this->autoloader, get_included_files(), true)
+            ) {
+                return null;
+            }
+            $inputs[] = $this->autoloader;
+        }
+
+        foreach ($this->plugin_classes as $entry) {
+            $plugin = $this->loadPlugin($project_analyzer, $entry['class']);
+            $plugin_path = (new ReflectionClass($plugin))->getFileName();
+            if ($plugin_path === false) {
+                return null;
+            }
+            $inputs[] = $plugin_path;
+        }
+
+        return array_values(array_unique($inputs));
+    }
+
     private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
@@ -3021,7 +3092,7 @@ final class Config
     }
 
     /**
-     * @return array{type: string, index: int, count: int}[]
+     * @return list<array{type: string, index: int, count: int}>
      * @psalm-mutation-free
      */
     public function getIssueHandlerSuppressions(): array
@@ -3440,22 +3511,7 @@ final class Config
 
         $stub_files = array_merge($this->internal_stubs, $this->stub_files);
 
-        $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
-        if ($this->use_phpstorm_meta_path) {
-            if (is_file($phpstorm_meta_path)) {
-                $stub_files[] = $phpstorm_meta_path;
-            } elseif (is_dir($phpstorm_meta_path)) {
-                $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
-                $phpstorm_meta_files = glob($phpstorm_meta_path . '/*.meta.php', GLOB_NOSORT);
-
-                foreach ($phpstorm_meta_files ?: [] as $glob) {
-                    if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
-                        $stub_files[] = $glob;
-                    }
-                }
-            }
-        }
+        $stub_files = [...$stub_files, ...$this->getPhpStormMetaFiles()];
 
         $user_stub_paths = [];
         $this->extension_stub_paths = [];
