@@ -202,8 +202,8 @@ final class TemplateStandinTypeReplacer
                 }
             }
 
-            // a bare template keeps the subtraction for every atom: its bounds would otherwise
-            // compete by depth with the deeper bounds a matched container atom adds
+            // a bare template takes only the input atoms no other atom matches; an atom holding the template takes
+            // the matched ones below, at the bare template's depth
             if ($has_template_atom) {
                 if (!$other_input_type) {
                     return $union_type;

@@ -3023,6 +3023,74 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrContainerOfItBindsEachPartOfAUnionArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T|list<T> $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @return T|list<T> */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<list<T>> $m
+                     * @return T
+                     */
+                    function nested(mixed $m): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T> $a
+                     * @param T|list<T> $b
+                     * @return T
+                     */
+                    function two(mixed $a, mixed $b): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T|array<U, T> $m
+                     * @return array{T, U}
+                     */
+                    function keyed(mixed $m): array {
+                        throw new Exception();
+                    }
+
+                    /** @var list<int>|string $v */
+                    $v = [];
+                    $box = (new Box($v))->get();
+
+                    /** @var list<list<int>>|string $w */
+                    $w = [];
+                    $n = nested($w);
+
+                    /** @var list<int>|bool $x */
+                    $x = [];
+                    $t = two($v, $x);
+
+                    /** @var array<string, int>|bool $y */
+                    $y = [];
+                    $k = keyed($y);',
+                'assertions' => [
+                    '$box===' => 'int|list<int|string>|string',
+                    '$n===' => 'int|string',
+                    '$t===' => 'bool|int|string',
+                    '$k===' => 'list{bool|int, string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'keepScalarBoundsForTemplateOrListUnion' => [
                 'code' => '<?php
                     /**
