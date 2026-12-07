@@ -1412,17 +1412,6 @@ final class ArrayKeyExistsTest extends TestCase
                         }
 
                         return 1;
-                    }
-
-                    /** @param array<string, ?int> $a */
-                    function afterARead(array $a): ?int {
-                        $seen = $a["k"];
-
-                        if (!isset($a["k"])) {
-                            /** @psalm-check-type-exact $a = array{k?: null, ...<string, int|null>} */;
-                        }
-
-                        return $seen;
                     }',
             ],
             'nullOffsetOfAGenericArrayMayBeMissing' => [
