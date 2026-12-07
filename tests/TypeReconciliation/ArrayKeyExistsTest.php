@@ -1421,6 +1421,18 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }
 
+                    /**
+                     * @template T of array<string, ?string>
+                     * @param T $c
+                     */
+                    function boundByAGenericArray(array $c): void {
+                        if ($c["k"] === null) {
+                            if (array_key_first($c) === null) {
+                                echo "empty";
+                            }
+                        }
+                    }
+
                     /** @param array<string, ?string> $c */
                     function h(array $c): void {
                         if ($c["k"] !== null) {

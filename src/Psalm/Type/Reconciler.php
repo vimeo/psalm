@@ -88,6 +88,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
@@ -3228,6 +3229,7 @@ class Reconciler
 
         $offset_type = null;
         $possibly_undefined = false;
+        $is_generic = false;
 
         foreach ($existing_types[$base_key]->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
@@ -3247,8 +3249,14 @@ class Reconciler
                     continue;
                 }
             } elseif ($atomic_type instanceof TArray) {
-                // an optional offset of a generic array tells no more than its value type
-                return null;
+                // a shape with only an optional offset can't say the array is not empty
+                if ($atomic_type instanceof TNonEmptyArray) {
+                    return null;
+                }
+
+                $value_type = $atomic_type->type_params[1];
+                $possibly_undefined = true;
+                $is_generic = true;
             } elseif ($atomic_type instanceof TNull) {
                 continue;
             } else {
@@ -3278,7 +3286,8 @@ class Reconciler
             $result_type = $builder->freeze();
         }
 
-        if ($result_type->isNever()) {
+        // an offset of a generic array that is missing or null is what its value type says already
+        if ($result_type->isNever() || ($is_generic && $result_type->isNull())) {
             return null;
         }
 
@@ -3554,23 +3563,18 @@ class Reconciler
                 foreach ($existing_types[$base_key]->getAtomicTypes() as $base_atomic_type) {
                     // the array that has the offset is the one the template is bound by
                     if ($base_atomic_type instanceof TTemplateParam && !$base_atomic_type->as->isMixed()) {
-                        $bound_types = [$base_key => $base_atomic_type->as];
-                        $bound_changed_var_ids = [];
-
-                        self::adjustTKeyedArrayType(
+                        $new_base_type = self::getTypeWithAdjustedTemplateBound(
                             $original_key_parts,
-                            $bound_types,
-                            $bound_changed_var_ids,
+                            $base_key,
+                            $existing_types[$base_key],
+                            $base_atomic_type,
                             $result_type,
+                            $value_may_stand_for_a_missing_offset,
                         );
 
-                        if ($bound_changed_var_ids === []) {
+                        if ($new_base_type === null) {
                             continue;
                         }
-
-                        $new_base_type = $existing_types[$base_key]->getBuilder()
-                            ->addType($base_atomic_type->replaceAs($bound_types[$base_key]))
-                            ->freeze();
 
                         $changed_var_ids[$base_key . '[' . $array_key . ']'] = true;
 
@@ -3686,6 +3690,39 @@ class Reconciler
                 }
             }
         }
+    }
+
+    /**
+     * The type of the array with the bound of its template adjusted for the offset, or null where that changes nothing
+     *
+     * @param string[] $key_parts
+     */
+    private static function getTypeWithAdjustedTemplateBound(
+        array $key_parts,
+        string $base_key,
+        Union $base_type,
+        TTemplateParam $template_type,
+        Union $result_type,
+        bool $value_may_stand_for_a_missing_offset,
+    ): ?Union {
+        $bound_types = [$base_key => $template_type->as];
+        $bound_changed_var_ids = [];
+
+        self::adjustTKeyedArrayType(
+            $key_parts,
+            $bound_types,
+            $bound_changed_var_ids,
+            $result_type,
+            $value_may_stand_for_a_missing_offset,
+        );
+
+        if ($bound_changed_var_ids === []) {
+            return null;
+        }
+
+        return $base_type->getBuilder()
+            ->addType($template_type->replaceAs($bound_types[$base_key]))
+            ->freeze();
     }
 
     /**
