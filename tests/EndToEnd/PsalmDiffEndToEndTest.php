@@ -343,6 +343,79 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($cli, $this->runDiffProfile(true, 3, taint: true));
     }
 
+    public function testTaintDiffReanalyzesAnUnchangedSinkWhenAPluginChangesItsContext(): void
+    {
+        $this->configureProject('<plugins><pluginClass class="Acme\SampleProject\CliFingerprintPlugin"/></plugins>');
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP_SOURCE'
+            <?php
+            final class DiffFingerprintCommand
+            {
+                /** @psalm-cli-only */
+                public static function run(): void { DiffFingerprintReporter::run(); }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Reporter.php', <<<'PHP_SOURCE'
+            <?php
+            final class DiffFingerprintReporter
+            {
+                public static function run(): void
+                {
+                    $output = (string) $_GET['name'];
+                    echo $output;
+                }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/CliFingerprintPlugin.php', <<<'PHP_SOURCE'
+            <?php
+            namespace Acme\SampleProject;
+
+            use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+            use Psalm\Plugin\PluginEntryPointInterface;
+            use Psalm\Plugin\RegistrationInterface;
+            use SimpleXMLElement;
+
+            final class CliFingerprintPlugin implements PluginEntryPointInterface, AfterCodebasePopulatedInterface
+            {
+                public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
+                {
+                    $registration->registerHooksFromClass(self::class);
+                }
+
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                {
+                    $codebase = $event->getCodebase();
+                    if ($codebase->taint_flow_graph === null) {
+                        return;
+                    }
+                    $web = $codebase->getFileContents(__DIR__ . '/Web.php');
+                    $isCli = !str_contains($web, 'DiffFingerprintReporter::run()');
+                    $storage = $codebase->classlike_storage_provider->get('difffingerprintreporter');
+                    $storage->methods['run']->cli_only = $isCli;
+                    $event->registerFileAnalysisFingerprints(
+                        self::class,
+                        $isCli ? [__DIR__ . '/Reporter.php' => 'cli'] : [],
+                    );
+                }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function notAffected(): int { return 1; }');
+        $entry = self::$tmpDir . '/src/Web.php';
+        file_put_contents($entry, '<?php');
+
+        $cli = $this->runDiffProfile(true, 5, taint: true);
+        $this->assertStringNotContainsString('TaintedHtml', $cli);
+        $this->assertSame($cli, $this->runDiffProfile(true, 0, taint: true));
+
+        file_put_contents($entry, '<?php DiffFingerprintReporter::run();');
+        $web = $this->runDiffProfile(true, 3, taint: true);
+        $this->assertSame(['Reporter.php'], self::taintedHtmlFiles($web));
+        $this->assertSame($web, $this->runDiffProfile(false, 5, taint: true));
+
+        file_put_contents($entry, '<?php');
+        $this->assertSame($cli, $this->runDiffProfile(true, 3, taint: true));
+    }
+
     public function testTaintDiffResolvesCachedFactoryCallsAgainstNewSignatures(): void
     {
         $this->configureProject();
