@@ -49,6 +49,7 @@ use function dirname;
 use function get_class;
 use function getcwd;
 use function implode;
+use function in_array;
 use function microtime;
 use function ob_end_clean;
 use function ob_start;
@@ -2455,6 +2456,302 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ['own int, string', 'read float, int', 'read int, bool', 'read int, string', 'read int, string'],
             $calls,
         );
+    }
+
+    public function testReturnTypeProviderOfTheMixinHostGetsTheTemplateParamsOfAClassStringReceiver(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Relation'];
+            }
+
+            /** @psalm-capabilities read-props */
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                $type_params = $event->getTemplateTypeParameters();
+
+                return $event->getMethodNameLowercase() === 'where' && $type_params
+                    ? new Union([new TGenericObject('Relation', $type_params)])
+                    : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @template TModel */
+            final class Builder {
+                public function where(): static {
+                    return $this;
+                }
+            }
+
+            /**
+             * @template TRelated
+             * @template TDeclaring
+             * @mixin Builder<TRelated>
+             */
+            final class Relation {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            /** @var class-string<Relation<int, string>> $class */
+            $class = Relation::class;
+            $result = $class::where();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('Relation<int, string>', $context->vars_in_scope['$result']->getId());
+    }
+
+    public function testReturnTypeProviderOfTheMixinHostTypesStaticCallsOfMixinMethods(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Host', 'TemplatedHost'];
+            }
+
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                return in_array($event->getMethodNameLowercase(), ['read', 'make'], true) ? Type::getString() : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Mixin {
+                public function read(): string|int {
+                    return 1;
+                }
+
+                public function other(): string|int {
+                    return 1;
+                }
+
+                public static function make(): string|int {
+                    return 1;
+                }
+            }
+
+            /** @mixin Mixin */
+            final class Host {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): mixed {
+                    return null;
+                }
+
+                public static function viaStatic(): string {
+                    return static::read();
+                }
+
+                public static function viaSelf(): string {
+                    return self::read();
+                }
+            }
+
+            /**
+             * @template T of Mixin
+             * @mixin T
+             */
+            final class TemplatedHost {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            $read = Host::read();
+            $make = Host::make();
+            $other = Host::other();
+            $templated_read = TemplatedHost::read();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$read']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$make']->getId());
+        // the provider of Host doesn't type other(), which keeps the type Mixin declares
+        $this->assertSame('int|string', $context->vars_in_scope['$other']->getId());
+        $this->assertSame('string', $context->vars_in_scope['$templated_read']->getId());
+    }
+
+    public function testStaticCallOfAMixinMethodTypedByTheProviderOfTheHostKeepsItsTaint(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'read'
+                ? Type::getString()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php // --taint-analysis
+            final class Mixin {
+                /** @psalm-taint-source input */
+                public function read(): string {
+                    return "";
+                }
+            }
+
+            /** @mixin Mixin */
+            final class Host {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            echo Host::read();
+            ',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testAfterMethodCallPluginsRefineTheTypeTheProviderOfTheHostGivesAStaticCall(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface, AfterMethodCallAnalysisInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Host'];
+            }
+
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                return $event->getMethodNameLowercase() === 'read' ? Type::getString() : null;
+            }
+
+            #[Override]
+            public static function afterMethodCallAnalysis(AfterMethodCallAnalysisEvent $event): void
+            {
+                if ($event->getMethodId() === 'Mixin::read' && $event->getReturnTypeCandidate()?->isString()) {
+                    $event->setReturnTypeCandidate(Type::getNonEmptyString());
+                }
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Mixin {
+                public function read(): int {
+                    return 1;
+                }
+            }
+
+            /** @mixin Mixin */
+            final class Host {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): mixed {
+                    return null;
+                }
+            }
+
+            $result = Host::read();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('non-empty-string', $context->vars_in_scope['$result']->getId());
     }
 
     /**
