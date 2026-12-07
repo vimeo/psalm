@@ -95,6 +95,21 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
+            $regex->setFlags(RegexIterator::USE_KEY | RegexIterator::INVERT_MATCH);
+            $flags = $regex->getFlags();
+            new RecursiveRegexIterator(
+                new RecursiveArrayIterator(["a"]),
+                "/a/",
+                RecursiveRegexIterator::GET_MATCH,
+                RecursiveRegexIterator::INVERT_MATCH,
+            );',
+            'assertions' => [
+                '$flags===' => '0|1|2|3',
+            ],
+        ];
         yield 'proc_open() named arguments' => [
             'code' => '<?php
 
@@ -661,6 +676,12 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'RegexIterator rejects a flag it does not have' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/");
+            $regex->setFlags(4);',
+            'error_message' => 'InvalidArgument',
+        ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
                 json_decode("true", depth: -1);
