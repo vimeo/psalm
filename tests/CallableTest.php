@@ -4232,6 +4232,34 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'setErrorHandlerTakesAnInvokableRequiringTheFourArgumentsPhpPasses' => [
+                'code' => '<?php
+                    final class ErrorHandler {
+                        public static function register(): void {
+                            set_error_handler(new ErrorHandler());
+                        }
+
+                        public function __invoke(int $type, string $message, string $file, int $line): bool {
+                            return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'setErrorHandlerTakesAClosureRequiringFewerArguments' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $type, string $message): bool => false);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'setErrorHandlerTakesAHandlerRequiringTheContextArgumentBeforePhp8' => [
+                'code' => '<?php
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line, array $context): bool => false,
+                    );',
+            ],
             'invokableProperties' => [
                 'code' => '<?php
                     class A {
@@ -7028,6 +7056,15 @@ final class CallableTest extends TestCase
                     foo("bar");',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['InvalidReturnType'],
+            ],
+            'setErrorHandlerTakesNoHandlerRequiringTheContextArgumentRemovedInPhp8' => [
+                'code' => '<?php
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line, array $context): bool => false,
+                    );',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callableMultipleParamsWithOptional' => [
                 'code' => '<?php
