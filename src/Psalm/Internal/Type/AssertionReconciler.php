@@ -112,6 +112,7 @@ use function is_numeric;
 use function is_string;
 use function reset;
 use function rtrim;
+use function strpbrk;
 use function strtolower;
 
 /**
@@ -432,9 +433,13 @@ final class AssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        // what `isset()` finds on the first pass of a loop is what a later iteration puts there: the next pass knows
-        // its type, and the asserted type (`array<array-key, mixed>` for `is_array()`) would widen it
+        // what `isset()` finds of a variable or of its offset on the first pass of a loop is what a later iteration
+        // assigns: the next pass knows its type, and the asserted type (`array<array-key, mixed>` for `is_array()`)
+        // would widen it. A property that is not declared stays unknown on every pass.
         if ($inside_loop
+            && $key !== null
+            && $key[0] === '$'
+            && strpbrk($key, '-:') === false
             && !$is_negation
             && $assertion->getAtomicType() !== null
             && $existing_var_type->isSingleAtomic()

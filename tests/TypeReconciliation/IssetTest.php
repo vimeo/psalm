@@ -1060,6 +1060,37 @@ final class IssetTest extends TestCase
                     '$attributes===' => 'array<string, \'a\'>',
                 ],
             ],
+            'isTypeCheckOfAnIssetUndeclaredPropertyInALoopNarrowsIt' => [
+                'code' => '<?php
+                    abstract class Shape {}
+
+                    /** @param list<Shape> $shapes */
+                    function f(array $shapes): void {
+                        foreach ($shapes as $shape) {
+                            if (isset($shape->type) && is_array($shape->type)) {
+                                takesArray($shape->type);
+                            }
+                        }
+                    }
+
+                    function takesArray(array $_a): void {}',
+            ],
+            'negatedIsTypeCheckOfAnIssetUndeclaredPropertyInALoopNarrowsIt' => [
+                'code' => '<?php
+                    abstract class Shape {}
+
+                    /** @param list<Shape> $shapes */
+                    function f(array $shapes): void {
+                        foreach ($shapes as $shape) {
+                            if (!isset($shape->type) || !is_array($shape->type)) {
+                                continue;
+                            }
+                            takesArray($shape->type);
+                        }
+                    }
+
+                    function takesArray(array $_a): void {}',
+            ],
             'isNullCheckOfACoalesceToNullIsNotIsset' => [
                 'code' => '<?php
                     /** @return int|string */
