@@ -133,6 +133,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -3497,6 +3498,64 @@ final class AssertionFinder
     }
 
     /**
+     * Only null, false and `[]` are loosely equal to `[]` (not '', '0', 0 or 0.0). The alternatives the type cannot
+     * hold are left out, as they would make the condition look redundant.
+     *
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     * @psalm-pure
+     */
+    private static function getLooseEmptyArrayComparisonAssertions(
+        string $var_name,
+        ?Union $var_type,
+        bool $negated,
+    ): array {
+        $may_be_any = !$var_type || $var_type->hasMixed() || $var_type->hasTemplateOrStatic();
+        $alternatives = [];
+
+        if ($may_be_any || $var_type->isNullable()) {
+            $alternatives[] = new TNull();
+        }
+
+        if ($may_be_any || $var_type->hasBool() || $var_type->hasScalar()) {
+            $alternatives[] = new TFalse();
+        }
+
+        $may_be_array = $may_be_any || $var_type->hasArray() || $var_type->hasIterable();
+
+        if ($may_be_array) {
+            $alternatives[] = new TArray([Type::getArrayKey(), Type::getMixed()]);
+        }
+
+        if ($negated) {
+            // null and false are falsy, so only an array can be truthy instead
+            $clauses = array_map(
+                static fn(Atomic $alternative): array => $alternative instanceof TArray
+                    ? [new IsNotType($alternative), new Truthy()]
+                    : [new IsNotType($alternative)],
+                $alternatives,
+            );
+
+            return $clauses ? [$var_name => $clauses] : [];
+        }
+
+        if (!$alternatives) {
+            return [$var_name => [[new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]]];
+        }
+
+        $clauses = [];
+
+        if ($may_be_any || array_diff(array_keys($var_type->getAtomicTypes()), ['null', 'false', 'array'])) {
+            $clauses[] = array_map(static fn(Atomic $alternative): IsType => new IsType($alternative), $alternatives);
+        }
+
+        if ($may_be_array) {
+            $clauses[] = [new Falsy()];
+        }
+
+        return $clauses ? [$var_name => $clauses] : [];
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -3520,10 +3579,13 @@ final class AssertionFinder
         );
 
         if ($var_name) {
-            $if_types[$var_name] = [[self::withPolarity(
-                $strict ? new NotNonEmptyCountable() : new Falsy(),
-                $negated,
-            )]];
+            $if_types = $strict
+                ? [$var_name => [[self::withPolarity(new NotNonEmptyCountable(), $negated)]]]
+                : self::getLooseEmptyArrayComparisonAssertions(
+                    $var_name,
+                    $source instanceof StatementsAnalyzer ? $source->node_data->getType($base_conditional) : null,
+                    $negated,
+                );
         }
 
         if ($strict
