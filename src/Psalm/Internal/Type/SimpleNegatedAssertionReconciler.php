@@ -109,7 +109,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 // that is not set has no value unless it can hold an explicit null
                 return $key !== null && $key[0] === '$' && strpbrk($key, '[-:') === false
                     ? Type::getNull()->setPossiblyUndefined(true)
-                    : ($existing_var_type->hasNull()
+                    : ($existing_var_type->isNullable()
                         ? Type::getNull()->setPossiblyUndefined(true)
                         : Type::getNever());
             }
