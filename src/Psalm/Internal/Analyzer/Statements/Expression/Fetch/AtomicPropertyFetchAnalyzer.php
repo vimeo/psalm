@@ -1751,12 +1751,11 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        // only enums implement an interface of enums, and they have no other properties; what it is intersected with
-        // may have them
+        // only enums implement an interface of enums, and they have no other properties
         if ($class_storage->is_interface
-            && ($lhs_type_part->extra_types
-                || ($class_storage->name !== 'UnitEnum'
-                    && !in_array('UnitEnum', $codebase->getParentInterfaces($class_storage->name), true)))
+            && (($class_storage->name !== 'UnitEnum'
+                    && !in_array('UnitEnum', $codebase->getParentInterfaces($class_storage->name), true))
+                || self::anotherIntersectionPartMayHaveProperty($codebase, $lhs_type_part, $prop_name))
         ) {
             return;
         }
@@ -1771,6 +1770,38 @@ final class AtomicPropertyFetchAnalyzer
             $var_id,
             $missing_in_isset,
         );
+    }
+
+    private static function anotherIntersectionPartMayHaveProperty(
+        Codebase $codebase,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): bool {
+        foreach ($lhs_type_part->extra_types as $type_part) {
+            if ($type_part instanceof TObjectWithProperties) {
+                if (isset($type_part->properties[$prop_name])) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!$type_part instanceof TNamedObject || !$codebase->classOrInterfaceOrEnumExists($type_part->value)) {
+                return true;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($type_part->value);
+
+            if (isset($storage->declaring_property_ids[$prop_name])
+                || isset($storage->pseudo_property_get_types['$' . $prop_name])
+                || isset($storage->declaring_method_ids['__get'])
+                || self::findMixinWithProperty($codebase, $type_part, $prop_name) !== null
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
