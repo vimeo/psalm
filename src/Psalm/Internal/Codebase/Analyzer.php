@@ -308,6 +308,12 @@ final class Analyzer
             $this->file_provider->fileExists(...),
         );
 
+        // the private methods only running from the command line are found in the code use graph, if any method
+        // is known to (see CliOutput::getCliOnlyMethods())
+        if ($codebase->taint_flow_graph && CliOutput::declaresCliOnlyMethods($codebase)) {
+            $codebase->code_use_graph->record_edges = true;
+        }
+
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 

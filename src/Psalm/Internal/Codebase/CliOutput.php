@@ -169,9 +169,39 @@ final class CliOutput
         );
         $graph->addSink($sink);
 
-        if (!$cli_only && $context->calling_method_id !== null) {
+        if (!$cli_only
+            && $context->calling_method_id !== null
+            && $statements_analyzer->getCodebase()->code_use_graph->record_edges
+        ) {
             $graph->addCliOutputSink($sink->id, $context->calling_method_id);
         }
+    }
+
+    /**
+     * Whether a method of the analyzed code is known to only run from the command line, by an annotation of its own or
+     * of its class
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function declaresCliOnlyMethods(Codebase $codebase): bool
+    {
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if (!$class_storage->user_defined) {
+                continue;
+            }
+
+            if ($class_storage->cli_only || $class_storage->cli_only_instances) {
+                return true;
+            }
+
+            foreach ($class_storage->methods as $method_storage) {
+                if ($method_storage->cli_only) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -378,7 +408,9 @@ final class CliOutput
         }
 
         if ($printed && !self::isInCliOnlyCode($statements_analyzer, $context)) {
-            $printed = $context->calling_method_id ?? false;
+            $printed = $statements_analyzer->getCodebase()->code_use_graph->record_edges
+                ? $context->calling_method_id ?? false
+                : false;
         }
 
         // an unpacked array holds arguments it prints: else, it holds the one making it return them
