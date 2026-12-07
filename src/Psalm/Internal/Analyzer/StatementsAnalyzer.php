@@ -1711,6 +1711,29 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The templates the analysed code can name, and also, in a trait method, those of the class using the trait
+     *
+     * @return array<string, array<string, Union>>
+     */
+    public function getTemplateTypeMapInScope(): array
+    {
+        $template_types = $this->getTemplateTypeMap() ?? [];
+
+        $source = $this->source;
+        while ($source instanceof FunctionLikeAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        if ($source instanceof TraitAnalyzer) {
+            foreach ($source->getUsingClassTemplateTypes() as $param_name => $type_map) {
+                $template_types[$param_name] = ($template_types[$param_name] ?? []) + $type_map;
+            }
+        }
+
+        return $template_types;
+    }
+
+    /**
      * The node types as seen from outside the analysis of this function-like
      * (plugins, return type providers): the same types as `$this->node_data`,
      * with every class-template type variable resolved to the shape inferred

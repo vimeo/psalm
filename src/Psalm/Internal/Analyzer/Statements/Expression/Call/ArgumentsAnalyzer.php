@@ -1018,7 +1018,7 @@ final class ArgumentsAnalyzer
                                     $codebase,
                                     self::replaceTemplatesOutOfScopeByTheirBound(
                                         $replaced_param_type,
-                                        $statements_analyzer->getTemplateTypeMap() ?? [],
+                                        $statements_analyzer->getTemplateTypeMapInScope(),
                                         $codebase,
                                     ),
                                     null,
