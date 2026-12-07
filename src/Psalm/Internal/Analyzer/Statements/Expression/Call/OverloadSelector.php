@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -61,14 +62,18 @@ final class OverloadSelector
     ): ?FunctionLikeStorage {
         $arg_types = self::getArgTypes($statements_analyzer, $args, $context);
 
-        foreach ($overloads as $overload) {
-            if (self::overloadAcceptsArgs($codebase, $overload, $args, $arg_types)) {
-                return $overload;
+        // `static` of an overload may be a subclass: an object of the class itself is only a coercion in a declared
+        // method, so it counts as accepted only when no overload accepts the arguments strictly
+        foreach ([false, true] as $relax_static) {
+            foreach ($overloads as $overload) {
+                if (self::overloadAcceptsArgs($codebase, $overload, $args, $arg_types, $relax_static)) {
+                    return $overload;
+                }
             }
-        }
 
-        if ($real !== null && self::overloadAcceptsArgs($codebase, $real, $args, $arg_types)) {
-            return null;
+            if ($real !== null && self::overloadAcceptsArgs($codebase, $real, $args, $arg_types, $relax_static)) {
+                return null;
+            }
         }
 
         return $overloads[count($overloads) - 1];
@@ -90,31 +95,35 @@ final class OverloadSelector
         $trial_context = clone $context;
         $trial_context->inside_call = true;
 
-        $old_node_data = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $old_node_data;
-
+        $statements_analyzer->node_data->startTrial();
         IssueBuffer::startRecording();
 
         $types = [];
 
-        foreach ($args as $arg) {
-            ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
-            $types[] = $statements_analyzer->node_data->getType($arg->value);
+        try {
+            foreach ($args as $arg) {
+                ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
+                $types[] = $statements_analyzer->node_data->getType($arg->value);
+            }
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
         }
-
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
-
-        $statements_analyzer->node_data = $old_node_data;
 
         return $types;
     }
 
     /**
      * Whether the parameter type accepts the argument type, a template of the parameter standing for its bound
+     * and, with $relax_static, `static` for its class
      */
-    private static function isAccepted(Codebase $codebase, Union $arg_type, Union $param_type): bool
-    {
+    private static function isAccepted(
+        Codebase $codebase,
+        Union $arg_type,
+        Union $param_type,
+        bool $relax_static,
+    ): bool {
         $atomic_types = [];
 
         foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
@@ -122,6 +131,8 @@ final class OverloadSelector
                 foreach ($param_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
                     $atomic_types[] = $bound_atomic_type;
                 }
+            } elseif ($relax_static && $param_atomic_type instanceof TNamedObject && $param_atomic_type->is_static) {
+                $atomic_types[] = $param_atomic_type->setIsStatic(false);
             } else {
                 $atomic_types[] = $param_atomic_type;
             }
@@ -143,6 +154,7 @@ final class OverloadSelector
         FunctionLikeStorage $overload,
         array $args,
         array $arg_types,
+        bool $relax_static,
     ): bool {
         $params = $overload->params;
         $last_offset = count($params) - 1;
@@ -176,7 +188,7 @@ final class OverloadSelector
                     $param_type = $params[$last_offset]->type;
 
                     if ($param_type && $arg_types[$offset]
-                        && !self::isAccepted($codebase, $arg_types[$offset], $param_type)
+                        && !self::isAccepted($codebase, $arg_types[$offset], $param_type, $relax_static)
                     ) {
                         return false;
                     }
@@ -199,7 +211,7 @@ final class OverloadSelector
             $param_type = $params[$param_offset]->type;
 
             if ($param_type && $arg_types[$offset]
-                && !self::isAccepted($codebase, $arg_types[$offset], $param_type)
+                && !self::isAccepted($codebase, $arg_types[$offset], $param_type, $relax_static)
             ) {
                 return false;
             }

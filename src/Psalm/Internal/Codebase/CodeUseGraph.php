@@ -99,6 +99,7 @@ final class CodeUseGraph
     private const KIND_CONSTANT = 'const';
     private const KIND_MISSING_METHOD = 'missing-method';
     private const KIND_MISSING_PROPERTY = 'missing-property';
+    private const KIND_MISSING_CONSTANT = 'missing-constant';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -114,6 +115,7 @@ final class CodeUseGraph
         self::KIND_CONSTANT => true,
         self::KIND_MISSING_METHOD => true,
         self::KIND_MISSING_PROPERTY => true,
+        self::KIND_MISSING_CONSTANT => true,
         self::KIND_USE_ALIAS => true,
     ];
 
@@ -288,6 +290,15 @@ final class CodeUseGraph
     public static function missingPropertyNode(string $fq_class_name_lc, string $property_name): string
     {
         return self::KIND_MISSING_PROPERTY . ' ' . $fq_class_name_lc . '::$' . $property_name;
+    }
+
+    /**
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function missingClassConstantNode(string $fq_class_name_lc, string $const_name): string
+    {
+        return self::KIND_MISSING_CONSTANT . ' ' . $fq_class_name_lc . '::' . $const_name;
     }
 
     /**
@@ -477,7 +488,7 @@ final class CodeUseGraph
             return;
         }
 
-        $file_path = $location?->file_path ?? $file_path;
+        $file_path = $location->file_path ?? $file_path;
 
         $calling_method_id = $context?->calling_method_id;
         $calling_function_id = $context?->calling_function_id;

@@ -131,7 +131,7 @@ final class InheritedMethodTaints
         MethodIdentifier $declaring_method_id,
         string $suffix,
     ): void {
-        $class_analyzer = $file_analyzer->class_analyzers_to_analyze[strtolower($declaring_class)] ?? null;
+        $class_analyzer = $file_analyzer->getClassAnalyzer(strtolower($declaring_class));
 
         if ($class_analyzer === null) {
             return;

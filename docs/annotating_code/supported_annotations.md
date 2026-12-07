@@ -538,8 +538,8 @@ $b->s = "boo"; // disallowed
 ### Purity and capabilities
 
 Psalm tracks the side effects a function, method or closure may have as a set of capabilities:
-`read-props`, `write-this-props`, `write-props`, `read-globals`, `write-globals`, `write-refs`, `io`
-and `time`, with `pure` for none of them and `impure` for all of them. [The Purity Model](purity_model.md)
+`read-props`, `write-this-props`, `write-props`, `read-globals`, `write-globals`, `write-refs`, `io`,
+`time` and `write-caches`, with `pure` for none of them and `impure` for all of them. [The Purity Model](purity_model.md)
 explains what each capability allows, how calls are charged and how purity templates work. The
 annotations are listed below.
 
@@ -627,6 +627,13 @@ declares an unnamed one. See [Purity templates](purity_model.md#purity-templates
 capabilities plus whatever `P`, a purity template or a type template bound to a closure type, is
 bound to at that call. See
 [`@psalm-purity-from-template`](purity_model.md#psalm-purity-from-template).
+
+### `@psalm-return-fresh`
+
+`@psalm-return-fresh` on a function or method: it returns an object nothing else holds, so its
+callers may mutate the result as freely as an object they create with `new`. Each `return`
+statement is checked, and overrides must declare it too. See
+[Fresh return values](purity_model.md#fresh-return-values).
 
 ### `@psalm-allow-private-mutation`
 

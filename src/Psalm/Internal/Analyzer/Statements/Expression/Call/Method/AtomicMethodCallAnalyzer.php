@@ -274,6 +274,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt,
             );
 
+            // the name may be that of no method of the class
+            $result->magic_call_classes[$fq_class_name . '::{unknown}'] = $fq_class_name;
+
             $result->return_type = Type::getMixed();
             return;
         }
@@ -300,6 +303,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $context->insideUse(),
         );
+
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($source, $stmt->name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
 
         $fake_method_exists = false;
         // the class whose @mixin the method is found through, as the call goes through its __call()
@@ -420,9 +433,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             if ($class_storage->abstract && $class_storage->class_implements) {
                 foreach ($class_storage->class_implements as $interface_fqcln_lc => $_) {
-                    $interface_storage = $codebase->classlike_storage_provider->get($interface_fqcln_lc);
+                    $interface_storage = $codebase->classlikes->getStorageFor($interface_fqcln_lc);
 
-                    if (isset($interface_storage->methods[$method_name_lc])) {
+                    if ($interface_storage && isset($interface_storage->methods[$method_name_lc])) {
                         $interface_has_method = true;
                         $fq_class_name = $interface_storage->name;
                         $method_id = new MethodIdentifier(
@@ -536,21 +549,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        $name_location = new CodeLocation($source, $stmt->name);
+
         MethodAnalyzer::checkMethodAvailability(
             $codebase,
             $method_id,
-            new CodeLocation($source, $stmt->name),
+            $name_location,
             $statements_analyzer->getSuppressedIssues(),
             false,
             $context,
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
             $stmt,
             $stmt->name,
+            $name_location,
             $args,
             $codebase,
             $context,
@@ -568,21 +582,17 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             ),
         );
 
-        $statements_analyzer->node_data = $old_node_data;
-
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
 
         if (!$in_call_map) {
             if ($result->check_visibility) {
-                $name_code_location = new CodeLocation($statements_analyzer, $stmt->name);
-
                 MethodVisibilityAnalyzer::analyze(
                     $method_id,
                     $context,
                     $statements_analyzer->getSource(),
-                    $name_code_location,
+                    $name_location,
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
@@ -653,6 +663,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
+            $result->magic_call_classes += $intersection_result->magic_call_classes;
 
             $all_intersection_existent_method_ids = array_merge(
                 $all_intersection_existent_method_ids,

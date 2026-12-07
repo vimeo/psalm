@@ -407,6 +407,7 @@ class ArrayIterator implements SeekableIterator, ArrayAccess, Serializable, Coun
      *
      * @psalm-capabilities read-props|write-this-props
      * @psalm-purity-from-template P, TStorage
+     * @psalm-flow ($this) -(arrayvalue-fetch)-> $callback()
      */
     public function uasort($callback) { }
 
@@ -417,6 +418,7 @@ class ArrayIterator implements SeekableIterator, ArrayAccess, Serializable, Coun
      *
      * @psalm-capabilities read-props|write-this-props
      * @psalm-purity-from-template P, TStorage
+     * @psalm-flow ($this) -(arraykey-fetch)-> $callback()
      */
     public function uksort($callback) { }
 
@@ -1722,7 +1724,7 @@ class RecursiveRegexIterator extends RegexIterator implements RecursiveIterator 
     /**
      * @param TIterator $iterator
      * @param string $pattern
-     * @param self::MATH|self::GET_MATCH|self::ALL_MATCHES|self::SPLIT|self::REPLACE $mode
+     * @param self::MATCH|self::GET_MATCH|self::ALL_MATCHES|self::SPLIT|self::REPLACE $mode
      * @param self::USE_KEY|0 $flags
      * @param int $pregFlags
      * @psalm-flow ($iterator) -> return

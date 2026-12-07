@@ -22,6 +22,58 @@ final class ListTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'destructuredNullableListGivesNullToTheOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var list{int}|null $s */
+                    $s = rand(0, 1) ? [1] : null;
+                    $a = [];
+                    [$a["x"]] = $s;
+                    $t = $a["x"];',
+                'assertions' => [
+                    '$a===' => 'array{x: int|null}',
+                    '$t===' => 'int|null',
+                ],
+            ],
+            'destructuredNullableShapeGivesNullToTheKeyedOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var array{k: int}|null $s */
+                    $s = rand(0, 1) ? ["k" => 1] : null;
+                    $a = [];
+                    ["k" => $a["x"]] = $s;',
+                'assertions' => [
+                    '$a===' => 'array{x: int|null}',
+                ],
+            ],
+            'suppressedDestructuringGivesNullToTheOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var list{int, int} $s */
+                    $s = [1, 2];
+                    $a = [];
+                    @[$a["x"], $a["y"]] = $s;
+                    $y = $a["y"];
+
+                    /** @var array<string, int> $m */
+                    $m = ["p" => 1, "q" => 2];
+                    $b = [];
+                    @["p" => $b["x"], "q" => $b["y"]] = $m;
+                    $by = $b["y"];',
+                'assertions' => [
+                    '$a===' => 'array{x: int, y: int|null}',
+                    '$y===' => 'int|null',
+                    '$b===' => 'array{x: int|null, y: int|null}',
+                    '$by===' => 'int|null',
+                ],
+            ],
+            'destructuredNonNullListKeepsTheTypeOfTheOffsetsArray' => [
+                'code' => '<?php
+                    /** @var list{int} $s */
+                    $s = [1];
+                    $a = [];
+                    [$a["x"]] = $s;',
+                'assertions' => [
+                    '$a===' => 'array{x: int}',
+                ],
+            ],
             'keyedDestructuringIntoAnOffsetUpdatesTheArray' => [
                 'code' => '<?php
                     $users = [];
@@ -117,6 +169,125 @@ final class ListTest extends TestCase
 
                     echo $name . implode(",", $tags);',
             ],
+            'keyedDestructuringWithVariableKeys' => [
+                'code' => '<?php
+                    final class K {
+                        const B = "b";
+                    }
+
+                    /** @var array{a: int, b: string, 1: float} $arr */
+                    $arr = ["a" => 1, "b" => "x", 1 => 1.0];
+                    $ak = "a";
+                    $one = "1";
+                    [$ak => $a, K::B => $b, $one => $c] = $arr;
+
+                    /** @var string $any */
+                    $any = "a";
+                    [$any => $d] = $arr;
+
+                    /** @var "a"|"b" $ab */
+                    $ab = "a";
+                    [$ab => $g] = $arr;
+
+                    /** @var array{label: string, ...<int, int>} $open */
+                    $open = ["label" => "x"];
+                    /** @var int $n */
+                    $n = 0;
+                    [$n => $h] = $open;
+
+                    ["k" => $k, $k => $v] = ["k" => "x", "x" => 5];
+
+                    $i = 0;
+                    [$i++ => $e] = [7];',
+                'assertions' => [
+                    '$e===' => '7',
+                    '$i===' => '1',
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'float',
+                    '$d===' => 'float|int|string',
+                    '$g===' => 'int|string',
+                    '$h===' => 'int',
+                    '$v===' => '5',
+                ],
+            ],
+            'foreachKeyedDestructuringWithAVariableKey' => [
+                'code' => '<?php
+                    /** @param list<array{id: int, name: string}> $rows */
+                    function ids(array $rows): int {
+                        $key = "id";
+                        $sum = 0;
+                        foreach ($rows as [$key => $id]) {
+                            $sum += $id;
+                        }
+
+                        return $sum;
+                    }',
+            ],
+            'foreachKeyedDestructuringWithAKeyTheLoopChanges' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}> $rows */
+                    $rows = [];
+                    $k = "a";
+                    $x_items = [];
+                    foreach ($rows as [$k => $x]) {
+                        $x_items[] = $x;
+                        $k = "b";
+                    }
+
+                    /** @var list<list{int, string}> $pairs */
+                    $pairs = [];
+                    $i = 0;
+                    $v_items = [];
+                    foreach ($pairs as [$i++ => $v]) {
+                        $v_items[] = $v;
+                    }
+
+                    final class Keys {
+                        public static string $k = "a";
+                    }
+
+                    Keys::$k = "a";
+                    $p_items = [];
+                    foreach ($rows as [Keys::$k => $p]) {
+                        $p_items[] = $p;
+                        Keys::$k = "b";
+                    }
+
+                    $rk = "a";
+                    $alias = &$rk;
+                    $r_items = [];
+                    foreach ($rows as [$rk => $r]) {
+                        $r_items[] = $r;
+                        $alias = "b";
+                    }
+
+                    $ek = "a";
+                    $e_items = [];
+                    foreach ($rows as [$ek => $e]) {
+                        $e_items[] = $e;
+                        extract(["ek" => "b"]);
+                    }',
+                'assertions' => [
+                    '$x_items===' => 'list<int|string>',
+                    '$v_items===' => 'list<int|string>',
+                    '$p_items===' => 'list<int|string>',
+                    '$r_items===' => 'list<int|string>',
+                    '$e_items===' => 'list<int|string>',
+                ],
+            ],
+            'destructuringWithAVariableKeyInAConditionLeavesOutTheNullOfANullValue' => [
+                'code' => '<?php
+                    /** @return array{x: int}|null */
+                    function point(int $c): ?array {
+                        return $c ? ["x" => $c] : null;
+                    }
+
+                    $key = "x";
+                    if ([$key => $x] = point(1)) {
+                        echo $x + 1;
+                    }',
+            ],
             'destructureAKeyFromEachTypeOfAUnion' => [
                 'code' => '<?php
                     /** @return array{author: int}|ArrayObject<string, string> */
@@ -198,6 +369,95 @@ final class ListTest extends TestCase
                     '$a' => 'mixed',
                     '$b' => 'mixed',
                     '$c' => 'mixed',
+                ],
+            ],
+            'nestedDestructuringOfANullableShapeGivesNullToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list{list<int>}|null $s */
+                    $s = rand(0, 1) ? [[1]] : null;
+                    [[$a]] = $s;
+
+                    /** @var list{list{int, string}}|null $t */
+                    $t = rand(0, 1) ? [[1, "x"]] : null;
+                    [[$b, $c]] = $t;
+
+                    /** @var array{k: list{int}}|null $u */
+                    $u = rand(0, 1) ? ["k" => [1]] : null;
+                    ["k" => [$d]] = $u;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                    '$b===' => 'int|null',
+                    '$c===' => 'null|string',
+                    '$d===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
+            ],
+            'nestedDestructuringOfANullableListGivesNullToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list<list<int>>|null $s */
+                    $s = rand(0, 1) ? [[1]] : null;
+                    [[$a]] = $s;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
+            ],
+            'nestedDestructuringOfAShapeOrFalseGivesNullToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list{list{int}}|false $s */
+                    $s = rand(0, 1) ? [[1]] : false;
+                    [[$a]] = $s;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'nestedDestructuringOfANullableUntypedArray' => [
+                'code' => '<?php
+                    /** @var ?array $s */
+                    $s = rand(0, 1) ? [[1]] : null;
+                    [[$a]] = $s;
+
+                    /** @var list{mixed}|null $t */
+                    $t = rand(0, 1) ? [[1]] : null;
+                    [[$b]] = $t;',
+                'assertions' => [
+                    '$a===' => 'mixed',
+                    '$b===' => 'mixed',
+                ],
+                'ignored_issues' => [
+                    'MixedArrayAccess',
+                    'MixedAssignment',
+                    'PossiblyNullArrayAccess',
+                    'PossiblyUndefinedArrayOffset',
+                ],
+            ],
+            'nestedDestructuringOfAShapeOrObjectGivesMixedToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list{list{int}}|object $s */
+                    $s = rand(0, 1) ? [[1]] : new stdClass();
+                    [[$a]] = $s;',
+                'assertions' => [
+                    '$a===' => 'mixed',
+                ],
+                'ignored_issues' => [
+                    'MixedArrayAccess',
+                    'MixedAssignment',
+                    'PossiblyInvalidArrayAccess',
+                ],
+            ],
+            'nestedDestructuringOfATraversableArrayAccessTakesItsValues' => [
+                'code' => '<?php
+                    /** @var ArrayIterator<int, list{string}> $s */
+                    $s = new ArrayIterator([["x"]]);
+                    [[$a]] = $s;
+
+                    /** @var list{list{int}}|ArrayIterator<int, list{string}> $t */
+                    $t = rand(0, 1) ? [[1]] : new ArrayIterator([["x"]]);
+                    [[$b]] = $t;',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'int|string',
                 ],
             ],
             'explicitLiteralKey' => [
@@ -316,6 +576,31 @@ final class ListTest extends TestCase
                     'PossiblyInvalidArrayAccess',
                 ],
             ],
+            'unsealedShapeWithOneArgumentIsTheValueType' => [
+                'code' => '<?php
+                    /** @var array{a: int, ...<string>} $a */
+                    $a = ["a" => 1];',
+                'assertions' => [
+                    '$a===' => 'array{a: int, ...<array-key, string>}',
+                ],
+            ],
+            'shapesWithoutFieldsCanBeOpen' => [
+                'code' => '<?php
+                    /** @var array{...} $a */
+                    $a = [];
+                    /** @var list{...} $b */
+                    $b = [];
+                    /** @var array{...<int, string>} $c */
+                    $c = [];
+                    /** @var list{...<string>} $d */
+                    $d = [];',
+                'assertions' => [
+                    '$a===' => 'array<array-key, mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'array<int, string>',
+                    '$d===' => 'list<string>',
+                ],
+            ],
         ];
     }
 
@@ -326,6 +611,18 @@ final class ListTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'destructuredNullableListIntoATypedProperty' => [
+                'code' => '<?php
+                    final class P {
+                        public int $p = 0;
+                    }
+
+                    /** @param list{int}|null $s */
+                    function f(?array $s, P $o): void {
+                        [$o->p] = $s;
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue',
+            ],
             'keyedDestructuringIntoAPropertyChecksItsType' => [
                 'code' => '<?php
                     final class O {
@@ -375,6 +672,41 @@ final class ListTest extends TestCase
                     [...$a] = [1];',
                 'error_message' => 'Spread operator is not supported in assignments',
             ],
+            'destructuringAMixedVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        [$a] = $m;
+                    }',
+                'error_levels' => ['MixedAssignment'],
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on mixed variable $m',
+            ],
+            'destructuringAPossiblyNonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param array<int, int>|Countable $b */
+                    function f($b): void {
+                        [$a] = $b;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $b of type Countable',
+            ],
+            'destructuringANonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function f($s): void {
+                        [$a] = $s;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $s of type string',
+            ],
+            'destructuringANullVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param null $source */
+                    function f($source): void {
+                        list($a) = $source;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'PossiblyNullArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Cannot access array value on null variable $source',
+            ],
             'foreachDestructuringWithKeyedAndUnkeyedEntries' => [
                 'code' => '<?php
                     foreach ([[1, 2]] as [0 => $a, $b]) {
@@ -387,6 +719,18 @@ final class ListTest extends TestCase
                     $source = ["a" => 1, "b" => 2];
                     ["a" => $a, "c" => $c] = $source;',
                 'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:3:40 - Cannot access value with offset",
+            ],
+            'destructuringAVariableKeyMissingFromASealedShape' => [
+                'code' => '<?php
+                    $source = ["a" => 1, "b" => 2];
+                    $ck = "c";
+                    ["a" => $a, $ck => $c] = $source;',
+                'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:4:40 - Cannot access value with offset 'c",
+            ],
+            'destructuringWithAnUndefinedKey' => [
+                'code' => '<?php
+                    ["a" => $a, $undefined => $b] = ["a" => 1];',
+                'error_message' => 'UndefinedGlobalVariable',
             ],
             'destructuringAnEmptyArray' => [
                 'code' => '<?php

@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -80,8 +81,6 @@ use function array_keys;
 use function count;
 use function is_array;
 use function is_numeric;
-use function str_starts_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -119,6 +118,40 @@ abstract class Atomic implements TypeNode, Stringable
     public ?int $offset_end = null;
 
     public ?string $text = null;
+
+    /**
+     * Whether the type is only what is known to have reached a type variable of a constructed object (see
+     * TTypeVariable), or comes from such a type: what else its constraint allows may reach it where that can't be seen,
+     * such as in a function the object is passed to
+     *
+     * @internal
+     */
+    public bool $from_type_variable = false;
+
+    /**
+     * Whether the value may be something else than the type says
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable;
+    }
+
+    /**
+     * @internal
+     * @return static
+     */
+    public function setFromTypeVariable(bool $from_type_variable): self
+    {
+        if ($from_type_variable === $this->from_type_variable) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_type_variable = $from_type_variable;
+        return $cloned;
+    }
 
     /**
      * @return static
@@ -442,7 +475,7 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TClosure();
         }
 
-        if (strpos($value, '-') && !str_starts_with($value, 'OCI-')) {
+        if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
         }
 
@@ -579,7 +612,7 @@ abstract class Atomic implements TypeNode, Stringable
             }
 
             if (count($traversable_params) > 3
-                || !isset($traversable_params[0], $traversable_params[1])
+                || !isset($traversable_params[1])
             ) {
                 throw new InvalidArgumentException('Wrong number of templates!');
             }

@@ -17,12 +17,18 @@ use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
 use Psalm\Internal\Fork\PsalmRestarter;
+use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
+use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
+use Psalm\Internal\Provider\Providers;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
 use Psalm\Progress\LongProgress;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Report;
+use Psalm\Report\ReportOptions;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -31,8 +37,10 @@ use function array_key_exists;
 use function array_slice;
 use function assert;
 use function count;
+use function ctype_digit;
 use function define;
 use function dirname;
+use function explode;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -917,22 +925,25 @@ final class CliUtils
         }
     }
 
+    /**
+     * Sets the PHP version that the cache hash is computed with: call it before the cache providers are built
+     */
+    public static function initCachePhpVersion(array $options, Config $config): void
+    {
+        $version = self::getPhpVersion($options, $config)[0] ?? null;
+
+        if ($version !== null) {
+            $parts = explode('.', $version);
+
+            if (isset($parts[1]) && ctype_digit($parts[0]) && ctype_digit($parts[1])) {
+                $config->analysis_php_version = (int) $parts[0] . '.' . (int) $parts[1];
+            }
+        }
+    }
+
     public static function initPhpVersion(array $options, Config $config, ProjectAnalyzer $project_analyzer): void
     {
-        $source = null;
-
-        if (isset($options['php-version'])) {
-            if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
-            }
-            $version = $options['php-version'];
-            $source = 'cli';
-        } elseif ($version = $config->getPhpVersionFromConfig()) {
-            $source = 'config';
-        } elseif ($version = $config->getPHPVersionFromComposerJson()) {
-            $source = 'composer';
-        }
+        [$version, $source] = self::getPhpVersion($options, $config) ?? [null, null];
 
         if ($version !== null && $source !== null) {
             try {
@@ -945,6 +956,87 @@ final class CliUtils
                 exit(1);
             }
         }
+    }
+
+    /**
+     * The PHP version of the `--php-version` option, else of the config file, else of composer.json
+     *
+     * @return array{string, 'cli'|'config'|'composer'}|null
+     */
+    private static function getPhpVersion(array $options, Config $config): ?array
+    {
+        if (isset($options['php-version'])) {
+            if (!is_string($options['php-version'])) {
+                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
+                exit(1);
+            }
+
+            return [$options['php-version'], 'cli'];
+        }
+
+        if ($version = $config->getPhpVersionFromConfig()) {
+            return [$version, 'config'];
+        }
+
+        if ($version = $config->getPHPVersionFromComposerJson()) {
+            return [$version, 'composer'];
+        }
+
+        return null;
+    }
+
+    /**
+     * The project analyzer of the commands that alter code: psalter and psalm-refactor. Add the plugins of
+     * `--plugin` to the config before calling it, the caches are keyed on them
+     */
+    public static function createAlterProjectAnalyzer(
+        Config $config,
+        array $options,
+        string $current_dir,
+        bool $in_ci,
+    ): ProjectAnalyzer {
+        self::initCachePhpVersion($options, $config);
+
+        if ($config->cache_directory === null) {
+            $providers = new Providers(
+                new FileProvider(),
+            );
+        } else {
+            $providers = new Providers(
+                new FileProvider(),
+                null,
+                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                null,
+                new ProjectCacheProvider(),
+            );
+        }
+
+        $report_options = new ReportOptions();
+        $report_options->use_color = self::useColor($options, true);
+        $report_options->in_ci = $in_ci;
+
+        $project_analyzer = new ProjectAnalyzer(
+            $config,
+            $providers,
+            $report_options,
+            [],
+            Psalm::getThreads($options, $config, false),
+            Psalm::getThreads($options, $config, true),
+            self::getAlterProgress($options, $in_ci),
+        );
+
+        if (array_key_exists('debug-by-line', $options)) {
+            $project_analyzer->debug_lines = true;
+        }
+
+        if (array_key_exists('debug-emitted-issues', $options)) {
+            $config->debug_emitted_issues = true;
+        }
+
+        self::initPhpVersion($options, $config, $project_analyzer);
+
+        return $project_analyzer;
     }
 
     /**

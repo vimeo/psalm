@@ -14,10 +14,18 @@ use Psalm\Internal\LanguageServer\Client\Workspace as ClientWorkspace;
 use Revolt\EventLoop;
 use Throwable;
 
+use function filter_var;
+use function is_array;
 use function is_null;
+use function is_numeric;
+use function is_object;
+use function is_scalar;
+use function is_string;
 use function json_decode;
 use function json_encode;
 
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_VALIDATE_BOOLEAN;
 use const JSON_THROW_ON_ERROR;
 
 /**
@@ -70,9 +78,9 @@ final class LanguageClient
         if ($capabilities->workspace->configuration ?? false) {
             EventLoop::queue(function (): void {
                 try {
-                    /** @var object $config */
+                    /** @var mixed $config */
                     [$config] = $this->workspace->requestConfiguration('psalm');
-                    $this->configurationRefreshed((array) $config);
+                    $this->applySettings($config);
                 } catch (Throwable $e) {
                     $this->server->logError('There was an error getting configuration: ' . $e->getMessage());
                 }
@@ -147,49 +155,69 @@ final class LanguageClient
     }
 
     /**
-     * Configuration Refreshed from Client
+     * Applies the settings of the psalm section of the client configuration. A setting the client leaves out keeps
+     * its value.
      */
-    private function configurationRefreshed(array $config): void
+    public function applySettings(mixed $settings): void
     {
-        //do things when the config is refreshed
-
-        if (empty($config)) {
+        if (!is_array($settings) && !is_object($settings)) {
             return;
         }
 
-        /** @var array */
-        $array = json_decode(json_encode($config, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
-
-        if (isset($array['hideWarnings'])) {
-            $this->clientConfiguration->hideWarnings = (bool) $array['hideWarnings'];
+        /** @var mixed */
+        $array = json_decode(json_encode($settings, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($array) || $array === []) {
+            return;
         }
 
-        if (isset($array['provideCompletion'])) {
-            $this->clientConfiguration->provideCompletion = (bool) $array['provideCompletion'];
+        $previous = clone $this->clientConfiguration;
+        $configuration = $this->clientConfiguration;
+
+        $configuration->hideWarnings = self::bool($array, 'hideWarnings') ?? $configuration->hideWarnings;
+        $configuration->provideCompletion = self::bool($array, 'provideCompletion')
+            ?? $configuration->provideCompletion;
+        $configuration->provideDefinition = self::bool($array, 'provideDefinition')
+            ?? $configuration->provideDefinition;
+        $configuration->provideHover = self::bool($array, 'provideHover') ?? $configuration->provideHover;
+        $configuration->provideSignatureHelp = self::bool($array, 'provideSignatureHelp')
+            ?? $configuration->provideSignatureHelp;
+        $configuration->provideDocumentSymbols = self::bool($array, 'provideDocumentSymbols')
+            ?? $configuration->provideDocumentSymbols;
+        $configuration->provideCodeActions = self::bool($array, 'provideCodeActions')
+            ?? $configuration->provideCodeActions;
+        $configuration->provideDiagnostics = self::bool($array, 'provideDiagnostics')
+            ?? $configuration->provideDiagnostics;
+        $configuration->findUnusedVariables = self::bool($array, 'findUnusedVariables')
+            ?? $configuration->findUnusedVariables;
+        $configuration->onChangeDebounceMs = self::int($array, 'onChangeDebounceMs')
+            ?? $configuration->onChangeDebounceMs;
+        $configuration->onOpenDebounceMs = self::int($array, 'onOpenDebounceMs') ?? $configuration->onOpenDebounceMs;
+        $configuration->onchangeLineLimit = self::int($array, 'onchangeLineLimit')
+            ?? $configuration->onchangeLineLimit;
+        $configuration->logLevel = self::int($array, 'logLevel') ?? $configuration->logLevel;
+        if (isset($array['baseline']) && is_string($array['baseline'])) {
+            $configuration->baseline = $array['baseline'] === '' ? null : $array['baseline'];
         }
 
-        if (isset($array['provideDefinition'])) {
-            $this->clientConfiguration->provideDefinition = (bool) $array['provideDefinition'];
-        }
+        $this->server->clientConfigurationChanged($previous);
+    }
 
-        if (isset($array['provideHover'])) {
-            $this->clientConfiguration->provideHover = (bool) $array['provideHover'];
-        }
+    /**
+     * @psalm-pure
+     */
+    private static function bool(array $array, string $key): ?bool
+    {
+        // a quoted "false" is false
+        return isset($array[$key]) && is_scalar($array[$key])
+            ? filter_var($array[$key], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
+            : null;
+    }
 
-        if (isset($array['provideSignatureHelp'])) {
-            $this->clientConfiguration->provideSignatureHelp = (bool) $array['provideSignatureHelp'];
-        }
-
-        if (isset($array['provideCodeActions'])) {
-            $this->clientConfiguration->provideCodeActions = (bool) $array['provideCodeActions'];
-        }
-
-        if (isset($array['provideDiagnostics'])) {
-            $this->clientConfiguration->provideDiagnostics = (bool) $array['provideDiagnostics'];
-        }
-
-        if (isset($array['findUnusedVariables'])) {
-            $this->clientConfiguration->findUnusedVariables = (bool) $array['findUnusedVariables'];
-        }
+    /**
+     * @psalm-pure
+     */
+    private static function int(array $array, string $key): ?int
+    {
+        return isset($array[$key]) && is_numeric($array[$key]) ? (int) $array[$key] : null;
     }
 }

@@ -63,6 +63,7 @@ use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualInterpolatedString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualName;
+use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Type;
@@ -116,6 +117,14 @@ final class ExpressionAnalyzer
             $context->if_body_context = null;
         }
 
+        // isset(), empty() and `??` only tolerate what is missing in the fetches above a call: the call itself, its
+        // receiver included, is evaluated as anywhere else
+        $leaves_isset_mode = $context->inside_isset && self::isEvaluatedOutsideOfIssetMode($stmt);
+
+        if ($leaves_isset_mode) {
+            $context->inside_isset = false;
+        }
+
         $handled = self::handleExpression(
             $statements_analyzer,
             $stmt,
@@ -126,6 +135,10 @@ final class ExpressionAnalyzer
             $template_result,
             $assigned_to_reference,
         );
+
+        if ($leaves_isset_mode) {
+            $context->inside_isset = true;
+        }
 
         if ($suppressed_issues) {
             $statements_analyzer->removeSuppressedIssues($suppressed_issues);
@@ -248,6 +261,30 @@ final class ExpressionAnalyzer
     {
         return $expr instanceof PhpParser\Node\Expr\ConstFetch
             && strtolower($expr->name->toString()) === 'true';
+    }
+
+    /**
+     * Only the variable a nullsafe call is made on is still read in isset mode (`$a?->b()["k"] ?? 1` doesn't warn
+     * when `$a` is undefined)
+     *
+     * @psalm-mutation-free
+     */
+    private static function isEvaluatedOutsideOfIssetMode(PhpParser\Node\Expr $stmt): bool
+    {
+        // a call the analysis made up (of a nullsafe call, of an offset read through offsetGet()) stands for code
+        // whose mode was decided where it is written
+        if ($stmt instanceof VirtualNode) {
+            return false;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall) {
+            return !$stmt->var instanceof PhpParser\Node\Expr\Variable;
+        }
+
+        return $stmt instanceof PhpParser\Node\Expr\MethodCall
+            || $stmt instanceof PhpParser\Node\Expr\StaticCall
+            || $stmt instanceof PhpParser\Node\Expr\FuncCall
+            || $stmt instanceof PhpParser\Node\Expr\New_;
     }
 
     /**
@@ -683,7 +720,7 @@ final class ExpressionAnalyzer
             null,
             $context,
             $stmt->getDocComment() ?? $from_stmt?->getDocComment(),
-            [],
+            null,
             !$from_stmt ? $stmt : null,
         );
 

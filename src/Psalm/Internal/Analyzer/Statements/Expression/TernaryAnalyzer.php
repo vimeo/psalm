@@ -31,6 +31,7 @@ use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function spl_object_id;
+use function str_contains;
 
 /**
  * @internal
@@ -159,9 +160,7 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = Algebra::simplifyCNF(
-            [...$t_else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
 
         $changed_var_ids = [];
 
@@ -298,11 +297,39 @@ final class TernaryAnalyzer
             $stmt,
         );
 
+        $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$if_context->vars_possibly_in_scope,
             ...$t_else_context->vars_possibly_in_scope,
         ];
+
+        // a variable only one branch assigns keeps the type it has there, possibly undefined; not when the other
+        // branch may define it too (with a type it doesn't know), or when it was possibly defined before the
+        // branches (by the condition, too)
+        $branches = [
+            [$if_context, $assign_var_ifs, $t_else_context],
+            [$t_else_context, $assign_var_else, $if_context],
+        ];
+
+        foreach ($branches as [$branch_context, $branch_assigned_var_ids, $other_context]) {
+            foreach ($branch_assigned_var_ids as $var_id => $_) {
+                if (!isset($branch_context->vars_in_scope[$var_id])
+                    || isset($assign_all[$var_id])
+                    || isset($context->vars_in_scope[$var_id])
+                    || isset($vars_possibly_in_scope_before[$var_id])
+                    || isset($other_context->vars_possibly_in_scope[$var_id])
+                    || str_contains($var_id, '[')
+                    || str_contains($var_id, '->')
+                    || str_contains($var_id, '::')
+                ) {
+                    continue;
+                }
+
+                $context->vars_in_scope[$var_id] = $branch_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
+            }
+        }
 
         // every way past the ternary goes through one of its branches
         $context->null_array_offsets_read = array_intersect_key(
@@ -552,7 +579,19 @@ final class TernaryAnalyzer
         }
 
         if ($lhs_type && ($stmt_else_type = $statements_analyzer->node_data->getType($stmt->else))) {
-            if ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
+            if ($stmt_cond_type !== null && $stmt_cond_type->isFromTypeVariable()) {
+                // its type doesn't tell which of them the value is
+                $stmt_type = match (true) {
+                    $stmt_cond_type->isAlwaysFalsy() => $stmt_else_type,
+                    $stmt_cond_type->isAlwaysTruthy() => $lhs_type,
+                    default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
+                };
+                $stmt_type = $stmt_type->addParentNodes([
+                    ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
+                    ...$stmt_else_type->parent_nodes,
+                ]);
+                $statements_analyzer->node_data->setType($stmt, $stmt_type->setFromTypeVariable(true));
+            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
                 $statements_analyzer->node_data->setType($stmt, $stmt_else_type);
             } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysTruthy()) {
                 $statements_analyzer->node_data->setType($stmt, $lhs_type);
