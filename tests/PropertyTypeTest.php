@@ -1208,6 +1208,91 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        const A = 1;
+                        const B = 2;
+                    }
+
+                    final class Flags extends Base {
+                        /** @var self::A&int<1, 1> */
+                        public int $one = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsOfTheUsingClassInATraitMethodDocblock' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait Flagged {
+                        /** @param self::A&self::B $flag */
+                        public function set(int $flag): void {}
+
+                        /** @param static::A&static::B $flag */
+                        public function setLate(int $flag): void {}
+                    }
+
+                    final class Flags {
+                        use Flagged;
+
+                        const A = 1;
+                        const B = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsInAPropertyTypeOfATraitUsedByTwoClassesIsNotChecked' => [
+                'code' => '<?php
+                    trait FlaggedFirstBad {
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }
+
+                    trait FlaggedFirstGood {
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }
+
+                    final class Bad { use FlaggedFirstBad; const A = 1; const B = 2; }
+                    final class Good { use FlaggedFirstBad; const A = 1; const B = 1; }
+
+                    final class Good2 { use FlaggedFirstGood; const A = 1; const B = 1; }
+                    final class Bad2 { use FlaggedFirstGood; const A = 1; const B = 2; }',
+            ],
+            'intersectionOfClassConstantsInThePropertyTypeOfAParentUsesItsConstants' => [
+                'code' => '<?php
+                    final class Child extends Base {}
+
+                    class Base {
+                        private const A = 1;
+
+                        /** @var self::A&int<0, 5> */
+                        public int $flag = 1;
+                    }',
+            ],
+            'propertyAMethodSetsReadInAnArgumentOfALaterCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct() {
+                            $this->setP("a");
+                            $this->setQ($this->p);
+                            echo $this->q;
+                        }
+
+                        private function setP(string $p): void {
+                            $this->p = $p;
+                        }
+
+                        private function setQ(string $q): void {
+                            $this->q = $q;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'staticInThePropertyTypeOfAParentIsTheClassOfTheObjectRead' => [
                 'code' => '<?php
                     class Node {
@@ -1504,6 +1589,110 @@ final class PropertyTypeTest extends TestCase
                             takesString($o->n);
                         }
                     }',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesNarrowsNone' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+                    }
+
+                    $o = new A();
+                    $o->a = "p";
+                    $n = rand(0, 1) ? "a" : "b";
+                    $o->$n = "x";
+                    $r = $o->a;',
+                'assertions' => [
+                    '$r===' => '\'p\'|\'x\'',
+                ],
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOneOfThemTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public int $i = 0;
+
+                        /** @param "a"|"i" $n */
+                        public function set(string $n): void {
+                            $this->$n = 1;
+                        }
+                    }',
+            ],
+            'variablePropertyAssignmentUnderTheKeysOfAShape' => [
+                'code' => '<?php
+                    final class Mapping {
+                        public string $field = "";
+                        public ?int $length = null;
+                        public bool $nullable = false;
+
+                        /** @param array{field: string, length?: int|null, nullable?: bool} $mapping */
+                        public static function fromArray(array $mapping): self {
+                            $m = new self();
+                            foreach ($mapping as $key => $value) {
+                                $m->$key = $value;
+                            }
+                            return $m;
+                        }
+                    }',
+            ],
+            'variablePropertyAssignmentUnderAnIntNameThroughMagicSetter' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param numeric-string $n */
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    function set(S $s, int $i): void {
+                        $s->$i = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesThroughMagicSetterEvaluatesTheValueOnce' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    $s = new S();
+                    $i = 0;
+                    $n = rand(0, 1) ? "a" : "b";
+                    $s->$n = ++$i;',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderOtherNamesThanThoseOfDeclaredProperties' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @param "p"|"q" $n */
+                    function set(S $s, stdClass $o, string $n, int $i, string $any): void {
+                        $s->$n = 1;
+                        $s->$i = 1;
+                        $o->$n = 1;
+                        $o->$i = 1;
+                        $s->$any = 1;
+                    }
+
+                    final class A {
+                        public string $a = "";
+
+                        public function set(string $any): void {
+                            $this->$any = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'finalClassInitialisesThePropertyThroughAnAliasedTraitMethod' => [
                 'code' => '<?php
@@ -5479,7 +5668,7 @@ final class PropertyTypeTest extends TestCase
                         return $bar?->a ?? "default";
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'possiblyNullOnFunctionCallCoalesced' => [
@@ -6417,6 +6606,73 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'intersectionOfClassConstantsWithNoCommonValueAsAPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Flags {
+                        const A = 1;
+                        const B = 2;
+
+                        /** @var self::A&self::B */
+                        public int $flag = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - No value has all the types of the intersection',
+            ],
+            'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            $this->init($this->p);
+                        }
+
+                        private function init(string $p): void {
+                            $this->p = $p;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => [],
+            ],
+            'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            $this->init(strtoupper($this->p) . "x");
+                        }
+
+                        private function init(string $p): void {
+                            $this->p = $p;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:52',
+                'error_levels' => [],
+            ],
+            'propertyAMethodSetsReadInTheArgumentOfACallBeforeItIsCalled' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct() {
+                            $this->setP("a");
+                            $this->setQ($this->q);
+                        }
+
+                        private function setP(string $p): void {
+                            $this->p = $p;
+                        }
+
+                        private function setQ(string $q): void {
+                            $this->q = $q;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+            ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
                     class A {
@@ -8941,6 +9197,164 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
             ],
+            'variablePropertyAssignmentUnderOneOfSeveralLiteralNamesOneUndefined' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        /** @param "a"|"zz" $n */
+                        public function set(string $n): void {
+                            $this->$n = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Instance property A::$zz is not defined',
+            ],
+            'variablePropertyAssignmentUnderAnIntName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(int $i): void {
+                            $this->$i = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Instance property A::${int} is not defined',
+            ],
+            'variablePropertyAssignmentUnderAnIntLiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            $this->{0} = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Instance property A::$0 is not defined',
+            ],
+            'variablePropertyAssignmentOfAnotherObjectUnderSeveralLiteralNames' => [
+                'code' => '<?php
+                    final class B {
+                        public string $p = "";
+                    }
+
+                    /** @param "p"|"q" $n */
+                    function set(B $b, string $n): void {
+                        $b->$n = "x";
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Instance property B::$q is not defined',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfASealedMagicClass' => [
+                'code' => '<?php
+                    /**
+                     * @property string $a
+                     * @psalm-seal-properties
+                     */
+                    final class M {
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @param "a"|"zz" $n */
+                    function set(M $m, string $n): void {
+                        $m->$n = "x";
+                    }',
+                'error_message' => 'UndefinedMagicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Magic instance property M::$zz is not defined',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesThroughMagicSetter' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    /** @param "a"|"b" $n */
+                    function set(S $s, string $n): void {
+                        $s->$n = "x";
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - Argument 2 of S::__set expects int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueNoneOfThemTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /** @param "a"|"b" $n */
+                        public function set(string $n): void {
+                            $this->$n = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with declared type \'string\' cannot be assigned type',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAnObjectWithoutAName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public int $i = 0;
+                    }
+
+                    function getA(): A {
+                        return new A();
+                    }
+
+                    /** @param "a"|"i" $n */
+                    function set(string $n): void {
+                        getA()->$n = [];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - A::$a|A::$i with declared type',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOnlyPartlyTaken' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /** @param "a"|"b" $n */
+                        public function set(string $n, int|string $v): void {
+                            $this->$n = $v;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with declared type \'string\' cannot be assigned possibly different type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOfANullValueNoneTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public int $i = 0;
+
+                        /** @param "a"|"i" $n */
+                        public function set(string $n, int|string|null $v): void {
+                            $this->$n = $v;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - $this->{$n} with non-nullable declared type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePropertyAssignmentUnderSeveralLiteralNamesOneReadonly' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public readonly string $r;
+
+                        public function __construct() {
+                            $this->r = "";
+                        }
+
+                        /** @param "a"|"r" $n */
+                        public function set(string $n): void {
+                            $this->$n = "x";
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - A::$r is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'nullableTypedPropertyNoConstructor' => [
                 'code' => '<?php
                     class A {
@@ -9344,7 +9758,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
-                'error_levels' => [],
+                'error_levels' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'mixedObjectOfPropertyAssignmentIsNamed' => [

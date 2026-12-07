@@ -873,7 +873,33 @@ abstract class CallAnalyzer
                                         $class_template_params + $template_types,
                                     );
                                 } else {
+                                    // the templates of the calling class in it are what the receiver bound them to, or
+                                    // else what they stand for
                                     $output_type_candidate = new Union([$atomic_type]);
+                                    $receiver_result = new TemplateResult([], []);
+
+                                    foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
+                                        $receiver_result->lower_bounds[$template_type->param_name]
+                                            [$template_type->defining_class] = [new TemplateBound(
+                                                self::getGenericParamForOffset(
+                                                    $template_type->defining_class,
+                                                    $template_type->param_name,
+                                                    $calling_class_storage->template_extended_params,
+                                                    $class_template_params + $template_types
+                                                        + [$template_type->param_name => [
+                                                            $template_type->defining_class => $template_type->as,
+                                                        ]],
+                                                ),
+                                            )];
+                                    }
+
+                                    if ($receiver_result->lower_bounds !== []) {
+                                        $output_type_candidate = TemplateInferredTypeReplacer::replace(
+                                            $output_type_candidate,
+                                            $receiver_result,
+                                            $codebase,
+                                        );
+                                    }
                                 }
 
                                 $output_type = Type::combineUnionTypes(
@@ -1624,7 +1650,7 @@ abstract class CallAnalyzer
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
         // `self` in the assertions of a method of a trait is the class using the trait, where it appears
-        $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name
+        $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
             ?? $class_storage->name;
 
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);

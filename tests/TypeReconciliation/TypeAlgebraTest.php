@@ -6432,7 +6432,7 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'elseOfAnIfTrueIfFalseArrayAssertionKeepsTheNonArrays' => [
+            'elseOfAnIfTrueIfFalseArrayAssertionIsTheIfFalseType' => [
                 'code' => '<?php
                     /**
                      * @psalm-assert-if-true list<string> $arg
@@ -6445,7 +6445,7 @@ final class TypeAlgebraTest extends TestCase
                     /** @param array<string, string>|list<string>|null $foo */
                     function f($foo): void {
                         if (!is_list_or_map($foo)) {
-                            /** @psalm-check-type-exact $foo = array<string, string>|null */;
+                            /** @psalm-check-type-exact $foo = array<string, string> */;
                         }
                     }',
                 'assertions' => [],

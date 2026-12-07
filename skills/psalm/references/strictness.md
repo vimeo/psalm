@@ -78,6 +78,20 @@ LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVa
 
 `MissingClassConstType` is reported only for PHP 8.3 and later, and Psalter doesn't fix it.
 
+`InvalidAttribute` for `#[\ReturnTypeWillChange]`: the attribute only silences the tentative return type of a native
+method. On an override of a method that is not native, delete the attribute and declare the return type.
+
+```php
+final class B extends A {
+    #[\ReturnTypeWillChange] // InvalidAttribute: A::run() is not native
+    public function run(): int { return 1; }
+}
+final class Items implements Countable {
+    #[\ReturnTypeWillChange] // valid: Countable::count() has a tentative return type
+    public function count() { return 1; }
+}
+```
+
 ## Phase 3 — The rest by hand, sources before users
 
 Fix in this order and rerun the preview between the steps: each step removes issues of the next.
@@ -86,6 +100,9 @@ Fix in this order and rerun the preview between the steps: each step removes iss
    (`MissingTemplateParam`, `TooManyTemplateParams`).
 2. `Possibly*`: `null` and `false` handling, see SKILL.md.
 3. `Mixed*` (level 1): narrow outside data, add templates and shapes; many go once step 1 is done.
+4. `RedundantNullsafeOperator` (level 1): replace the `?->` of a property fetch in `isset()`, `empty()` or the left side
+   of `??` with `->` (`$a?->b ?? 1` becomes `$a->b ?? 1`). Keep it on method calls and on a chain whose offset or
+   property name has side effects: the `?->` is what skips them for a null `$a`.
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 
