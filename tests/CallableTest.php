@@ -5737,6 +5737,40 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableObjectWithASignatureIsWrittenAsPsalmPrintsIt' => [
+                'code' => '<?php
+                    /** @param callable-object(int): string $o */
+                    function takesIntToString(object $o): void {}
+
+                    /** @param callable(int): string|array $c */
+                    function f($c): void {
+                        if (!is_array($c) && !is_string($c)) {
+                            takesIntToString($c);
+                        }
+                    }
+
+                    /** @return mixed */
+                    function get() {
+                        return null;
+                    }
+
+                    /** @var callable-object(int): string */
+                    $a = get();
+                    /** @var callable-object<T>(T): T */
+                    $b = get();
+                    /** @var callable-object&Countable */
+                    $c = get();
+                    /** @var Countable&(callable-object(int): string) */
+                    $d = get();',
+                'assertions' => [
+                    '$a===' => 'callable-object(int):string',
+                    '$b===' => 'callable-object<T>(T):T',
+                    '$c===' => 'Countable&callable-object',
+                    '$d===' => 'Countable&(callable-object(int):string)',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
                 'code' => '<?php
                     /** @param callable(int): string $c */

@@ -361,6 +361,59 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeOfACallableObjectWithASignature' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    final class A {}
+                    interface I {}
+
+                    /** @param callable(A):A|array $c */
+                    function foo($c) {
+                        if (!is_array($c)) {
+                            return $c;
+                        }
+                        return null;
+                    }
+
+                    /** @param I&callable(A):A $c */
+                    function bar($c) {
+                        return $c;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    final class A {}
+                    interface I {}
+
+                    /**
+                     * @param callable(A):A|array $c
+                     *
+                     * @return callable-string|null|object
+                     *
+                     * @psalm-return callable-object(A):A|callable-string|null
+                     */
+                    function foo($c) {
+                        if (!is_array($c)) {
+                            return $c;
+                        }
+                        return null;
+                    }
+
+                    /**
+                     * @param I&callable(A):A $c
+                     *
+                     * @return I&object
+                     *
+                     * @psalm-return I&(callable-object(A):A)
+                     */
+                    function bar($c) {
+                        return $c;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingReturnTypeNamesTheParentOfAnAnonymousClassFromAnotherNamespace' => [
                 'input' => '<?php
                     namespace Bar {

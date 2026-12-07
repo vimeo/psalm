@@ -52,12 +52,46 @@ final class TCallableObject extends TObject
     #[Override]
     public function getId(bool $exact = true): string
     {
-        $id = 'callable-object';
-        if ($this->callable !== null) {
-            $id .= $this->callable->getTemplatesId() . $this->callable->getParamString()
-                . $this->callable->getReturnTypeString();
+        if ($this->callable === null) {
+            return 'callable-object' . $this->getIntersectionTypesId($exact);
         }
-        return $id . $this->getIntersectionTypesId($exact);
+
+        $id = 'callable-object' . $this->callable->getTemplatesId($exact) . $this->callable->getParamString()
+            . $this->callable->getReturnTypeString();
+
+        // parenthesised so that the intersection doesn't read as part of the return type
+        return $this->extra_types ? '(' . $id . ')' . $this->getIntersectionTypesId($exact) : $id;
+    }
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        $intersection_types = $this->getNamespacedIntersectionTypes(
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $use_phpdoc_format,
+        );
+
+        if ($use_phpdoc_format) {
+            return 'object' . $intersection_types;
+        }
+
+        if ($this->callable === null) {
+            return 'callable-object' . $intersection_types;
+        }
+
+        $type_string = 'callable-object'
+            . $this->callable->toNamespacedSignature($namespace, $aliased_classes, $this_class);
+
+        return $intersection_types ? '(' . $type_string . ')' . $intersection_types : $type_string;
     }
 
     /**

@@ -447,7 +447,7 @@ final class TypeParser
             }
 
             // the templates of the callable are in scope in its return type
-            if ($parse_tree->children[0] instanceof CallableTree && $parse_tree->children[0]->templates !== null) {
+            if ($parse_tree->children[0] instanceof CallableTree) {
                 return self::getTypeFromCallableTree(
                     $parse_tree->children[0],
                     $codebase,
@@ -2806,7 +2806,7 @@ final class TypeParser
         array $type_aliases,
         bool $from_docblock,
         ?ParseTree $return_tree = null,
-    ): TCallable|TClosure {
+    ): TCallable|TClosure|TCallableObject {
         // the purity is the enclosing scope's: `Closure[P]<P>(P): P` is pure as the purity template P
         [$n, $purity] = self::getCallablePurity(
             $parse_tree->value,
@@ -2983,13 +2983,12 @@ final class TypeParser
             ? new TClosure($params, $return_type, $purity, [], [], $from_docblock)
             : new TCallable($params, $return_type, $purity, $from_docblock);
 
-        if ($templates === []) {
-            return $callable;
+        if ($templates !== []) {
+            $callable = $callable->setTemplates($templates);
+            $callable = CallableTemplates::distinct($codebase, $callable, $callable, true);
         }
 
-        $callable = $callable->setTemplates($templates);
-
-        return CallableTemplates::distinct($codebase, $callable, $callable, true);
+        return $n === 'callable-object' ? new TCallableObject($from_docblock, $callable) : $callable;
     }
 
     /**
@@ -3489,6 +3488,7 @@ final class TypeParser
     ): array {
         $keyed_intersection_types = [];
         $callable_intersection = null;
+        $callable_object = null;
         $any_object_type_found = $any_array_found = false;
 
         foreach ($intersection_types as $intersection_type) {
@@ -3535,6 +3535,20 @@ final class TypeParser
                 continue;
             }
 
+            // `callable-object(int): void` is `object&callable(int): void`
+            if ($intersection_type instanceof TCallableObject) {
+                foreach ($intersection_type->extra_types as $extra_type) {
+                    $keyed_intersection_types[self::extractIntersectionKey($extra_type)] = $extra_type;
+                }
+
+                if ($intersection_type->callable === null) {
+                    $callable_object = new TCallableObject($intersection_type->from_docblock);
+                    continue;
+                }
+
+                $intersection_type = $intersection_type->callable;
+            }
+
             if ($intersection_type instanceof TCallable) {
                 if ($callable_intersection !== null) {
                     throw new TypeParseTreeException(
@@ -3552,12 +3566,11 @@ final class TypeParser
         }
 
         if ($callable_intersection !== null) {
-            $callable_object_type = new TCallableObject(
-                $callable_intersection->from_docblock,
-                $callable_intersection,
-            );
+            $callable_object = new TCallableObject($callable_intersection->from_docblock, $callable_intersection);
+        }
 
-            $keyed_intersection_types[self::extractIntersectionKey($callable_object_type)] = $callable_object_type;
+        if ($callable_object !== null) {
+            $keyed_intersection_types[self::extractIntersectionKey($callable_object)] = $callable_object;
         }
 
         if ($any_object_type_found && $any_array_found) {

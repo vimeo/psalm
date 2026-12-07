@@ -29,7 +29,8 @@ trait HasIntersectionTrait
     public array $extra_types = [];
 
     /**
-     * A template param is parenthesised so that `(T as A)&B` doesn't read as `T as A&B`
+     * A template param is parenthesised so that `(T as A)&B` doesn't read as `T as A&B`, and a callable-object
+     * with a signature so that the next type doesn't read as part of its return type
      */
     protected function getIntersectionTypesId(bool $exact): string
     {
@@ -40,10 +41,11 @@ trait HasIntersectionTrait
         return '&' . implode(
             '&',
             array_map(
-                static fn(Atomic $extra_type): string => $exact
+                static fn(Atomic $extra_type): string => ($exact
                     && $extra_type instanceof TTemplateParam
-                    && !$extra_type->extra_types
-                        ? '(' . $extra_type->getId() . ')'
+                    && !$extra_type->extra_types)
+                    || ($extra_type instanceof TCallableObject && $extra_type->callable !== null)
+                        ? '(' . $extra_type->getId($exact) . ')'
                         : $extra_type->getId($exact),
                 $this->extra_types,
             ),
@@ -99,8 +101,10 @@ trait HasIntersectionTrait
                 $use_phpdoc_format,
             );
 
-            // in phpdoc format, a template param is written as its bound, which can be a union
+            // in phpdoc format, a template param is written as its bound, which can be a union;
+            // a callable-object with a signature is parenthesised as in getIntersectionTypesId()
             $type_strings[] = TypeTokenizer::hasTopLevelOperator($type_string, '|')
+                || (!$use_phpdoc_format && $extra_type instanceof TCallableObject && $extra_type->callable !== null)
                 ? '(' . $type_string . ')'
                 : $type_string;
         }
