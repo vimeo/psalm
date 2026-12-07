@@ -60,6 +60,7 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strrpos;
 use function substr;
 
@@ -594,6 +595,10 @@ final class LoopAnalyzer
 
                 $continue_context->clauses = $pre_loop_context->clauses;
                 $continue_context->byref_constraints = $pre_loop_context->byref_constraints;
+
+                if ($loop_scope->iterations_are_closure_calls) {
+                    self::startNextClosureCall($loop_scope, $continue_context, $pre_loop_context);
+                }
 
                 $vars_at_iteration_start = self::copyWithoutReferences($continue_context->vars_in_scope);
                 $pass_start_types = $vars_at_iteration_start;
@@ -1265,7 +1270,13 @@ final class LoopAnalyzer
         }
 
         $loop_scope = new LoopScope($for_context, $context);
-        $loop_scope->iterations_are_closure_calls = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE) === true;
+        /** @var array<string, true>|null $closure_by_ref_var_ids */
+        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
+
+        if ($closure_by_ref_var_ids !== null) {
+            $loop_scope->iterations_are_closure_calls = true;
+            $loop_scope->closure_by_ref_var_ids = $closure_by_ref_var_ids;
+        }
         // what the conditions assign runs before every run of the statements
         $loop_scope->body_start = $pre_conditions && !$while_true ? $pre_conditions[0]->getStartFilePos() : null;
 
@@ -2196,6 +2207,28 @@ final class LoopAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * A call of the closure starts with what the closure was created with in its params, locals, `$this` and by-value
+     * uses: only what it captures by reference carries over from the previous call
+     */
+    private static function startNextClosureCall(
+        LoopScope $loop_scope,
+        Context $continue_context,
+        Context $pre_loop_context,
+    ): void {
+        foreach ($continue_context->vars_in_scope + $continue_context->vars_possibly_in_scope as $var_id => $_) {
+            if (isset($loop_scope->closure_by_ref_var_ids[substr($var_id, 0, strcspn($var_id, '[-'))])) {
+                continue;
+            }
+
+            if (isset($pre_loop_context->vars_in_scope[$var_id])) {
+                $continue_context->vars_in_scope[$var_id] = $pre_loop_context->vars_in_scope[$var_id];
+            } elseif (!isset($pre_loop_context->vars_possibly_in_scope[$var_id])) {
+                $continue_context->remove($var_id);
+            }
+        }
     }
 
     /**
