@@ -7,6 +7,7 @@ namespace Psalm\Tests\EndToEnd;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 use function copy;
+use function file_put_contents;
 
 use const PHP_BINARY;
 
@@ -51,6 +52,36 @@ final class PsalmTaintAnalysisEndToEndTest extends PsalmEndToEndTestCase
 
         $result = $this->runPartialTaintAnalysis(['src/Use.php', 'src/Child.php']);
         $this->assertStringContainsString('TaintedHtml', $result);
+    }
+
+    public function testPartialTaintAnalysisReportsOutputInAClassWithAPromotedPropertyHook(): void
+    {
+        file_put_contents(self::$tmpDir . '/psalm.xml', <<<'XML'
+            <psalm phpVersion="8.4" findUnusedCode="false">
+                <projectFiles><directory name="src" /></projectFiles>
+            </psalm>
+            XML);
+        file_put_contents(self::$tmpDir . '/src/Reporter.php', <<<'PHP'
+            <?php
+            final class Reporter
+            {
+                public function __construct(public string $title { set => $value; }) {}
+
+                /** @psalm-cli-only */
+                public static function run(): void
+                {
+                    self::show();
+                }
+
+                private static function show(): void
+                {
+                    echo (string) $_GET['title'];
+                }
+            }
+            PHP);
+
+        $output = $this->runPartialTaintAnalysis(['src/Reporter.php']);
+        $this->assertStringContainsString('TaintedHtml', $output);
     }
 
     public function testTaintingWithoutInit(): void
