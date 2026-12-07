@@ -22,6 +22,7 @@ use Psalm\Internal\Codebase\MutationLevelResolver;
  *     external: array<string, string>,
  *     declarations: string,
  *     storage_hash?: string,
+ *     file_analysis_fingerprints?: array<string, array<string, string>>,
  *     issue_handlers?: IssueHandlerUses,
  *     file_issue_handlers?: array<string, IssueHandlerUses>,
  * }

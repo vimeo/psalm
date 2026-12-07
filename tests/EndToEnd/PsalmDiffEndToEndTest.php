@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use function array_column;
 use function assert;
+use function extension_loaded;
 use function fclose;
 use function file_get_contents;
 use function file_put_contents;
@@ -104,6 +105,107 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         file_put_contents($plugin, "\n// Updated plugin\n", FILE_APPEND);
         $this->assertSame($full, $this->runDiffProfile(true, 2));
         $this->assertSame($full, $this->runDiffProfile(true, 0));
+    }
+
+    public function testDiffInvalidatesFilesWhenPluginFingerprintsChange(): void
+    {
+        $this->configureProject('<plugins><pluginClass class="Acme\SampleProject\DiffTestPlugin"/></plugins>');
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', '<?php class FingerprintTarget {}');
+        file_put_contents(
+            self::$tmpDir . '/src/Dependent.php',
+            '<?php function dependent(FingerprintTarget $value): FingerprintTarget { return $value; }',
+        );
+        file_put_contents(self::$tmpDir . '/src/DiffTestPlugin.php', <<<'PLUGIN'
+            <?php
+
+            namespace Acme\SampleProject;
+
+            use Psalm\CodeLocation;
+            use Psalm\Issue\ForbiddenCode;
+            use Psalm\IssueBuffer;
+            use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+            use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+            use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+            use Psalm\Plugin\PluginEntryPointInterface;
+            use Psalm\Plugin\RegistrationInterface;
+            use RuntimeException;
+            use SimpleXMLElement;
+
+            final class DiffTestPlugin implements PluginEntryPointInterface,
+                AfterCodebasePopulatedInterface, AfterFileAnalysisInterface
+            {
+                public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
+                {
+                    $registration->registerHooksFromClass(self::class);
+                }
+
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+                {
+                    $file = __DIR__ . '/FileWithErrors.php';
+                    $value = getenv('PSALM_PARITY_TEST_STATE');
+                    $event->registerFileAnalysisFingerprints(self::class, $value === false ? [] : [$file => $value]);
+                    $event->registerFileAnalysisFingerprints(self::class . ':constant', [$file => 'fixed']);
+                }
+
+                public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void
+                {
+                    $source = $event->getStatementsSource();
+                    $value = getenv('PSALM_PARITY_TEST_STATE');
+                    if ($value === false || basename($source->getFilePath()) !== 'FileWithErrors.php') {
+                        return;
+                    }
+                    if ($value === 'fail') {
+                        throw new RuntimeException('Test worker failure');
+                    }
+
+                    IssueBuffer::maybeAdd(new ForbiddenCode(
+                        'External rule: ' . $value,
+                        new CodeLocation($source, $event->getStmts()[0]),
+                    ));
+                }
+            }
+            PLUGIN);
+
+        $initial = $this->runDiffProfile(true, 3);
+        $this->assertSame($initial, $this->runDiffProfile(true, 0));
+
+        $first = ['PSALM_PARITY_TEST_STATE' => 'first'];
+        $added = $this->runDiffProfile(true, 2, $first);
+        $this->assertStringContainsString('External rule: first', $added);
+        $this->assertSame($added, $this->runDiffProfile(true, 0, $first));
+
+        $second = ['PSALM_PARITY_TEST_STATE' => 'second'];
+        $changed = $this->runDiffProfile(true, 2, $second);
+        $this->assertStringContainsString('External rule: second', $changed);
+        $this->assertStringNotContainsString('External rule: first', $changed);
+        $this->assertSame($changed, $this->runDiffProfile(true, 0, $second));
+
+        $this->assertSame($initial, $this->runDiffProfile(true, 2));
+        $this->assertSame($initial, $this->runDiffProfile(true, 0));
+        $this->assertSame($changed, $this->runDiffProfile(false, 3, $second));
+
+        if (extension_loaded('pcntl')) {
+            file_put_contents(
+                self::$tmpDir . '/src/OtherDependent.php',
+                '<?php function otherDependent(FingerprintTarget $v): FingerprintTarget { return $v; }',
+            );
+            $this->runDiffProfile(true, 4);
+            $failed = self::newProcess([
+                PHP_BINARY,
+                $this->psalm,
+                '--diff',
+                '--no-progress',
+                '--threads=2',
+                '--scan-threads=1',
+                '--output-format=json',
+            ], self::$tmpDir, self::agentEnvVarsToUnset() + ['PSALM_PARITY_TEST_STATE' => 'fail']);
+            $this->assertNotContains($failed->run(), [0, 2]);
+            $this->assertStringContainsString('Test worker failure', $failed->getErrorOutput());
+
+            $this->assertSame($initial, $this->runDiffProfile(true, 4));
+            $this->assertSame($initial, $this->runDiffProfile(true, 0));
+        }
     }
 
     public function testDiffPreservesUnusedIssueHandlerDiagnostics(): void
