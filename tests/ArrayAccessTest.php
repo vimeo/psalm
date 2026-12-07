@@ -3114,6 +3114,36 @@ final class ArrayAccessTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'offsetWithARangeKeyPartlyOutsideTheKeysOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    /** @return array{0: int, ...<int<0, 5>, mixed>} */
+                    function getData(): array {
+                        return [1];
+                    }
+
+                    $data = getData();
+                    $i = rand(3, 10);
+                    $value = $data[$i];',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyInvalidArrayOffset'],
+            ],
+            'offsetWithSeveralLiteralKeysIsTheValueOfEachKey' => [
+                'code' => '<?php
+                    /** @return array{status: "spam", ...<string, int>} */
+                    function getData(): array {
+                        return ["status" => "spam"];
+                    }
+
+                    $data = getData();
+                    $listedFirst = $data[rand(0, 1) ? "status" : "x"];
+                    $listedLast = $data[rand(0, 1) ? "x" : "status"];',
+                'assertions' => [
+                    '$listedFirst===' => "'spam'|int",
+                    '$listedLast===' => "'spam'|int",
+                ],
+            ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $o */

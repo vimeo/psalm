@@ -2176,6 +2176,7 @@ class Reconciler
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
+                            $reads_fallback = false;
 
                             foreach ($lookup_keys as $lookup_key) {
                                 $key_parts_key = $lookup_key;
@@ -2194,7 +2195,8 @@ class Reconciler
                                     continue;
                                 } else {
                                     // a key the shape doesn't list holds what its unlisted keys hold
-                                    $value_type = $existing_key_type_part->fallback_params[1]->setDifferent(true);
+                                    $value_type = $existing_key_type_part->fallback_params[1];
+                                    $reads_fallback = true;
                                 }
 
                                 $new_base_type_candidate = Type::combineUnionTypes(
@@ -2204,12 +2206,16 @@ class Reconciler
                                 );
                             }
 
+                            if ($reads_fallback) {
+                                $new_base_type_candidate = $new_base_type_candidate?->setDifferent(true);
+                            }
+
                             if ($new_base_type_candidate === null) {
                                 if (count($lookup_keys) === 1) {
                                     return null;
                                 }
 
-                                // none of the keys is listed: what the shape holds, as for a key of no known value
+                                // none of the keys is in this sealed shape: what it holds, as for an unknown key
                                 $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
                             }
                         }
