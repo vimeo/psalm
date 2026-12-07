@@ -2583,6 +2583,47 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'untypedClosureParamInATraitTakesTheClassTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    trait Enumerates {
+                        /**
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return static
+                         */
+                        public function reject(callable $callback) {
+                            return $this->filter(function ($value, $key) use ($callback) {
+                                return !$callback($value, $key);
+                            });
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @use Enumerates<TKey, TValue> */
+                        use Enumerates;
+
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @param callable(TValue, TKey): bool $callback
+                         * @return static
+                         */
+                        public function filter(callable $callback) {
+                            return new static(array_filter($this->items, $callback, ARRAY_FILTER_USE_BOTH));
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'untypedClosureParamOfAStaticCallTakesTheTemplateOfTheCaller' => [
                 'code' => '<?php
                     final class Arr {

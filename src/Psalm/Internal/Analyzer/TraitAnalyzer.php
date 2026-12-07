@@ -20,8 +20,12 @@ use function assert;
  */
 final class TraitAnalyzer extends ClassLikeAnalyzer
 {
+    /** @var array<string, array<string, Union>>|null */
+    private ?array $template_type_map;
+
     /**
      * @param ?string $parent_fq_class_name the parent of the class using the trait, which `parent` stands for in it
+     * @param ?string $using_fq_class_name the class using the trait, whose templates are in scope in it
      * @psalm-mutation-free
      */
     public function __construct(
@@ -30,6 +34,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         string $fq_class_name,
         private readonly Aliases $aliases,
         ?string $parent_fq_class_name = null,
+        ?string $using_fq_class_name = null,
     ) {
         $this->parent_fq_class_name = $parent_fq_class_name;
         $this->source = $source;
@@ -40,6 +45,26 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         $this->fq_class_name = $fq_class_name;
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        $this->template_type_map = $this->storage->template_types;
+
+        if ($using_fq_class_name !== null) {
+            $using_storage = $codebase->classlike_storage_provider->get($using_fq_class_name);
+
+            foreach ($using_storage->template_types ?? [] as $param_name => $type_map) {
+                $this->template_type_map[$param_name] = ($this->template_type_map[$param_name] ?? []) + $type_map;
+            }
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     * @return array<string, array<string, Union>>|null
+     */
+    #[Override]
+    public function getTemplateTypeMap(): ?array
+    {
+        return $this->template_type_map;
     }
 
     /** @psalm-mutation-free */
