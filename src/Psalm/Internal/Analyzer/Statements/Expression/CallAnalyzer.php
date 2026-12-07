@@ -2478,9 +2478,7 @@ abstract class CallAnalyzer
                 $lower_bound = TypeTemplateLowerBounds::resolveFor($codebase, $lower_bound, $function_id);
                 $type = TypeTemplateLowerBounds::infer(
                     $statements_analyzer,
-                    $lower_bound->hasTemplate()
-                        ? TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase)
-                        : $lower_bound,
+                    TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase),
                     $template_result->lower_bounds[$template_name][$defining_id] ?? [],
                     [],
                     false,

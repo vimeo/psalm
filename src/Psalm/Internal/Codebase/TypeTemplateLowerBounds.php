@@ -477,9 +477,7 @@ final class TypeTemplateLowerBounds
                 $joined->lower_bounds[$template_name][$defining_id] = [new TemplateBound(self::join(
                     $codebase,
                     TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase),
-                    $lower_bound->hasTemplate()
-                        ? TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase)
-                        : $lower_bound,
+                    TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase),
                 ))];
             }
         }

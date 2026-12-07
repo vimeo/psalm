@@ -2204,6 +2204,27 @@ final class TemplateLowerBoundTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'nestedClassTemplateInLowerBoundIsTheReceiversArgument' => [
+                'code' => '<?php
+                    /** @template E */
+                    final class Box {
+                        /** @param E $v */
+                        public function __construct(private mixed $v) {}
+                        /**
+                         * @template U super list<E>
+                         * @return U
+                         */
+                        public function values(): mixed { return [$this->v]; }
+                        /**
+                         * @param Box<string> $other
+                         * @return E
+                         */
+                        public function take(Box $other): mixed { return $other->values()[0]; }
+                    }',
+                'error_message' => 'The inferred type \'string\' does not match the declared return type \'E:Box as mixed\' for Box::take',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'methodCallbackBelowLowerBound' => [
                 'code' => self::ANIMALS . '
                     final class Each {
