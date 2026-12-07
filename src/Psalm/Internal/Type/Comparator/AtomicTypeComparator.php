@@ -1050,10 +1050,12 @@ final class AtomicTypeComparator
 
         if ($container_type_part instanceof TCallable &&
             (
-                ($input_type_part instanceof TLiteralString && !LowerBoundProof::isRunning())
+                // a string or an array naming a method is checked as a callable only when it is called, not in a proof
+                (!LowerBoundProof::isRunning()
+                    && ($input_type_part instanceof TLiteralString
+                        || $input_type_part instanceof TArray
+                        || $input_type_part instanceof TKeyedArray))
                 || $input_type_part instanceof TCallableString
-                || $input_type_part instanceof TArray
-                || $input_type_part instanceof TKeyedArray
                 || (
                     $input_type_part instanceof TNamedObject &&
                     CallableTypeComparator::getInvokeMember($codebase, $input_type_part) !== null
@@ -1071,8 +1073,9 @@ final class AtomicTypeComparator
         if ($container_type_part instanceof TObject
             && $input_type_part instanceof TNamedObject
         ) {
+            // a `stdClass` may have any property, which a proof does not assume
             if ($container_type_part instanceof TObjectWithProperties
-                && $input_type_part->value !== 'stdClass'
+                && ($input_type_part->value !== 'stdClass' || LowerBoundProof::isRunning())
             ) {
                 return KeyedArrayComparator::isContainedByObjectWithProperties(
                     $codebase,

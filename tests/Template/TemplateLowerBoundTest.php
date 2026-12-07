@@ -1359,6 +1359,21 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'byReferenceCallableIsNoProof' => [
+                'code' => '<?php
+                    /**
+                     * @template T super Closure(int):void
+                     * @param T $x
+                     * @return T
+                     */
+                    function keep(mixed $x): mixed { return $x; }
+                    $f = keep(static function (int &$i): void {});',
+                'assertions' => [
+                    '$f===' => 'Closure[impure](int):void|Closure[pure](int &$_):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // the lower bound is in what the call gives a by-reference argument and a closure's parameters
             'paramOutJoinsLowerBound' => [
                 'code' => self::ANIMALS . '
@@ -2025,6 +2040,36 @@ final class TemplateLowerBoundTest extends TestCase
                         public function take(Box $other): mixed { return $other->values()[0]; }
                     }',
                 'error_message' => 'The inferred type \'string\' does not match the declared return type \'E:Box as mixed\' for Box::take',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            // a proof takes no coercion: a callable array or a `stdClass` is not within a lower bound it is checked as
+            'callableArrayIsNoProof' => [
+                'code' => '<?php
+                    final class C { private function hidden(): void {} }
+                    /**
+                     * @template T super callable():void
+                     * @param T $x
+                     * @return T
+                     */
+                    function keep(mixed $x): mixed { return $x; }
+                    function runIt(callable $f): void { $f(); }
+                    runIt(keep([new C(), "hidden"]));',
+                'error_message' => 'Argument 1 of runIt expects a public static callable',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stdClassIsNoProof' => [
+                'code' => '<?php
+                    /**
+                     * @template T super object{n:int}
+                     * @param T $x
+                     * @return T
+                     */
+                    function keep(mixed $x): mixed { return $x; }
+                    function takeInt(int $n): void {}
+                    takeInt(keep(new stdClass())->n);',
+                'error_message' => 'MixedArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
