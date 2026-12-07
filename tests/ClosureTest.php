@@ -129,6 +129,66 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function created(?Bag $x): void {
+                        $has = $x !== null;
+                        $reader = function () use (&$x): void {
+                            echo $x !== null ? 1 : 0;
+                        };
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }
+
+                    function called(?Bag $x): void {
+                        $has = $x !== null;
+                        $reader = function () use (&$x): void {
+                            echo $x !== null ? 1 : 0;
+                        };
+                        $reader();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
+            'byRefClosureParamReassignedInTheBodyHasItsDeclaredTypeOnEveryCall' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): int {
+                        $count = 0;
+                        $c = function (int $x) use (&$count): void {
+                            takesInt($x);
+                            $x = "done";
+                            echo $x;
+                            $count++;
+                        };
+                        $c(1);
+                        return $count;
+                    }',
+            ],
+            'byRefClosureCapturedVariableDoesNotGetWhatAPreviousCallLeftInAParam' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    $o = 0;
+                    $c = function (int $x) use (&$o): void {
+                        takesInt($o);
+                        $o = $x;
+                        $x = "s";
+                    };
+                    $c(1);',
+                'assertions' => [
+                    '$o' => 'int',
+                ],
+            ],
             'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
                 'code' => '<?php
                     interface Item {}
@@ -806,6 +866,32 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCapturedDocblockBoolOfAShapeIsNotItsCaptureTimeLiteral' => [
+                'code' => '<?php
+                    /** @param array{a: false} $flags */
+                    function f(array $flags): void {
+                        $callback = function () use (&$flags): void {
+                            if ($flags["a"]) {
+                                echo "set";
+                            }
+                        };
+                        $flags["a"] = true;
+                        $callback();
+                    }',
+            ],
+            'byRefCapturedDocblockFalseOfAGenericArrayIsNotItsCaptureTimeLiteral' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function f(array $env): void {
+                        $callback = function () use (&$env): void {
+                            if (($env["k"] ?? null) === true) {
+                                echo "set";
+                            }
+                        };
+                        $env["k"] = true;
+                        $callback();
+                    }',
+            ],
             'byRefCapturedArrayShapeKeepsItsLiteralsInTheEnclosingScope' => [
                 'code' => '<?php
                     $state = ["k" => "idle"];
@@ -845,6 +931,105 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$total===' => '0',
                 ],
+            ],
+            'calledClosureKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureKeepsTheTrueAndFalseOfADeclaredShapeItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array{a: false, b: true, c: string} $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["c"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array{a: false, b: true, c: string} */
+                    }',
+            ],
+            'calledClosureWidensTheFalseOfAnArrayLiteralItWritesAnElementOf' => [
+                'code' => '<?php
+                    $env = ["a" => false];
+                    $f = static function () use (&$env): void {
+                        $env["b"] = "x";
+                    };
+                    $env["a"] = true;
+                    $f();
+                    /** @psalm-check-type $env = array{a: bool, b: string}|array{a: true, b?: string} */',
+            ],
+            'calledClosureKeepsTheStringLiteralsOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, "a"|"b"> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "a";
+                        };
+                        $f();
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, "a"|"b"> */
+                    }',
+            ],
+            'calledClosureKeepsTheFalseOfADeclaredUnionItWritesOnSomePaths' => [
+                'code' => '<?php
+                    /** @param false|string $x */
+                    function run($x): void {
+                        $f = static function () use (&$x): void {
+                            if (rand(0, 1)) {
+                                $x = "y";
+                            }
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $x = false|string */
+                    }',
+            ],
+            'closurePassedAsACallableKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function (int $i) use (&$env): void {
+                            $env["k"] = (string) $i;
+                        };
+                        array_map($f, [1, 2]);
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureWidensItsWritesWhenAnotherByRefCaptureWasAssignedSinceItWasCreated' => [
+                'code' => '<?php
+                    /** @param array<string, "a"|"b"> $env */
+                    function run(array $env, string $source): void {
+                        $value = "a";
+                        $f = static function () use (&$env, &$value): void {
+                            $env["k"] = $value;
+                        };
+                        $value = $source;
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, string> */
+                    }',
+            ],
+            'calledClosureWidensItsWritesWhenAPropertyOfACaptureWasNarrowedWhereItWasCreated' => [
+                'code' => '<?php
+                    final class State {
+                        public int $code = 0;
+                    }
+
+                    function run(State $state): void {
+                        $out = 0;
+                        if ($state->code === 5) {
+                            $f = static function () use (&$state, &$out): void {
+                                $out = $state->code;
+                            };
+                            $state->code = 7;
+                            $f();
+                            /** @psalm-check-type-exact $out = int */
+                        }
+                    }',
             ],
             'closureByRefWriteInABranchBeforeAReturnIsKept' => [
                 'code' => '<?php
@@ -3607,6 +3792,246 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { nullify($x); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $g = function () use (&$x): void { $x = null; }; $g(); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureUnsettingAnElementOfAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $y */
+                    function f(array $y): void {
+                        $has = isset($y["a"]);
+                        $f = function () use (&$y): void { unset($y["a"]); };
+                        $f();
+                        if ($has) {
+                            echo $y["a"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAByRefCaptureThroughAReferenceDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $y = &$x; $y = null; };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCatchingIntoAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(Bag|Exception $x): void {
+                        $has = $x instanceof Bag;
+                        $f = function () use (&$x): void { try { throw new RuntimeException(); } catch (Exception $x) {} };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureExtractingIntoAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { extract(["x" => null]); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAVariableVariableDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; $$n = null; };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAVariableVariableThroughAByRefArgumentDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; nullify($$n); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureUnsettingAnElementOfAVariableVariableDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; unset($$n["a"]); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefClosureReportsAnIssueOfItsParamOnceWithItsDeclaredType' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function ($x) use (&$o): void {
+                            takesInt($x);
+                            $x = 5;
+                            $o++;
+                        };
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt cannot be mixed, expecting int',
+                'error_levels' => ['MissingClosureParamType'],
+            ],
+            'byRefClosureStillReportsWhatAPreviousCallLeftInTheCapturedVariable' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            takesInt($o);
+                            $o = "a";
+                        };
+                        $c();
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt expects int, but \'a\'|int provided',
+            ],
+            'byRefClosureReportsWhatAPreviousCallLeftInTheCapturedVariableWhenItIsRead' => [
+                'code' => '<?php
+                    function g(): void {
+                        $o = [];
+                        $c = function (string $k) use (&$o): void {
+                            echo $o[$k];
+                            $o = "x";
+                        };
+                        $c("a");
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+                'error_levels' => ['EmptyArrayAccess'],
+            ],
+            'byRefClosureLocalIsNotDefinedByAPreviousCall' => [
+                'code' => '<?php
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            echo $y;
+                            $y = 1;
+                            $o++;
+                        };
+                        $c();
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+            ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php
                     /**

@@ -170,6 +170,8 @@ class DOMNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function appendChild(DOMNode $node) {}
 
@@ -207,6 +209,8 @@ class DOMNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function insertBefore(DOMNode $node, ?DOMNode $child = null) {}
 
@@ -236,6 +240,8 @@ class DOMNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($child) -> return
+     * @psalm-taint-specialize
      */
     public function replaceChild(DOMNode $node, DOMNode $child) {}
 }
@@ -402,18 +408,24 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMCdataSection|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createCDATASection(string $data) {}
 
     /**
      * @return DOMComment|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createComment(string $data) {}
 
     /**
      * @throws DOMException
      * @php-from 8.1
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createComment(string $data): DOMComment {}
 
@@ -432,12 +444,16 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMElement|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($value) -> return
+     * @psalm-taint-specialize
      */
     public function createElement(string $localName, string $value = '') {}
 
     /**
      * @return DOMElement|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($value) -> return
+     * @psalm-taint-specialize
      */
     public function createElementNS(?string $namespace, string $qualifiedName, string $value = '') {}
 
@@ -450,18 +466,24 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMProcessingInstruction|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createProcessingInstruction(string $target, string $data = '') {}
 
     /**
      * @return DOMText|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createTextNode(string $data) {}
 
     /**
      * @throws DOMException
      * @php-from 8.1
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
      */
     public function createTextNode(string $data): DOMText {}
 
@@ -490,6 +512,8 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function importNode(DOMNode $node, bool $deep = false) {}
 
@@ -505,6 +529,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function load(string $filename, int $options = 0) {}
 
     /**
+     * @param non-empty-string $source
      * @return bool
      * @psalm-ignore-falsable-return
      */
@@ -520,7 +545,10 @@ class DOMDocument extends DOMNode implements DOMParentNode
      */
     public function save(string $filename, int $options = 0) {}
 
-    /** @return bool */
+    /**
+     * @param non-empty-string $source
+     * @return bool
+     */
     public function loadHTML(string $source, int $options = 0) {}
 
     /**
@@ -537,6 +565,8 @@ class DOMDocument extends DOMNode implements DOMParentNode
      * @return string|false
      * @psalm-ignore-falsable-return
      * @psalm-capabilities read-props
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function saveHTML(?DOMNode $node = null) {}
 
@@ -550,6 +580,8 @@ class DOMDocument extends DOMNode implements DOMParentNode
      * @return string|false
      * @psalm-ignore-falsable-return
      * @psalm-capabilities read-props
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function saveXML(?DOMNode $node = null, int $options = 0) {}
 
@@ -572,6 +604,8 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return DOMNode|false
      * @psalm-ignore-falsable-return
+     * @psalm-flow ($node) -> return
+     * @psalm-taint-specialize
      */
     public function adoptNode(DOMNode $node) {}
 
@@ -1051,6 +1085,10 @@ class DOMXPath
     public DOMDocument $document;
     public bool $registerNodeNamespaces;
 
+    /**
+     * @psalm-flow ($document) -> return
+     * @psalm-taint-specialize
+     */
     public function __construct(DOMDocument $document, bool $registerNodeNS = true) {}
 
     /**
@@ -1334,6 +1372,10 @@ namespace Dom {
 
         public static function createFromFile(string $path, int $options = 0, ?string $overrideEncoding = null): HTMLDocument {}
 
+        /**
+         * @psalm-flow ($source) -> return
+         * @psalm-taint-specialize
+         */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): HTMLDocument {}
     }
 
@@ -1350,6 +1392,10 @@ namespace Dom {
 
         public static function createFromFile(string $path, int $options = 0, ?string $overrideEncoding = null): XMLDocument {}
 
+        /**
+         * @psalm-flow ($source) -> return
+         * @psalm-taint-specialize
+         */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): XMLDocument {}
     }
 
@@ -1378,6 +1424,10 @@ namespace Dom {
         public Document $document;
         public bool $registerNodeNamespaces;
 
+        /**
+         * @psalm-flow ($document) -> return
+         * @psalm-taint-specialize
+         */
         public function __construct(Document $document, bool $registerNodeNS = true) {}
 
         /** @psalm-taint-sink xpath $expression */

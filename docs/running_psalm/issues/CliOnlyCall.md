@@ -97,6 +97,40 @@ requireCli();
 import(); // no issue
 ```
 
+A method marked `@psalm-cli-only`, or one of a class marked so, that overrides or implements a method that isn't has to
+start with a check that it runs from the command line: a call of that one may run it outside of it.
+
+```php
+<?php
+
+interface Command
+{
+    public function run(): void;
+}
+
+final class ImportCommand implements Command
+{
+    /**
+     * @psalm-cli-only
+     */
+    public function run(): void {} // CliOnlyCall: mark Command::run() @psalm-cli-only too
+}
+
+final class ExportCommand implements Command
+{
+    /**
+     * @psalm-cli-only
+     */
+    public function run(): void
+    {
+        if (PHP_SAPI !== 'cli') {
+            throw new LogicException('Run it from the command line');
+        }
+        // no issue
+    }
+}
+```
+
 Code that holds an instance of a class with
 [`@psalm-cli-only-instances`](../../security_analysis/index.md#classes-only-instantiated-from-the-command-line)
 already runs from the command line: calling a method that isn't static of such a class, or a function-like whose

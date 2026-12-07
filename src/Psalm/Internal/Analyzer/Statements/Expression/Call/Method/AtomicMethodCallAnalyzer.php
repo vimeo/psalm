@@ -32,6 +32,7 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -274,6 +275,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt,
             );
 
+            // the name may be that of no method of the class
+            $result->magic_call_classes[$fq_class_name . '::{unknown}'] = $fq_class_name;
+
             $result->return_type = Type::getMixed();
             return;
         }
@@ -301,9 +305,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $context->insideUse(),
         );
 
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($source, $stmt->name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
+
         $fake_method_exists = false;
         // the class whose @mixin the method is found through, as the call goes through its __call()
         $mixin_user_class = null;
+        $mixin_user_type_params = null;
         $mixin_method_id = null;
         // the mixin whose `@method` is called
         $pseudo_method_mixin = null;
@@ -368,6 +383,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($mixin !== null) {
                     if ($mixin_method_exists || $class_storage->is_interface) {
                         $mixin_user_class = $fq_class_name;
+                        $mixin_user_type_params = $lhs_type_part instanceof TGenericObject
+                            ? $lhs_type_part->type_params
+                            : null;
                         $return_type_provider_asked = false;
                         ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                         $fq_class_name = $class_storage->name;
@@ -536,21 +554,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        $name_location = new CodeLocation($source, $stmt->name);
+
         MethodAnalyzer::checkMethodAvailability(
             $codebase,
             $method_id,
-            new CodeLocation($source, $stmt->name),
+            $name_location,
             $statements_analyzer->getSuppressedIssues(),
             false,
             $context,
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
             $stmt,
             $stmt->name,
+            $name_location,
             $args,
             $codebase,
             $context,
@@ -566,9 +585,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $method_id,
                 [...$intersection_siblings, ...array_values($intersection_types)],
             ),
+            $mixin_user_type_params,
         );
-
-        $statements_analyzer->node_data = $old_node_data;
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
@@ -576,13 +594,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if (!$in_call_map) {
             if ($result->check_visibility) {
-                $name_code_location = new CodeLocation($statements_analyzer, $stmt->name);
-
                 MethodVisibilityAnalyzer::analyze(
                     $method_id,
                     $context,
                     $statements_analyzer->getSource(),
-                    $name_code_location,
+                    $name_location,
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }

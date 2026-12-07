@@ -570,8 +570,10 @@ variables wouldn't see the new taints, so Psalm forbids changing the object afte
 
 - its properties are treated as readonly and cannot be reassigned outside the constructor (except on a fresh `clone`);
 - its methods cannot mutate `$this`;
-- its methods cannot write other objects, static properties, or global variables either, since another instance could
-  read that data back.
+- its methods cannot write other objects, static properties, or global variables either, except for caches: they may
+  call function-likes declaring [`write-caches`](../annotating_code/purity_model.md#caches), or declare it themselves
+  (their own properties stay readonly). Taints written to a cache, in global state or in another object, still reach
+  whatever reads them back, through any instance.
 
 To update a specialized object, return a modified copy as `withName()` does above. Subclasses inherit specialization and
 must also carry the annotation, or Psalm reports
@@ -647,8 +649,31 @@ Keep three rules in mind:
   [CliOnlyCall](../running_psalm/issues/CliOnlyCall.md).
 - Only HTML/quote printing is exempted: printing secrets is still reported, and values remain tainted for every other
   sink (SQL, shell, files, etc.).
-- Helper functions called from CLI code are still analyzed normally — annotate them `@psalm-cli-only` if they only run
-  on the CLI.
+- Psalm treats a private method as CLI-only when only CLI-only methods call it. A call from other code or from a
+  closure, or a callable naming the method (`$this->show(...)`, `[$this, 'show']`, `'ImportCommand::show'`), keeps
+  the HTML taint check enabled. Annotate other helpers that only run from the command line `@psalm-cli-only`.
+
+```php
+final class ImportCommand
+{
+    /** @psalm-cli-only */
+    public function run(): Closure
+    {
+        $this->show();
+        return fn () => $this->log();
+    }
+
+    private function show(): void
+    {
+        echo (string) $_GET['file']; // no issue
+    }
+
+    private function log(): void
+    {
+        echo (string) $_GET['file']; // TaintedHtml: the closure may run anywhere
+    }
+}
+```
 
 ### Classes only instantiated from the command line
 
@@ -860,11 +885,12 @@ issue:
 | `sleep` | [TaintedSleep](../running_psalm/issues/TaintedSleep.md) | Controlling wait durations (`sleep()`, cURL timeouts, ...; carried by numbers too) |
 | `llm_prompt` | [TaintedLlmPrompt](../running_psalm/issues/TaintedLlmPrompt.md) | Prompt injection into an LLM |
 | `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
-| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret |
+| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
+| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()` |
 
-Every kind except `user_secret` and `system_secret` is user input, and built-in sources carry all of them. In
-annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep` matches all of them
-except `sleep`.
+`user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
+of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
+matches all of them except `sleep`.
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the
 sink reports [TaintedCustom](../running_psalm/issues/TaintedCustom.md):

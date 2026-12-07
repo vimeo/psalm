@@ -10,6 +10,7 @@ use PhpParser\BuilderFactory;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -22,10 +23,13 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -36,12 +40,16 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
+use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
@@ -74,6 +82,7 @@ use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_match_all;
+use function preg_quote;
 use function range;
 use function reset;
 use function str_contains;
@@ -82,6 +91,7 @@ use function str_replace;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function trim;
@@ -400,39 +410,7 @@ final class FunctionCallReturnTypeFetcher
             $context,
         );
 
-        if ($function_storage->proxy_calls !== null) {
-            foreach ($function_storage->proxy_calls as $proxy_call) {
-                $fake_call_arguments = [];
-                foreach ($proxy_call['params'] as $i) {
-                    $fake_call_arguments[] = $stmt->getArgs()[$i];
-                }
-
-                $fake_call_factory = new BuilderFactory();
-
-                if (str_contains($proxy_call['fqn'], '::')) {
-                    [$fqcn, $method] = explode('::', $proxy_call['fqn']);
-                    $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
-                } else {
-                    $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
-                }
-
-                $old_node_data = $statements_analyzer->node_data;
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
-                ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-                $statements_analyzer->node_data = $old_node_data;
-
-                if ($return_node && $proxy_call['return']) {
-                    $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
-                    if (null !== $fake_call_type) {
-                        foreach ($fake_call_type->parent_nodes as $fake_call_node) {
-                            $statements_analyzer->data_flow_graph->addPath($fake_call_node, $return_node, 'return');
-                        }
-                    }
-                }
-            }
-        }
+        self::analyzeProxyCalls($statements_analyzer, $stmt, $function_storage, $return_node, $context);
 
         // the host of a URL, which a list of hosts can fix, and the canonical path realpath() returns
         return CanonicalPaths::recordRealpath(
@@ -467,6 +445,9 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getReturnTypeFromCallMap(
         Codebase $codebase,
         string $function_id,
@@ -677,6 +658,15 @@ final class FunctionCallReturnTypeFetcher
         );
 
         ConditionalTaintSinks::taintCall($statements_analyzer, $graph, $storage, $args, $target_id, $node_location);
+        $stmt_type = ConditionalTaintSources::taintCall(
+            $statements_analyzer,
+            $graph,
+            $storage,
+            $args,
+            $target_id,
+            $node_location,
+            $stmt_type,
+        );
 
         self::taintCallableByRefParams(
             $statements_analyzer,
@@ -893,7 +883,7 @@ final class FunctionCallReturnTypeFetcher
                 );
                 $graph->addNode($return_node);
 
-                foreach ($atomic->return_type?->parent_nodes ?? [] as $parent_node) {
+                foreach ($atomic->return_type->parent_nodes ?? [] as $parent_node) {
                     $graph->addPath($parent_node, $return_node, 'callable-return');
                 }
 
@@ -1409,6 +1399,210 @@ final class FunctionCallReturnTypeFetcher
         }
     }
 
+    private static function analyzeProxyCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionLikeStorage $function_storage,
+        ?DataFlowNode $return_node,
+        Context $context,
+    ): void {
+        if ($function_storage->proxy_calls === null || $function_storage->proxy_calls === []) {
+            return;
+        }
+
+        $fake_call_factory = new BuilderFactory();
+        $attributes = $stmt->getAttributes();
+
+        foreach ($function_storage->proxy_calls as $proxy_call) {
+            $fake_call_arguments = self::proxyCallArguments(
+                $statements_analyzer,
+                $function_storage->params,
+                $stmt->getArgs(),
+                $proxy_call['params'],
+                self::proxyTargetRequiredArgumentCount($statements_analyzer, $proxy_call['fqn']),
+                $proxy_call['return'],
+                $attributes,
+            );
+
+            if ($fake_call_arguments === null) {
+                continue;
+            }
+
+            if (str_contains($proxy_call['fqn'], '::')) {
+                [$fqcn, $method] = explode('::', $proxy_call['fqn']);
+                $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
+                $fake_call->setAttributes($attributes);
+                $fake_call = self::bindProxyReceiver($statements_analyzer, $fake_call);
+            } else {
+                $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
+                $fake_call->setAttributes($attributes);
+            }
+
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context) === false) {
+                continue;
+            }
+
+            $graph = $statements_analyzer->data_flow_graph;
+            if ($graph === null || $return_node === null || !$proxy_call['return']) {
+                continue;
+            }
+
+            $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
+            if ($fake_call_type !== null) {
+                foreach ($fake_call_type->parent_nodes as $fake_call_node) {
+                    $graph->addPath($fake_call_node, $return_node, 'return');
+                }
+            }
+        }
+    }
+
+    /**
+     * Forwards arguments in the annotation's order. Omitted parameters take their defaults when a supplied argument
+     * follows them or the target requires them. Null if the call has no flow: a required parameter is omitted (the
+     * original call reports it), or an input-only proxy gets none of its parameters.
+     *
+     * @param array<int, FunctionLikeParameter> $params
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int> $proxied_offsets
+     * @param array<string, mixed> $attributes
+     * @return list<PhpParser\Node\Arg>|null
+     */
+    private static function proxyCallArguments(
+        StatementsAnalyzer $statements_analyzer,
+        array $params,
+        array $args,
+        array $proxied_offsets,
+        int $target_required_count,
+        bool $returns,
+        array $attributes,
+    ): ?array {
+        $fake_call_arguments = [];
+        $omitted_parameters = [];
+        $supplied = false;
+
+        foreach ($proxied_offsets as $offset) {
+            $arg_index = null;
+            foreach (self::callableArgIndices($params, $args, $offset) as $candidate) {
+                // an argument given explicitly wins over an unpacked one that might hold it
+                if (!$args[$candidate]->unpack) {
+                    $arg_index = $candidate;
+                    break;
+                }
+
+                $arg_index ??= $candidate;
+            }
+
+            if ($arg_index === null) {
+                $param = $params[$offset];
+                if ($param->is_variadic) {
+                    continue;
+                }
+                if (!$param->is_optional) {
+                    return null;
+                }
+
+                $omitted_parameters[] = $param;
+                continue;
+            }
+
+            foreach ($omitted_parameters as $param) {
+                $fake_call_arguments[] = self::proxyDefaultArgument($statements_analyzer, $param, $attributes);
+            }
+            $omitted_parameters = [];
+            $supplied = true;
+            $fake_call_argument = clone $args[$arg_index];
+            $fake_call_argument->name = null;
+            $fake_call_arguments[] = $fake_call_argument;
+        }
+
+        if (!$supplied && !$returns && $proxied_offsets !== []) {
+            return null;
+        }
+
+        foreach ($omitted_parameters as $param) {
+            if (count($fake_call_arguments) >= $target_required_count) {
+                break;
+            }
+            $fake_call_arguments[] = self::proxyDefaultArgument($statements_analyzer, $param, $attributes);
+        }
+
+        return $fake_call_arguments;
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     */
+    private static function proxyDefaultArgument(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeParameter $param,
+        array $attributes,
+    ): VirtualArg {
+        $type = $param->default_type;
+        if ($type !== null && !$type instanceof Union) {
+            $type = new Union([
+                ConstantTypeResolver::resolve(
+                    $statements_analyzer->getCodebase()->classlikes,
+                    $type,
+                    $statements_analyzer,
+                ),
+            ]);
+        }
+
+        return new VirtualArg(
+            new VirtualPipeValue($type ?? $param->type ?? Type::getMixed(), $attributes),
+            attributes: $attributes,
+        );
+    }
+
+    /**
+     * The number of arguments a call to the target of a `@psalm-flow proxy` annotation needs, 0 if it is unknown.
+     */
+    private static function proxyTargetRequiredArgumentCount(StatementsAnalyzer $statements_analyzer, string $fqn): int
+    {
+        if ($fqn === '') {
+            return 0;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        try {
+            $separator = strpos($fqn, '::');
+            if ($separator !== false) {
+                $method = substr($fqn, $separator + 2);
+                $class = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                    new PhpParser\Node\Name(substr($fqn, 0, $separator)),
+                    $statements_analyzer->getAliases(),
+                );
+                $method_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class, strtolower($method)),
+                );
+                if ($method_id === null) {
+                    return 0;
+                }
+                $storage = $codebase->methods->getStorage($method_id);
+            } else {
+                $function_id = strtolower(
+                    $codebase->functions->getFullyQualifiedFunctionNameFromString($fqn, $statements_analyzer),
+                );
+                if (!$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+                    return 0;
+                }
+                $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+            }
+        } catch (UnexpectedValueException) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach ($storage->params as $offset => $param) {
+            if (!$param->is_optional && !$param->is_variadic) {
+                $count = $offset + 1;
+            }
+        }
+
+        return $count;
+    }
+
     /**
      * The indices of the arguments among $args given to the parameter at offset $i of $params: the one at its
      * position or named after it, and if it is variadic those after it and those named after no other parameter. An
@@ -1458,6 +1652,38 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return false;
+    }
+
+    /**
+     * An annotation naming an instance method models a call on an object of the named class.
+     */
+    private static function bindProxyReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $call,
+    ): PhpParser\Node\Expr\StaticCall|VirtualMethodCall {
+        if (!$call->class instanceof PhpParser\Node\Name || !$call->name instanceof PhpParser\Node\Identifier) {
+            return $call;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $class = ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases());
+        $class = $codebase->classlikes->getUnAliasedName($class);
+        if (!$codebase->classlike_storage_provider->has($class)) {
+            return $call;
+        }
+
+        $method = $codebase->methods->getDeclaringMethodId(new MethodIdentifier($class, $call->name->toLowerString()));
+        if ($method === null || $codebase->methods->getStorage($method)->is_static) {
+            return $call;
+        }
+
+        $attributes = $call->getAttributes();
+        return new VirtualMethodCall(
+            new VirtualPipeValue(new Union([new TNamedObject($class, definite_class: true)]), $attributes),
+            $call->name,
+            $call->getArgs(),
+            $attributes,
+        );
     }
 
     /**
@@ -1695,7 +1921,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints. What those
+     * computing hashes return must be compared with hash_equals(): see HashTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1704,6 +1931,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type);
+
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
         $stmt_type = FuncGetArgsTaints::taintResult(
             $statements_analyzer,
@@ -1712,6 +1941,9 @@ final class FunctionCallReturnTypeFetcher
             $context,
             $stmt_type,
         );
+
+        $stmt_type = MemoryStreamTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
+        $stmt_type = RekeyedArrayTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
 
         self::taintTerminalCallback($statements_analyzer, $stmt, $function_id, $context);
 
@@ -1812,6 +2044,20 @@ final class FunctionCallReturnTypeFetcher
             $graph->addPath($callable_return_node, $return_node, $path_type, 0, $removed_taints);
         }
 
+        // the properties of the object, under their names
+        $properties_node = $function_id === 'get_object_vars' && isset($args[0]) && !$args[0]->unpack
+            ? ReceiverPropertyTaints::readAsArray(
+                $statements_analyzer,
+                $statements_analyzer->node_data->getType($args[0]->value) ?? Type::getMixed(),
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                true,
+            )
+            : null;
+
+        if ($properties_node !== null) {
+            $graph->addPath($properties_node, $return_node, '=');
+        }
+
         $stmt_type = $stmt_type->addParentNodes([$return_node->id => $return_node]);
     }
 
@@ -1851,7 +2097,7 @@ final class FunctionCallReturnTypeFetcher
             $sources = $storage->callable_param_argument_sources[$callable_offset] ?? [];
             foreach ($sources as $source_offset => $path_type) {
                 foreach (self::callableArgIndices($params, $args, $source_offset) as $arg_offset) {
-                    foreach ($node_data->getType($args[$arg_offset]->value)?->parent_nodes ?? [] as $parent_node) {
+                    foreach ($node_data->getType($args[$arg_offset]->value)->parent_nodes ?? [] as $parent_node) {
                         $argument_source_nodes[] = [$parent_node, $path_type];
                     }
                 }
@@ -2069,7 +2315,7 @@ final class FunctionCallReturnTypeFetcher
                 foreach ($expanded_type->getLiteralStrings() as $literal_string) {
                     $taint = $codebase->getOrRegisterTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
-                        $conditionally_removed_taints |= $taint;
+                        $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
                 }
             }
@@ -2201,6 +2447,7 @@ final class FunctionCallReturnTypeFetcher
                     && $second_stmt_type->isSingleStringLiteral()
                 ) {
                     $first_arg_value = $first_stmt_type->getSingleStringLiteral()->value;
+                    $second_arg_value = $second_stmt_type->getSingleStringLiteral()->value;
 
                     $pattern = substr($first_arg_value, 1, -1);
                     if (strlen(trim($pattern)) > 0) {
@@ -2211,10 +2458,20 @@ final class FunctionCallReturnTypeFetcher
                         ) {
                             $pattern = substr($pattern, 2, -1);
 
-                            if (self::simpleExclusion($pattern, $first_arg_value[0])) {
+                            // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
+                            if (self::simpleExclusion($pattern, $first_arg_value[0])
+                                && strspn($second_arg_value, self::SIMPLE_REPLACEMENT_CHARACTERS)
+                                    === strlen($second_arg_value)
+                            ) {
                                 $removed_taints |= TaintKind::INPUT_HTML;
                                 $removed_taints |= TaintKind::INPUT_HAS_QUOTES;
-                                $removed_taints |= TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED;
+                                $removed_taints |= TaintKind::INPUT_SQL;
+                                // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
+                                $removed_taints |= PatternCharacters::getTaintsRemoved(
+                                    $first_arg_value[0] . '^[' . $pattern
+                                        . preg_quote($second_arg_value, $first_arg_value[0])
+                                        . ']*\\z' . substr($first_arg_value, -1),
+                                ) & TaintKind::INPUT_SQL_UNQUOTED;
                             }
                         }
                     }
@@ -2356,6 +2613,16 @@ final class FunctionCallReturnTypeFetcher
                 $stmt->getArgs(),
                 $cased_function_id,
                 $node_location,
+            );
+
+            $stmt_type = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $function_storage,
+                $stmt->getArgs(),
+                $cased_function_id,
+                $node_location,
+                $stmt_type,
             );
         }
 
@@ -2898,6 +3165,11 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
+        if (DecodingCalls::isHarmlessEncoder($function_id)) {
+            $added_taints |= TaintKind::ENCODED_INPUT;
+            $path_removed_taints |= $input_taints | TaintShadows::of($input_taints);
+        }
+
         $graph->addNode($function_param_sink);
 
         $graph->addPath(
@@ -2918,7 +3190,8 @@ final class FunctionCallReturnTypeFetcher
      * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
      * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
      * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
-     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value.
+     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value,
+     * and str_replace() when it replaces whitespace (see isStartKeepingReplacement()).
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -2932,6 +3205,7 @@ final class FunctionCallReturnTypeFetcher
                 && count($args) === 1
                 && !reset($args)->unpack)
             || ($function_id === 'filter_var' && self::isStartKeepingFilter(array_values($args)))
+            || ($function_id === 'str_replace' && self::isStartKeepingReplacement(array_values($args)))
         ) {
             return 0;
         }
@@ -2956,6 +3230,51 @@ final class FunctionCallReturnTypeFetcher
                 && ($filter->name === null || $filter->name->name === 'filter')
                 && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
                 && isset(self::START_KEEPING_FILTERS[$filter->value->name->name]));
+    }
+
+    /**
+     * Whether str_replace() only replaces whitespace, which the scheme and the host of a URL start have none of, with
+     * text that can't choose a server: none that is empty, which would join what is around the whitespace (`/ /`), nor
+     * a slash, nor what browsers skip
+     *
+     * @param list<PhpParser\Node\Arg> $args the arguments given to str_replace()
+     * @psalm-mutation-free
+     */
+    private static function isStartKeepingReplacement(array $args): bool
+    {
+        if (count($args) < 3) {
+            return false;
+        }
+
+        foreach ($args as $arg) {
+            if ($arg->unpack || $arg->name !== null) {
+                return false;
+            }
+        }
+
+        return self::areLiteralStrings($args[0]->value, '/\A\s+\z/')
+            && $args[1]->value instanceof PhpParser\Node\Scalar\String_
+            && preg_match('/\A[A-Za-z0-9%+_-]+\z/', $args[1]->value->value) === 1;
+    }
+
+    /**
+     * Whether an expression is a string, or an array of strings, written in the code that match a pattern
+     *
+     * @param non-empty-string $pattern
+     * @psalm-mutation-free
+     */
+    private static function areLiteralStrings(PhpParser\Node\Expr $expr, string $pattern): bool
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return preg_match($pattern, $expr->value) === 1;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Array_ && array_all(
+            $expr->items,
+            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                && $item->value instanceof PhpParser\Node\Scalar\String_
+                && preg_match($pattern, $item->value->value) === 1,
+        );
     }
 
     /**
@@ -3061,12 +3380,13 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
     ): void {
-        // Docblock-defined taints should override inherited
+        // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
+        // flows into the return
         $added_taints = 0;
         if ($function_storage->taint_source_types !== 0) {
             $added_taints = $function_storage->taint_source_types;
-        } elseif ($function_storage->added_taints !== 0) {
-            $added_taints = $function_storage->added_taints;
+        } elseif ($function_storage->returned_taints !== 0) {
+            $added_taints = $function_storage->returned_taints;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query
@@ -3120,6 +3440,12 @@ final class FunctionCallReturnTypeFetcher
             }
         }
     }
+
+    /**
+     * The characters simpleExclusion() lets a negated class keep, which a preg_replace() replacement can also add
+     */
+    private const SIMPLE_REPLACEMENT_CHARACTERS
+        = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-|:#. ()[]' . " \t\n\r\x0B\x0C";
 
     /**
      * @psalm-pure

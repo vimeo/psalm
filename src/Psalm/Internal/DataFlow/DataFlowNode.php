@@ -16,6 +16,8 @@ use Stringable;
 use function count;
 use function ltrim;
 use function max;
+use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -209,6 +211,23 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * Whether $id is the id of the node of a property (see getForPropertyFetch() and getForInheritedProperty()), which
+     * the objects of its class share, or of a global variable (see getForGlobalVariable() and getForGlobals())
+     *
+     * @psalm-pure
+     */
+    public static function isPropertyOrGlobal(string $id): bool
+    {
+        if (str_contains($id, ' from ') || str_contains($id, ' specialized in ')) {
+            return false;
+        }
+
+        return $id === '$GLOBALS'
+            || str_starts_with($id, '$GLOBALS[')
+            || preg_match('/^[^ ]+::\$[^ ]+(?: inherited)?$/D', $id) === 1;
+    }
+
+    /**
      * What the global variable $name holds, for the whole program as a static property's: what any function-like
      * writes to it through `global` or $GLOBALS, any other may read. A null $name stands for the globals written by
      * a name not known statically, which may be any of them.
@@ -354,7 +373,7 @@ final class DataFlowNode implements Stringable
             $label,
             $param?->signature_type_location ?: $param?->type_location ?: $param?->location,
             $specialization_key,
-            $param?->sinks ?? 0,
+            $param->sinks ?? 0,
         );
     }
 
@@ -1032,7 +1051,7 @@ final class DataFlowNode implements Stringable
             $from_id . ' via ' . $path_type,
             null,
             null,
-            $from?->label ?? $from_id,
+            $from->label ?? $from_id,
             $from?->code_location,
         );
     }

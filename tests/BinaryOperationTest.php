@@ -12,6 +12,9 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Union;
 
 use function array_map;
 use function hrtime;
@@ -244,6 +247,32 @@ final class BinaryOperationTest extends TestCase
 
         $this->expectException(CodeException::class);
         $this->expectExceptionMessage('RedundantIdentityWithTrue');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testComparisonWithABoolConstantIsNoRedundantIdentityWithTrue(): void
+    {
+        $config = Config::getInstance();
+        $config->allow_bool_to_literal_bool_comparison = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                const YES = true;
+                const NO = false;
+
+                final class Flags {
+                    public const ON = true;
+                }
+
+                function f(bool $b, int $i): void {
+                    if ($b === YES) {}
+                    if ($b !== NO) {}
+                    if (Flags::ON === $b) {}
+                    if (($i > 0) === YES) {}
+                }',
+        );
 
         $this->analyzeFile('somefile.php', new Context());
     }
@@ -748,6 +777,78 @@ final class BinaryOperationTest extends TestCase
         $this->assertSame(implode('|', range(0, 498)), $context->vars_in_scope['$sum']->getId());
         // combining each of the 62 500 results into the hundreds of results before it takes tens of seconds
         $this->assertLessThan(5_000_000_000, $nanoseconds);
+    }
+
+    public function testBitwiseOperationInALoopKeepsUpToTheLiteralLimit(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 16)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 32 * 29, 32)) . ' */
+                $b = $GLOBALS["b"];
+                $or = 0;
+
+                while (rand(0, 1)) {
+                    $a = $a;
+                    $or = $a | $b;
+                }',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $values = [];
+        foreach (range(0, 16) as $a) {
+            foreach (range(0, 32 * 29, 32) as $b) {
+                $values[] = $a | $b;
+            }
+        }
+        sort($values);
+
+        $this->assertSame(implode('|', $values), self::sortedIntLiterals($context->vars_in_scope['$or']));
+    }
+
+    public function testAdditionOfShapesKeepsUpToTheLiteralLimit(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var array{a?: ' . implode('|', range(0, 299)) . '} */
+                $optional = $GLOBALS["optional"];
+                /** @var array{a: ' . implode('|', range(300, 509)) . '} */
+                $shape = $GLOBALS["shape"];
+                /** @var array<string, ' . implode('|', range(300, 509)) . '> */
+                $array = $GLOBALS["array"];
+
+                $optional_and_shape = $optional + $shape;
+                $array_and_optional = $array + $optional;
+                $optional_and_array = $optional + $array;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        foreach (['$optional_and_shape', '$array_and_optional', '$optional_and_array'] as $var_id) {
+            $shape = $context->vars_in_scope[$var_id]->getSingleAtomic();
+            $this->assertInstanceOf(TKeyedArray::class, $shape);
+            $this->assertSame(implode('|', range(0, 509)), self::sortedIntLiterals($shape->properties['a']), $var_id);
+        }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function sortedIntLiterals(Union $type): string
+    {
+        $values = [];
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $values[] = $atomic instanceof TLiteralInt ? $atomic->value : $atomic->getId();
+        }
+        sort($values);
+
+        return implode('|', $values);
     }
 
     /**
@@ -1817,6 +1918,39 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'moduloOfAnIntByAUnionOfLiteralInts' => [
+                'code' => '<?php
+                    function getId(): int {
+                        return 1234;
+                    }
+
+                    /** @return 16|1000 */
+                    function getSmallFirst(): int {
+                        return 1000;
+                    }
+
+                    /** @return 1000|16 */
+                    function getBigFirst(): int {
+                        return 16;
+                    }
+
+                    /** @return -1000|16 */
+                    function getNegativeBig(): int {
+                        return 16;
+                    }
+
+                    $a = getId() % getSmallFirst();
+                    $b = getId() % getBigFirst();
+                    $c = getId() % getNegativeBig();
+                    $d = getId() % (rand(0, 1) ? 1000 : 16);
+                    if ($d >= 16) {}',
+                'assertions' => [
+                    '$a===' => 'int<-999, 999>',
+                    '$b===' => 'int<-999, 999>',
+                    '$c===' => 'int<-999, 999>',
+                    '$d===' => 'int<-999, 999>',
+                ],
+            ],
             'numericAddition' => [
                 'code' => '<?php
                     $a = "5";
@@ -2075,6 +2209,130 @@ final class BinaryOperationTest extends TestCase
 
                         return $combined;
                     }',
+            ],
+            'bitwiseOrOfAFlagPerIterationReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Types {
+                        private const STRING = 1;
+                        private const INT = 2;
+                        private const NULL = 64;
+                        private const ANY = self::STRING | self::INT | self::NULL;
+
+                        /** @param array<string> $subs */
+                        public function has(array $subs): bool {
+                            $types = 0;
+
+                            foreach ($subs as $item) {
+                                if ($item === "null") {
+                                    $types |= self::NULL;
+                                } else {
+                                    $types |= match ($item) {
+                                        "string" => self::STRING,
+                                        "integer" => self::INT,
+                                    };
+                                }
+                            }
+
+                            /** @psalm-check-type-exact $types = 0|1|2|3|64|65|66|67 */;
+                            return ($types & self::ANY) === self::ANY;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'bitwiseOrWithoutACompoundAssignmentReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $flags = $flags | 1;
+                            } elseif (rand(0, 1)) {
+                                $flags = $flags | 2;
+                            } elseif (rand(0, 1)) {
+                                $flags = $flags | 4;
+                            } else {
+                                $flags = $flags | 8;
+                            }
+                        }
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15 */;
+                    }
+                    PHP,
+            ],
+            'bitwiseXorOfAFlagPerIterationReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        do {
+                            if (rand(0, 1)) {
+                                $flags ^= 1;
+                            } elseif (rand(0, 1)) {
+                                $flags ^= 2;
+                            } else {
+                                $flags ^= 4;
+                            }
+                        } while (rand(0, 1));
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7 */;
+                    }
+                    PHP,
+            ],
+            'bitwiseOrIntoAPropertyAndAnOffsetReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Holder {
+                        public int $flags = 0;
+
+                        public function f(): void {
+                            $this->flags = 0;
+                            $shape = ["flags" => 0];
+                            for (; rand(0, 1);) {
+                                if (rand(0, 1)) {
+                                    $this->flags |= 1;
+                                    $shape["flags"] |= 1;
+                                } elseif (rand(0, 1)) {
+                                    $this->flags |= 2;
+                                    $shape["flags"] |= 2;
+                                } else {
+                                    $this->flags |= 4;
+                                    $shape["flags"] |= 4;
+                                }
+                            }
+                            /** @psalm-check-type-exact $this->flags = 0|1|2|3|4|5|6|7 */;
+                            /** @psalm-check-type-exact $shape = array{flags: 0|1|2|3|4|5|6|7} */;
+                        }
+                    }
+                    PHP,
+            ],
+            'bitwiseOrOfMoreFlagsThanTheLiteralsKeptGivesAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        while (rand(0, 1)) {
+                            $flags |= match (rand(0, 9)) {
+                                0 => 1,
+                                1 => 2,
+                                2 => 4,
+                                3 => 8,
+                                4 => 16,
+                                5 => 32,
+                                6 => 64,
+                                7 => 128,
+                                8 => 256,
+                                default => 512,
+                            };
+                        }
+                        /** @psalm-check-type-exact $flags = int */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'booleanXor' => [
                 'code' => '<?php
@@ -2718,6 +2976,156 @@ final class BinaryOperationTest extends TestCase
                     '$j' => 'int<100, 110>',
                 ],
             ],
+            'plusAssignOfAnIntToALiteralInALoopIsNotOneSided' => [
+                'code' => '<?php
+                    /** @param list<int> $deltas */
+                    function report(array $deltas, bool $apply): void {
+                        foreach ($deltas as $delta) {
+                            $score = 10;
+                            if ($apply) {
+                                $score += $delta;
+                            }
+                            if ($score < 10) {
+                                echo "penalty";
+                            }
+                        }
+                    }',
+            ],
+            'minusAssignOfAnIntFromALiteralInALoopIsNotOneSided' => [
+                'code' => '<?php
+                    /** @param list<int> $deltas */
+                    function report(array $deltas): void {
+                        foreach ($deltas as $delta) {
+                            $left = 100;
+                            $left -= $delta;
+                            if ($left >= 100) {
+                                echo "nothing spent";
+                            }
+                        }
+                    }',
+            ],
+            'plusAssignOfAnIntPropertyToALiteralInALoopIsNotOneSided' => [
+                'code' => '<?php
+                    final class Line {
+                        public int $depth = 0;
+                    }
+
+                    /** @param list<Line> $lines */
+                    function indent(array $lines): void {
+                        foreach ($lines as $line) {
+                            $indent = 4;
+                            $indent += $line->depth;
+                            if ($indent < 4) {
+                                echo "dedent";
+                            }
+                        }
+                    }',
+            ],
+            'minusAssignOfAnIntFromALiteralInAWhileLoopIsNotOneSided' => [
+                'code' => '<?php
+                    /** @param list<int> $amounts */
+                    function f(array $amounts): void {
+                        while ($amounts) {
+                            $amount = array_pop($amounts);
+                            $n = 5;
+                            $n -= $amount;
+                            if ($n > 4) {
+                                echo "more";
+                            }
+                        }
+                    }',
+            ],
+            'plusAssignOfANegativeLiteralInALoopThatBreaksIsNotNonNegative' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $i = 0;
+                        foreach ($xs as $_) {
+                            $i += -2;
+                            break;
+                        }
+                        if ($i < 0) {
+                            echo "negative";
+                        }
+                    }',
+            ],
+            'minusAssignOfANegativeLiteralInALoopStillWidens' => [
+                'code' => '<?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        $i -= -2;
+                    }',
+                'assertions' => [
+                    '$i' => 'int<0, max>',
+                ],
+            ],
+            'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
+                'code' => '<?php
+                    $x = 0;
+                    $s = 2;
+                    while (rand(0, 1)) {
+                        $x += $s;
+                    }',
+                'assertions' => [
+                    '$x' => 'int<0, max>',
+                ],
+            ],
+            'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
+                'code' => '<?php
+                    $x = 0;
+                    $s = 2;
+                    while (rand(0, 1)) {
+                        $x -= $s;
+                    }',
+                'assertions' => [
+                    '$x' => 'int<min, 0>',
+                ],
+            ],
+            'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @param list<bool> $flags
+                     * @return int<0, max>
+                     */
+                    function f(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count += $flag ? 1 : 0;
+                        }
+                        return $count;
+                    }
+
+                    /**
+                     * @param list<bool> $flags
+                     * @return int<min, 0>
+                     */
+                    function g(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count -= $flag ? 1 : 0;
+                        }
+                        return $count;
+                    }',
+            ],            'incrementOfTheMaxIntLiteralInALoopDoesNotCrash' => [
+                'code' => '<?php
+                    $i = 9223372036854775807;
+                    while (rand(0, 1)) {
+                        $i++;
+                    }',
+                'assertions' => [
+                    '$i' => 'float|int',
+                ],
+            ],
+            'decrementOfTheMinIntLiteralInALoopDoesNotCrash' => [
+                'code' => '<?php
+                    $i = -9223372036854775807 - 1;
+                    while (rand(0, 1)) {
+                        $i--;
+                    }',
+                'assertions' => [
+                    '$i' => 'float|int',
+                ],
+            ],
             'coalesceStatementWithThrowOrExitNarrowsTheLeftOperand' => [
                 'code' => '<?php
                     /** @var ?string $a */
@@ -3180,6 +3588,37 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
                 'php_version' => '8.1',
+            ],
+            'substrShorterLiteralIsPossible' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr($s, 0, 3) === "ab";
+                    }
+                    function g(string $s): bool {
+                        return substr($s, -3) !== "ab";
+                    }
+                    function h(string $s): bool {
+                        return substr($s, 1, 3) == "";
+                    }
+                    function i(string $s): bool {
+                        return substr($s, 0, 3) === "abc";
+                    }
+                    function j(string $s, bool $b): bool {
+                        $l = $b ? "ab" : "abcdef";
+                        return substr($s, 0, 3) === $l;
+                    }
+                    function k(string $s, bool $b): bool {
+                        $l = $b ? "ab" : "abcdef";
+                        return substr($s, 0, 3) !== $l;
+                    }
+                    function l(string $s): bool {
+                        return substr($s, 0, 3) == "1000";
+                    }
+                    function m(string $s): bool {
+                        return substr($s, 0, 3) != "1000";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
             ],
             'stringLengthCallsThatDoNotMeasureTheirFirstArgument' => [
                 'code' => '<?php
@@ -3956,6 +4395,23 @@ final class BinaryOperationTest extends TestCase
                     $x %= 1.5;',
                 'error_message' => 'ImplicitFloatToIntCast',
             ],
+            'bitwiseOrInALoopNeverSetsAFlagItDoesNotOr' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $flags |= 1;
+                            } else {
+                                $flags |= 2;
+                            }
+                        }
+                        if (($flags & 4) === 4) {}
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'invalidBitwiseOr' => [
                 'code' => '<?php
                     $a = "x" | new stdClass;',
@@ -3982,10 +4438,25 @@ final class BinaryOperationTest extends TestCase
                     {
                         public function sayHello(string $s): void
                         {
-                            if (substr($s, 0, 6) === "abc") {}
+                            if (substr($s, 0, 3) === "abcdef") {}
                         }
                     }',
                     'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrUnionOfLongerLiteralsImpossible' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): bool {
+                        $l = $b ? "abcd" : "abcdef";
+                        return substr($s, 0, 3) === $l;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrNegativeOffsetLongerLiteralRedundant' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr($s, -3) !== "abcd";
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'literalConcatWithStringCreatesString' => [
                 'code' => '<?php

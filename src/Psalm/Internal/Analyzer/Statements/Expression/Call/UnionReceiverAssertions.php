@@ -8,6 +8,7 @@ use Closure;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
@@ -128,6 +129,42 @@ final class UnionReceiverAssertions
     }
 
     /**
+     * Whether none of the methods a receiver type runs returns: what holds after the call is what the other receiver
+     * types assert
+     *
+     * @param list<string> $method_ids
+     * @psalm-capabilities read-props
+     */
+    public static function neverReturn(Codebase $codebase, array $method_ids): bool
+    {
+        foreach ($method_ids as $method_id) {
+            $method_id = MethodIdentifier::wrap($method_id);
+
+            // the method of a callable object (`object::__invoke`) has no class
+            if (!$codebase->classlike_storage_provider->has(
+                $codebase->classlikes->getUnAliasedName($method_id->fq_class_name),
+            )) {
+                return false;
+            }
+
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+            if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+                return false;
+            }
+
+            $storage = $codebase->methods->getStorage($declaring_method_id);
+            $return_type = $storage->return_type ?? $storage->signature_return_type;
+
+            if ($return_type === null || !$return_type->isNever()) {
+                return false;
+            }
+        }
+
+        return $method_ids !== [];
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function endReceiver(): void
@@ -135,7 +172,7 @@ final class UnionReceiverAssertions
         $asserted_types = [];
 
         foreach ($this->receiver_asserted_var_ids as $var_id => $_) {
-            $asserted_types[$var_id] = $this->receiver_context?->vars_in_scope[$var_id] ?? null;
+            $asserted_types[$var_id] = $this->receiver_context->vars_in_scope[$var_id] ?? null;
         }
 
         $this->asserted_types[] = $asserted_types;

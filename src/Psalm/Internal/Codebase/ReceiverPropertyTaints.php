@@ -17,6 +17,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_keys;
@@ -1094,7 +1095,7 @@ final class ReceiverPropertyTaints
         $has_value = false;
         foreach ($value_args as $arg) {
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
-            foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
+            foreach ($arg_type->parent_nodes ?? [] as $parent_node) {
                 self::addPaths($graph, $parent_node, $write_node, $path_types, $call_location);
                 $has_value = true;
             }
@@ -1358,6 +1359,71 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * The node of the array of the properties of the objects of $object_type (get_object_vars(), `(array)`): under
+     * their names if $keyed, else under any key, as a cast names those that aren't public otherwise
+     */
+    public static function readAsArray(
+        StatementsAnalyzer $statements_analyzer,
+        Union $object_type,
+        CodeLocation $location,
+        bool $keyed,
+    ): ?DataFlowNode {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $read_node = null;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TNamedObject || !$codebase->classlike_storage_provider->has($atomic->value)) {
+                continue;
+            }
+
+            $class_storage = $codebase->classlike_storage_provider->get($atomic->value);
+
+            if ($class_storage->is_enum) {
+                continue;
+            }
+
+            $read_node ??= DataFlowNode::getForAssignment('properties of the object', $location);
+            $graph->addNode($read_node);
+
+            if ($keyed) {
+                self::addKeyedRead($codebase, $graph, $class_storage, $read_node);
+
+                continue;
+            }
+
+            $ancestors = self::getAncestors($codebase, $class_storage);
+
+            foreach (self::getKnownPropertyNames($codebase, $class_storage, false) as $prop_name => $_) {
+                self::addPropertyRead(
+                    $codebase,
+                    $graph,
+                    $class_storage,
+                    $ancestors,
+                    $prop_name,
+                    $read_node,
+                    '=',
+                    false,
+                );
+            }
+
+            foreach (self::getOtherPropertiesNodes(
+                $graph,
+                self::getOtherPropertiesClasses($codebase, $class_storage, $ancestors),
+            ) as $other_properties_node) {
+                $graph->addPath($other_properties_node, $read_node, '=');
+            }
+        }
+
+        return $read_node;
+    }
+
+    /**
      * Makes $read_node an array of the properties under their names, of those the property bag holds with $of_bag
      *
      * @psalm-capabilities read-props|write-props
@@ -1497,7 +1563,7 @@ final class ReceiverPropertyTaints
                     ? $codebase->classlike_storage_provider->get($declaring_class)
                     : null;
 
-                if (!($declaring_storage?->properties[$prop_name]->is_static ?? false)) {
+                if (!($declaring_storage->properties[$prop_name]->is_static ?? false)) {
                     $names[$prop_name] = true;
                 }
             }

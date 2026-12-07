@@ -12,6 +12,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveArrayValue;
+use Psalm\Storage\Assertion\FailsCtype;
 use Psalm\Storage\Assertion\IsClassNotEqual;
 use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
@@ -53,6 +54,9 @@ use function count;
 use function is_nan;
 use function strtolower;
 
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
+
 /**
  * @internal
  */
@@ -74,6 +78,10 @@ final class NegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation,
         bool $inside_loop,
     ): Union {
+        if ($assertion instanceof FailsCtype) {
+            return $existing_var_type;
+        }
+
         $existing_var_type = ClosedInheritanceToUnion::map(
             $existing_var_type,
             $statements_analyzer->getCodebase(),
@@ -468,16 +476,18 @@ final class NegatedAssertionReconciler extends Reconciler
                         if ($literal_type->contains($assertion_type->value)) {
                             $redundant = false;
                             $existing_var_type->removeType($int_key);
-                            if ($literal_type->min_bound === null
-                                || $literal_type->min_bound <= $assertion_type->value - 1
+                            if ($assertion_type->value > PHP_INT_MIN
+                                && ($literal_type->min_bound === null
+                                    || $literal_type->min_bound <= $assertion_type->value - 1)
                             ) {
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $literal_type->min_bound,
                                     $assertion_type->value - 1,
                                 ));
                             }
-                            if ($literal_type->max_bound === null
-                                || $literal_type->max_bound >= $assertion_type->value + 1
+                            if ($assertion_type->value < PHP_INT_MAX
+                                && ($literal_type->max_bound === null
+                                    || $literal_type->max_bound >= $assertion_type->value + 1)
                             ) {
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $assertion_type->value + 1,
@@ -625,6 +635,35 @@ final class NegatedAssertionReconciler extends Reconciler
 
                 if ($atomic_type::class === TBool::class) {
                     $existing_var_type->addType($loosely_equal[0] instanceof TTrue ? new TFalse() : new TTrue());
+                }
+            }
+        }
+
+        if ($assertion instanceof IsNotLooselyEqual
+            && ($assertion_type instanceof TLiteralInt
+                || $assertion_type instanceof TLiteralString
+                || $assertion_type instanceof TLiteralFloat)
+        ) {
+            // `7 == '7'`: a scalar of another kind, or an object with `__toString()`, can be loosely equal
+            foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
+                if (($atomic_type instanceof Atomic\Scalar
+                        && !$atomic_type instanceof TBool
+                        && !($assertion_type instanceof TLiteralInt && $atomic_type instanceof TInt)
+                        && !($assertion_type instanceof TLiteralString && $atomic_type instanceof TString)
+                        && !($assertion_type instanceof TLiteralFloat && $atomic_type instanceof TFloat)
+                        && (!($atomic_type instanceof TLiteralInt
+                                || $atomic_type instanceof TLiteralString
+                                || $atomic_type instanceof TLiteralFloat)
+                            || $statements_analyzer->getCodebase()->analysis_php_version_id < 80_000
+                            || $atomic_type->value == $assertion_type->value))
+                    || ($assertion_type instanceof TLiteralString
+                        && SimpleAssertionReconciler::canBeStringableObject(
+                            $statements_analyzer->getCodebase(),
+                            $atomic_type,
+                        ))
+                ) {
+                    $redundant = false;
+                    break;
                 }
             }
         }

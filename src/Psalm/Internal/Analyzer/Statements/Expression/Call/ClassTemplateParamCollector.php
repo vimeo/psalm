@@ -12,6 +12,7 @@ use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\ClassLikeStorage;
@@ -217,7 +218,7 @@ final class ClassTemplateParamCollector
         TGenericObject $lhs_type_part,
     ): array {
         $lhs_type_params = TemplateDefaults::fillTypeArguments(
-            $lhs_type_part->type_params,
+            TemplateStandinTypeReplacer::readGeneratorReturn($lhs_type_part->value, $lhs_type_part->type_params),
             $class_storage,
             $codebase,
             $lhs_type_part->from_docblock,
@@ -356,7 +357,9 @@ final class ClassTemplateParamCollector
         foreach ($class_template_params as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $_) {
                 $offset = self::getOwnTemplateOffset($static_class_storage, $defining_class, $template_name);
-                $projection = $offset === null ? null : $lhs_type_part->getProjection($offset);
+                $projection = $offset === null
+                    ? null
+                    : self::getProjection($static_class_storage, $lhs_type_part, $offset);
 
                 if ($offset !== null && $projection?->isUnknown()) {
                     $star_templates[$template_name][$defining_class]
@@ -374,7 +377,7 @@ final class ClassTemplateParamCollector
         $own_input_bounds = [];
 
         foreach (array_keys($static_class_storage->template_types ?? []) as $offset => $template_name) {
-            $projection = $lhs_type_part->getProjection($offset);
+            $projection = self::getProjection($static_class_storage, $lhs_type_part, $offset);
 
             if ($projection?->isUnknown()) {
                 $own_stars[$template_name][$static_class_storage->name]
@@ -418,6 +421,33 @@ final class ClassTemplateParamCollector
         }
 
         $template_result->markStarBindings($star_templates, $input_bounds);
+    }
+
+    /**
+     * The projection of a type argument of the receiver: a `contravariant X` whose `X` is the bound of the template
+     * is exactly `X`, as no type between them is left
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getProjection(
+        ClassLikeStorage $static_class_storage,
+        TGenericObject $lhs_type_part,
+        int $offset,
+    ): ?TypeArgumentProjection {
+        $projection = $lhs_type_part->getProjection($offset);
+
+        if ($projection !== TypeArgumentProjection::Contravariant || !isset($lhs_type_part->type_params[$offset])) {
+            return $projection;
+        }
+
+        $template_name = array_keys($static_class_storage->template_types ?? [])[$offset] ?? null;
+        $bound = $template_name !== null
+            ? $static_class_storage->template_types[$template_name][$static_class_storage->name] ?? null
+            : null;
+
+        return $bound !== null && $bound->getId() === $lhs_type_part->type_params[$offset]->getId()
+            ? null
+            : $projection;
     }
 
     /**

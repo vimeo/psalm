@@ -16,11 +16,13 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -79,7 +81,9 @@ use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
+use function preg_match;
 use function range;
+use function strlen;
 use function strtolower;
 
 /**
@@ -94,6 +98,11 @@ final class CastAnalyzer
         'GMP',
         'Decimal\Decimal',
     ];
+
+    /**
+     * The widest bounded int range a cast turns into one literal per value
+     */
+    private const MAX_RANGE_LITERALS = 128;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -301,6 +310,20 @@ final class CastAnalyzer
 
             if ($statements_analyzer->data_flow_graph) {
                 $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
+
+                // an object gives its properties
+                $properties_node = $stmt_expr_type === null
+                    ? null
+                    : ReceiverPropertyTaints::readAsArray(
+                        $statements_analyzer,
+                        $stmt_expr_type,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
+                    );
+
+                if ($properties_node !== null) {
+                    $type = $type->addParentNodes([$properties_node->id => $properties_node]);
+                }
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -536,15 +559,18 @@ final class CastAnalyzer
         if ($atomic_type instanceof TIntRange
             && $atomic_type->min_bound !== null
             && $atomic_type->max_bound !== null
-            && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
         ) {
-            $floats = [];
+            if (($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS) {
+                $floats = [];
 
-            foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                $floats[] = new TLiteralFloat((float) $literal_int_value);
+                foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
+                    $floats[] = new TLiteralFloat((float) $literal_int_value);
+                }
+
+                return $floats;
             }
 
-            return $floats;
+            Perf\Collector::cap('literals.cast_int_range');
         }
 
         if ($atomic_type instanceof TInt) {
@@ -881,14 +907,17 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
             ) {
-                $strings = [];
-                foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                    $strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
+                if (($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS) {
+                    $strings = [];
+                    foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
+                        $strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
+                    }
+
+                    return $strings;
                 }
 
-                return $strings;
+                Perf\Collector::cap('literals.cast_int_range');
             }
 
             // an int is cast to its canonical decimal form
@@ -1319,6 +1348,19 @@ final class CastAnalyzer
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
         $file_manipulation = null;
+        $cast_start = (int) $stmt->getAttribute('startFilePos');
+        $cast_end = $cast_start;
+        if ($codebase->alter_code) {
+            preg_match(
+                '/\G\(\s*\w+\s*\)\s*/',
+                $codebase->getFileContents($statements_analyzer->getFilePath()),
+                $cast_token,
+                0,
+                $cast_start,
+            );
+            $cast_end += strlen($cast_token[0] ?? '');
+        }
+
         if ($maybe_type->from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
@@ -1329,8 +1371,8 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }
@@ -1344,8 +1386,8 @@ final class CastAnalyzer
                 && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
             ) {
                 $file_manipulation = new FileManipulation(
-                    (int) $stmt->getAttribute('startFilePos'),
-                    (int) $stmt->expr->getAttribute('startFilePos'),
+                    $cast_start,
+                    $cast_end,
                     '',
                 );
             }

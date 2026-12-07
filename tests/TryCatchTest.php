@@ -13,6 +13,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 
+use const DIRECTORY_SEPARATOR;
+
 final class TryCatchTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -80,6 +82,85 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): void {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                return;
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
+            'conditionOfTheTryBodyIsReachableThroughACatchThatContinues' => [
+                'code' => '<?php
+                    function f(string $o): void {
+                        try {
+                            if ($o === "a") {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        if ($o === "a") {
+                            echo 1;
+                        }
+                    }
+
+                    function g(string $o, bool $z): void {
+                        try {
+                            if ($o === "a" || $z) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        if ($o === "a") {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchLeaves' => [
+                'code' => '<?php
+                    function f(?string $o): int {
+                        try {
+                            if ($o === null) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return strlen($o);
+                    }',
+            ],
+            'conditionBeforeTheTryHoldsAfterACatchThatContinues' => [
+                'code' => '<?php
+                    function f(?string $o): int {
+                        if ($o === null) {
+                            return 0;
+                        }
+
+                        try {
+                            echo 1;
+                        } catch (Exception $e) {
+                        }
+
+                        return strlen($o);
+                    }',
+            ],
             'variableAssignedBeforeEveryBreakOfAWhileTrueInATryIsDefinedAfterIt' => [
                 'code' => '<?php
                     function withFinally(): int {
@@ -1220,6 +1301,54 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'flagLosesItsNarrowingAfterAnAssignmentBeforeAThrowInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): ?int {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                throw new RuntimeException("x");
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+            ],
+            'flagLosesItsNarrowingAfterAnAssignmentBeforeAReturnThatMayThrowInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): ?int {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                return strlen("a") > 1 ? 1 : null;
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+            ],
             'variableAssignedInAForeachThatMayNotRunInATryIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
                     /** @param list<int> $a */
@@ -1585,6 +1714,25 @@ final class TryCatchTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'returnInAFinallyBlockReturnsWhatTheTryCanLeave' => [
+                'code' => '<?php
+                    function f(bool $b) {
+                        $x = "a";
+
+                        try {
+                            $x = 1;
+                        } finally {
+                            if ($b) {
+                                $x = 2.0;
+                            }
+
+                            return $x;
+                        }
+                    }',
+                'error_message' => "MissingReturnType - src" . DIRECTORY_SEPARATOR
+                    . "somefile.php:2:30 - Method f does not have a return type, expecting 'a'|1",
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'variableAssignedInAConditionOfAFinallyBlockOnlyIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php

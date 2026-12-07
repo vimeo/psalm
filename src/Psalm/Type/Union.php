@@ -235,7 +235,6 @@ final class Union implements TypeNode
                 if ($obj === null) {
                     $obj = clone $this;
                 }
-                /** @psalm-suppress ImpurePropertyAssignment We just cloned this object */
                 $obj->{$key} = $value;
             }
         }

@@ -227,11 +227,13 @@ final class GlobalAnalyzer
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            $statements_analyzer->getCodebase()->analyzer->addNodeReference(
-                $statements_analyzer->getFilePath(),
-                $var,
-                $var_id,
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $var,
+                    $var_id,
+                );
+            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
@@ -367,24 +369,10 @@ final class GlobalAnalyzer
             return $memoized;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $global_variables = [];
-        $seen = new WeakMap();
-        $seen[$storage] = true;
-        $queue = [$storage];
+        $global_variables = $storage->global_variables;
 
-        while ($queue) {
-            $function_like_storage = array_pop($queue);
-            $global_variables += $function_like_storage->global_variables;
-
-            foreach ($function_like_storage->called_function_like_ids as $function_like_id => $_) {
-                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
-
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
-                    $seen[$callee_storage] = true;
-                    $queue[] = $callee_storage;
-                }
-            }
+        foreach (self::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee_storage) {
+            $global_variables += $callee_storage->global_variables;
         }
 
         self::$globals_written_by[$storage] = $global_variables;
@@ -393,9 +381,41 @@ final class GlobalAnalyzer
     }
 
     /**
+     * The other function-likes that the function-like of $storage calls by name, and those that they do
+     *
+     * @return list<FunctionLikeStorage>
+     */
+    public static function getFunctionLikesCalledBy(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $callee_storages = [];
+        $seen = new WeakMap();
+        $seen[$storage] = true;
+        $queue = [$storage];
+
+        while ($queue) {
+            foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
+                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
+
+                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                    $seen[$callee_storage] = true;
+                    $callee_storages[] = $callee_storage;
+                    $queue[] = $callee_storage;
+                }
+            }
+        }
+
+        return $callee_storages;
+    }
+
+    /**
+     * The function-like of an id of FunctionLikeStorage::$called_function_like_ids
+     *
      * @param lowercase-string $function_like_id
      */
-    private static function getCalleeStorage(
+    public static function getCalleeStorage(
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
         string $function_like_id,
