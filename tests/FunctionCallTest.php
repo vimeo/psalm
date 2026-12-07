@@ -3832,6 +3832,23 @@ final class FunctionCallTest extends TestCase
                     '$p2' => 'float|int|null|string',
                 ],
             ],
+            'strGetCsvOfABlankLineIsAListOfNull' => [
+                'code' => '<?php
+                    /** @var non-empty-string $line */
+                    $line = "\\r";
+                    $row = str_getcsv($line, ",", "\\"", "");
+                    $blank = $row === [null];
+                    $empty = str_getcsv("", ",", "\\"", "");
+                    $crlf = str_getcsv("\\r\\n", ",", "\\"", "");
+                    $fields = str_getcsv("a,b", ",", "\\"", "");',
+                'assertions' => [
+                    '$row===' => 'list{null|string, ...<string>}',
+                    '$blank===' => 'bool',
+                    '$empty===' => 'list{null}',
+                    '$crlf===' => 'list{null}',
+                    '$fields===' => 'non-empty-list<string>',
+                ],
+            ],
             'writeArgsAllowed' => [
                 'code' => '<?php
                     /**
