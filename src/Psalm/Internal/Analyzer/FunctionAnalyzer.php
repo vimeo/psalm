@@ -43,16 +43,20 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
 
         $storage = $file_storage->functions[$function_id];
 
-        // the scanner skipped this declaration, e.g. under a false `PHP_VERSION_ID` guard, and took another one
-        if ($storage->stmt_location !== null
-            && $storage->stmt_location->raw_file_start !== (int) $function->getAttribute('startFilePos')
-        ) {
-            throw new UnexpectedValueException(
-                'Function ' . $function_id . ' is defined by another declaration in ' . $source->getFilePath(),
-            );
-        }
-
         parent::__construct($function, $source, $storage);
+    }
+
+    /**
+     * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
+     * to be false (`if (\PHP_VERSION_ID >= 80000)` at PHP 7.4) and takes the function from another one, e.g. in
+     * the `else`.
+     */
+    public function isStorageDeclaration(): bool
+    {
+        $stmt_location = $this->storage->stmt_location;
+
+        return $stmt_location === null
+            || $stmt_location->raw_file_start === (int) $this->function->getAttribute('startFilePos');
     }
 
     /**

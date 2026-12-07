@@ -1603,8 +1603,6 @@
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/ExpressionScanner.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$skip_if_descendants]]></code>
-      <code><![CDATA[!$skip_if_descendants]]></code>
       <code><![CDATA[$include_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1672,13 +1670,6 @@
   <file src="src/Psalm/Internal/PhpVisitor/ReflectorVisitor.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$this->aliases->uses_start]]></code>
-      <code><![CDATA[!$this->skip_if_descendants]]></code>
-      <code><![CDATA[!$this->skip_if_descendants]]></code>
-      <code><![CDATA[$this->skip_if_descendants]]></code>
-      <code><![CDATA[$this->skip_if_descendants]]></code>
-      <code><![CDATA[$this->skip_if_descendants]]></code>
-      <code><![CDATA[$this->skip_if_descendants]]></code>
-      <code><![CDATA[$this->skip_if_descendants]]></code>
       <code><![CDATA[strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')]]></code>
       <code><![CDATA[strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')]]></code>
       <code><![CDATA[strpos($this->file_path, 'CoreGenericIterators.phpstub')]]></code>

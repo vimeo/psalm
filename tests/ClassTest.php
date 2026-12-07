@@ -1672,6 +1672,42 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classDeclaredPerPhpVersionInAnElseBeforeAReturnIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function f(TokenPolyfill $t): bool {
+                        return $t->is(1);
+                    }
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        echo "7.x";
+                    } else {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionDeclaredAfterATopLevelReturnIsDeclared' => [
+                'code' => '<?php
+                    echo hoisted();
+
+                    if (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    function hoisted(): string {
+                        return "declared when the file is compiled";
+                    }',
+            ],
             'symbolsDeclaredPerPhpVersionInTheIfOfAnElseifChain' => [
                 'code' => '<?php
                     namespace App;
@@ -1753,6 +1789,18 @@ final class ClassTest extends TestCase
                         if (\PHP_VERSION_ID >= 70000) {
                             return;
                         }
+                    }
+
+                    final class After {}
+
+                    new After();',
+            ],
+            'returnInARunningElseifAfterAConditionThatMayBeTrueKeepsTheRestOfTheFile' => [
+                'code' => '<?php
+                    if (getenv("SKIP") !== false) {
+                        echo "skipped";
+                    } elseif (\PHP_VERSION_ID >= 70000) {
+                        return;
                     }
 
                     final class After {}
