@@ -57,6 +57,40 @@ final class ClassTest extends TestCase
         );
     }
 
+    public function testAClassADependencyDeclaresPerPhpVersionIsTheDeclarationOfTheAnalysedVersion(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $outside_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'outside.php';
+
+        $this->addFile($outside_path, '<?php
+            namespace Lib;
+
+            if (\PHP_VERSION_ID >= 80000) {
+                class TokenPolyfill extends \PhpToken {}
+            } else {
+                class TokenPolyfill {
+                    public function is(int $kind): bool {
+                        return $kind === 1;
+                    }
+                }
+            }');
+        $this->addFile($file_path, '<?php
+            final class Token extends Lib\TokenPolyfill {}
+
+            function f(Token $t): bool {
+                return $t->is(1);
+            }');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToShallowScan([$outside_path => $outside_path]);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
     public function testAnUndefinedClassOfTheSameNativeAndDocblockTypeIsReportedOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -1594,6 +1628,198 @@ final class ClassTest extends TestCase
                             parent::__construct();
                         }
                     }',
+            ],
+            'classDeclaredPerPhpVersionIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80000) {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }
+
+                    final class Token extends TokenPolyfill {}
+
+                    function f(Token $t): bool {
+                        return $t->is(1);
+                    }',
+            ],
+            'classDeclaredPerPhpVersionBeforeAReturnIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function f(TokenPolyfill $t): bool {
+                        return $t->is(1);
+                    }
+
+                    if (\PHP_VERSION_ID >= 80000) {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classDeclaredPerPhpVersionInAnElseBeforeAReturnIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function f(TokenPolyfill $t): bool {
+                        return $t->is(1);
+                    }
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        echo "7.x";
+                    } else {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionDeclaredAfterATopLevelReturnIsDeclared' => [
+                'code' => '<?php
+                    echo hoisted();
+
+                    if (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    function hoisted(): string {
+                        return "declared when the file is compiled";
+                    }',
+            ],
+            'classDeclaredAfterATopLevelReturnIsDeclared' => [
+                'code' => '<?php
+                    echo (new AfterReturn())->f();
+
+                    if (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    final class AfterReturn {
+                        public function f(): string {
+                            return "declared when the file is compiled";
+                        }
+                    }',
+            ],
+            'symbolsDeclaredPerPhpVersionInTheIfOfAnElseifChain' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80100) {
+                        function version(): string { return "8.1"; }
+                        final class Feature { public function since81(): void {} }
+                    } elseif (\PHP_VERSION_ID >= 80000) {
+                        function version(): int { return 80000; }
+                        final class Feature { public function since80(): void {} }
+                    } else {
+                        function version(): float { return 7.4; }
+                        final class Feature { public function before80(): void {} }
+                    }
+
+                    $v = version();
+                    (new Feature())->since81();',
+                'assertions' => ['$v' => 'string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'symbolsDeclaredPerPhpVersionInTheElseifOfAnElseifChain' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80100) {
+                        function version(): string { return "8.1"; }
+                        final class Feature { public function since81(): void {} }
+                    } elseif (\PHP_VERSION_ID >= 80000) {
+                        function version(): int { return 80000; }
+                        final class Feature { public function since80(): void {} }
+                    } else {
+                        function version(): float { return 7.4; }
+                        final class Feature { public function before80(): void {} }
+                    }
+
+                    $v = version();
+                    (new Feature())->since80();',
+                'assertions' => ['$v' => 'int'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'symbolsDeclaredPerPhpVersionInTheElseOfAnElseifChain' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80100) {
+                        function version(): string { return "8.1"; }
+                        final class Feature { public function since81(): void {} }
+                    } elseif (\PHP_VERSION_ID >= 80000) {
+                        function version(): int { return 80000; }
+                        final class Feature { public function since80(): void {} }
+                    } else {
+                        function version(): float { return 7.4; }
+                        final class Feature { public function before80(): void {} }
+                    }
+
+                    $v = version();
+                    (new Feature())->before80();',
+                'assertions' => ['$v' => 'float'],
+            ],
+            'classDeclaredPerPhpVersionInANestedIf' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID >= 70000) {
+                        if (\PHP_VERSION_ID >= 80000) {
+                            final class Feature { public function since80(): void {} }
+                        } else {
+                            final class Feature { public function before80(): void {} }
+                        }
+                    } else {
+                        final class Feature { public function before70(): void {} }
+                    }
+
+                    (new Feature())->before80();',
+            ],
+            'returnInARunningBranchOfAnIfThatMayNotRunKeepsTheRestOfTheFile' => [
+                'code' => '<?php
+                    if (getenv("SKIP") !== false) {
+                        if (\PHP_VERSION_ID >= 70000) {
+                            return;
+                        }
+                    }
+
+                    final class After {}
+
+                    new After();',
+            ],
+            'returnInARunningElseifAfterAConditionThatMayBeTrueKeepsTheRestOfTheFile' => [
+                'code' => '<?php
+                    if (getenv("SKIP") !== false) {
+                        echo "skipped";
+                    } elseif (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    final class After {}
+
+                    new After();',
             ],
             'classOfANegatedClassExistsInAnElseifExistsInItsElse' => [
                 'code' => '<?php
