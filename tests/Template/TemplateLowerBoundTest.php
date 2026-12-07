@@ -33,6 +33,13 @@ final class TemplateLowerBoundTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    /** The hierarchy most cases share: `Kitten` and `Dog` can be extended, an `Animal` eats, a `Cat` meows */
+    private const ANIMAL_HIERARCHY = '<?php
+        class Animal { public function eat(): void {} }
+        class Cat extends Animal { public function meow(): void {} }
+        class Kitten extends Cat {}
+        class Dog extends Animal {}';
+
     private const ANIMALS = '<?php
         class Animal {}
         class Cat extends Animal { public function meow(): void {} }
@@ -71,11 +78,7 @@ final class TemplateLowerBoundTest extends TestCase
         return [
             // parsing
             'upperBoundThenLowerBoundRejectsKitten' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T of Animal super Cat */
                     final class Sink {
@@ -89,11 +92,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type Kitten given',
             ],
             'lowerBoundThenUpperBoundRejectsKitten' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat of Animal */
                     final class Sink {
@@ -107,11 +106,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type Kitten given',
             ],
             'upperBoundThenLowerBoundRejectsMixed' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T of Animal super Cat */
                     final class Sink {
@@ -125,11 +120,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects type Animal, type mixed given',
             ],
             'lowerBoundThenUpperBoundRejectsMixed' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat of Animal */
                     final class Sink {
@@ -143,11 +134,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects type Animal, type mixed given',
             ],
             'descriptionKeepsTheLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat the item type */
                     final class Sink {
@@ -163,11 +150,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // invalid declarations
             'defaultBelowLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template A
@@ -178,11 +161,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'The default Kitten of template T is not a supertype of its lower bound Cat',
             ],
             'lowerBoundOutsideUpperBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T of int super Cat */
                     final class Sink {
@@ -195,11 +174,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // explicit type arguments
             'sinkOfInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -213,11 +188,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'Extended template param T of Sink<int> expects a supertype of Cat, type int given',
             ],
             'sinkOfKitten' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -231,11 +202,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'Extended template param T of Sink<Kitten> expects a supertype of Cat, type Kitten given',
             ],
             'extendsInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     abstract class Sink {
@@ -251,11 +218,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'implementsInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     interface Sink {
@@ -271,11 +234,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'useInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     trait Sink {
@@ -291,11 +250,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'extendsUnboundedTemplate' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     class Sink {
@@ -312,11 +267,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat',
             ],
             'extendsTemplateWithUnrelatedLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     class Sink {
@@ -333,11 +284,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat',
             ],
             'extendsTemplateWithUpperBoundOnly' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     class Sink {
@@ -354,11 +301,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat',
             ],
             'propertyTypeArgument' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -374,11 +317,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'returnTypeArgument' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -394,11 +333,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'classStringArgument' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -412,11 +347,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'typeAliasArgument' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -433,11 +364,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'covariantProjectionOfInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -451,11 +378,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat',
             ],
             'contravariantProjectionOfInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -577,11 +500,7 @@ final class TemplateLowerBoundTest extends TestCase
         return [
             // parsing
             'psalmTemplateTag' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @psalm-template T super Cat */
                     final class Sink {
@@ -596,11 +515,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'phpstanTemplateTag' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @phpstan-template T super Cat */
                     final class Sink {
@@ -615,11 +530,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'covariantTemplateTag' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template-covariant T super Cat */
                     final class Source {
@@ -636,11 +547,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'contravariantTemplateTag' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template-contravariant T super Cat */
                     final class Sink {
@@ -655,11 +562,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'upperBoundThenLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T of Animal super Cat */
                     final class Sink {
@@ -674,11 +577,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'lowerBoundThenUpperBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat of Animal */
                     final class Sink {
@@ -693,11 +592,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'defaultWithinBothBounds' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template A
@@ -723,11 +618,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'descriptionAfterLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat the item type */
                     final class Sink {
@@ -742,11 +633,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'psalmTemplateTagWinsWhole' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T of Cat
@@ -773,11 +660,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // explicit type arguments
             'sinkOfCatOrInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -792,11 +675,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'extendsAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     abstract class Sink {
@@ -813,11 +692,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'implementsAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     interface Sink {
@@ -834,11 +709,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'useAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     trait Sink {
@@ -855,11 +726,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'covariantProjectionOfAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -874,11 +741,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'contravariantProjectionOfAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -893,11 +756,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'starProjection' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -946,11 +805,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'starPutsCat' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -967,11 +822,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'covariantAnimalPutsCat' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -988,11 +839,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'contravariantAnimalPutsAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -1009,11 +856,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'methodTemplateReturnsItsValue' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     final class Keeper {
                         /**
@@ -1030,11 +873,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'traitMethodTemplateBoundedByTraitTemplate' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T */
                     trait Keeps {
@@ -1152,11 +991,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // inference
             'keepCat' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1175,11 +1010,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'keepKitten' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1198,11 +1029,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'keepAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1221,11 +1048,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'keepInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1244,11 +1067,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'noEvidenceIsTheLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1266,11 +1085,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'getOrElseNull' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1373,11 +1188,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'instanceMethodTemplate' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     final class Keeper {
                         /**
@@ -1398,11 +1209,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'staticMethodTemplate' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     final class Keeper {
                         /**
@@ -1423,11 +1230,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'firstClassCallable' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
@@ -1606,11 +1409,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // construction
             'holderOfInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Holder {
@@ -1626,11 +1425,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'holderOfAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Holder {
@@ -1793,11 +1588,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'missingLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super */
                     final class Sink {
@@ -1839,11 +1630,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // invalid declarations
             'undefinedLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super UndefinedClass */
                     final class Sink {
@@ -2053,11 +1840,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // bodies
             'valueLacksMethodsOfLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T of Animal super Cat
@@ -2071,11 +1854,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'starRejectsInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -2092,11 +1871,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'covariantAnimalRejectsAnimal' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T super Cat */
                     final class Sink {
@@ -2127,11 +1902,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // inference
             'invariantArgumentBelowLowerBound' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /** @template T */
                     final class Box {
@@ -2154,11 +1925,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'callableOfInt' => [
-                'code' => '<?php
-                    class Animal { public function eat(): void {} }
-                    class Cat extends Animal { public function meow(): void {} }
-                    class Kitten extends Cat {}
-                    class Dog extends Animal {}
+                'code' => self::ANIMAL_HIERARCHY . '
 
                     /**
                      * @template T super Cat
