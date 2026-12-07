@@ -305,6 +305,10 @@ final class ScopeAnalyzer
                     $skip_impossible_else,
                 );
 
+                // what leaves an enclosing loop before this one, such as an earlier break of the loop whose body
+                // this is, still does after it: only this loop's own LEAVE_LOOP stays inside it
+                $enclosing_actions = $control_actions;
+
                 $control_actions = array_filter(
                     [...$control_actions, ...$loop_actions],
                     static fn(string $action): bool => $action !== self::ACTION_NONE,
@@ -331,12 +335,12 @@ final class ScopeAnalyzer
                     && $nodes
                     && ($stmt_expr_type = $nodes->getType($stmt->cond))
                     && $stmt_expr_type->isAlwaysTruthy()
-                    && !in_array(self::ACTION_LEAVE_LOOP, $control_actions, true)
+                    && !in_array(self::ACTION_LEAVE_LOOP, $loop_actions, true)
                 ) {
                     //infinite while loop that only return don't have an exit path
                     $have_exit_path = (bool)array_diff(
-                        $control_actions,
-                        [self::ACTION_END, self::ACTION_RETURN],
+                        $loop_actions,
+                        [self::ACTION_END, self::ACTION_RETURN, self::ACTION_NONE],
                     );
 
                     if (!$have_exit_path) {
@@ -347,7 +351,7 @@ final class ScopeAnalyzer
 
                 if ($stmt instanceof PhpParser\Node\Stmt\For_
                     && $nodes
-                    && !in_array(self::ACTION_LEAVE_LOOP, $control_actions, true)
+                    && !in_array(self::ACTION_LEAVE_LOOP, $loop_actions, true)
                 ) {
                     $is_infinite_loop = true;
                     if ($stmt->cond) {
@@ -361,8 +365,8 @@ final class ScopeAnalyzer
                     if ($is_infinite_loop) {
                         //infinite while loop that only return don't have an exit path
                         $have_exit_path = (bool)array_diff(
-                            $control_actions,
-                            [self::ACTION_END, self::ACTION_RETURN],
+                            $loop_actions,
+                            [self::ACTION_END, self::ACTION_RETURN, self::ACTION_NONE],
                         );
 
                         if (!$have_exit_path) {
@@ -371,10 +375,14 @@ final class ScopeAnalyzer
                     }
                 }
 
-                $control_actions = array_filter(
-                    $control_actions,
-                    static fn(string $action): bool => $action !== self::ACTION_LEAVE_LOOP,
-                );
+                $control_actions = [
+                    ...$enclosing_actions,
+                    ...array_filter(
+                        $loop_actions,
+                        static fn(string $action): bool => $action !== self::ACTION_NONE
+                            && $action !== self::ACTION_LEAVE_LOOP,
+                    ),
+                ];
             }
 
             if ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
