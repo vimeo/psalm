@@ -476,6 +476,22 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];
+        yield 'str_contains in an if without else keeps the empty string that skips it' => [
+            'code' => '<?php
+                function f(string $message): string
+                {
+                    if ("" !== $message) {
+                        if (!str_contains($message, "%alias_id%")) {
+                            throw new InvalidArgumentException("no placeholder");
+                        }
+                    }
+
+                    return $message ?: "default";
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
         yield 'long || chain of str_starts_with asserts non-empty-string' => [
             'code' => '<?php
                 /** @return non-empty-string */
