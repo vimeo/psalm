@@ -1060,6 +1060,45 @@ final class IssetTest extends TestCase
                     '$attributes===' => 'array<string, \'a\'>',
                 ],
             ],
+            'truthyCheckAfterATypeCheckOfACoalesceToNullInALoopKeepsTheValueType' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getValues(): array {
+                        return [1];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    function getString(): string {
+                        return "";
+                    }
+                    $key = getKey();
+                    $cache = [];
+                    $out = [];
+                    foreach (getValues() as $_) {
+                        if (is_string($cache[$key] ?? null)) {
+                            if ($cache[$key]) {
+                                $out[] = $cache[$key];
+                            }
+                        }
+                        $cache[$key] = getString();
+                    }',
+                'assertions' => [
+                    '$out===' => 'list<non-falsy-string>',
+                ],
+            ],
+            'shortTernaryInALoop' => [
+                'code' => '<?php
+                    function getString(): string {
+                        return "";
+                    }
+                    foreach ([1, 2] as $_) {
+                        $s = getString() ?: "d";
+                    }',
+                'assertions' => [
+                    '$s===' => 'non-falsy-string',
+                ],
+            ],
             'isTypeCheckOfAnIssetUndeclaredPropertyInALoopNarrowsIt' => [
                 'code' => '<?php
                     abstract class Shape {}

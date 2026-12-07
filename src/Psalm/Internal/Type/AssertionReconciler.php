@@ -112,6 +112,7 @@ use function is_numeric;
 use function is_string;
 use function reset;
 use function rtrim;
+use function str_starts_with;
 use function strpbrk;
 use function strtolower;
 
@@ -438,7 +439,7 @@ final class AssertionReconciler extends Reconciler
         // would widen it. A property that is not declared stays unknown on every pass.
         if ($inside_loop
             && $key !== null
-            && $key[0] === '$'
+            && str_starts_with($key, '$')
             && strpbrk($key, '-:') === false
             && !$is_negation
             && $assertion->getAtomicType() !== null
