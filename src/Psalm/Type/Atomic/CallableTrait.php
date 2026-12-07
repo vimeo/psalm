@@ -235,19 +235,12 @@ trait CallableTrait
                 $aliased_classes[$name] = '\\' . $template->name;
             }
 
+            // a docblock reads `super` in a callable type as `of`, so the lower bound is left out
             foreach ($this->templates as $template) {
                 $declarations[] = $template->name
                     . ($template->as->isMixed()
                         ? ''
                         : ' of ' . $template->as->toNamespacedString($namespace, $aliased_classes, $this_class, false))
-                    . ($template->lower_bound
-                        ? ' super ' . $template->lower_bound->toNamespacedString(
-                            $namespace,
-                            $aliased_classes,
-                            $this_class,
-                            false,
-                        )
-                        : '')
                     . ($template->default
                         ? ' = '
                             . $template->default->toNamespacedString($namespace, $aliased_classes, $this_class, false)

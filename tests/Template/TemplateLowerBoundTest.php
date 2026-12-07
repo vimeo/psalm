@@ -496,6 +496,32 @@ final class TemplateLowerBoundTest extends TestCase
     }
 
     /**
+     * A docblock reads `super` in a callable type as `of`, so the docblock form of a closure type leaves its lower
+     * bounds out, which only its id keeps
+     */
+    public function testDocblockFormOfAClosureLeavesOutItsLowerBound(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Cat {}
+            /**
+             * @template T super Cat
+             * @param T $v
+             * @return T
+             */
+            function keep(mixed $v): mixed { return $v; }
+            $f = keep(...);');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+        $type = $context->vars_in_scope['$f'];
+
+        self::assertSame('Closure[impure]<T super Cat>(T):T', $type->getId());
+        self::assertSame('Closure[impure]<T>(T):T', $type->toNamespacedString(null, [], null, false));
+    }
+
+    /**
      * A stub's lower bound is kept as it is, as its upper bounds and defaults are, even when it is invalid
      */
     public function testStubKeepsAnInvalidLowerBound(): void
@@ -1594,6 +1620,22 @@ final class TemplateLowerBoundTest extends TestCase
                      */
                     function f(mixed $v): void {}',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            // an object without the shape's property is no proof that it has it: the shape stays in the type
+            'stdClassIsNoProofOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T super object{n:int}
+                     * @param T $x
+                     * @return T
+                     */
+                    function keep(mixed $x): mixed { return $x; }
+                    $x = keep(new stdClass());',
+                'assertions' => [
+                    '$x===' => 'object{n:int}|stdClass',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
