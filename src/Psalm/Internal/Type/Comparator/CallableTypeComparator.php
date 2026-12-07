@@ -28,6 +28,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
@@ -1463,5 +1464,113 @@ final class CallableTypeComparator
             $class_name,
             strtolower($method_name),
         );
+    }
+
+    /**
+     * The values of $input_type that $container_type takes only as a callable and that name a non-static method not
+     * callable where $context is
+     *
+     * @param bool $is_property_default the default of a property is taken as set by an instance of its class
+     * @return list<Atomic>
+     */
+    public static function getNonStaticMethodsNotCallableInScope(
+        StatementsAnalyzer $statements_analyzer,
+        Union $input_type,
+        Union $container_type,
+        Context $context,
+        bool $is_property_default = false,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $non_callable_container_types = [];
+
+        foreach ($container_type->getAtomicTypes() as $container_atomic) {
+            if (!$container_atomic instanceof TCallable && !$container_atomic instanceof TCallableString) {
+                $non_callable_container_types[] = $container_atomic;
+            }
+        }
+
+        if (count($non_callable_container_types) === count($container_type->getAtomicTypes())) {
+            return [];
+        }
+
+        $not_callable = [];
+
+        foreach ($input_type->getAtomicTypes() as $input_atomic) {
+            if (self::isNonStaticMethodNotCallableInScope(
+                $codebase,
+                $input_atomic,
+                $context->self,
+                $is_property_default
+                    || (!$statements_analyzer->isStatic() && isset($context->vars_in_scope['$this'])),
+            )
+                && ($non_callable_container_types === []
+                    || !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        new Union([$input_atomic]),
+                        new Union($non_callable_container_types),
+                    ))
+            ) {
+                $not_callable[] = $input_atomic;
+            }
+        }
+
+        return $not_callable;
+    }
+
+    /**
+     * Whether $input is a `[Foo::class, 'method']` pair or a `'Foo::method'` string naming a non-static method that
+     * isn't callable in the scope of $self_class: PHP calls it on `$this` only from a method of Foo or of a class
+     * extending it, and never an abstract one
+     */
+    private static function isNonStaticMethodNotCallableInScope(
+        Codebase $codebase,
+        Atomic $input,
+        ?string $self_class,
+        bool $has_this,
+    ): bool {
+        if ($input instanceof TKeyedArray) {
+            // an object calls the method on itself, and `static::class` may be a class extending the scope
+            if (!isset($input->properties[0])
+                || !$input->properties[0]->isSingleStringLiteral()
+            ) {
+                return false;
+            }
+
+            $method_id = self::getCallableMethodIdFromTKeyedArray($input, $codebase);
+        } elseif ($input instanceof TLiteralString
+            && ($separator = strpos($input->value, '::')) !== false
+            && $separator > 0
+        ) {
+            $method_id = new MethodIdentifier(
+                $codebase->classlikes->getUnAliasedName(ltrim(substr($input->value, 0, $separator), '\\')),
+                strtolower(substr($input->value, $separator + 2)),
+            );
+        } else {
+            return false;
+        }
+
+        if (!$method_id instanceof MethodIdentifier
+            || !$codebase->classOrInterfaceOrEnumExists($method_id->fq_class_name)
+        ) {
+            return false;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null) {
+            return false;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        if ($method_storage->is_static) {
+            return false;
+        }
+
+        return $method_storage->abstract
+            || !$has_this
+            || $self_class === null
+            || (strtolower($self_class) !== strtolower($method_id->fq_class_name)
+                && !$codebase->classExtendsOrImplements($self_class, $method_id->fq_class_name));
     }
 }

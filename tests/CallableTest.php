@@ -155,6 +155,69 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nonStaticMethodNamedByItsClassIsCallableFromAnInstanceMethodOfTheClass' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @var callable(): void */
+                        public $handler = [Base::class, "run"];
+
+                        public function run(): void {}
+
+                        public static function make(): void {}
+
+                        public function own(): callable {
+                            return [Base::class, "run"];
+                        }
+
+                        public function ownString(): callable {
+                            return "Base::run";
+                        }
+
+                        public function inClosure(): callable {
+                            return (fn(): callable => [Base::class, "run"])();
+                        }
+
+                        public function ofStatic(): callable {
+                            return [static::class, "run"];
+                        }
+
+                        public static function staticMethod(): callable {
+                            return [Base::class, "make"];
+                        }
+
+                        public function setHandler(): void {
+                            $this->handler = [Base::class, "run"];
+                        }
+
+                        /** @return array{class-string, string}|callable */
+                        public static function notOnlyACallable(): array|callable {
+                            return [Base::class, "run"];
+                        }
+                    }
+
+                    trait Runs {
+                        public function go(): void {}
+
+                        public function viaTrait(): callable {
+                            return [self::class, "go"];
+                        }
+                    }
+
+                    final class Child extends Base {
+                        use Runs;
+
+                        public function ofParent(): callable {
+                            return [Base::class, "run"];
+                        }
+
+                        public function ofItself(): callable {
+                            return [Child::class, "run"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -5906,6 +5969,132 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonStaticMethodPairReturnedAsCallableFromAFunction' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+                    }
+
+                    /** @return callable(string): bool */
+                    function handler(): callable {
+                        return [Mailer::class, "send"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodStringReturnedAsCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+                    }
+
+                    /** @return callable(string): bool */
+                    function handler(): callable {
+                        return "Mailer::send";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairReturnedAsCallableFromAStaticMethodOfItsClass' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+
+                        public static function handler(): callable {
+                            return [self::class, "send"];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairReturnedAsCallableFromAStaticClosure' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+
+                        public function handler(): callable {
+                            return (static fn(): callable => [Mailer::class, "send"])();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairOfAChildReturnedAsCallableFromItsParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function handler(): callable {
+                            return [Child::class, "send"];
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public function send(): void {}
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'abstractMethodPairReturnedAsCallable' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function send(): void;
+
+                        public function handler(): callable {
+                            return [Base::class, "send"];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairAssignedToACallablePropertyOfAnotherClass' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+                    }
+
+                    final class Registry {
+                        /** @var callable(string): bool */
+                        public $handler;
+
+                        public function __construct() {
+                            $this->handler = [Mailer::class, "send"];
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'nonStaticMethodPairAssignedToACallableStaticPropertyInAStaticMethod' => [
+                'code' => '<?php
+                    final class Mailer {
+                        /** @var callable(string): bool|null */
+                        public static $handler = null;
+
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+
+                        public static function setUp(): void {
+                            self::$handler = [Mailer::class, "send"];
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'nonStaticMethodPairAsTheDefaultOfACallablePropertyOfAnotherClass' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(string $to): bool {
+                            return $to !== "";
+                        }
+                    }
+
+                    final class Registry {
+                        /** @var callable(string): bool */
+                        public $handler = [Mailer::class, "send"];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}
