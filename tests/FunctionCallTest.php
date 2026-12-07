@@ -5047,6 +5047,243 @@ final class FunctionCallTest extends TestCase
                     '$other===' => 'null|string',
                 ],
             ],
+            'pureFunctionCalledWithVariablesRemembersWhatTheConditionTold' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function lookup(string $name): ?string {
+                        return $name === "test" ? "found" : null;
+                    }
+
+                    function find(string $name): string {
+                        if (lookup($name) === null) {
+                            return "";
+                        }
+
+                        return lookup($name);
+                    }',
+            ],
+            'builtinCalledWithVariablesRemembersWhatTheConditionTold' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (is_int(strpos($haystack, $needle))) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, string $other, bool $change): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        $other = "x";
+                        $hay = "y";
+                        if ($change) {
+                            $needles = strrev($needle);
+                            echo $needles;
+                        }
+                        $read = function () use (&$haystack): void {
+                            echo $haystack;
+                        };
+                        $read();
+
+                        return strpos($haystack, $needle) - strlen($other . $hay);
+                    }',
+            ],
+            'symbolCheckIsNotRemembered' => [
+                'code' => '<?php
+                    function check(): void {
+                        if (!defined("FOO")) {
+                            define("FOO", 1);
+
+                            if (defined("FOO")) {
+                                echo FOO;
+                            }
+                        }
+                    }',
+            ],
+            'callWritingAnArgumentByReferenceIsNotRemembered' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function second(array $list): void {
+                        if (next($list) === false) {
+                            return;
+                        }
+
+                        $next = next($list);
+                        /** @psalm-check-type-exact $next = false|int */
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsAssigned' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        $list[0] = "z";
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsUnset' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        unset($list[0]);
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsAssignedInABranch' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list, bool $change): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        if ($change) {
+                            $list[0] = "z";
+                        }
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsWrittenByReference' => [
+                'code' => '<?php
+                    function change(string &$s): void {
+                        $s = "z";
+                    }
+
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        change($list[0]);
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsWrittenThroughAReference' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list): void {
+                        $item = &$list[0];
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        $item = "z";
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsWrittenThroughAPossibleReference' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function check(array $list, bool $bind): void {
+                        $item = "";
+                        if ($bind) {
+                            $item = &$list[0];
+                        }
+                        if (!is_int(array_search("y", $list, true))) {
+                            return;
+                        }
+
+                        $item = "z";
+
+                        if (is_int(array_search("y", $list, true))) {
+                            echo "found";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ReferenceReusedFromConfusingScope'],
+            ],
+            'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
+                'code' => '<?php
+                    function check(string $haystack, string $needle): void {
+                        if (strpos($haystack, $needle)) {
+                            /** @psalm-check-type-exact $haystack = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'rememberedCallKeepsWhatAConditionToldAboutItsArguments' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function firstKey(array $a): string {
+                        echo (string) array_key_first($a);
+                        if ($a === []) {
+                            return "";
+                        }
+
+                        return array_key_first($a);
+                    }',
+            ],
+            'rememberedCallIsKeptInALoopWritingAnotherVariable' => [
+                'code' => '<?php
+                    function inside(string $haystack, string $needle): void {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return;
+                        }
+
+                        $i = 0;
+                        while (rand(0, 1)) {
+                            echo strpos($haystack, $needle) - 1;
+                            $i++;
+                        }
+                    }',
+            ],
+            'callGivenAnObjectIsNotRemembered' => [
+                'code' => '<?php
+                    function fill(stdClass $object): void {
+                        if (get_object_vars($object) !== []) {
+                            return;
+                        }
+
+                        $object->name = "x";
+
+                        if (get_object_vars($object) === []) {
+                            echo "empty";
+                        }
+                    }',
+            ],
+            'scopeReadingBuiltinIsNotRemembered' => [
+                'code' => '<?php
+                    function fill(): void {
+                        if (get_defined_vars() !== []) {
+                            return;
+                        }
+
+                        $name = "x";
+
+                        if (get_defined_vars() === []) {
+                            echo "empty";
+                        }
+                    }',
+            ],
             'pregReplaceCallbackWithNamedUnmatchedAsNullFlag' => [
                 'code' => '<?php
                     preg_replace_callback(
@@ -6007,6 +6244,354 @@ final class FunctionCallTest extends TestCase
                         return file_exists($path);
                     }',
                 'error_message' => 'ImpureFunctionCall',
+            ],
+            'impureBuiltinCallIsNotRemembered' => [
+                'code' => '<?php
+                    function home(): int {
+                        if (getenv("HOME") === false) {
+                            return 0;
+                        }
+
+                        return strlen(getenv("HOME"));
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        $haystack = strrev($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenTheLastArgumentIsAppendedTo' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        $needle .= "x";
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsAssignedAtAComputedOffset' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function before(array $list, int $i): int {
+                        if (!is_int(array_search(0, $list, true))) {
+                            return 0;
+                        }
+
+                        $list[$i + 1] = 5;
+
+                        return array_search(0, $list, true) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnItemOfAnArgumentIsUnsetAtAComputedOffset' => [
+                'code' => '<?php
+                    /** @param array<int, int> $map */
+                    function before(array $map, int $i): int {
+                        if (!is_int(array_search(0, $map, true))) {
+                            return 0;
+                        }
+
+                        unset($map[$i + 1]);
+
+                        return array_search(0, $map, true) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnItemIsPushedToAnArgument' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function before(array $list): int {
+                        if (!is_int(array_search(0, $list, true))) {
+                            return 0;
+                        }
+
+                        array_push($list, 5);
+
+                        return array_search(0, $list, true) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsWrittenByReference' => [
+                'code' => '<?php
+                    function change(string &$s): void {
+                        $s = strrev($s);
+                    }
+
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        change($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsWrittenThroughAReference' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $ref = &$haystack;
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        $ref = strrev($ref);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAClosureWritesAnArgument' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $reverse = function () use (&$haystack): void {
+                            $haystack = strrev($haystack);
+                        };
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        $reverse();
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'offsetIsForgottenWhenAClosureWritesItsKey' => [
+                'code' => '<?php
+                    /** @param array<string, int|null> $values */
+                    function before(array $values, string $key): int {
+                        $reverse = function () use (&$key): void {
+                            $key = strrev($key);
+                        };
+                        if (!is_int($values[$key])) {
+                            return 0;
+                        }
+
+                        $reverse();
+
+                        return $values[$key] - 1;
+                    }',
+                'error_message' => 'PossiblyNullOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInABranch' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, bool $change): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        if ($change) {
+                            $haystack = strrev($haystack);
+                        }
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInAnElseBranch' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, bool $change): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        if ($change) {
+                            echo $haystack;
+                        } else {
+                            $needle = strrev($needle);
+                        }
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInASwitchCase' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, int $mode): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        switch ($mode) {
+                            case 1:
+                                $haystack = strrev($haystack);
+                                break;
+                            default:
+                                echo $mode;
+                        }
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInALoop' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, int $times): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        while ($times-- > 0) {
+                            $haystack = strrev($haystack);
+                        }
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenInALoopWhenAnArgumentIsAssignedTheSameType' => [
+                'code' => '<?php
+                    function inside(string $haystack, string $needle): void {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return;
+                        }
+
+                        while (rand(0, 1)) {
+                            echo strpos($haystack, $needle) - 1;
+                            $haystack = strrev($haystack);
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenInALoopWhenAnItemIsAppendedToAnArgument' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function inside(array $list): void {
+                        if (!is_int(array_search(0, $list, true))) {
+                            return;
+                        }
+
+                        foreach ([1, 2] as $_) {
+                            echo array_search(0, $list, true) - 1;
+                            $list[] = 5;
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenInALoopWhenAnItemOfAnArgumentIsUnset' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function inside(array $list): void {
+                        if (!is_int(array_search(0, $list, true))) {
+                            return;
+                        }
+
+                        while (rand(0, 1)) {
+                            echo array_search(0, $list, true) - 1;
+                            unset($list[0]);
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAForeachValue' => [
+                'code' => '<?php
+                    /** @param list<string> $needles */
+                    function before(string $haystack, string $needle, array $needles): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        $total = 0;
+                        foreach ($needles as $needle) {
+                            $total += strpos($haystack, $needle) - 1;
+                        }
+
+                        return $total;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'extractAfterARememberedCallMakesItsArgumentsMixed' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, array $vars): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        extract($vars);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'MixedArgument',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedAfterTheConditionWasStored' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $found = is_int(strpos($haystack, $needle));
+                        $haystack = strrev($haystack);
+                        if ($found) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedAfterAStoredConditionAndCalledAgain' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $found = is_int(strpos($haystack, $needle));
+                        $haystack = strrev($haystack);
+                        $position = strpos($haystack, $needle);
+                        if ($found) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return $position === false ? 0 : 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInAStoredCondition' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        $found = is_int(strpos($haystack, $needle)) && ($haystack = strrev($haystack)) !== "";
+                        if ($found) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheLeftOperandOfAnAnd' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle, bool $change): int {
+                        if (!is_int(strpos($haystack, $needle))) {
+                            return 0;
+                        }
+
+                        if (($haystack = strrev($haystack)) !== "" && $change) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheCondition' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (is_int(strpos($haystack, $needle)) && ($haystack = strrev($haystack)) !== $needle) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
             ],
             'filterVarEmptyStringNullIsRedundantForAFilterWithoutIt' => [
                 'code' => <<<'PHP'

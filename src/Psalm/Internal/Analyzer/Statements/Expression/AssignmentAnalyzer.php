@@ -731,6 +731,7 @@ final class AssignmentAnalyzer
 
         if ($extended_var_id !== null) {
             $context->forgetMethodResultsDependingOn($extended_var_id);
+            $context->forgetFunctionCallsDependingOn($extended_var_id);
 
             // the union of an array with another (`$a += $b`, `$a = $b + $a`) keeps the slots of its items; other
             // copies that keep them (`array_merge()`) are taken as new arrays
@@ -3790,12 +3791,9 @@ final class AssignmentAnalyzer
                 $assign_value,
                 $assign_value_type,
                 $context,
+                object_analyzed: !$assign_var->name instanceof PhpParser\Node\Identifier,
             );
         } else {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $assign_var->var, $context) === false) {
-                return;
-            }
-
             // a write under a name that is one of several literals (`$o->{$p}`) may change each of those properties
             $assigned_var_id = ExpressionIdentifier::getExtendedVarId(
                 $assign_var,

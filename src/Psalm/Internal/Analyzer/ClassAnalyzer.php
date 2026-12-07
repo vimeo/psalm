@@ -696,6 +696,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $fq_trait_name,
                         $trait_aliases,
                         $this->parent_fq_class_name,
+                        $this->fq_class_name,
                     );
 
                     $fq_trait_name_lc = strtolower($fq_trait_name);
@@ -2185,6 +2186,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $fq_trait_name_resolved,
                 $trait_aliases,
                 $this->parent_fq_class_name,
+                $this->fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {

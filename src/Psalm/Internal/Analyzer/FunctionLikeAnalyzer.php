@@ -652,7 +652,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $var,
                 $function_stmts,
             );
-            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, true);
+            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, $byref_uses);
 
             $statements_analyzer->analyze(
                 [$virtual_while],

@@ -2172,7 +2172,7 @@ final class ClassLikes
      * @return array<string, array<string, array<string, true>>>
      * @psalm-capabilities read-props
      */
-    private function getPotentialDynamicMethodCalls(array $mixed_member_names): array
+    public function getPotentialDynamicMethodCalls(array $mixed_member_names): array
     {
         if ($mixed_member_names === []) {
             return [];

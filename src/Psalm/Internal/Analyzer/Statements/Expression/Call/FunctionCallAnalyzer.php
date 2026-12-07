@@ -191,6 +191,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private const SORT_LOCALE_STRING = 5;
 
     /**
+     * Builtins whose comparisons AssertionFinder turns into assertions on their arguments (`count($a) > 0`,
+     * `strlen($s) === 0`, `gettype($x) === 'string'`), which it would no longer make for a remembered call
+     */
+    private const ARGUMENT_ASSERTING_BUILTINS = [
+        'count' => true,
+        'sizeof' => true,
+        'strlen' => true,
+        'mb_strlen' => true,
+        'gettype' => true,
+        'get_debug_type' => true,
+        'get_class' => true,
+        'preg_match' => true,
+    ];
+
+    /**
      * @psalm-suppress ComplexMethod
      */
     public static function analyze(
@@ -526,17 +541,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
             }
 
-            // the result of a pure function called with literals is the same every time (the capabilities of a
-            // function of the call map are only worked out at the call): what is known about it
-            // (`if (lookup('a') !== null)`) holds for the next call
+            // the result of a pure function called with the same arguments is the same every time: what is known
+            // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
-                && !$function_call_info->in_call_map
-                && $function_call_info->function_storage?->isPure()
                 && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
+                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
-                    // the call itself is made here, whatever happened to the id in a loop or a branch
-                    $stmt_type = $context->vars_in_scope[$call_var_id]->setPossiblyUndefined(false);
+                    // both types describe the same value: the remembered one keeps what conditions told about it,
+                    // this one what they told about the arguments since, and the data flow of this call
+                    $stmt_type = (Type::intersectUnionTypes(
+                        $context->vars_in_scope[$call_var_id],
+                        $stmt_type,
+                        $codebase,
+                    ) ?? $stmt_type)
+                        ->setPossiblyUndefined(false)
+                        ->setParentNodes($stmt_type->parent_nodes);
                 } else {
                     $context->vars_in_scope[$call_var_id] = $stmt_type;
                 }
@@ -3320,6 +3340,57 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether the result of the call is the same as that of the next call with the same arguments, while none of
+     * the variables passed is assigned: the function is pure, writes no argument and is given no object, whose
+     * state may change while the variable holding it does not
+     */
+    private static function isMemoizable(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Union $stmt_type,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+    ): bool {
+        if ($function_call_info->function_id === null || $function_call_info->hasByReferenceParameters()) {
+            return false;
+        }
+
+        foreach ($stmt->getArgs() as $arg) {
+            if ($arg->value instanceof PhpParser\Node\Expr\Variable) {
+                $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+                if ($arg_type === null || $arg_type->canContainObjectType($codebase)) {
+                    return false;
+                }
+            }
+        }
+
+        if (!$function_call_info->in_call_map) {
+            return $function_call_info->function_storage?->isPure() === true;
+        }
+
+        // a builtin returning a bool (`is_int()`, `in_array()`, `defined()`) tells what it found through the assertions
+        // on its arguments, which AssertionFinder no longer makes for a remembered call; a builtin without arguments
+        // (`get_defined_vars()`, `func_get_args()`) reads the scope, which no argument tracks
+        if ($stmt->getArgs() === []
+            || isset(self::ARGUMENT_ASSERTING_BUILTINS[$function_call_info->function_id])
+            || array_all($stmt_type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool)
+        ) {
+            return false;
+        }
+
+        // the capabilities of a function of the call map depend on the arguments of the call
+        return $codebase->functions->getCallMapFunctionCapabilities(
+            $statements_analyzer,
+            $context,
+            $codebase,
+            $function_call_info->function_id,
+            $stmt->getArgs(),
+        ) === Capabilities::NONE;
     }
 
     /**

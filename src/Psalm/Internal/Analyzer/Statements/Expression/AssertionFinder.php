@@ -320,6 +320,7 @@ final class AssertionFinder
 
             if (!$conditional instanceof PhpParser\Node\Expr\MethodCall
                 && !$conditional instanceof PhpParser\Node\Expr\StaticCall
+                && !$conditional instanceof PhpParser\Node\Expr\FuncCall
             ) {
                 return [$if_types];
             }
@@ -403,13 +404,17 @@ final class AssertionFinder
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\FuncCall && !$conditional->isFirstClassCallable()) {
-            return self::processFunctionCall(
+            // what the function asserts of its arguments (`@psalm-assert-if-true`) says more than a remembered call
+            // being truthy, as for a method below
+            $function_assertions = self::processFunctionCall(
                 $conditional,
                 $this_class_name,
                 $source,
                 $codebase,
                 $inside_negation,
             );
+
+            return $function_assertions || !$if_types ? $function_assertions : [$if_types];
         }
 
         if (($conditional instanceof PhpParser\Node\Expr\MethodCall

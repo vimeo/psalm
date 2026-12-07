@@ -3118,6 +3118,28 @@ final class FunctionTemplateTest extends TestCase
 
                     map(iter(), "mapper");',
             ],
+            'keysOfAnIterableOfATemplateNarrowedToAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk of array-key
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return list<Tk>
+                     */
+                    function keys(iterable $iterable): array
+                    {
+                        if (is_array($iterable)) {
+                            return array_keys($iterable);
+                        }
+
+                        $result = [];
+                        foreach ($iterable as $k => $_v) {
+                            $result[] = $k;
+                        }
+
+                        return $result;
+                    }',
+            ],
             'dontScreamForArithmeticsOnIntTemplates' => [
                 'code' => '<?php
 
@@ -5328,6 +5350,23 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
             ],
+            'arrayKeyInAListOfAFunctionTemplateBoundedByArrayKey' => [
+                'code' => '<?php
+                    /** @return array-key */
+                    function getArrayKey() {
+                        return 1;
+                    }
+
+                    /**
+                     * @template Tk of array-key
+                     * @param iterable<Tk, mixed> $_iterable
+                     * @return list<Tk>
+                     */
+                    function keys(iterable $_iterable): array {
+                        return [getArrayKey()];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+            ],
             'returnedClosureYieldingNullForGeneratorOfAClassTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -5924,6 +5963,39 @@ final class FunctionTemplateTest extends TestCase
                         return new \DateTime();
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'preventReturningArrayKeyForATemplateBoundedByArrayKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param T $_x
+                     * @param array-key $y
+                     * @return T
+                     */
+                    function foo($_x, $y)
+                    {
+                        return $y;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'preventPassingArrayKeyToAClassTemplateBoundedByArrayKey' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    final class Keys {
+                        /** @var list<TKey> */
+                        private array $keys = [];
+
+                        /** @param TKey $key */
+                        public function add($key): void {
+                            $this->keys[] = $key;
+                        }
+
+                        /** @param array-key $key */
+                        public function addAny($key): void {
+                            $this->add($key);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:40',
             ],
             'preventReturningString' => [
                 'code' => '<?php
