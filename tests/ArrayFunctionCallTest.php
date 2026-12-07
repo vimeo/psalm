@@ -243,62 +243,6 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'arrayMapOfSeveralArraysKeepsTheNullOfANullableCallbackParam' => [ // #14263
-                'code' => '<?php
-                    final class Mode {}
-
-                    /**
-                     * @param list<string> $names
-                     * @param array<int, Mode> $modes
-                     * @return list<string>
-                     */
-                    function describeAll(array $names, array $modes): array
-                    {
-                        return array_map(
-                            static fn(string $name, ?Mode $mode = null): string => $mode === null ? $name : $name . "!",
-                            $names,
-                            $modes,
-                        );
-                    }
-
-                    /**
-                     * @param list<string> $names
-                     * @param array<int, Mode> $modes
-                     */
-                    function traced(array $names, array $modes): void
-                    {
-                        array_map(
-                            /** @param ?Mode $documented */
-                            static function (?string $name, $documented) {
-                                /** @psalm-check-type-exact $name = null|string */;
-                                /** @psalm-check-type-exact $documented = Mode|null */;
-                            },
-                            $names,
-                            $modes,
-                        );
-
-                        // what the callback leaves open is the element, as before
-                        array_map(
-                            static function ($name, $mode) {
-                                /** @psalm-check-type-exact $name = string */;
-                                /** @psalm-check-type-exact $mode = Mode */;
-                            },
-                            $names,
-                            $modes,
-                        );
-
-                        // a single array is never padded
-                        array_map(
-                            static function (?string $name) {
-                                /** @psalm-check-type-exact $name = string */;
-                            },
-                            $names,
-                        );
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'UnusedFunctionCall'],
-                'php_version' => '8.0',
-            ],
             'writeUnderTheFirstOrLastKeyOfAListGivenInlineKeepsAList' => [
                 'code' => '<?php
                     /**
@@ -530,6 +474,71 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
+            ],
+            'arrayMapOfSeveralArraysKeepsTheNullOfANullableCallbackParam' => [ // #14263
+                'code' => '<?php
+                    final class Mode {}
+
+                    /**
+                     * @param list<string> $names
+                     * @param array<int, Mode> $modes
+                     * @return list<string>
+                     */
+                    function describeAll(array $names, array $modes): array
+                    {
+                        return array_map(
+                            static fn(string $name, ?Mode $mode = null): string => $mode === null ? $name : $name . "!",
+                            $names,
+                            $modes,
+                        );
+                    }
+
+                    /**
+                     * @param list<string> $names
+                     * @param array<int, Mode> $modes
+                     * @param list<list<Mode>> $lists
+                     */
+                    function traced(array $names, array $modes, array $lists): void
+                    {
+                        // a variadic param takes the elements of the arrays from its position on
+                        array_map(
+                            static function (string $name, ?Mode ...$rest) {
+                                /** @psalm-check-type-exact $rest = array<array-key, Mode|null> */;
+                            },
+                            $names,
+                            $modes,
+                            $modes,
+                        );
+
+                        // the arrays of an unpacked argument may be longer than the first one
+                        array_map(
+                            static function (?Mode $first) {
+                                /** @psalm-check-type-exact $first = Mode|null */;
+                            },
+                            $modes,
+                            ...$lists,
+                        );
+
+                        // what the callback leaves open is the element, as before
+                        array_map(
+                            static function ($name, $mode) {
+                                /** @psalm-check-type-exact $name = string */;
+                                /** @psalm-check-type-exact $mode = Mode */;
+                            },
+                            $names,
+                            $modes,
+                        );
+
+                        // a single array is never padded
+                        array_map(
+                            static function (?string $name) {
+                                /** @psalm-check-type-exact $name = string */;
+                            },
+                            $names,
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'UnusedFunctionCall'],
             ],
             'arrayMapOfUnpackedArrays' => [
                 'code' => '<?php
