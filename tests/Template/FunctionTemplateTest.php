@@ -3229,7 +3229,89 @@ final class FunctionTemplateTest extends TestCase
                         }
 
                         return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template T of int|U
+                     * @param T $i
+                     * @return T
+                     */
+                    function templateSecond($i) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template V of string
+                     * @template T of U|V
+                     * @param T $i
+                     * @return T
+                     */
+                    function twoTemplates($i) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     */
+                    final class Box {
+                        /**
+                         * @template T of U|int
+                         * @param T $i
+                         * @return T
+                         */
+                        public function notFloat($i) {
+                            if (is_float($i)) {
+                                throw new RuntimeException();
+                            }
+
+                            return $i;
+                        }
                     }',
+            ],
+            'templateOfAParamTypedAsAUnionOfTemplatesMatchesTheConditionalReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @template-covariant TReason
+                     */
+                    interface PromiseInterface {}
+
+                    /**
+                     * @template-covariant TValue
+                     * @template-covariant TReason
+                     * @implements PromiseInterface<TValue, TReason>
+                     */
+                    final class FulfilledPromise implements PromiseInterface {
+                        /** @param TValue $value */
+                        public function __construct(public readonly mixed $value) {}
+                    }
+
+                    /**
+                     * @template TValue
+                     * @template TPromise of PromiseInterface<mixed, mixed> = PromiseInterface<mixed, mixed>
+                     * @param TValue|TPromise $value
+                     * @return ($value is PromiseInterface ? TPromise : FulfilledPromise<TValue, never>)
+                     */
+                    function promiseFor($value): PromiseInterface {
+                        if ($value instanceof PromiseInterface) {
+                            return $value;
+                        }
+
+                        return new FulfilledPromise($value);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'typeWithNestedTemplates' => [
                 'code' => '<?php
