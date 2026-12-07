@@ -195,32 +195,48 @@ final class NewAnalyzer extends CallAnalyzer
 
     /**
      * The template of a ReflectionClass stands for the class of the object it is made from, not for the object: the
-     * class of an enum case is its enum.
+     * class of an enum case is its enum. Other templates of a class extending ReflectionClass are left alone.
      */
-    private static function bindReflectedClassOfEnumCases(TemplateResult $template_result): void
-    {
-        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
-            foreach ($bounds_by_class as $defining_class => $bounds) {
-                $class_bounds = [];
+    private static function bindReflectedClassOfEnumCases(
+        TemplateResult $template_result,
+        ClassLikeStorage $storage,
+    ): void {
+        $reflected_templates = [['T', 'ReflectionClass']];
 
-                foreach ($bounds as $bound) {
-                    $atomic_types = [];
+        $extended_type = $storage->template_extended_params['ReflectionClass']['T'] ?? null;
 
-                    foreach ($bound->type->getAtomicTypes() as $atomic_type) {
-                        if ($atomic_type instanceof TEnumCase) {
-                            $atomic_type = new TNamedObject($atomic_type->value);
-                        }
+        foreach ($extended_type?->getAtomicTypes() ?? [] as $type) {
+            if ($type instanceof TTemplateParam) {
+                $reflected_templates[] = [$type->param_name, $type->defining_class];
+            }
+        }
 
-                        $atomic_types[$atomic_type->getKey()] = $atomic_type;
+        foreach ($reflected_templates as [$template_name, $defining_class]) {
+            $bounds = $template_result->lower_bounds[$template_name][$defining_class] ?? null;
+
+            if ($bounds === null) {
+                continue;
+            }
+
+            $class_bounds = [];
+
+            foreach ($bounds as $bound) {
+                $atomic_types = [];
+
+                foreach ($bound->type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TEnumCase) {
+                        $atomic_type = new TNamedObject($atomic_type->value);
                     }
 
-                    $class_bound = clone $bound;
-                    $class_bound->type = $bound->type->setTypes($atomic_types);
-                    $class_bounds[] = $class_bound;
+                    $atomic_types[$atomic_type->getKey()] = $atomic_type;
                 }
 
-                $template_result->lower_bounds[$template_name][$defining_class] = $class_bounds;
+                $class_bound = clone $bound;
+                $class_bound->type = $bound->type->setTypes($atomic_types);
+                $class_bounds[] = $class_bound;
             }
+
+            $template_result->lower_bounds[$template_name][$defining_class] = $class_bounds;
         }
     }
 
@@ -2531,7 +2547,7 @@ final class NewAnalyzer extends CallAnalyzer
         $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
 
         if ($storage->name === 'ReflectionClass' || isset($storage->parent_classes['reflectionclass'])) {
-            self::bindReflectedClassOfEnumCases($template_result);
+            self::bindReflectedClassOfEnumCases($template_result, $storage);
         }
 
         if ($method_storage) {

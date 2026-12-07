@@ -2365,6 +2365,55 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'otherTemplatesOfAReflectionClassSubclassKeepTheirEnumCase' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U
+                     * @extends ReflectionClass<T>
+                     */
+                    final class WithExtra extends ReflectionClass {
+                        /**
+                         * @param T $object
+                         * @param U $extra
+                         */
+                        public function __construct(object $object, private mixed $extra) {
+                            parent::__construct($object);
+                        }
+
+                        /** @return U */
+                        public function extra(): mixed {
+                            return $this->extra;
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends ReflectionClass<T>
+                     */
+                    final class OfObject extends ReflectionClass {
+                        /** @param T $object */
+                        public function __construct(object $object) {
+                            parent::__construct($object);
+                        }
+                    }
+
+                    $with_extra = new WithExtra(Suit::Hearts, Suit::Hearts);
+                    $extra = $with_extra->extra();
+                    $of_object = new OfObject(Suit::Hearts);',
+                'assertions' => [
+                    '$with_extra' => 'WithExtra<Suit, enum(Suit::Hearts)>',
+                    '$extra===' => 'enum(Suit::Hearts)',
+                    '$of_object' => 'OfObject<Suit>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'reflectionClass' => [
                 'code' => '<?php
                     /**
