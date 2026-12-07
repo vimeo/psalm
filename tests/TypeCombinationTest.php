@@ -1894,6 +1894,21 @@ final class TypeCombinationTest extends TestCase
                     'callable',
                 ],
             ],
+            'combineCallableObjectAndNamedObjectKeepsBoth' => [
+                'Exception|callable-object',
+                [
+                    'callable-object',
+                    'Exception',
+                ],
+            ],
+            'combineCallableObjectNamedObjectAndCallableKeepsTheNamedObject' => [
+                'Exception|callable[impure]',
+                [
+                    'callable-object',
+                    'Exception',
+                    'callable',
+                ],
+            ],
             'combineCallableAndCallableArray' => [
                 'callable[impure]',
                 [
