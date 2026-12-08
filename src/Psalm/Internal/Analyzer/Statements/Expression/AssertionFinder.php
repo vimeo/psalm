@@ -697,6 +697,7 @@ final class AssertionFinder
                 $conditional,
                 $this_class_name,
                 $source,
+                $codebase,
                 $get_debug_type_position,
                 $negated,
             );
@@ -3719,6 +3720,7 @@ final class AssertionFinder
         PhpParser\Node\Expr\BinaryOp $conditional,
         ?string $this_class_name,
         FileSource $source,
+        ?Codebase $codebase,
         int $get_debug_type_position,
         bool $negated,
     ): array {
@@ -3790,13 +3792,15 @@ final class AssertionFinder
                 return [];
             }
 
-            $assertion = new IsType($atomic);
+            // the class get_debug_type() returns is the exact one, not a parent of it, which a final class or an enum
+            // has none of
+            $assertion = $atomic instanceof TNamedObject && !self::isFinalClass($codebase, $atomic->value)
+                ? new IsClassEqual($atomic->value)
+                : new IsType($atomic);
         }
 
         if ($var_name === null) {
-            // the class get_debug_type() returns is the exact one, which a type check of a subclass doesn't tell
             if ($assertion instanceof IsType
-                && !$assertion->type instanceof TNamedObject
                 && $source instanceof StatementsAnalyzer
                 && ($argument_type = $source->node_data->getType($argument))
             ) {
@@ -3814,6 +3818,16 @@ final class AssertionFinder
         }
 
         return [[$var_name => [[self::withPolarity($assertion, $negated)]]]];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isFinalClass(?Codebase $codebase, string $class_name): bool
+    {
+        return $codebase !== null
+            && $codebase->classlike_storage_provider->has($class_name)
+            && $codebase->classlike_storage_provider->get($class_name)->final;
     }
 
     /**
