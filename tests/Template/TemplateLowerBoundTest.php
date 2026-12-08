@@ -21,6 +21,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function dirname;
 use function getcwd;
 
+use const DIRECTORY_SEPARATOR;
+
 /**
  * Lower bounds of type templates (`@template T super Cat`, #15097): a value of the lower bound fits the template, a
  * type argument must be a supertype of the lower bound, and an inferred template gets the lower bound as one more
@@ -561,7 +563,8 @@ final class TemplateLowerBoundTest extends TestCase
         $config->setIncludeCollector(new IncludeCollector());
         $this->project_analyzer->getCodebase()->all_functions_global = true;
 
-        $file_path = (string) getcwd() . '/src/somefile.php';
+        // a path the project dirs allow on any OS: whether the function is the project's is read from it
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
         $this->addFile($file_path, '<?php
             /** @template T of int super string */
             function f(): void {}');
