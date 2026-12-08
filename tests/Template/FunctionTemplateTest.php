@@ -2844,6 +2844,35 @@ final class FunctionTemplateTest extends TestCase
                         })();
                     }',
             ],
+            'namedFunctionInsideATemplatedFunctionUsesItsOwnTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function outer($x): void {
+                        /**
+                         * @template T
+                         * @param T $v
+                         * @return T
+                         */
+                        function inner($v) {
+                            $c =
+                                /**
+                                 * @param T $w
+                                 * @return T
+                                 */
+                                fn($w) => $w;
+
+                            return $c($v);
+                        }
+                    }
+
+                    $a = inner(5);',
+                'assertions' => [
+                    '$a===' => '5',
+                ],
+            ],
             'allowClosureParamLowerBoundAndUpperBound' => [
                 'code' => '<?php
                     class Foo {}
@@ -5276,6 +5305,39 @@ final class FunctionTemplateTest extends TestCase
                     $box = new Box();
                     inv(B::class, $box);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'namedFunctionInsideATemplatedFunctionDoesNotSeeItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function outer($x): void {
+                        /** @param T $v */
+                        function inner($v): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+            ],
+            'closureInsideANamedFunctionInsideATemplatedFunctionDoesNotSeeItsTemplates' => [
+                'code' => '<?php
+                    /** @template T */
+                    function outer(): void {
+                        function inner(): void {
+                            $c = /** @param T $v */ function ($v): void {};
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:45',
+            ],
+            'namedFunctionInsideAMethodDoesNotSeeTheTemplatesOfItsClass' => [
+                'code' => '<?php
+                    /** @template U */
+                    final class Box {
+                        public function m(): void {
+                            /** @param U $w */
+                            function inMethod($w): void {}
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
             ],
             'callableOfATemplateOfTheCallerStillChecksItsArgument' => [
                 'code' => '<?php

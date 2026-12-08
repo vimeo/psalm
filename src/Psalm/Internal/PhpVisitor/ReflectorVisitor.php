@@ -46,6 +46,7 @@ use UnexpectedValueException;
 
 use function array_filter;
 use function array_pop;
+use function array_slice;
 use function array_unshift;
 use function count;
 use function defined;
@@ -348,18 +349,41 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $doc_comment = $this->closure_doc_comments->offsetGet($node);
             }
 
+            // a named function declared inside a function or a method is an ordinary global function: it has no
+            // class scope and sees no templates of the function-likes around it
+            $is_global_function = $node instanceof PhpParser\Node\Stmt\Function_;
+
             $classlike_storage = null;
 
-            if ($this->classlike_node_scanners) {
+            if ($this->classlike_node_scanners && !$is_global_function) {
                 $classlike_node_scanner = end($this->classlike_node_scanners);
                 $classlike_storage = $classlike_node_scanner->storage;
             }
 
             $functionlike_types = [];
 
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $functionlike_types += $functionlike_storage->template_types ?? [];
+            if (!$is_global_function) {
+                // a closure sees the templates of the function-likes around it up to the nearest named function
+                $outermost_scanner_offset = count($this->functionlike_node_scanners) - 1;
+
+                while ($outermost_scanner_offset > 0) {
+                    $functionlike_storage = $this->functionlike_node_scanners[$outermost_scanner_offset]->storage;
+
+                    if ($functionlike_storage instanceof FunctionStorage
+                        && $functionlike_storage->cased_name !== null
+                    ) {
+                        break;
+                    }
+
+                    $outermost_scanner_offset--;
+                }
+
+                $enclosing_scanners = array_slice($this->functionlike_node_scanners, $outermost_scanner_offset);
+
+                foreach ($enclosing_scanners as $functionlike_node_scanner) {
+                    $functionlike_storage = $functionlike_node_scanner->storage;
+                    $functionlike_types += $functionlike_storage->template_types ?? [];
+                }
             }
 
             $functionlike_node_scanner = new FunctionLikeNodeScanner(
