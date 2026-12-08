@@ -9,7 +9,6 @@ use Psalm\Exception\RefactorException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 
@@ -198,8 +197,6 @@ final class Refactor
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $path_to_config = CliUtils::getPathToConfig($options);
 

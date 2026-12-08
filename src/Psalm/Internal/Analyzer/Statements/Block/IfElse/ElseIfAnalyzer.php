@@ -123,6 +123,12 @@ final class ElseIfAnalyzer
                 $else_context,
                 $assigned_in_conditional_var_ids,
             );
+
+            foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $offset) {
+                if (isset($else_context->vars_in_scope[$var_id])) {
+                    $if_scope->elseif_cond_assigned_var_ids[$var_id] ??= $offset;
+                }
+            }
         }
 
         $elseif_cond_id = spl_object_id($elseif->cond);

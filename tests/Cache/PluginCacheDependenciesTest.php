@@ -74,10 +74,10 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('App\PsalmPlugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('src/User.php');
+        $this->write('src/User.php', "<?php\nfinal class User { public int \$id = 0; }\n");
         $this->assertSame($before, $config->getPluginCacheDependencies());
 
-        $this->touchLater('src/PsalmPlugin.php');
+        $this->write('src/PsalmPlugin.php', "<?php\nnamespace App;\nfinal class PsalmPlugin { public int \$id = 0; }\n");
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 
@@ -102,7 +102,7 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('plugin/Hooks/Visitor.php');
+        $this->write('plugin/Hooks/Visitor.php', "<?php\nnamespace Acme\\Hooks;\nfinal class Visitor { public int \$id = 0; }\n");
 
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
@@ -115,9 +115,29 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('vendor/composer/installed.json');
+        $this->write('vendor/composer/installed.json', '{"packages": [{"name": "acme/plugin", "version": "1.0.1"}]}');
 
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
+    }
+
+    public function testAReinstallWithTheSameContentsKeepsTheDependencies(): void
+    {
+        $this->write('vendor/composer/installed.json', '{"packages": []}');
+        $this->write('vendor/acme/plugin/src/Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin {}\n");
+        $this->write('vendor/acme/plugin/src/Hooks/Visitor.php', "<?php\nnamespace Acme\\Hooks;\nfinal class Visitor {}\n");
+        $this->write('file_plugin.php', "<?php\nfinal class FilePlugin {}\n");
+        $config = $this->newConfig(['Acme\\' => 'vendor/acme/plugin/src']);
+        $config->addPluginClass('Acme\Plugin');
+        $config->addPluginPath($this->project_dir . '/file_plugin.php');
+
+        $before = $config->getPluginCacheDependencies();
+        // what composer install on a CI runner, or a fresh checkout, does
+        $this->touchLater('vendor/composer/installed.json');
+        $this->touchLater('vendor/acme/plugin/src/Plugin.php');
+        $this->touchLater('vendor/acme/plugin/src/Hooks/Visitor.php');
+        $this->touchLater('file_plugin.php');
+
+        $this->assertSame($before, $config->getPluginCacheDependencies());
     }
 
     public function testAPluginClassAtTheRootOfTheProjectDependsOnlyOnItsFile(): void
@@ -127,10 +147,10 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginClass('Acme\Plugin');
 
         $before = $config->getPluginCacheDependencies();
-        $this->touchLater('src/User.php');
+        $this->write('src/User.php', "<?php\nfinal class User { public int \$id = 0; }\n");
         $this->assertSame($before, $config->getPluginCacheDependencies());
 
-        $this->touchLater('Plugin.php');
+        $this->write('Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin { public int \$id = 0; }\n");
         $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 
