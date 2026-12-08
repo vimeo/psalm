@@ -1497,6 +1497,49 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
+            'closureOfARecursiveCallTakesTheTemplateBound' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e], function (array $_x): void {});
+                            self::each([$e, 1], function (int|array $_x): void {});
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invariantArgumentOfARecursiveCallHoldingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Inv {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+
+                    final class Wrap {
+                        /**
+                         * @template T
+                         * @param Inv<T> $b
+                         * @return Inv<T>
+                         */
+                        public static function wrap(Inv $b): Inv {
+                            /** @var Inv<list<T>> $c */
+                            $c = new Inv([$b->v]);
+                            $x = self::wrap($c);
+                            /** @psalm-check-type-exact $x = Inv<list<T>> */
+                            return $b;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'receiverBindingAClassTemplateToAListOfItself' => [
                 'code' => '<?php
                     /** @template T */
