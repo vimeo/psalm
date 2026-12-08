@@ -4976,6 +4976,28 @@ final class ClassTemplateTest extends TestCase
                     }
                 ',
             ],
+            'explicitImportNamedLikeClassTemplateInTheSameNamespaceInDocblockMethodReturn' => [
+                'code' => '<?php
+                    namespace Project {
+                        class Row {}
+                    }
+
+                    namespace Project {
+                        use Project\Row;
+
+                        /**
+                         * @template Row
+                         * @method item(): Row
+                         */
+                        interface Box {}
+
+                        /** @param Box<int> $box */
+                        function f(Box $box): Row {
+                            return $box->item();
+                        }
+                    }
+                ',
+            ],
             'classTemplateShadowsImportAliasInDocblockMethodParam' => [
                 'code' => '<?php
                     namespace Vendor {

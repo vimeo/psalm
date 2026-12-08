@@ -34,6 +34,7 @@ use function str_contains;
 use function str_replace;
 use function strlen;
 use function strpos;
+use function strtolower;
 use function substr;
 use function substr_count;
 use function trim;
@@ -194,7 +195,7 @@ final class PseudoMethodParser
                     $method_tokens,
                     TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
                     $param_template_map,
-                    $aliases->namespace,
+                    $aliases->uses,
                 );
             }
 
@@ -340,14 +341,14 @@ final class PseudoMethodParser
      * those are printed fully qualified into the docblock of a pseudo-method parsed in the class's template scope,
      * where only an unqualified name is read back as the template. The defaults (PHP expressions) and the return
      * type (printed against the namespace and the imports) keep their qualified names, as an unqualified template
-     * there would be read as a same-named import alias. A name in the return type that no import resolved is read as
-     * the template it names, as the return type is parsed with them and prints a template by its name.
+     * there would be read as a same-named import alias. A name in the return type that is not imported is read as the
+     * template it names, as the return type is parsed with them and prints a template by its name.
      *
      * @param list<array{0: string, 1: int, 2?: string}> $tokens
      * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
      *                                                                   class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
-     * @param string|null $namespace the namespace of the docblock
+     * @param array<lowercase-string, string> $imports the classes the docblock imports, by their aliases
      * @return list<array{0: string, 1: int, 2?: string}>
      * @psalm-pure
      */
@@ -355,9 +356,8 @@ final class PseudoMethodParser
         array $tokens,
         array $template_tokens,
         array $template_map,
-        ?string $namespace,
-    ): array
-    {
+        array $imports,
+    ): array {
         $depth = 0;
         $in_default = false;
         $in_return_type = false;
@@ -366,8 +366,7 @@ final class PseudoMethodParser
         foreach ($tokens as $i => [$token]) {
             if ($in_return_type) {
                 if (isset($template_map[$template_tokens[$i][0]])
-                    && $token === ($namespace !== null && $namespace !== '' ? $namespace . '\\' : '')
-                        . $template_tokens[$i][0]
+                    && !isset($imports[strtolower($template_tokens[$i][0])])
                 ) {
                     $tokens[$i] = $template_tokens[$i];
                 }
