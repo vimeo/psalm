@@ -53,6 +53,37 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayIsListOfAPossiblyEmptyArrayOfStringKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @return list<T>
+                     */
+                    function g(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+                        return [];
+                    }
+
+                    /** @param array{a?: int, ...<string, int>} $a */
+                    function shape(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'strtolowerAndStrtoupperOfLiterals' => [
                 'code' => '<?php
                     $lower = strtolower("Hello");
@@ -5140,6 +5171,42 @@ final class FunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'builtinCalledWithVariablesInTheConditionOfAnEarlyReturnIsCheckedOnceByAnAssert' => [
+                'code' => '<?php
+                    function identical(string $text): void {
+                        if (stristr($text, "<x") === false) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function negated(string $text): void {
+                        if (!(stristr($text, "<x") !== false)) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function rememberedAfterAnOr(string $text, bool $skip): string {
+                        if (stristr($text, "<x") === false || $skip) {
+                            return "";
+                        }
+
+                        return stristr($text, "<x");
+                    }',
+            ],
+            'typeCheckOfARememberedCallReturningAnIntThatMayOverflowIsNotRedundant' => [
+                'code' => '<?php
+                    function isInt(int $i): void {
+                        if (is_int(pow($i, 2))) {}
+                    }
+
+                    function isFloat(int $i): void {
+                        if (is_float(pow($i, 2))) {}
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -6340,6 +6407,44 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'PossiblyFalseArgument',
             ],
+            'typeCheckOfARememberedBuiltinCallWithAVariableIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (is_float(round(3.5))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfACallRememberedBeforeTheConditionIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        echo round($f);
+
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'isFloatOfARememberedCallThatIsNotAnIntIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): float {
+                        if (is_int(pow($i, 2))) {
+                            return 0.0;
+                        }
+
+                        if (is_float(pow($i, 2))) {
+                            return pow($i, 2);
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {
@@ -6348,6 +6453,17 @@ final class FunctionCallTest extends TestCase
                         }
 
                         $haystack = strrev($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheConditionOfAnEarlyReturn' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle)) || ($haystack = strrev($haystack)) === "") {
+                            return 0;
+                        }
 
                         return strpos($haystack, $needle) - 1;
                     }',

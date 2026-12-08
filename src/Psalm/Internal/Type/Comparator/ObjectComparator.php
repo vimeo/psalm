@@ -300,6 +300,20 @@ final class ObjectComparator
             );
         }
 
+        // an object with __invoke() is a callable-object, of the signature of its __invoke()
+        if ($intersection_container_type instanceof TCallableObject
+            && $intersection_input_type instanceof TNamedObject
+            && CallableTypeComparator::getInvokeMember($codebase, $intersection_input_type) !== null
+        ) {
+            return $intersection_container_type->callable === null
+                || CallableTypeComparator::isNotExplicitlyCallableTypeCallable(
+                    $codebase,
+                    $intersection_input_type,
+                    $intersection_container_type->callable,
+                    $atomic_comparison_result,
+                );
+        }
+
         if ($intersection_container_type_lower === $intersection_input_type_lower) {
             if ($container_was_static && !$input_was_static) {
                 if ($atomic_comparison_result) {

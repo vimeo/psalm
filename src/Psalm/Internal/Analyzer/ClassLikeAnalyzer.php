@@ -163,16 +163,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function __destruct()
-    {
-        unset($this->source);
-        unset($this->file_analyzer);
-    }
-
-    /**
      * Analyzes method $method_name of this class run on an object of a class inheriting it, `$this` in $context (see
      * InheritedMethodTaints)
      */
@@ -755,7 +745,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
             $event = new AfterClassLikeExistenceCheckEvent(
                 $fq_class_name,
                 $code_location,

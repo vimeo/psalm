@@ -72,6 +72,10 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Union {
+        if (LeafTypes::isLeafUnion($union)) {
+            return $union;
+        }
+
         $union = self::replaceTypes(
             self::distributeIntersectedTemplates($union, $template_result, $codebase),
             $template_result,
