@@ -1209,6 +1209,7 @@ final class ArgumentsAnalyzer
                 if ($param_storage->default_type instanceof Union
                     && $param_storage->default_type->isNull()
                     && !$newly_inferred_type->isNullable()
+                    && !$newly_inferred_type->hasMixed()
                 ) {
                     $newly_inferred_type = Type::combineUnionTypes(
                         $newly_inferred_type,
