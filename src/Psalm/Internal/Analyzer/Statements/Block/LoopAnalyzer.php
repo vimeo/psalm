@@ -1910,11 +1910,11 @@ final class LoopAnalyzer
 
                 if ($break_type) {
                     if (isset($loop_scope->unknown_offsets[$var_id])
-                        || (str_ends_with($var_id, ']')
+                        || (!self::isLoopVar($var_id)
                             && $type->possibly_undefined !== $break_type->possibly_undefined)
                     ) {
-                        // an offset only some of the ways out of the loop know to be set: the type of the array
-                        // tells
+                        // an offset or a property only some of the ways out of the loop know: the type of the array
+                        // or the declared type of the property tells
                         unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
                     } else {
                         $context->vars_in_scope[$var_id] = Type::combineUnionTypes($type, $break_type);

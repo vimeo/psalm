@@ -320,6 +320,25 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'propertyAssignedBeforeOnlySomeBreaksHasItsDeclaredTypeAfterTheLoop' => [
+                'code' => '<?php
+                    final class Org {
+                        public ?string $url = null;
+                    }
+                    function f(Org $org): string {
+                        $i = 0;
+                        while ($i < 10) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            $org->url = "a";
+                            break;
+                        }
+                        $url = $org->url;
+                        /** @psalm-check-type-exact $url = null|string */;
+                        return (string) $url;
+                    }',
+            ],
             'compoundAssignmentInTheConditionIsNarrowedByIt' => [
                 'code' => '<?php
                     $try = 8;
