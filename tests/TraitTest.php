@@ -89,6 +89,10 @@ final class TraitTest extends TestCase
                 class NamesItself { public ?self $n = null; }
                 trait NamesTheParent { public ?NamesItself $n = null; }
                 final class ChildOfNamesItself extends NamesItself { use NamesTheParent; }
+                trait OfTheException { public int $line = 0; }
+                final class VisibleLine extends Exception { use OfTheException; }
+                trait IterableItems { protected iterable $it = []; }
+                final class ArrayItems { use IterableItems; protected array $it = []; }
                 PHP,
         );
 
@@ -138,6 +142,10 @@ final class TraitTest extends TestCase
                 'Base and OfTheChild define the same property ($st) in the composition of Child, with a different'
                     . ' static modifier',
                 'Grand and OfTheGrandChild define the same property ($g) in the composition of GrandChild, with a'
+                    . ' different type',
+                'Exception and OfTheException define the same property ($line) in the composition of VisibleLine,'
+                    . ' with a different visibility',
+                'ArrayItems and IterableItems define the same property ($it) in the composition of ArrayItems, with a'
                     . ' different type',
             ],
             array_map(
@@ -436,6 +444,40 @@ final class TraitTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingPropertyType', 'InvalidClass'],
                 'php_version' => '8.4',
+            ],
+            'propertyOfABuiltinParentIsComparedWithoutTheTypeAndDefaultOfItsStub' => [ // #11506
+                'code' => '<?php
+                    trait T {
+                        protected int $line = 0;
+                        protected string $file = "";
+                    }
+                    final class MyException extends Exception { use T; }
+
+                    trait C {
+                        /** @var int|string */
+                        protected $code = 0;
+                    }
+                    final class MyPdoException extends PDOException { use C; }',
+                'assertions' => [],
+                'ignored_issues' => ['NonInvariantPropertyType'],
+                'php_version' => '8.4',
+            ],
+            'iterablePropertyOfATraitIsTheSameAsTraversableOrArray' => [ // #11506
+                'code' => '<?php
+                    trait I { protected iterable $items = []; }
+                    final class Items {
+                        use I;
+                        protected \\Traversable|array $items = [];
+                    }
+
+                    trait NullableI { protected ?iterable $items = null; }
+                    final class NullableItems {
+                        use NullableI;
+                        protected \\Traversable|array|null $items = null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'traitOverridesAnInheritedPropertyWithADefaultValueOfItsOwnFromPhp85' => [ // #11506
                 'code' => '<?php
