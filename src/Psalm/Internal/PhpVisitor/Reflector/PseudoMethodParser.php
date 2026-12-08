@@ -21,6 +21,7 @@ use Psalm\Internal\Type\ParseTree\MethodWithReturnTypeTree;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_shift;
@@ -174,6 +175,13 @@ final class PseudoMethodParser
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }
 
+        // the templates of the class are read as such in the types below, for `T['a']` to be an indexed access
+        $type_template_map = $purity_template_map;
+
+        foreach ($param_template_map as $template_name => $_) {
+            $type_template_map[$template_name] ??= ['' => Type::getMixed()];
+        }
+
         try {
             $method_tokens = TypeTokenizer::getFullyQualifiedTokens(
                 $tokenized_entry,
@@ -218,7 +226,7 @@ final class PseudoMethodParser
                         $method_tree->children[1],
                         $codebase,
                         null,
-                        $purity_template_map,
+                        $type_template_map,
                     );
                 } catch (TypeParseTreeException $e) {
                     throw new DocblockParseException(
@@ -258,7 +266,7 @@ final class PseudoMethodParser
                         $method_tree_child->children[0],
                         $codebase,
                         null,
-                        $purity_template_map,
+                        $type_template_map,
                     );
                 } catch (Exception $e) {
                     throw new DocblockParseException(

@@ -3136,7 +3136,7 @@ final class TypeParser
             $offset = new Union([$offset]);
         }
 
-        $template_collector = new TemplateTypeCollector();
+        $template_collector = new TemplateTypeCollector(true, true, true);
         $template_collector->traverse($offset);
 
         foreach ($template_collector->getTemplateTypes() as $offset_template) {

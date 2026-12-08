@@ -2153,6 +2153,8 @@ final class TypeParseTest extends TestCase
         yield 'union of templates' => ['T[K|L]', 'T[K|L]'];
         yield 'nullable template' => ['T[?K]', 'T[null|K]'];
         yield 'template and literal' => ["T[K|'a']", "T['a'|K]"];
+        yield 'key of a template' => ['T[key-of<K>]', 'T[key-of<K>]'];
+        yield 'shape holding a template' => ['T[array{a: K}]', 'T[array{a: K}]'];
     }
 
     #[DataProvider('providerIndexedAccessOffsets')]

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Type\Atomic;
 
 use Override;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
@@ -25,6 +26,11 @@ final class TTemplateIndexedAccess extends Atomic
         public Union $offset,
         public string $defining_class,
         bool $from_docblock = false,
+        /**
+         * What the bound of the array template gives at the offset, when known: the type is contained by what
+         * contains it
+         */
+        public ?Union $as = null,
     ) {
         parent::__construct($from_docblock);
     }
@@ -41,29 +47,49 @@ final class TTemplateIndexedAccess extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return $this->array_param_name . '[' . $this->printOffset(true, $include_extra) . ']';
+        return $this->array_param_name . '[' . $this->printOffset(true) . ']';
     }
 
     #[Override]
     public function getId(bool $exact = true): string
     {
-        return $this->array_param_name . '[' . $this->printOffset(false, $exact) . ']';
+        return $this->array_param_name . '[' . $this->printOffset($exact) . ']';
     }
 
     /**
-     * A template reads by its name, so that the type reads back as it was written
+     * The offset as a docblock type, which reads back as it was written: a template by its name
      */
-    private function printOffset(bool $as_key, bool $flag): string
+    private function printOffset(bool $exact): string
     {
         $parts = [];
 
         foreach ($this->offset->getAtomicTypes() as $atomic_type) {
-            $parts[] = $atomic_type instanceof TTemplateParam
-                ? $atomic_type->param_name
-                : ($as_key ? $atomic_type->getKey($flag) : $atomic_type->getId($flag));
+            $template_collector = new TemplateTypeCollector(true);
+            $template_collector->traverse($atomic_type);
+
+            $parts[] = match (true) {
+                $atomic_type instanceof TTemplateParam => $atomic_type->param_name,
+                $template_collector->getTemplateTypes() !== []
+                    => $atomic_type->toNamespacedString(null, [], null, false),
+                default => $atomic_type->getId($exact),
+            };
         }
 
         return implode('|', $parts);
+    }
+
+    /**
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        return $this->array_param_name . '['
+            . $this->offset->toNamespacedString($namespace, $aliased_classes, $this_class, false) . ']';
     }
 
     /**
