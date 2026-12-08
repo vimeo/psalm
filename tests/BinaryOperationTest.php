@@ -2960,6 +2960,24 @@ final class BinaryOperationTest extends TestCase
                     '$b' => 'float|int',
                 ],
             ],
+            'numericStringIncrementOfAnArrayItem' => [
+                'code' => '<?php
+                    $a = ["k" => "5"];
+                    $a["k"]++;
+
+                    /** @var list<numeric-string> */
+                    $counts = [];
+                    $counts[0]++;
+                    --$counts[1];
+
+                    $nested = ["x" => ["y" => "1"]];
+                    ++$nested["x"]["y"];',
+                'assertions' => [
+                    '$a===' => 'array{k: float|int}',
+                    '$counts===' => 'list{float|int, float|int, ...<numeric-string>}',
+                    '$nested===' => 'array{x: array{y: float|int}}',
+                ],
+            ],
             'incrementInLoop' => [
                 'code' => '<?php
                     for ($i = 0; $i < 10; $i++) {
@@ -4301,6 +4319,40 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'StringIncrement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Decrementing a non-numeric string is deprecated since PHP 8.3, as it has no effect',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'numericStringIncrementOfAnArrayItemChangesTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{views: numeric-string} $row
+                     * @return array{views: numeric-string}
+                     */
+                    function bump(array $row): array {
+                        $row["views"]++;
+                        return $row;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'numericStringIncrementOfAPropertyChecksItsType' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var numeric-string */
+                        public string $views = "0";
+
+                        public function bump(): void {
+                            $this->views++;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'numericStringIncrementOfAStaticPropertyChecksItsType' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var numeric-string */
+                        public static string $views = "0";
+                    }
+
+                    Counter::$views++;',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21',
             ],
             'falseIncrement' => [
                 'code' => '<?php
