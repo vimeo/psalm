@@ -2347,6 +2347,24 @@ final class BinaryOperationTest extends TestCase
                     '$d' => 'bool',
                 ],
             ],
+            'xorOfOperandsOfAnyTypeIsABool' => [
+                'code' => '<?php
+                    function takesBool(bool $b): void {}
+
+                    function f(?string $email, ?string $phone, int $a, object $o): void {
+                        takesBool($email xor $phone);
+                        takesBool($a % 2 xor $o);
+                    }
+
+                    $s = rand(0, 1) ? "a" : null;
+                    $i = rand(0, 5);
+                    $one = ($s xor $i);
+                    $list = [($i xor 2)];',
+                'assertions' => [
+                    '$one===' => 'bool',
+                    '$list===' => 'list{bool}',
+                ],
+            ],
             'ternaryAssignment' => [
                 'code' => '<?php
                     rand(0, 1) ? $a = 1 : $a = 2;

@@ -227,11 +227,13 @@ final class GlobalAnalyzer
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            $statements_analyzer->getCodebase()->analyzer->addNodeReference(
-                $statements_analyzer->getFilePath(),
-                $var,
-                $var_id,
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $var,
+                    $var_id,
+                );
+            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;

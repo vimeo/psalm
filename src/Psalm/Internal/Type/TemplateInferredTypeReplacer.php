@@ -14,6 +14,7 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -39,6 +40,7 @@ use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -117,13 +119,7 @@ final class TemplateInferredTypeReplacer
                 $atomic_type = self::expandStaticOfCall($codebase, $atomic_type, $template_result);
             }
 
-            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
-
-            $atomic_type = $codebase
-                && $atomic_type instanceof TGenericObject
-                && $replaced_type instanceof TGenericObject
-                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
-                : $replaced_type;
+            $atomic_type = self::replaceInAtomic($atomic_type, $template_result, $codebase);
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(
@@ -271,6 +267,70 @@ final class TemplateInferredTypeReplacer
                 $codebase,
             )->getAtomicTypes(),
         )->freeze();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInAtomic(
+        Atomic $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Atomic {
+        if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
+            || $atomic_type->templates === null
+        ) {
+            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+            return $codebase
+                && $atomic_type instanceof TGenericObject
+                && $replaced_type instanceof TGenericObject
+                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
+                : $replaced_type;
+        }
+
+        // a template the callable declares hides one of the same name that a callable around it declares
+        foreach ($atomic_type->templates as $template) {
+            if (isset($template_result->lower_bounds[$template->name][CallableTemplates::OWNER])) {
+                $template_result = clone $template_result;
+                unset($template_result->lower_bounds[$template->name][CallableTemplates::OWNER]);
+            }
+        }
+
+        // the bounds and defaults of the templates a callable declares may use templates of the scope
+        $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase)->setTemplates(
+            self::replaceCallableTemplates($atomic_type->templates, $template_result, $codebase),
+        );
+
+        // a template the signature gets is none of those the callable declares, whatever its name
+        return $replaced_type === $atomic_type
+            ? $atomic_type
+            : CallableTemplates::distinct($codebase, $replaced_type, $atomic_type);
+    }
+
+    /**
+     * @param non-empty-list<CallableTemplateParam> $templates
+     * @return non-empty-list<CallableTemplateParam>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceCallableTemplates(
+        array $templates,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $replaced_templates = [];
+        $replaced = false;
+
+        foreach ($templates as $template) {
+            $replaced_template = $template->replace(
+                self::replace($template->as, $template_result, $codebase),
+                $template->default ? self::replace($template->default, $template_result, $codebase) : null,
+            );
+            $replaced = $replaced || $replaced_template !== $template;
+            $replaced_templates[] = $replaced_template;
+        }
+
+        return $replaced ? $replaced_templates : $templates;
     }
 
     /**
@@ -627,6 +687,26 @@ final class TemplateInferredTypeReplacer
             $inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],
             $codebase,
         );
+
+        // the template stands for a template of a callable type: `key-of<T>` with `T` of a callable type opened or
+        // renamed, which is the template under its bound
+        $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
+
+        if ($template instanceof TTemplateParam && CallableTemplates::isOwner($template->defining_class)) {
+            return $atomic_type instanceof TTemplateKeyOf
+                ? new TTemplateKeyOf(
+                    $template->param_name,
+                    $template->defining_class,
+                    $template->as,
+                    $atomic_type->from_docblock,
+                )
+                : new TTemplateValueOf(
+                    $template->param_name,
+                    $template->defining_class,
+                    $template->as,
+                    $atomic_type->from_docblock,
+                );
+        }
 
         if ($atomic_type instanceof TTemplateKeyOf
             && TKeyOf::isViableTemplateType($template_type)
