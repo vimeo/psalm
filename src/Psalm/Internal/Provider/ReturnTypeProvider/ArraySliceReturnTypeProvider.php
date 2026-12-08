@@ -43,7 +43,23 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
             return Type::getMixed();
         }
 
-        $first_arg = $call_args[0]->value ?? null;
+        $first_arg = null;
+        $preserve_keys_arg = null;
+
+        foreach ($call_args as $i => $call_arg) {
+            if ($call_arg->unpack) {
+                // after an unpack only named arguments can follow, so keep mapping those
+                continue;
+            }
+
+            $param_name = $call_arg->name->name ?? ['array', 'offset', 'length', 'preserve_keys'][$i] ?? null;
+
+            if ($param_name === 'array') {
+                $first_arg = $call_arg->value;
+            } elseif ($param_name === 'preserve_keys') {
+                $preserve_keys_arg = $call_arg->value;
+            }
+        }
 
         if (!$first_arg) {
             return Type::getArray();
@@ -83,9 +99,9 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
             throw new UnexpectedValueException('This should never happen');
         }
 
-        $dont_preserve_int_keys = !isset($call_args[3]->value)
-            || (($third_arg_type = $statements_source->node_data->getType($call_args[3]->value))
-                && $third_arg_type->isFalse());
+        $dont_preserve_int_keys = $preserve_keys_arg === null
+            || (($preserve_keys_arg_type = $statements_source->node_data->getType($preserve_keys_arg))
+                && $preserve_keys_arg_type->isFalse());
 
         if ($dont_preserve_int_keys && $return_atomic_type->type_params[0]->isInt()) {
             $return_atomic_type = Type::getListAtomic($return_atomic_type->type_params[1]);

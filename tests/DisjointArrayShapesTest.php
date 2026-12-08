@@ -68,6 +68,380 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a: int}|array{b: string}',
                 ],
             ],
+            'unionOfShapesGivenInExtendsIsKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<array{kind: "a", a: string}|array{kind: "b", b: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'array{a: string, kind: \'a\'}|array{b: int, kind: \'b\'}',
+                ],
+            ],
+            'unionOfShapesHoldingStaticGivenInExtendsIsKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {
+                        /** @return T */
+                        public function get() { throw new RuntimeException(); }
+                    }
+
+                    /** @extends Doc<array{kind: "a", a: static}|array{kind: "b", b: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { return $doc->get(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'array{a: MyDoc, kind: \'a\'}|array{b: int, kind: \'b\'}',
+                ],
+            ],
+            'nonEmptyShapeGivenInExtendsKeepsNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<non-empty-array{a?: int, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: int, b?: int}',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayAreKeptApart' => [
+                'code' => '<?php
+                    /** @return array<never, never>|array{b: 1, t: "b"}|array{c: 1, t: "c"} */
+                    function g(): array { return []; }
+
+                    $y = g();',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{b: 1, t: \'b\'}|array{c: 1, t: \'c\'}',
+                ],
+            ],
+            'shapeBesideTheEmptyArrayIsKeptApart' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string}|array{} */
+                    function g(): array { return []; }
+
+                    $y = g();',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{a: int, b: string}',
+                ],
+            ],
+            'shapeIsNotEmptyAfterTruthiness' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function f(array $x): string {
+                        if ($x) {
+                            /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                            return $x["b"] . $x["a"];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'shapeIsNotEmptyAfterComparisonsWithTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function f(array $x): void {
+                        if ($x !== []) {
+                            /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                        }
+                        if (count($x) > 0) {
+                            /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                        }
+                        if (!empty($x)) {
+                            /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                        }
+                        if ($x === []) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                    }',
+            ],
+            'keyOfAShapeBesideTheEmptyArrayPicksTheShape' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function f(array $x): void {
+                        if (isset($x["a"])) {
+                            /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                        } else {
+                            /** @psalm-check-type-exact $x = array<never, never> */;
+                        }
+                        if (array_key_exists("b", $x)) {
+                            /** @psalm-check-type-exact $x = array{a: int, b: string} */;
+                        }
+                    }',
+            ],
+            'literalOfAShapeBesideTheEmptyArrayPicksTheShape' => [
+                'code' => '<?php
+                    /** @param array<never, never>|array{b: int, t: "b"}|array{c: string, t: "c"} $x */
+                    function f(array $x): void {
+                        if ($x !== [] && $x["t"] === "b") {
+                            /** @psalm-check-type-exact $x = array{b: int, t: "b"} */;
+                        }
+                    }',
+            ],
+            'shapeBesideTheEmptyArrayIsInferredFromBranches' => [
+                'code' => '<?php
+                    function f(bool $c): array {
+                        return $c ? ["a" => 1, "b" => "x"] : [];
+                    }
+
+                    $x = rand(0, 1) ? ["a" => 1, "b" => "x"] : [];',
+                'assertions' => [
+                    '$x===' => 'array<never, never>|array{a: 1, b: \'x\'}',
+                ],
+            ],
+            'shapeOfOneKeyBesideTheEmptyArrayIsOneShape' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{} */
+                    function g(): array { return []; }
+
+                    $y = g();',
+                'assertions' => [
+                    '$y===' => 'array{a?: int}',
+                ],
+            ],
+            'shapeThatMayBeEmptyHoldsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array{a?: int}|array{b: string}|array{} */
+                    function g(): array { return []; }
+
+                    $y = g();',
+                'assertions' => [
+                    '$y===' => 'array{a?: int}|array{b: string}',
+                ],
+            ],
+            'emptyArrayAssignedFirstStaysBesideTheShapes' => [
+                'code' => '<?php
+                    $x = [];
+                    if (rand(0, 1)) {
+                        $x = ["a" => 1, "b" => "x"];
+                    } elseif (rand(0, 1)) {
+                        $x = ["c" => true];
+                    }',
+                'assertions' => [
+                    '$x===' => 'array<never, never>|array{a: 1, b: \'x\'}|array{c: true}',
+                ],
+            ],
+            'unionsOfShapesBesideTheEmptyArrayAreCombinedShapeByShape' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: string}|array{c: int, d: int}|array{} $x */
+                    $x = [];
+                    /** @var array{e: int, f: int}|array{c: int, d: int}|array{} $y */
+                    $y = [];
+                    $m = rand(0, 1) ? $x : $y;
+                    $l = [];
+                    $l[] = $x;',
+                'assertions' => [
+                    '$m===' => 'array<never, never>|array{a: int, b: string}|array{c: int, d: int}|array{e: int, f: int}',
+                    '$l===' => 'list{array<never, never>|array{a: int, b: string}|array{c: int, d: int}}',
+                ],
+            ],
+            'countOfShapesBesideTheEmptyArrayIsAtMostTheirSize' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: string}|array{c: bool, d: int}|array{} $x */
+                    $x = [];
+                    $c = count($x);',
+                'assertions' => [
+                    '$c===' => 'int<0, 2>',
+                ],
+            ],
+            'emptyArrayOfTheItemsIsKeptWhenAnEmptyArrayIsOverwritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> */
+                    $l = [];
+                    $m = array_merge($l, $l);',
+                'assertions' => [
+                    '$m===' => 'list<array{a?: int, b?: string}>',
+                ],
+            ],
+            'arraysOfAShapeBesideTheEmptyArrayAreAccepted' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function take(array $x): void {}
+
+                    /**
+                     * @param array{a: int, b: string}|array{} $x
+                     * @param array{a: int, b: string} $y
+                     */
+                    function f(array $x, array $y): void {
+                        take($x);
+                        take($y);
+                        take([]);
+                        take(["a" => 1, "b" => "x"]);
+                    }',
+            ],
+            'shapesOfAListBesideTheEmptyArrayFitAnArrayOfThemOneByOne' => [
+                'code' => '<?php
+                    /** @return array<int, list{array{a: string, b: string}|array{}}> */
+                    function f(): array {
+                        return [
+                            [[]],
+                            [["a" => "1", "b" => "1"]],
+                            [["a" => "2", "b" => "2"]],
+                            [["a" => "3", "b" => "3"]],
+                            [["a" => "4", "b" => "4"]],
+                            [["a" => "5", "b" => "5"]],
+                            [["a" => "6", "b" => "6"]],
+                            [["a" => "7", "b" => "7"]],
+                            [["a" => "8", "b" => "8"]],
+                            [["a" => "9", "b" => "9"]],
+                        ];
+                    }',
+            ],
+            'shapesBesideTheEmptyArrayFitAnArrayOfThemOneByOne' => [
+                'code' => '<?php
+                    /** @return array<int, array{a: string, b: string}|array{}> */
+                    function f(): array {
+                        return [
+                            [],
+                            ["a" => "1", "b" => "1"],
+                            ["a" => "2", "b" => "2"],
+                            ["a" => "3", "b" => "3"],
+                            ["a" => "4", "b" => "4"],
+                            ["a" => "5", "b" => "5"],
+                            ["a" => "6", "b" => "6"],
+                            ["a" => "7", "b" => "7"],
+                            ["a" => "8", "b" => "8"],
+                            ["a" => "9", "b" => "9"],
+                        ];
+                    }',
+            ],
+            'shapesBeforeTheEmptyArrayFitAnArrayOfThem' => [
+                'code' => '<?php
+                    /** @return array<int, list{array{a: string, b: string}|array{}}> */
+                    function f(): array {
+                        return [
+                            [["a" => "1", "b" => "1"]],
+                            [["a" => "2", "b" => "2"]],
+                            [["a" => "3", "b" => "3"]],
+                            [["a" => "4", "b" => "4"]],
+                            [["a" => "5", "b" => "5"]],
+                            [["a" => "6", "b" => "6"]],
+                            [["a" => "7", "b" => "7"]],
+                            [["a" => "8", "b" => "8"]],
+                            [["a" => "9", "b" => "9"]],
+                            [[]],
+                        ];
+                    }',
+            ],
+            'shapeOfOptionalKeysIsSplitAgainstTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array{a: int, b?: string}|array{} $x */
+                    function take(array $x): void {}
+
+                    /** @param array{a?: int} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+            ],
+            'templateKeepsTheShapeBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id($x) { return $x; }
+
+                    /** @return array{a: int, b: string}|array{} */
+                    function g(): array { return []; }
+
+                    $y = id(g());',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{a: int, b: string}',
+                ],
+            ],
+            'templateInAShapeBesideTheEmptyArrayIsReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return array{a: T, b: string}|array{}
+                     */
+                    function wrap($v): array {
+                        return rand(0, 1) ? ["a" => $v, "b" => "x"] : [];
+                    }
+
+                    $y = wrap(1);',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{a: 1, b: string}',
+                ],
+            ],
+            'arrayMapKeepsTheEmptyArrayBesideTheShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int}|array{} $x
+                     * @return array{a: int, b: int}|array{}
+                     */
+                    function f(array $x): array {
+                        return array_map(static fn(int $v): int => $v + 1, $x);
+                    }
+
+                    $y = array_map(static fn(int $v): int => $v + 1, f([]));',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{a: int, b: int}',
+                ],
+            ],
+            'arrayMergeAndSpreadKeepTheEmptyArrayBesideTheShape' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: int}|array{} */
+                    function g(): array { return []; }
+
+                    $m = array_merge(g(), ["c" => 1]);
+                    $s = [...g(), "c" => 1];',
+                'assertions' => [
+                    '$m===' => 'array{a: int, b: int, c: 1}|array{c: 1}',
+                    '$s===' => 'array{a: int, b: int, c: 1}|array{c: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'listOfOptionalItemsIsSplitAgainstTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param list{int}|list{int, int}|array{} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0?: int} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+            ],
+            'listOfOptionalItemsIsSplitAgainstListsOfEachLength' => [
+                'code' => '<?php
+                    /** @param list{int}|list{int, string}|list{int, string, bool} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0: int, 1?: string, 2?: bool} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+            ],
             'sealedAssertedShapeOfNoCommonKeyKeepsTheEmptyArrayBothMayBe' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true array{b?: string} $v */
@@ -81,6 +455,29 @@ final class DisjointArrayShapesTest extends TestCase
                             /** @psalm-check-type-exact $x = array{b?: string} */;
                             if ($x === []) {}
                         }
+                    }',
+            ],
+            'sealedAssertedShapeKeepsTheEmptyArrayBesideTheShapes' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true array{b?: string} $v */
+                    function isB(array $v): bool {
+                        return $v === [] || isset($v["b"]);
+                    }
+
+                    /** @param array{a: int, c: bool}|array{b: string, d: int}|array{} $x */
+                    function f(array $x): void {
+                        if (isB($x)) {
+                            /** @psalm-check-type-exact $x = array{b?: string} */;
+                            if ($x === []) {}
+                        }
+                    }',
+            ],
+            'writeToShapesBesideTheEmptyArraySetsTheOffset' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{c: int, d: int}|array{} $x */
+                    function f(array $x): int {
+                        $x["e"] = 1;
+                        return $x["e"];
                     }',
             ],
             'shapeOfListKeysIsNotHeldByTheListOfThem' => [
@@ -1611,6 +2008,23 @@ final class DisjointArrayShapesTest extends TestCase
                     '$m===' => 'array{b?: int|string, type: \'a\'|\'b\', ...<string, int>}',
                 ],
             ],
+            'plusOfShapesWithAnOptionalKeyKeepsItOptional' => [
+                'code' => '<?php
+                    /** @return array{host: "h"}|array{host?: string, path: string} */
+                    function f(): array {
+                        return ["host" => "h"];
+                    }
+
+                    /** @return array<string, mixed> */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $m = f() + g();',
+                'assertions' => [
+                    '$m===' => 'non-empty-array{host?: mixed|string, ...<string, mixed>}',
+                ],
+            ],
             'spreadOfShapesKeepsThemApart' => [
                 'code' => '<?php
                     /** @return array{type: "a", a: int}|array{type: "b", b: string} */
@@ -1955,6 +2369,17 @@ final class DisjointArrayShapesTest extends TestCase
                     '$ary===' => 'non-empty-array<string, array{a: int}|array{b: string}>',
                 ],
             ],
+            'shapesBesideTheEmptyArrayOfAnArrayAreKeptWhenAnotherKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> $ary */
+                    $ary = [];
+                    /** @var string $k */
+                    $k = "x";
+                    $ary[$k] = ["c" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int<0, max>|string, array{a?: int, b?: string}|array{c: true}>',
+                ],
+            ],
             'countIsNotRedundantWhenOneShapeMayHaveFewerItems' => [
                 'code' => '<?php
                     /** @param array{a: int, b: int}|array{c: int, d?: int, e?: int} $x */
@@ -2161,6 +2586,99 @@ final class DisjointArrayShapesTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'partOfAShapeIsNotAcceptedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function take(array $x): void {}
+
+                    take(["a" => 1]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'partOfAShapeIsNotAcceptedInAnArrayOfShapesBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array<int, array{a: string, b: string}|array{}> */
+                    function f(): array {
+                        return [
+                            [],
+                            ["a" => "1", "b" => "1"],
+                            ["a" => "2", "b" => "2"],
+                            ["a" => "3", "b" => "3"],
+                            ["a" => "4", "b" => "4"],
+                            ["a" => "5", "b" => "5"],
+                            ["a" => "6", "b" => "6"],
+                            ["a" => "7", "b" => "7"],
+                            ["a" => "8", "b" => "8"],
+                            ["a" => "9"],
+                        ];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'partOfATemplatedShapeIsNotAcceptedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: string}|array{} $x
+                     * @return T|null
+                     */
+                    function unwrap(array $x) {
+                        return $x["a"] ?? null;
+                    }
+
+                    unwrap(["b" => "x"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeOfOptionalKeysIsNotAcceptedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function take(array $x): void {}
+
+                    /** @param array{a?: int, b?: string} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'listOfOneItemIsNotAcceptedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param list{int, int}|list{int, int, int}|array{} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0?: int, 1?: int, 2?: int} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'listOfOptionalItemsIsNotSplitIntoAMissingLength' => [
+                'code' => '<?php
+                    /** @param list{int}|list{int, string, bool} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0: int, 1?: string, 2?: bool} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'emptyArrayIsNotAcceptedByShapesThatCannotBeEmpty' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{c: int} $x */
+                    function take(array $x): void {}
+
+                    /** @param array{a: int, b: string}|array{} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'offsetOfAShapeBesideTheEmptyArrayMayBeUndefined' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{} $x */
+                    function f(array $x): int {
+                        return $x["a"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
             'emptyArrayIsNotAssignableToAUnionOfShapes' => [
                 'code' => '<?php

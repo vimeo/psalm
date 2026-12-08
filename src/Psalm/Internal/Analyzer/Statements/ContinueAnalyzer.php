@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\ContinueOutsideLoop;
+use Psalm\Issue\ContinueTargetingSwitch;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 
@@ -40,6 +41,19 @@ final class ContinueAnalyzer
         }
 
         [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
+
+        if ($target_index >= 0 && $context->break_types[$target_index] === 'switch') {
+            // the same warning as PHP, which suggests one more level only when something encloses the switch
+            $levels = $count > 1 ? ' ' . $count : '';
+            IssueBuffer::maybeAdd(
+                new ContinueTargetingSwitch(
+                    '"continue' . $levels . '" targeting switch is equivalent to "break' . $levels . '"'
+                        . ($target_index > 0 ? '. Did you mean to use "continue ' . ($count + 1) . '"?' : ''),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSource()->getSuppressedIssues(),
+            );
+        }
 
         // `continue N` that targets a switch leaves it like `break N`
         if ($count > 1 && $target_index >= 0 && $context->break_types[$target_index] === 'switch') {

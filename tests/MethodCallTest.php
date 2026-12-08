@@ -12,8 +12,10 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use ReflectionClass;
 
 use function array_map;
+use function method_exists;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -165,6 +167,37 @@ final class MethodCallTest extends TestCase
 
         self::assertNotNull($callables);
         self::assertSame('null|string', $callables[0]->return_type?->getId());
+    }
+
+    /**
+     * Only the native type of the running PHP is known: `stubs/Php84.phpstub` returns the template, but is not loaded
+     * before 8.4
+     */
+    public function testNativeMethodOfALaterPhpVersionTakesTheReflectedNativeTypeNotTheStubOneInAGuardedBranch(): void
+    {
+        if (!method_exists(ReflectionClass::class, 'newLazyGhost')) {
+            // Psalm reflects ReflectionClass from the running PHP, which has no such method before 8.4
+            $this->markTestSkipped('ReflectionClass::newLazyGhost() exists from PHP 8.4');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(ReflectionClass $r): object {
+                    if (PHP_VERSION_ID >= 80400) {
+                        $ghost = $r->newLazyGhost(function (object $o): void {});
+                        /** @psalm-check-type-exact $ghost = object */;
+
+                        return $ghost;
+                    }
+
+                    return $r->newInstance();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testNewOfAnObjectOrAClassStringOfTheSameClassIsReportedOnce(): void
@@ -3133,6 +3166,9 @@ final class MethodCallTest extends TestCase
                      * @template TValue
                      */
                     class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(array $items = []) {}
+
                         /**
                          * @template TMakeKey of array-key
                          * @template TMakeValue
@@ -3141,7 +3177,7 @@ final class MethodCallTest extends TestCase
                          */
                         public static function make(array $items = []): static {
                             /** @psalm-suppress UnsafeInstantiation */
-                            return new static();
+                            return new static($items);
                         }
 
                         public function check(): void {
@@ -3513,6 +3549,57 @@ final class MethodCallTest extends TestCase
                     'assertions' => [],
                     'ignored_issues' => [],
                     'php_version' =>  '8.0',
+            ],
+            'nativeMethodOfALaterPhpVersionTakesItsReflectedReturnTypeInAGuardedBranch' => [
+                'code' => '<?php
+                    function f(ReflectionClass $r): bool {
+                        if (PHP_VERSION_ID >= 80100) {
+                            $is_enum = $r->isEnum();
+                            /** @psalm-check-type-exact $is_enum = bool */;
+
+                            return $is_enum;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedNativeMethodOfALaterPhpVersionTakesItsReflectedReturnTypeInAGuardedBranch' => [
+                'code' => '<?php
+                    /** @extends ReflectionClass<object> */
+                    final class Ref extends ReflectionClass {}
+
+                    function f(Ref $r): bool {
+                        if (PHP_VERSION_ID >= 80100) {
+                            $is_enum = $r->isEnum();
+                            /** @psalm-check-type-exact $is_enum = bool */;
+
+                            return $is_enum;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeMethodOfALaterPhpVersionTakesItsReflectedArrayReturnTypeInAGuardedBranch' => [
+                'code' => '<?php
+                    function f(ReflectionFunction $r): array {
+                        if (PHP_VERSION_ID >= 80100) {
+                            $used = $r->getClosureUsedVariables();
+                            /** @psalm-check-type-exact $used = array<array-key, mixed> */;
+
+                            return $used;
+                        }
+
+                        return [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'PDOMethod' => [
                 'code' => '<?php

@@ -24,6 +24,7 @@ use Psalm\Issue\ConstructorSignatureMismatch;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementedParamTypeMismatch;
 use Psalm\Issue\ImplementedReturnTypeMismatch;
+use Psalm\Issue\InvalidAttribute;
 use Psalm\Issue\LessSpecificImplementedReturnType;
 use Psalm\Issue\MethodSignatureMismatch;
 use Psalm\Issue\MethodSignatureMustProvideReturnType;
@@ -41,6 +42,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -50,11 +52,14 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find;
 use function array_key_last;
+use function array_map;
 use function array_values;
 use function count;
 use function implode;
 use function in_array;
+use function preg_replace;
 use function reset;
 use function serialize;
 use function str_starts_with;
@@ -105,6 +110,17 @@ final class MethodComparator
             strtolower($guide_classlike_storage->name . '::' . $guide_method_storage->cased_name),
         );
 
+        // a native method a later PHP version introduces sets no contract for the analysed one
+        $guide_since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
+            $codebase,
+            new MethodIdentifier($guide_classlike_storage->name, strtolower($guide_method_storage->cased_name ?? '')),
+        );
+        if ($guide_since_php_version_id !== null
+            && $guide_since_php_version_id > $codebase->analysis_php_version_id
+        ) {
+            return null;
+        }
+
         self::checkForObviousMethodMismatches(
             $codebase,
             $guide_classlike_storage,
@@ -150,10 +166,11 @@ final class MethodComparator
             }
         }
 
-        $ignore_tentative_return_type = $guide_has_tentative_return_type && array_any(
+        $return_type_will_change = array_find(
             $implementer_method_storage->attributes,
             static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
         );
+        $ignore_tentative_return_type = $guide_has_tentative_return_type && $return_type_will_change !== null;
 
         if ($guide_signature_return_type && $prevent_method_signature_mismatch
             && !$ignore_tentative_return_type
@@ -192,6 +209,44 @@ final class MethodComparator
             );
         }
 
+        $guide_method_name_lc = strtolower($guide_method_storage->cased_name ?? '');
+
+        // only the tentative return type of a native method can be silenced by the attribute
+        if ($return_type_will_change !== null
+            && $prevent_method_signature_mismatch
+            && $guide_classlike_storage->user_defined
+            && $guide_signature_return_type
+            && !array_any(
+                $implementer_classlike_storage->overridden_method_ids[$guide_method_name_lc] ?? [],
+                // the attribute is needed when the method breaks the tentative return type of a native method
+                static function (MethodIdentifier $overridden_id) use ($codebase, $implementer_method_storage): bool {
+                    if ($codebase->classlike_storage_provider->get($overridden_id->fq_class_name)->user_defined
+                        || InternalCallMapHandler::getReturnTypeKind((string) $overridden_id) !== 'tentative'
+                    ) {
+                        return false;
+                    }
+
+                    $native_return_type = InternalCallMapHandler::getSignatureReturnType((string) $overridden_id);
+
+                    return $native_return_type === null
+                        || !$implementer_method_storage->signature_return_type
+                        || !UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $implementer_method_storage->signature_return_type,
+                            $native_return_type,
+                        );
+                },
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidAttribute(
+                    'ReturnTypeWillChange has no effect on ' . $cased_implementer_method_id
+                        . ', which overrides a method that is not native',
+                    $return_type_will_change->location,
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+            );
+        }
         // a trait method takes the docblock of the parent method per using class (see Populator), not per storage
         $inherits_return_type = $implementer_method_storage->inherited_return_type
             || (!$implementer_method_storage->has_docblock_return_type
@@ -1195,6 +1250,30 @@ final class MethodComparator
             );
         }
 
+        // a param that PHP code declares without a type takes anything (a stub may only leave the type out), so a
+        // type on the overriding param is a fatal error
+        if ($prevent_method_signature_mismatch
+            && $implementer_param->signature_type
+            && !$guide_param->signature_type
+            && $guide_classlike_storage->user_defined
+            && !$guide_classlike_storage->stubbed
+        ) {
+            self::compareMethodSignatureParams(
+                $codebase,
+                $i,
+                $guide_classlike_storage,
+                $implementer_classlike_storage,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $guide_param,
+                $implementer_param->signature_type,
+                $cased_guide_method_id,
+                $cased_implementer_method_id,
+                $code_location,
+                $suppressed_issues,
+            );
+        }
+
         if ($implementer_param->by_ref !== $guide_param->by_ref) {
             IssueBuffer::maybeAdd(
                 new MethodSignatureMismatch(
@@ -1342,8 +1421,11 @@ final class MethodComparator
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $cased_implementer_method_id
                 . ' has wrong type \''
-                . $implementer_param_signature_type . '\', expecting \''
-                . $guide_param_signature_type . '\' as defined by '
+                . self::getNativeTypeId($codebase, $implementer_param_signature_type) . '\', expecting \''
+                . ($guide_param_signature_type
+                    ? self::getNativeTypeId($codebase, $guide_param_signature_type)
+                    : 'mixed')
+                . '\' as defined by '
                 . $cased_guide_method_id;
             $location = $implementer_method_storage->params[$i]->location
                 && $config->isInProjectDirs($implementer_method_storage->params[$i]->location->file_path)
@@ -1622,6 +1704,8 @@ final class MethodComparator
             }
         }
 
+        $declared_guide_signature_return_type = $guide_signature_return_type;
+
         $guide_signature_return_type = TypeExpander::expandUnion(
             $codebase,
             $guide_signature_return_type,
@@ -1664,12 +1748,15 @@ final class MethodComparator
                 ));
 
         if (!$is_contained_by) {
-            $message = $implementer_signature_return_type === null
+            // the types as declared, where `static` and `self` are not resolved yet
+            $guide_declared_return_type = self::getNativeTypeId($codebase, $declared_guide_signature_return_type);
+            $message = $implementer_method_storage->signature_return_type === null
                 ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
-                    . $cased_guide_method_id . ' declares \'' . $guide_signature_return_type . '\''
+                    . $cased_guide_method_id . ' declares \'' . $guide_declared_return_type . '\''
                 : 'Method ' . $cased_implementer_method_id . ' with return type \''
-                    . (string) $implementer_signature_return_type . '\' is different to return type \''
-                    . $guide_signature_return_type . '\' of inherited method ' . $cased_guide_method_id;
+                    . self::getNativeTypeId($codebase, $implementer_method_storage->signature_return_type)
+                    . '\' is different to return type \'' . $guide_declared_return_type
+                    . '\' of inherited method ' . $cased_guide_method_id;
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                       || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
@@ -1968,6 +2055,33 @@ final class MethodComparator
                 );
             }
         }
+    }
+
+    /**
+     * A type of a signature as it is declared (`array|string`, `static`), class names without a leading backslash, or
+     * else its id
+     *
+     * @psalm-mutation-free
+     */
+    private static function getNativeTypeId(Codebase $codebase, ?Union $type): string
+    {
+        if ($type === null) {
+            return '';
+        }
+
+        // `static` is stored as the class it is bound to, which the user didn't write
+        $declared_type = new Union(array_map(
+            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
+                ? new TNamedObject('static')
+                : $atomic,
+            $type->getAtomicTypes(),
+        ));
+
+        $php_string = $declared_type->toPhpString(null, [], null, $codebase->analysis_php_version_id);
+
+        return $php_string === null
+            ? $type->getId()
+            : (string) preg_replace('/(^|[|&(?])\\\\/', '$1', $php_string);
     }
 
     /**
