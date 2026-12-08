@@ -237,6 +237,52 @@ final class AlgebraTest extends TestCase
         ));
     }
 
+    public function testNegateFormulaOfOneClauseKeepsContradictoryUnitClauses(): void
+    {
+        $is_int = new IsType(new TInt());
+        $is_not_int = new IsNotType(new TInt());
+
+        $formula = [
+            new Clause(['$a' => [(string)$is_int => $is_int, (string)$is_not_int => $is_not_int]], 1, 1),
+        ];
+
+        $this->assertSame(
+            ['$a is not int', '$a is int'],
+            self::clauseStrings(Algebra::negateFormula($formula)),
+        );
+    }
+
+    public function testNegateFormulaOfOneClauseDropsDuplicateNegations(): void
+    {
+        $formula = [
+            new Clause(
+                [
+                    '$a' => ['!falsy' => new Truthy(), 'truthy' => new Truthy()],
+                    '$b' => ['!falsy' => new Truthy()],
+                ],
+                1,
+                1,
+            ),
+        ];
+
+        $this->assertSame(['!$a', '!$b'], self::clauseStrings(Algebra::negateFormula($formula)));
+    }
+
+    public function testNegateFormulaOfOneClauseOfMoreThanMaxFormulaClausesPossibilities(): void
+    {
+        $possibilities = [];
+
+        foreach (range(1, Algebra::MAX_FORMULA_CLAUSES + 1) as $i) {
+            $assertion = new IsIdentical(new TLiteralInt($i));
+            $possibilities['$a' . $i] = [(string)$assertion => $assertion];
+        }
+
+        $negated_formula = Algebra::negateFormula([new Clause($possibilities, 1, 1)]);
+
+        $this->assertCount(Algebra::MAX_FORMULA_CLAUSES + 1, $negated_formula);
+        $this->assertSame('$a1 is not int(1)', (string)$negated_formula[0]);
+    }
+
     public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
     {
         $first = Algebra::negateFormula([])[0];
