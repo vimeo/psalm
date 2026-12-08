@@ -104,7 +104,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function mt_rand;
 use function preg_match;
 use function preg_replace;
 use function spl_object_id;
@@ -2062,8 +2061,8 @@ abstract class CallAnalyzer
                     );
 
                     $assert_clauses = FormulaGenerator::getFormula(
-                        mt_rand(0, 1_000_000),
-                        mt_rand(0, 1_000_000),
+                        spl_object_id($arg_value),
+                        spl_object_id($arg_value),
                         $conditional,
                         $context->self,
                         $statements_analyzer,
