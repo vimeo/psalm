@@ -19,7 +19,9 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidStringClass;
+use Psalm\Issue\NullPropertyFetch;
 use Psalm\Issue\ParentNotFound;
+use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualStaticPropertyFetch;
@@ -32,6 +34,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -573,7 +576,19 @@ final class StaticPropertyFetchAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
+        $class_name_for_message = ExpressionIdentifier::getNameForMessage(
+            ExpressionIdentifier::getExtendedVarId($stmt_class, $statements_analyzer->getFQCLN(), $statements_analyzer),
+            $stmt_class,
+        );
+
+        self::checkNullClass($statements_analyzer, $stmt, $stmt_class_type, $class_name_for_message);
+
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
+            // a fetch on null is an error, reported above
+            if ($class_atomic_type instanceof TNull) {
+                continue;
+            }
+
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class
                 && !$codebase->config->allow_string_standin_for_class
@@ -637,7 +652,10 @@ final class StaticPropertyFetchAnalyzer
 
                 $fake_var = new VirtualVariable(
                     $fake_var_name,
-                    $stmt_class->getAttributes(),
+                    [
+                        ...$stmt_class->getAttributes(),
+                        ExpressionIdentifier::NAME_FOR_MESSAGE_ATTRIBUTE => $class_name_for_message,
+                    ],
                 );
 
                 $context->vars_in_scope['$' . $fake_var_name] = new Union([$class_atomic_type]);
@@ -657,6 +675,8 @@ final class StaticPropertyFetchAnalyzer
                 );
 
                 $fake_stmt_type = $statements_analyzer->node_data->getType($fake_instance_property) ?? Type::getMixed();
+
+                $context->remove('$' . $fake_var_name);
             }
 
             $stmt_type = $stmt_type
@@ -664,7 +684,36 @@ final class StaticPropertyFetchAnalyzer
                 : $fake_stmt_type;
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType($stmt, $stmt_type ?? Type::getMixed());
+    }
+
+    /**
+     * Reports `$object::$property` on an object that is null or may be, as for `$object->property`
+     */
+    private static function checkNullClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Union $stmt_class_type,
+        string $class_name_for_message,
+    ): void {
+        if ($stmt_class_type->isNull()) {
+            IssueBuffer::maybeAdd(
+                new NullPropertyFetch(
+                    'Cannot get property on null variable ' . $class_name_for_message,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        } elseif ($stmt_class_type->isNullable() && !$stmt_class_type->ignore_nullable_issues) {
+            IssueBuffer::maybeAdd(
+                new PossiblyNullPropertyFetch(
+                    'Cannot get property on possibly null variable ' . $class_name_for_message
+                        . ' of type ' . $stmt_class_type->getId(),
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
