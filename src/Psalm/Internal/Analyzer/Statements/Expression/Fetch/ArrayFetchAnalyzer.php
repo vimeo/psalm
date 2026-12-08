@@ -343,7 +343,7 @@ final class ArrayFetchAnalyzer
 
             // the result is only stored for a fetch with an id, outside isset
             if ($stmt->dim
-                && $keyed_array_var_id
+                && $keyed_array_var_id !== null
                 && !$context->inside_isset
                 && $stmt_var_type->hasArray()
             ) {
