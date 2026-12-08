@@ -570,10 +570,12 @@ final class ArgumentAnalyzer
             );
         }
 
-        $fleshed_out_signature_type = $function_param->signature_type
-            ? TypeExpander::expandUnion(
+        // only read for a mixed argument, so it is expanded on demand
+        $signature_type = $function_param->signature_type;
+        $fleshed_out_signature_type = $signature_type
+            ? static fn(): Union => TypeExpander::expandUnion(
                 $codebase,
-                $function_param->signature_type,
+                $signature_type,
                 $classlike_storage->name ?? null,
                 $static_classlike_storage->name ?? null,
                 $parent_class,
@@ -1194,6 +1196,7 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_atomic_array
      * @return  null|false
      */
@@ -1201,7 +1204,7 @@ final class ArgumentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Union $input_type,
         Union $param_type,
-        ?Union $signature_param_type,
+        ?Closure $signature_param_type,
         ?string $cased_method_id,
         ?MethodIdentifier $method_id,
         int $argument_offset,
@@ -2142,6 +2145,7 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap $unpacked_atomic_array
      */
     private static function coerceValueAfterGatekeeperArgument(
@@ -2150,7 +2154,7 @@ final class ArgumentAnalyzer
         bool $input_type_changed,
         PhpParser\Node\Expr $input_expr,
         Union $param_type,
-        ?Union $signature_param_type,
+        ?Closure $signature_param_type,
         Context $context,
         bool $unpack,
         ?Atomic $unpacked_atomic_array,
@@ -2232,8 +2236,9 @@ final class ArgumentAnalyzer
             $was_cloned = true;
             $parent_nodes = $input_type->parent_nodes;
             $by_ref = $input_type->by_ref;
-            $input_type = $signature_param_type->setProperties([
-                'ignore_nullable_issues' => $signature_param_type->isNullable(),
+            $signature_type = $signature_param_type();
+            $input_type = $signature_type->setProperties([
+                'ignore_nullable_issues' => $signature_type->isNullable(),
                 'parent_nodes' => $parent_nodes,
                 'by_ref' => $by_ref,
             ]);
