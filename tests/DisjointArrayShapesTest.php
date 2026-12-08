@@ -68,6 +68,69 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a: int}|array{b: string}',
                 ],
             ],
+            'unionOfShapesGivenInExtendsIsKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<array{kind: "a", a: string}|array{kind: "b", b: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'array{a: string, kind: \'a\'}|array{b: int, kind: \'b\'}',
+                ],
+            ],
+            'unionOfShapesHoldingStaticGivenInExtendsIsKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {
+                        /** @return T */
+                        public function get() { throw new RuntimeException(); }
+                    }
+
+                    /** @extends Doc<array{kind: "a", a: static}|array{kind: "b", b: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { return $doc->get(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'array{a: MyDoc, kind: \'a\'}|array{b: int, kind: \'b\'}',
+                ],
+            ],
+            'nonEmptyShapeGivenInExtendsKeepsNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<non-empty-array{a?: int, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: int, b?: int}',
+                ],
+            ],
             'shapesBesideTheEmptyArrayAreKeptApart' => [
                 'code' => '<?php
                     /** @return array<never, never>|array{b: 1, t: "b"}|array{c: 1, t: "c"} */
