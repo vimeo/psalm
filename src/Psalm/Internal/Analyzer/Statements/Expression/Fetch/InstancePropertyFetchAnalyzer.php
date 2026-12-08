@@ -140,7 +140,7 @@ final class InstancePropertyFetchAnalyzer
         );
 
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
-            $var_id = $stmt_var_id ? $stmt_var_id . '->' . $stmt->name->name : null;
+            $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
         } else {
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt,
