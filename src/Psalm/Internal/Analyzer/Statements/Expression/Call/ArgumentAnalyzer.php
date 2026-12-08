@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -225,20 +226,8 @@ final class ArgumentAnalyzer
             if ($function_param && !$function_param->by_ref) {
                 $statements_analyzer->countMixed($context, true);
 
+                // the type of a variadic parameter is that of each of its arguments
                 $param_type = $function_param->type;
-
-                if ($function_param->is_variadic
-                    && $param_type
-                    && $param_type->hasArray()
-                ) {
-                    $array_type = $param_type->getArray();
-
-                    if ($array_type instanceof TKeyedArray && $array_type->is_list) {
-                        $param_type = $array_type->getGenericValueType();
-                    } elseif ($array_type instanceof TArray) {
-                        $param_type = $array_type->type_params[1];
-                    }
-                }
 
                 $expected_type = null;
 
@@ -466,7 +455,7 @@ final class ArgumentAnalyzer
 
         $bindable_template_params = [];
 
-        if ($template_result) {
+        if ($template_result && $template_result->template_types) {
             $bindable_template_params = $param_type->getTemplateTypes();
         }
 
@@ -554,7 +543,7 @@ final class ArgumentAnalyzer
                 $statements_analyzer,
                 $arg_type_param,
                 $argument_offset,
-                !$statements_analyzer->isStatic()
+                !self::isInStaticScope($statements_analyzer)
                     && (!$method_id || $method_id->method_name !== '__construct')
                     ? $context->self
                     : null,
@@ -582,10 +571,12 @@ final class ArgumentAnalyzer
             );
         }
 
-        $fleshed_out_signature_type = $function_param->signature_type
-            ? TypeExpander::expandUnion(
+        // only read for a mixed argument, so it is expanded on demand
+        $signature_type = $function_param->signature_type;
+        $fleshed_out_signature_type = $signature_type
+            ? static fn(): Union => TypeExpander::expandUnion(
                 $codebase,
-                $function_param->signature_type,
+                $signature_type,
                 $classlike_storage->name ?? null,
                 $static_classlike_storage->name ?? null,
                 $parent_class,
@@ -1206,6 +1197,7 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_atomic_array
      * @return  null|false
      */
@@ -1213,7 +1205,7 @@ final class ArgumentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Union $input_type,
         Union $param_type,
-        ?Union $signature_param_type,
+        ?Closure $signature_param_type,
         ?string $cased_method_id,
         ?MethodIdentifier $method_id,
         int $argument_offset,
@@ -2154,6 +2146,7 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap $unpacked_atomic_array
      */
     private static function coerceValueAfterGatekeeperArgument(
@@ -2162,7 +2155,7 @@ final class ArgumentAnalyzer
         bool $input_type_changed,
         PhpParser\Node\Expr $input_expr,
         Union $param_type,
-        ?Union $signature_param_type,
+        ?Closure $signature_param_type,
         Context $context,
         bool $unpack,
         ?Atomic $unpacked_atomic_array,
@@ -2244,8 +2237,9 @@ final class ArgumentAnalyzer
             $was_cloned = true;
             $parent_nodes = $input_type->parent_nodes;
             $by_ref = $input_type->by_ref;
-            $input_type = $signature_param_type->setProperties([
-                'ignore_nullable_issues' => $signature_param_type->isNullable(),
+            $signature_type = $signature_param_type();
+            $input_type = $signature_type->setProperties([
+                'ignore_nullable_issues' => $signature_type->isNullable(),
                 'parent_nodes' => $parent_nodes,
                 'by_ref' => $by_ref,
             ]);
@@ -2908,6 +2902,9 @@ final class ArgumentAnalyzer
                 ? $removed_taints | TaintKind::INPUT_CALLABLE
                 : $removed_taints;
 
+        /** @var mixed $printed_in_method */
+        $printed_in_method = $expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE);
+
         foreach ($input_type->parent_nodes as $parent_node) {
             $graph->addNode($method_node);
             $graph->addPath(
@@ -2917,6 +2914,10 @@ final class ArgumentAnalyzer
                 $added_taints,
                 $argument_removed_taints,
             );
+
+            if ($taint_flow_graph && is_string($printed_in_method)) {
+                $taint_flow_graph->addCliOutputPath($parent_node->id, $argument_value_node->id, $printed_in_method);
+            }
         }
 
         $taints = $added_taints & ~$removed_taints;
@@ -3730,6 +3731,24 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether the code runs without an object: a static closure runs in the scope of the code that defines it
+     */
+    private static function isInStaticScope(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof ClosureAnalyzer && $source->isStatic()) {
+            $source = $source->getSource();
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        return $source->isStatic();
+    }
+
+    /**
      * The type of the parameter, and of the argument, with the templates of the class the method is called on
      * replaced by what the object binds them to, and those bound to a `*` by `never`: the argument is written to it
      *
@@ -3766,7 +3785,19 @@ final class ArgumentAnalyzer
         // of that class where we know that TKey is int and TValue is string, then we
         // want to substitute the expected parameters so it's as if we were actually
         // calling "add(int $key, string $value)"
-        $readonly_template_result = new TemplateResult($class_generic_params, []);
+        // the bounds of the function's own templates come from the arguments: a template of that name in an argument is
+        // the caller's (a recursive call) or a leaked one, which they don't bind
+        $arg_generic_params = [];
+
+        foreach ($class_generic_params as $template_name => $type_map) {
+            foreach ($type_map as $defining_class => $bound_type) {
+                if (!str_starts_with($defining_class, 'fn-')) {
+                    $arg_generic_params[$template_name][$defining_class] = $bound_type;
+                }
+            }
+        }
+
+        $readonly_template_result = new TemplateResult($arg_generic_params, []);
 
         // This flag ensures that the template results will never be written to
         // It also supersedes the `$add_lower_bounds` flag so that closure params

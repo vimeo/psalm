@@ -53,6 +53,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_column;
+use function array_diff_key;
 use function array_flip;
 use function array_keys;
 use function array_pop;
@@ -202,6 +203,21 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $output_streams = [];
+
+    /**
+     * The sinks of what methods print whose HTML taints aren't sinks if the methods only run from the command line,
+     * which is only known once the whole code base is analyzed (see CliOutput::addPrintSink()): sink id => method ids
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $cli_output_sinks = [];
+
+    /**
+     * Likewise, the paths into what builtin functions print: from id => to id => method ids
+     *
+     * @var array<string, array<string, array<string, true>>>
+     */
+    private array $cli_output_paths = [];
 
     /**
      * The ids of the nodes holding what all the calls share, such as static properties: what one call leaves in them,
@@ -800,6 +816,64 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->sinks[$node->id] = $row;
         // in the rare case the sink is the _next_ node, this is necessary
         $this->nodes[$node->id] = $row;
+    }
+
+    /**
+     * Records that the sink prints what the method prints (see $cli_output_sinks)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addCliOutputSink(string $sink_id, string $method_id): void
+    {
+        $this->cli_output_sinks[$sink_id][$method_id] = true;
+    }
+
+    /**
+     * Records that the path goes into what the method prints (see $cli_output_paths)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addCliOutputPath(string $from_id, string $to_id, string $method_id): void
+    {
+        $this->cli_output_paths[$from_id][$to_id][$method_id] = true;
+    }
+
+    /**
+     * Removes the HTML taints of the sinks and paths of what only the methods only running from the command line print
+     */
+    private function removeCliOutputTaints(Codebase $codebase): void
+    {
+        if ($this->cli_output_sinks === [] && $this->cli_output_paths === []) {
+            return;
+        }
+
+        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        if ($cli_only_methods === []) {
+            return;
+        }
+
+        foreach ($this->cli_output_sinks as $sink_id => $method_ids) {
+            if (isset($this->sinks[$sink_id]) && array_diff_key($method_ids, $cli_only_methods) === []) {
+                $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);
+                $this->addSink($sink->setTaints($sink->taints & ~CliOutput::HTML_TAINTS));
+            }
+        }
+
+        $removed_taints = CliOutput::HTML_TAINTS | TaintShadows::of(CliOutput::HTML_TAINTS);
+        foreach ($this->cli_output_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                $path = $this->forward_edges[$from_id][$to_id] ?? null;
+                if ($path !== null && array_diff_key($method_ids, $cli_only_methods) === []) {
+                    $this->forward_edges[$from_id][$to_id] = $this->getPath(
+                        $path->type,
+                        $path->length,
+                        $path->added_taints,
+                        $path->removed_taints | $removed_taints,
+                        $path->restored_taints,
+                    );
+                }
+            }
+        }
     }
 
     /**
@@ -1513,6 +1587,17 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
 
+        foreach ($other->cli_output_sinks as $sink_id => $method_ids) {
+            $this->cli_output_sinks[$sink_id] = ($this->cli_output_sinks[$sink_id] ?? []) + $method_ids;
+        }
+
+        foreach ($other->cli_output_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                $this->cli_output_paths[$from_id][$to_id] = ($this->cli_output_paths[$from_id][$to_id] ?? [])
+                    + $method_ids;
+            }
+        }
+
         foreach ($other->generator_sends as $key => $map) {
             $this->generator_sends[$key] = ($this->generator_sends[$key] ?? []) + $map;
         }
@@ -1648,6 +1733,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
+
+        Perf\Collector::step('taint.prepare.cli_output');
+        $this->removeCliOutputTaints($codebase);
 
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);

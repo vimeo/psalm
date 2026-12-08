@@ -341,19 +341,28 @@ final class ArrayFetchAnalyzer
 
             $own_type = $stmt_type;
 
-            if ($stmt->dim && $stmt_var_type->hasArray()) {
-                $array_type = $stmt_var_type->getArray();
-
-                if ($array_type instanceof TClassStringMap) {
-                    $array_value_type = Type::getMixed();
-                } elseif ($array_type instanceof TArray) {
-                    $array_value_type = $array_type->type_params[1];
-                } else {
-                    $array_value_type = $array_type->getGenericValueType();
-                }
-
-                if ($context->inside_assignment || !$array_value_type->isMixed()) {
+            // the result is only stored for a fetch with an id, outside isset
+            if ($stmt->dim
+                && $keyed_array_var_id !== null
+                && !$context->inside_isset
+                && $stmt_var_type->hasArray()
+            ) {
+                if ($context->inside_assignment) {
                     $can_store_result = true;
+                } else {
+                    $array_type = $stmt_var_type->getArray();
+
+                    if ($array_type instanceof TClassStringMap) {
+                        $array_value_type = Type::getMixed();
+                    } elseif ($array_type instanceof TArray) {
+                        $array_value_type = $array_type->type_params[1];
+                    } else {
+                        $array_value_type = $array_type->getGenericValueType();
+                    }
+
+                    if (!$array_value_type->isMixed()) {
+                        $can_store_result = true;
+                    }
                 }
             }
 
@@ -2859,7 +2868,7 @@ final class ArrayFetchAnalyzer
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2878,7 +2887,7 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();

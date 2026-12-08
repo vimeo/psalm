@@ -587,6 +587,10 @@ final class TypeComparatorTest extends TestCase
      */
     public static function getUnsuccessfulComparisons(): iterable
     {
+        yield 'arrayKeyDoesNotAcceptNumeric' => [
+            'array-key',
+            'numeric',
+        ];
         yield 'iterableIntersectionDoesNotAcceptIterable' => [
             'iterable&Countable',
             'iterable',

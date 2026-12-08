@@ -731,7 +731,7 @@ final class Collector
     public static function wrap(Closure $handler, string $hook): Closure
     {
         // the class the closure was made for, not the one that declares its method
-        $class = (new ReflectionFunction($handler))->getClosureCalledClass()?->name ?? '{closure}';
+        $class = (new ReflectionFunction($handler))->getClosureCalledClass()->name ?? '{closure}';
 
         return static fn(object $event): mixed => self::timed($handler, $event, $class, $hook);
     }

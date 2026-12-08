@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -299,6 +300,23 @@ final class ArrayFunctionArgumentsAnalyzer
 
             $new = [];
             foreach ($closure_arg_type->getAtomicTypes() as $closure_type) {
+                // a generic callback alone is called with the elements of one array, else with its templates at their
+                // bounds
+                if (($closure_type instanceof TClosure || $closure_type instanceof TCallable)
+                    && $closure_type->templates !== null
+                ) {
+                    $closure_type = ($method_id === 'array_map'
+                        && count($array_arg_types) === 1
+                        && $unpacked_arg_count === 0
+                        && $closure_arg_type->isSingleAtomic()
+                        ? CallableTemplates::instantiate(
+                            $statements_analyzer->getCodebase(),
+                            $closure_type,
+                            [$array_arg_types[0]?->type_params[1]],
+                        )
+                        : null) ?? CallableTemplates::atBounds($statements_analyzer->getCodebase(), $closure_type);
+                }
+
                 self::checkClosureType(
                     $statements_analyzer,
                     $context,
@@ -471,6 +489,19 @@ final class ArrayFunctionArgumentsAnalyzer
                             }
 
                             $arg_value_type->addType($arg_value_atomic_type);
+                        }
+
+                        // the values unpacked are added with int keys: an internal function takes no unknown named
+                        // argument, so the keys of the unpacked array are never kept
+                        if ($arg_value_atomic_type instanceof TArray
+                            && !$arg_value_atomic_type->type_params[0]->isInt()
+                        ) {
+                            $arg_value_type->addType(
+                                $arg_value_atomic_type->setTypeParams([
+                                    $new_offset_type,
+                                    $arg_value_atomic_type->type_params[1],
+                                ]),
+                            );
                         }
                     }
                     $arg_value_type = $arg_value_type->freeze();
@@ -762,7 +793,7 @@ final class ArrayFunctionArgumentsAnalyzer
             return null;
         }
 
-        $replacement_parent_nodes = $replacement_arg_type?->parent_nodes ?? [];
+        $replacement_parent_nodes = $replacement_arg_type->parent_nodes ?? [];
 
         if ($array_type) {
             AssignmentAnalyzer::assignByRefParam(
