@@ -25,7 +25,6 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
-use function mt_rand;
 use function strcspn;
 use function substr;
 
@@ -34,6 +33,9 @@ use function substr;
  */
 final class Algebra
 {
+    // Synthetic clauses do not refer to a live AST node and cannot use its object ID.
+    private static int $synthetic_id = -1;
+
     /**
      * The most clauses of a formula that Psalm reasons about clause by clause: simplifyCNF() compares its clauses
      * pairwise, so a condition that gives more is not carried forward
@@ -974,26 +976,26 @@ final class Algebra
         unset($clauses);
 
         if (!$clauses_with_impossibilities) {
-            $cond_id = mt_rand(0, 100_000_000);
+            $cond_id = self::$synthetic_id--;
             return [new Clause([], $cond_id, $cond_id, true)];
         }
 
         $impossible_clauses = self::groupImpossibilities($clauses_with_impossibilities);
 
         if (!$impossible_clauses) {
-            $cond_id = mt_rand(0, 100_000_000);
+            $cond_id = self::$synthetic_id--;
             return [new Clause([], $cond_id, $cond_id, true)];
         }
 
         $negated = self::simplifyCNF($impossible_clauses);
 
         if (!$negated) {
-            $cond_id = mt_rand(0, 100_000_000);
+            $cond_id = self::$synthetic_id--;
             return [new Clause([], $cond_id, $cond_id, true)];
         }
 
         if ($partial) {
-            $cond_id = mt_rand(0, 100_000_000);
+            $cond_id = self::$synthetic_id--;
             $negated[] = new Clause([], $cond_id, $cond_id, true);
         }
 

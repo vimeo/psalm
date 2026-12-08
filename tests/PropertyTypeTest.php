@@ -5142,6 +5142,34 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'closureCalledInTheConstructorWritingThisKeepsTheInitialisedProperties' => [
+                'code' => '<?php
+                    abstract class ParentClass {
+                        protected int $p;
+
+                        protected function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private int $c;
+
+                        public function __construct(int $c) {
+                            parent::__construct();
+                            $this->c = 1;
+                            (function () use ($c): void {
+                                if ($c > 1) {
+                                    $this->c = $c;
+                                }
+                            })();
+                        }
+
+                        public function sum(): int {
+                            return $this->p + $this->c;
+                        }
+                    }',
+            ],
             'childConstructorAssignsItsPropertyFirstThenCallsTheParentConstructor' => [
                 'code' => '<?php
                     class ParentClass {
@@ -6657,6 +6685,34 @@ final class PropertyTypeTest extends TestCase
                         public int $flag = 1;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - No value has all the types of the intersection',
+            ],
+            'closureCalledInTheConstructorWritingThisDoesNotInitialiseTheOtherProperties' => [
+                'code' => '<?php
+                    abstract class ParentClass {
+                        protected int $p;
+
+                        protected function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private int $c;
+                        private int $d;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->c = 1;
+                            (function (): void {
+                                $this->c = 2;
+                            })();
+                        }
+
+                        public function sum(): int {
+                            return $this->p + $this->c + $this->d;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:37 - Property ChildClass::$d is not defined in constructor',
             ],
             'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
                 'code' => '<?php

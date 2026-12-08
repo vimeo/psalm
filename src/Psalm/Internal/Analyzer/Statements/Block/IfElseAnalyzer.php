@@ -717,9 +717,9 @@ final class IfElseAnalyzer
 
     /**
      * The context the code after a leaving if starts from is taken before its condition, so it misses what the calls of
-     * the condition did: the properties and memoized calls an impure call forgets, and the properties a callee sets
-     * (recorded as assigned at offset 0). The variables the condition assigns itself are derived again from it
-     * (IfAnalyzer::addConditionallyAssignedVarsToContext()).
+     * the condition did: the properties and memoized calls an impure call forgets, the properties a callee sets
+     * (recorded as assigned at offset 0), and the calls the condition memoizes. The variables the condition assigns
+     * itself are derived again from it (IfAnalyzer::addConditionallyAssignedVarsToContext()).
      *
      * @param array<string, int> $assigned_in_conditional_var_ids
      */
@@ -749,6 +749,14 @@ final class IfElseAnalyzer
                 $post_cond_type,
                 $statements_analyzer,
             );
+        }
+
+        foreach ($post_if_context->vars_in_scope as $var_id => $post_cond_type) {
+            if (!isset($post_leaving_if_context->vars_in_scope[$var_id])
+                && ExpressionIdentifier::isFunctionCallId($var_id)
+            ) {
+                $post_leaving_if_context->vars_in_scope[$var_id] = $post_cond_type;
+            }
         }
     }
 

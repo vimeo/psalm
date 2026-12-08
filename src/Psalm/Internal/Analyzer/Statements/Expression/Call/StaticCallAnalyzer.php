@@ -409,6 +409,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $name = $stmt->name;
         $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
 
+        // the return type of each class and method is combined into the type of the call: a call analysed again, as
+        // in a finally block, starts without the type of the previous analysis
+        $statements_analyzer->node_data->clearNodeOfTypeAndAssertions($stmt);
+
         // a call to one of several methods asserts only what each method it can run asserts
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
