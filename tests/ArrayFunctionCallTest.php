@@ -243,6 +243,34 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayUnshiftOfUnpackedValuesAddsIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class C {
+                        /** @var array<TKey|int, TValue> */
+                        protected $items = [];
+
+                        /** @param TValue ...$values */
+                        public function unshift(...$values): void {
+                            array_unshift($this->items, ...$values);
+                        }
+                    }
+
+                    /**
+                     * @param array<string, int> $a
+                     * @param array<string, int> $values
+                     */
+                    function f(array $a, array $values): array {
+                        array_unshift($a, ...$values);
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'keyOfAListTakenInABranchStaysAKeyOfTheList' => [
                 'code' => '<?php
                     /**
