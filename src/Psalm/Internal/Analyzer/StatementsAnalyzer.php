@@ -755,14 +755,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        if (self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer) === false) {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($codebase->config->eventDispatcher->before_statement_checks !== []
+            && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        ) {
             return false;
         }
 
         $ignore_variable_property = false;
         $ignore_variable_method = false;
-
-        $codebase = $statements_analyzer->getCodebase();
 
         if ($statements_analyzer->getProjectAnalyzer()->debug_lines) {
             fwrite(STDERR, $statements_analyzer->getFilePath() . ':' . $stmt->getLine() . "\n");
@@ -1004,7 +1006,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer) === false) {
+        if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {
             return false;
         }
 
@@ -1056,20 +1058,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
         StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
         GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
 
-        return self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer);
+        if ($codebase->config->eventDispatcher->after_statement_checks === []) {
+            return null;
+        }
+
+        return self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase);
     }
 
     private static function dispatchAfterStatementAnalysis(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1093,9 +1099,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
