@@ -934,6 +934,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $isVoid = $storage->return_type
                     ? $storage->return_type->isVoid()
                     : false;
+            } elseif ($storage->has_yield) {
+                // a generator returns the generator, whatever its own return statements return
+                $isVoid = false;
             } else {
                 $yield_types = [];
                 $inferred_return_types = ReturnTypeCollector::getReturnTypes(
@@ -941,7 +944,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $type_provider,
                     $function_stmts,
                     $yield_types,
-                    true,
+                    collect_yields: false,
                 );
 
                 $inferred_return = $inferred_return_types
@@ -951,8 +954,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     )
                     : Type::getVoid();
 
-                // a generator returns the generator, whatever its own return statements return
-                $isVoid = !$storage->has_yield && $inferred_return->isVoid();
+                $isVoid = $inferred_return->isVoid();
             }
             if ($isVoid
                 && !$this->function instanceof Closure
@@ -1130,6 +1132,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $function_stmts,
                 $closure_yield_types,
                 true,
+                $storage->has_yield,
             );
 
             if (!$storage->return_type) {
