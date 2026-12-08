@@ -904,12 +904,51 @@ final class AlgebraTest extends TestCase
             ],
         ];
 
+        yield 'resolution needs a single assertion on the clashing variable of the second clause' => [
+            [
+                ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$c' => [new Truthy()]],
+            ],
+            [
+                '($a is not int) || ($c)',
+                '(($a is int) || ($a is string)) || ($b)',
+                '($b) || ($c)',
+            ],
+        ];
+
         yield 'clauses on the same variables that clash on one of them drop it' => [
             [
                 ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
                 ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Falsy()]],
             ],
             ['($a is int) || ($a is string)'],
+        ];
+
+        yield 'clauses on the same variables with one assertion that clash on one of them drop it' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Falsy()]],
+            ],
+            ['$a'],
+        ];
+
+        yield 'clause that dropped a variable is compared again as a clause on the other one' => [
+            [
+                ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [(new IsType(new TInt()))->getNegation()]],
+                ['$a' => [new IsType(new TInt())], '$c' => [(new IsType(new TInt()))->getNegation()]],
+                ['$c' => [new IsType(new TInt())]],
+            ],
+            ['$c is int', '$a is int'],
+        ];
+
+        yield 'clause that dropped its first variable is compared again by the next one' => [
+            [
+                ['$a' => [(new IsType(new TString()))->getNegation()], '$b' => [(new IsType(new TInt()))->getNegation()]],
+                ['$a' => [new IsType(new TString())], '$b' => [(new IsType(new TInt()))->getNegation()]],
+                ['$a' => [new IsType(new TInt())]],
+            ],
+            ['$a is int', '$b is not int'],
         ];
 
         yield 'clauses on the same variables with other assertions on one of them are kept' => [
