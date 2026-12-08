@@ -2023,6 +2023,15 @@ final class CallableTest extends TestCase
                     byValueFirst(function (int &$i): void {});
                     byReferenceFirst(function (int &$i): void {});',
             ],
+            'unionWithAByReferenceClosureFirstIsCalledWithAVariable' => [
+                'code' => '<?php
+                    /** @param Closure(int &$_):void|Closure(int):void $f */
+                    function byRefFirst(Closure $f): int {
+                        $a = 1;
+                        $f($a);
+                        return $a;
+                    }',
+            ],
             'firstClassCallableOfAMethodKeepsTheInheritedReturnType' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6566,6 +6575,23 @@ final class CallableTest extends TestCase
                     function takesClosure(callable $closure): void {}
                     takesClosure(function (int &$i): void {});',
                 'error_message' => 'CallableByReferenceMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'unionWithAByReferenceClosureFirstIsNotCalledWithValue' => [
+                'code' => '<?php
+                    /** @param Closure(int &$_):void|Closure(int):void $f */
+                    function byRefFirst(Closure $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:28',
+            ],
+            'unionWithAByReferenceVariadicClosureFirstIsNotCalledWithValues' => [
+                'code' => '<?php
+                    /** @param Closure(int &...$_):void|Closure(int, int):void $f */
+                    function byRefFirst(Closure $f): void {
+                        $a = 1;
+                        $f($a, 2);
+                    }',
+                'error_message' => 'InvalidPassByReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
             ],
             'byReferenceClosureGivenToUsortIsNotCallableWithValues' => [
                 'code' => '<?php

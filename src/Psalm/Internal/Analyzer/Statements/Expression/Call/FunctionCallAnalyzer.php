@@ -120,6 +120,7 @@ use function array_slice;
 use function array_values;
 use function assert;
 use function count;
+use function end;
 use function explode;
 use function implode;
 use function in_array;
@@ -2180,7 +2181,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // of several takes and returns what the bounds of its templates allow
         $var_type_part = CallableTemplates::atBounds($codebase, $var_type_part);
 
-        $function_call_info->function_params = $var_type_part->params;
+        $function_call_info->function_params = self::keepByReferenceParams(
+            $var_type_part->params,
+            $function_call_info->function_params,
+        );
 
         // the type variables the closure returns resolve as those a method call returns
         $closure_return_type = $var_type_part->return_type
@@ -2199,6 +2203,36 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $function_call_info->function_exists = true;
+    }
+
+    /**
+     * A call through a union of callables passes an argument by reference if one of them takes it by reference.
+     *
+     * @param array<int, FunctionLikeParameter>|null $params
+     * @param array<int, FunctionLikeParameter>|null $previous_params the params of the callables before it in the union
+     * @return array<int, FunctionLikeParameter>|null
+     * @psalm-capabilities read-props
+     */
+    private static function keepByReferenceParams(?array $params, ?array $previous_params): ?array
+    {
+        if ($params === null || $previous_params === null || $previous_params === []) {
+            return $params;
+        }
+
+        $last_previous_param = end($previous_params);
+
+        foreach ($params as $offset => $param) {
+            $previous_param = $previous_params[$offset]
+                ?? ($last_previous_param->is_variadic ? $last_previous_param : null);
+
+            if ($previous_param !== null && $previous_param->by_ref && !$param->by_ref) {
+                $param = clone $param;
+                $param->by_ref = true;
+                $params[$offset] = $param;
+            }
+        }
+
+        return $params;
     }
 
     /**
