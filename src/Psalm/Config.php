@@ -911,8 +911,6 @@ final class Config
 
         $file_contents = file_get_contents($file_path);
 
-        $base_dir = dirname($file_path);
-
         if ($file_contents === false) {
             throw new ConfigException('Cannot read the config file ' . $file_path);
         }
@@ -924,6 +922,7 @@ final class Config
         }
 
         try {
+            $base_dir = dirname($file_path);
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
             $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
@@ -3443,9 +3442,9 @@ final class Config
 
         $stub_files = array_merge($this->internal_stubs, $this->stub_files);
 
-        $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
         if ($this->use_phpstorm_meta_path) {
+            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
             if (is_file($phpstorm_meta_path)) {
                 $stub_files[] = $phpstorm_meta_path;
             } elseif (is_dir($phpstorm_meta_path)) {

@@ -1693,11 +1693,11 @@ final class AssertionFinder
         ?string $this_class_name,
         StatementsAnalyzer $source,
     ): array {
-        $first_var_name = self::getFirstArgVarName($expr, $this_class_name, $source);
-
         $anded_types = [];
 
         if ($if_true_assertions) {
+            $first_var_name = self::getFirstArgVarName($expr, $this_class_name, $source);
+
             foreach ($if_true_assertions as $assertion) {
                 $if_types = [];
 
@@ -1811,12 +1811,12 @@ final class AssertionFinder
         StatementsAnalyzer $source,
         bool $negate,
     ): array {
-        $first_var_name = self::getFirstArgVarName($expr, $this_class_name, $source);
-        $get_alternatives = $negate ? self::getNegatedAlternatives(...) : self::getAlternatives(...);
-
         $anded_types = [];
 
         if ($if_false_assertions) {
+            $first_var_name = self::getFirstArgVarName($expr, $this_class_name, $source);
+            $get_alternatives = $negate ? self::getNegatedAlternatives(...) : self::getAlternatives(...);
+
             foreach ($if_false_assertions as $assertion) {
                 $if_types = [];
 
@@ -3241,11 +3241,6 @@ final class AssertionFinder
 
         [$base_conditional, $null_operand] = self::getOperands($conditional, $null_position);
 
-        $null_type = (new TNull())->setFromTypeVariable(
-            $source instanceof StatementsAnalyzer
-                && $source->node_data->getType($null_operand)?->isFromTypeVariable() === true,
-        );
-
         $var_name = ExpressionIdentifier::getExtendedVarId(
             $base_conditional,
             $this_class_name,
@@ -3259,6 +3254,11 @@ final class AssertionFinder
             ) {
                 $var_name = '=' . $var_name;
             }
+
+            $null_type = (new TNull())->setFromTypeVariable(
+                $source instanceof StatementsAnalyzer
+                    && $source->node_data->getType($null_operand)?->isFromTypeVariable() === true,
+            );
 
             $if_types[$var_name] = [[self::withPolarity(
                 $strict ? new IsType($null_type) : new IsLooselyEqual($null_type),
@@ -4633,13 +4633,14 @@ final class AssertionFinder
             return [];
         }
 
-        $haystack = self::getOperandId($haystack_expr, $this_class_name, $source);
         $if_types = [];
 
         if ($first_var_name !== null
             && $first_var_name !== ''
             && !$first_arg instanceof PhpParser\Node\Expr\ClassConstFetch
         ) {
+            $haystack = self::getOperandId($haystack_expr, $this_class_name, $source);
+
             foreach ($second_arg_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TArray
                     || $atomic_type instanceof TKeyedArray
@@ -4942,7 +4943,6 @@ final class AssertionFinder
                 $if_types[$first_var_name] = [$literal_assertions];
             } elseif ($source instanceof StatementsAnalyzer) {
                 // like in_array(), finding the key narrows it, but not finding it says nothing of it
-                $array_arg = $args[1];
                 $key_types = [];
 
                 foreach ($literal_assertions as $literal_assertion) {
@@ -4955,6 +4955,7 @@ final class AssertionFinder
                 }
 
                 if ($key_types) {
+                    $array_arg = $args[1];
                     $if_types[$first_var_name] = [[new InArray(
                         new Union($key_types),
                         self::getOperandId($array_arg->value, $this_class_name, $source),
