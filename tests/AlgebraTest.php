@@ -268,19 +268,19 @@ final class AlgebraTest extends TestCase
         $this->assertSame(['!$a', '!$b'], self::clauseStrings(Algebra::negateFormula($formula)));
     }
 
-    public function testNegateFormulaOfOneClauseOfMoreThanMaxFormulaClausesPossibilities(): void
+    public function testNegateFormulaOfOneClauseOfMoreThanMaxFormulaClausesUnknownPossibilities(): void
     {
-        $possibilities = [];
+        // simplifyCNF() returns more than MAX_FORMULA_CLAUSES clauses of unknown expressions as they are
+        $possibilities = ['*a0' => ['!falsy' => new Truthy(), 'truthy' => new Truthy()]];
 
-        foreach (range(1, Algebra::MAX_FORMULA_CLAUSES + 1) as $i) {
-            $assertion = new IsIdentical(new TLiteralInt($i));
-            $possibilities['$a' . $i] = [(string)$assertion => $assertion];
+        foreach (range(1, Algebra::MAX_FORMULA_CLAUSES) as $i) {
+            $possibilities['*a' . $i] = ['!falsy' => new Truthy()];
         }
 
-        $negated_formula = Algebra::negateFormula([new Clause($possibilities, 1, 1)]);
-
-        $this->assertCount(Algebra::MAX_FORMULA_CLAUSES + 1, $negated_formula);
-        $this->assertSame('$a1 is not int(1)', (string)$negated_formula[0]);
+        $this->assertCount(
+            Algebra::MAX_FORMULA_CLAUSES + 2,
+            Algebra::negateFormula([new Clause($possibilities, 1, 1)]),
+        );
     }
 
     public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
