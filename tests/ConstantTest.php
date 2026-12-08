@@ -892,7 +892,7 @@ final class ConstantTest extends TestCase
                             const QUALIFIED = Sub\X;
                             const ALIASED = Alias\X;
                             const GLOBAL_FALLBACK = GLOBAL_ONLY;
-                            const BUILTIN = E_ALL;
+                            const BUILTIN = E_WARNING;
                         }
                     }
 
@@ -905,7 +905,7 @@ final class ConstantTest extends TestCase
 
                         const OWN = 3;
                         const GLOBAL_ONLY = 4;
-                        const E_ALL = 1;
+                        const E_WARNING = 1;
 
                         $unqualified = \Lib\C::UNQUALIFIED;
                         $qualified = \Lib\C::QUALIFIED;
@@ -918,7 +918,7 @@ final class ConstantTest extends TestCase
                     '$qualified===' => '22',
                     '$aliased===' => '11',
                     '$global_fallback===' => '5',
-                    '$builtin===' => '30719',
+                    '$builtin===' => '2',
                 ],
             ],
             'constantsOfAParamDefaultResolveInTheNamespaceDeclaringIt' => [
