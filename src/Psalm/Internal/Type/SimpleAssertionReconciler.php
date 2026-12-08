@@ -587,7 +587,13 @@ final class SimpleAssertionReconciler extends Reconciler
             )
         ) {
             return self::finishReconciliation(
-                $existing_var_type,
+                // the check makes a float of a docblock certain
+                new Union(array_map(
+                    static fn(Atomic $type): Atomic => $type::class === TFloat::class
+                        ? $type->setFromDocblock(false)
+                        : $type,
+                    array_values($existing_var_type->getAtomicTypes()),
+                )),
                 true,
                 true,
                 false,

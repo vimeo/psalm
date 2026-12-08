@@ -4990,6 +4990,19 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
+            'isFloatOfADocblockFloatAlreadyCheckedIsRedundant' => [
+                'code' => '<?php
+                    /** @param float $f */
+                    function f($f): void {
+                        if (!is_float($f)) {
+                            throw new Exception();
+                        }
+
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
             'isIntOfAPowOfIntLiteralsIsRedundant' => [
                 'code' => '<?php
                     function f(): void {
