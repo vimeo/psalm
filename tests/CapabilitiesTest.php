@@ -10341,6 +10341,24 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'functionWithAConditionalReturnOfNoTemplateGivenThisIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return ($value is object ? Counter : null)
+                     */
+                    function counterOf($value) {
+                        return is_object($value) ? new Counter() : null;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(): static {
+                            return counterOf($this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+            ],
             'methodWithAConditionalReturnGivingBackAnotherArgumentThanThisIsNotThis' => [
                 'code' => '<?php
                     /** @template T */

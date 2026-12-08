@@ -421,6 +421,11 @@ final class MethodCallPurityAnalyzer
             [$if_template, $if_type] = self::markReturnedTemplate($return_template->if_type, 'if');
             [$else_template, $else_type] = self::markReturnedTemplate($return_template->else_type, 'else');
 
+            // neither branch is a template: whichever one the arguments select, it is not one of the callee's
+            if ($if_template === null && $else_template === null) {
+                return false;
+            }
+
             $selected_type = TemplateInferredTypeReplacer::replace(
                 new Union([$return_template->setTypes(null, null, $if_type, $else_type)]),
                 clone $template_result,
@@ -618,21 +623,18 @@ final class MethodCallPurityAnalyzer
         MethodStorage $method_storage,
         ?TemplateResult $template_result,
     ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
         // with a class of several types, the call gives back `$this` only if every method called does
         $stmt->setAttribute(
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && ((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
-                        && !$method_storage->is_static
+                && ((!$method_storage->is_static
                         && $stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'parent')
-                    || self::returnsThisArgument(
-                        $statements_analyzer->getCodebase(),
-                        $method_storage,
-                        $stmt->getArgs(),
-                        $template_result,
-                    )),
+                        && strtolower($stmt->class->getFirst()) === 'parent'
+                        && ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id))
+                    || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
     }
 
@@ -685,8 +687,8 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && ((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
-                        && self::isReceiverThis($stmt->var))
+                && ((self::isReceiverThis($stmt->var)
+                        && ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
 
