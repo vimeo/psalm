@@ -2639,6 +2639,19 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'iteratorToArrayOfAnArrayOrAnIteratorBeforePhp82TakesOnlyTheIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     */
+                    function f($map_or_generator): void {
+                        $from_the_generator = iterator_to_array($map_or_generator);
+                        /** @psalm-check-type-exact $from_the_generator = array<string, string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.1',
+            ],
             'strtrWithPossiblyFalseFirstArg' => [
                 'code' => '<?php
                     /**

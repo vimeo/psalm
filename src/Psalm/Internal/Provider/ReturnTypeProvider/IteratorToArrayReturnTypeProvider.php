@@ -73,8 +73,10 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                     continue;
                 }
 
-                // an array is taken as it is since PHP 8.2
-                if ($array_type = ArrayType::infer($call_arg_atomic_type)) {
+                // an array is taken as it is since PHP 8.2, and throws before
+                if ($codebase->analysis_php_version_id >= 8_02_00
+                    && ($array_type = ArrayType::infer($call_arg_atomic_type))
+                ) {
                     $key_type = Type::combineUnionTypes($key_type, $array_type->key);
                     $value_type = Type::combineUnionTypes($value_type, $array_type->value);
                     continue;
