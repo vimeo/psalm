@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\TryScope;
@@ -75,6 +76,17 @@ final class ThrowAnalyzer
             }
 
             $try_scope->throws[] = ['type' => $thrown_type, 'nodes' => $throw_nodes];
+        }
+
+        // an exception no catch of a closure takes ends the call like a return (see ReturnAnalyzer)
+        $closure = $statements_analyzer->getSource();
+
+        if ($try_scope === null && $closure instanceof ClosureAnalyzer) {
+            foreach ($context->captured_by_ref as $var_id => $_) {
+                if (isset($context->vars_in_scope[$var_id])) {
+                    $closure->captured_by_ref_types_at_return[$var_id][] = $context->vars_in_scope[$var_id];
+                }
+            }
         }
 
         if ($context->finally_scope) {

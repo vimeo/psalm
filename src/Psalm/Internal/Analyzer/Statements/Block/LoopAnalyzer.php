@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -387,6 +388,10 @@ final class LoopAnalyzer
                 $loop_scope->iteration_count++;
 
                 $has_changes = false;
+
+                if ($loop_scope->iterations_are_closure_calls) {
+                    self::addTypesAtClosureReturns($statements_analyzer, $loop_scope, $continue_context);
+                }
 
                 // reset the $continue_context to what it was before we started the analysis,
                 // but union the types with what's in the loop scope
@@ -2206,6 +2211,31 @@ final class LoopAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * The next call of the closure starts with what a call left in the variables it captures by reference wherever
+     * it returned, not only at the end of the body
+     */
+    private static function addTypesAtClosureReturns(
+        StatementsAnalyzer $statements_analyzer,
+        LoopScope $loop_scope,
+        Context $continue_context,
+    ): void {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof ClosureAnalyzer) {
+            return;
+        }
+
+        foreach ($loop_scope->closure_by_ref_var_ids as $var_id => $_) {
+            if (isset($continue_context->vars_in_scope[$var_id], $closure->captured_by_ref_types_at_return[$var_id])) {
+                $continue_context->vars_in_scope[$var_id] = Type::combineUnionTypeArray(
+                    [$continue_context->vars_in_scope[$var_id], ...$closure->captured_by_ref_types_at_return[$var_id]],
+                    $statements_analyzer->getCodebase(),
+                );
+            }
+        }
     }
 
     /**

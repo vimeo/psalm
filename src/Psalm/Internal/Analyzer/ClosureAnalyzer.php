@@ -134,7 +134,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public ?TClosure $closure_type = null;
 
     /**
-     * The types of the variables captured by reference where the closure body returns.
+     * The types of the variables captured by reference where the closure body returns, or throws an exception it
+     * does not catch.
      *
      * @var array<string, list<Union>>
      */
