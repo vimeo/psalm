@@ -552,26 +552,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
-                    $remembered_type = $context->vars_in_scope[$call_var_id];
-
                     // both types describe the same value: the remembered one keeps what conditions told about it,
-                    // this one what they told about the arguments since, and the data flow of this call. A remembered
-                    // float (`!is_int()`) intersected with an int is an int, which may still overflow to a float.
+                    // this one what they told about the arguments since, and the data flow of this call
                     $stmt_type = (Type::intersectUnionTypes(
-                        $remembered_type,
+                        $context->vars_in_scope[$call_var_id],
                         $stmt_type,
                         $codebase,
                     ) ?? $stmt_type)
                         ->setPossiblyUndefined(false)
-                        ->setParentNodes($stmt_type->parent_nodes)
-                        ->setProperties([
-                            'from_calculation' => $remembered_type->hasInt()
-                                ? $remembered_type->from_calculation
-                                : $stmt_type->from_calculation,
-                        ]);
+                        ->setParentNodes($stmt_type->parent_nodes);
                 } else {
                     $context->vars_in_scope[$call_var_id] = $stmt_type;
                 }
+
+                // read as a variable is: a condition reports a check of it that always or never holds
+                $context->cond_referenced_var_ids[$call_var_id] = true;
 
                 $stmt->setAttribute('memoizable', true);
             }

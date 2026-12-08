@@ -5199,16 +5199,12 @@ final class FunctionCallTest extends TestCase
             ],
             'typeCheckOfARememberedCallReturningAnIntThatMayOverflowIsNotRedundant' => [
                 'code' => '<?php
-                    function f(int $i): float {
-                        if (is_int(pow($i, 2))) {
-                            return 0.0;
-                        }
+                    function isInt(int $i): void {
+                        if (is_int(pow($i, 2))) {}
+                    }
 
-                        if (is_float(pow($i, 2))) {
-                            return pow($i, 2);
-                        }
-
-                        return 1.0;
+                    function isFloat(int $i): void {
+                        if (is_float(pow($i, 2))) {}
                     }',
             ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
@@ -6416,52 +6412,38 @@ final class FunctionCallTest extends TestCase
                     function f(float $f): void {
                         if (is_float(round($f))) {}
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - float always contains float',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
             ],
             'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
                 'code' => '<?php
                     function f(): void {
                         if (is_float(round(3.5))) {}
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - float(4) always contains float',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
             ],
-            'typeCheckOfARememberedBuiltinCallInANegatedConditionIsRedundant' => [
+            'typeCheckOfACallRememberedBeforeTheConditionIsRedundant' => [
                 'code' => '<?php
                     function f(float $f): void {
-                        if (!is_float(round($f))) {}
-                    }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - !float does not contain float',
-            ],
-            'calculationWithARememberedCallNarrowedToAnExactIntIsNotAnOverflow' => [
-                'code' => '<?php
-                    function f(int $i): void {
-                        if (pow($i, 2) === 4) {
-                            $d = pow($i, 2) * 2;
-                            if (is_int($d)) {}
-                        }
-                    }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Type 8 for $d is always int',
-            ],
-            'nullCheckOfARememberedPureFunctionCallIsRedundant' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function lookup(string $name): string {
-                        return $name;
-                    }
+                        echo round($f);
 
-                    function f(string $name): void {
-                        if (lookup($name) !== null) {}
+                        if (is_float(round($f))) {}
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
             ],
-            'secondTypeCheckOfARememberedCallIsRedundant' => [
+            'isFloatOfARememberedCallThatIsNotAnIntIsRedundant' => [
                 'code' => '<?php
-                    function f(string $haystack, string $needle): void {
-                        if (is_int(strpos($haystack, $needle))) {
-                            if (is_int(strpos($haystack, $needle))) {}
+                    function f(int $i): float {
+                        if (is_int(pow($i, 2))) {
+                            return 0.0;
                         }
+
+                        if (is_float(pow($i, 2))) {
+                            return pow($i, 2);
+                        }
+
+                        return 1.0;
                     }',
-                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
             ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php

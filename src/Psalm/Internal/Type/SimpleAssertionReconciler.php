@@ -88,6 +88,7 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_filter;
 use function array_is_list;
 use function array_keys;
@@ -574,6 +575,31 @@ final class SimpleAssertionReconciler extends Reconciler
             && $existing_var_type->hasInt()
         ) {
             return Type::getFloat();
+        }
+
+        // `is_float()` of a float always holds, as `is_int()` of an int
+        if ($assertion instanceof IsType
+            && $assertion_type
+            && $assertion_type::class === TFloat::class
+            && array_all(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TFloat,
+            )
+        ) {
+            return self::finishReconciliation(
+                $existing_var_type,
+                true,
+                true,
+                false,
+                $existing_var_type,
+                $existing_var_type->getId(),
+                $key,
+                $assertion,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+                $failed_reconciliation,
+            );
         }
 
         if ($assertion_type instanceof TClassConstant) {

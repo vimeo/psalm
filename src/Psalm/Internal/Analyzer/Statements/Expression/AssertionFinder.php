@@ -1105,7 +1105,6 @@ final class AssertionFinder
             $function_id,
             $first_var_name,
             $first_var_type,
-            $first_arg?->value,
             $expr,
             $negate,
             $first_arg !== null
@@ -1455,37 +1454,8 @@ final class AssertionFinder
     }
 
     /**
-     * Reports a type check of a remembered call (`is_float(round($f))`) that always or never holds, as for a call
-     * without an id: the reconciler, which sees the id of the call, doesn't report `is_float()` of a float. Such a
-     * check tells nothing to remember. An int from a calculation (`pow($i, 2)`) may overflow to a float, so it is left
-     * to the reconciler, as for a variable.
-     */
-    private static function processIrreconcilableTypeCheckOfRememberedCall(
-        PhpParser\Node\Expr $checked_expr,
-        Assertion $assertion,
-        PhpParser\Node\Expr $expr,
-        FileSource $source,
-        bool $negate,
-    ): bool {
-        return $checked_expr instanceof PhpParser\Node\Expr\FuncCall
-            && $checked_expr->getAttribute('memoizable', false)
-            && $assertion instanceof IsType
-            && $source instanceof StatementsAnalyzer
-            && ($checked_type = $source->node_data->getType($checked_expr)) !== null
-            && !($checked_type->from_calculation && $checked_type->hasInt())
-            && self::processIrreconcilableTypeCheck(
-                $checked_type,
-                $assertion,
-                $expr,
-                $source,
-                $source->getCodebase(),
-                $negate,
-            );
-    }
-
-    /**
      * Reports a type check (`is_*()`, `instanceof`) of an expression without an id that always or never holds, as the
-     * reconciler does for a variable, and tells whether it did
+     * reconciler does for a variable
      */
     private static function processIrreconcilableTypeCheck(
         Union $first_var_type,
@@ -1494,18 +1464,23 @@ final class AssertionFinder
         StatementsAnalyzer $source,
         Codebase $codebase,
         bool $negate,
-    ): bool {
+    ): void {
         // the value of a void call is null, and a never call has none
         if ($first_var_type->hasMixed() || $first_var_type->hasType('void') || $first_var_type->isNever()) {
-            return false;
+            return;
         }
 
         $expected_type = new Union([$assertion->type]);
 
+        // an int from a calculation may have overflowed to a float, as the reconciler takes it for a variable
+        $compared_type = $first_var_type->from_calculation && $first_var_type->hasInt()
+            ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
+            : $first_var_type;
+
         // an int is not a float for is_float()
         if (UnionTypeComparator::isContainedBy(
             $codebase,
-            $first_var_type,
+            $compared_type,
             $expected_type,
             false,
             false,
@@ -1520,12 +1495,12 @@ final class AssertionFinder
             && !UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
                 $expected_type,
-                self::withoutTypeArguments($first_var_type),
+                self::withoutTypeArguments($compared_type),
             )
         ) {
             $always_holds = false;
         } else {
-            return false;
+            return;
         }
 
         $type_id = $first_var_type->getId();
@@ -1552,8 +1527,6 @@ final class AssertionFinder
         }
 
         IssueBuffer::maybeAdd($issue, $source->getSuppressedIssues());
-
-        return true;
     }
 
     /**
@@ -2876,7 +2849,6 @@ final class AssertionFinder
         ?string $function_id,
         ?string $first_var_name,
         ?Union $first_var_type,
-        ?PhpParser\Node\Expr $first_arg_expr,
         PhpParser\Node\Expr\FuncCall $expr,
         bool $negate,
         ?string $coalesced_var_name,
@@ -2887,17 +2859,7 @@ final class AssertionFinder
             && $source instanceof StatementsAnalyzer
         ) {
             if ($first_var_name) {
-                if ($first_arg_expr === null
-                    || !self::processIrreconcilableTypeCheckOfRememberedCall(
-                        $first_arg_expr,
-                        $assertion_type,
-                        $expr,
-                        $source,
-                        $negate,
-                    )
-                ) {
-                    $if_types[$first_var_name] = [[$assertion_type]];
-                }
+                $if_types[$first_var_name] = [[$assertion_type]];
             } elseif ($coalesced_var_name !== null
                 && ($coalesced_assertions = self::getNullCoalescedAssertions(
                     $first_var_type,
@@ -3710,16 +3672,6 @@ final class AssertionFinder
             return [];
         }
 
-        if (self::processIrreconcilableTypeCheckOfRememberedCall(
-            $argument,
-            new IsType($atomic),
-            $gettype_expr,
-            $source,
-            $negated,
-        )) {
-            return [];
-        }
-
         return [[$var_name => [[self::withPolarity(new IsType($atomic), $negated)]]]];
     }
 
@@ -3858,18 +3810,6 @@ final class AssertionFinder
                 );
             }
 
-            return [];
-        }
-
-        if (!($assertion instanceof IsType && $assertion->type instanceof TNamedObject)
-            && self::processIrreconcilableTypeCheckOfRememberedCall(
-                $argument,
-                $assertion,
-                $get_debug_type_expr,
-                $source,
-                $negated,
-            )
-        ) {
             return [];
         }
 

@@ -1298,6 +1298,14 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'allowIntValueCheckOfAnExpressionThatMayOverflow' => [
+                'code' => '<?php
+                    function foo(int $x) : void {
+                        if (is_int($x * 2)) {}
+                        if (is_float($x + 1)) {}
+                        if (gettype($x - 1) === "double") {}
+                    }',
+            ],
             'allowIntValueCheckAfterComparisonDueToUnderflowDec' => [
                 'code' => '<?php
                     function foo(int $x) : void {
@@ -4966,6 +4974,29 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26 - Docblock type 123 can never contain string',
+            ],
+            'isFloatOfAFloatIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type float for $f is always float',
+            ],
+            'isFloatOfADocblockFloatIsRedundant' => [
+                'code' => '<?php
+                    /** @param float $f */
+                    function f($f): void {
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'isIntOfAPowOfIntLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        $i = pow(2, 31);
+                        if (is_int($i)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type 2147483648 for $i is always int',
             ],
             'gettypeOfALiteralIsImpossible' => [
                 'code' => '<?php
