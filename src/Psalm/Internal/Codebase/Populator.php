@@ -1115,6 +1115,16 @@ final class Populator
             }
 
             foreach ($interface_method_ids as $interface_method_id) {
+                $interface_storage = $storage_provider->get($interface_method_id->fq_class_name);
+
+                if (self::isReflectedMethodOfALaterPhpVersion(
+                    $interface_storage,
+                    $interface_storage->methods[$method_name] ?? null,
+                    $interface_method_id,
+                )) {
+                    continue;
+                }
+
                 $storage->overridden_method_ids[$method_name][$interface_method_id->fq_class_name]
                     = $interface_method_id;
             }
@@ -2295,8 +2305,13 @@ final class Populator
                     $declaring_visibility = $parent_storage->trait_visibility_map[$method_name_lc]
                         ?? $declaring_method_storage?->visibility;
 
-                    if ($declaring_method_storage === null
-                        || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                    if (($declaring_method_storage === null
+                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                        && !self::isReflectedMethodOfALaterPhpVersion(
+                            $declaring_class_storage,
+                            $declaring_method_storage,
+                            $declaring_method_id,
+                        )
                     ) {
                         $storage->overridden_method_ids[$method_name_lc][$declaring_method_id->fq_class_name]
                             = $declaring_method_id;
@@ -2525,5 +2540,20 @@ final class Populator
                 $promoted_param->type_location ??= $promoted_param->location;
             }
         }
+    }
+
+    /**
+     * A native method a later PHP version introduced, which only the running PHP's reflection declares, does not
+     * exist in the analysed version: nothing overrides it
+     */
+    private static function isReflectedMethodOfALaterPhpVersion(
+        ClassLikeStorage $class_storage,
+        ?MethodStorage $method_storage,
+        MethodIdentifier $method_id,
+    ): bool {
+        return !$class_storage->user_defined
+            && $method_storage !== null
+            && !$method_storage->stubbed
+            && InternalCallMapHandler::getIntroducingPhpVersionId((string) $method_id) !== null;
     }
 }

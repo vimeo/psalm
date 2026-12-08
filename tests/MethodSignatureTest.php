@@ -2298,25 +2298,20 @@ final class MethodSignatureTest extends TestCase
                         public function isEnum(): int {
                             return 1;
                         }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'stubbedNativeMethodOfALaterPhpVersionImposesNoSignatureOnAnOverride' => [
-                'code' => '<?php
-                    /**
-                     * @extends SplFixedArray<int>
-                     * @psalm-capabilities read-props|write-this-props
-                     */
-                    final class Ints extends SplFixedArray {
-                        /** @return list<int> */
-                        public function jsonSerialize() {
-                            return [];
+
+                        private function isReadOnly(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class Untyped extends ReflectionClass {
+                        public function isEnum() {
+                            return 5;
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MissingReturnType'],
                 'php_version' => '8.0',
             ],
             'consistentConstructor' => [

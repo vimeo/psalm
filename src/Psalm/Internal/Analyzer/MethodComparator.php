@@ -105,13 +105,6 @@ final class MethodComparator
 
         $cased_guide_method_id = $guide_classlike_storage->name . '::' . $guide_method_storage->cased_name;
 
-        // a native method a later PHP version introduced does not exist in the analysed one: nothing overrides it
-        if (!$guide_classlike_storage->user_defined
-            && InternalCallMapHandler::getIntroducingPhpVersionId($cased_guide_method_id) !== null
-        ) {
-            return null;
-        }
-
         $codebase->methods->file_reference_provider->addMethodDependencyToClassMember(
             strtolower((string)($implementer_declaring_method_id ?? $implementer_method_id)),
             strtolower($guide_classlike_storage->name . '::' . $guide_method_storage->cased_name),
