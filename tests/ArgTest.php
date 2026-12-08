@@ -1631,6 +1631,45 @@ final class ArgTest extends TestCase
                     . ' C::f cannot be mixed, expecting int',
                 'error_levels' => ['UndefinedMethod'],
             ],
+            'mixedArgumentFromUntypedExpressionToAVariadicTemplateParam' => [
+                'code' => '<?php
+                    class A {}
+                    function f(array $x): array {
+                        return array_merge((new A)->undefined(), $x);
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44 - Argument 1 of'
+                    . ' array_merge cannot be mixed, expecting array<array-key, mixed',
+                'error_levels' => ['UndefinedMethod', 'MixedReturnTypeCoercion'],
+            ],
+            'mixedArgumentFromUntypedExpressionAfterTheFirstOfAVariadicTemplateParam' => [
+                'code' => '<?php
+                    class A {}
+                    function f(array $x): array {
+                        return array_merge($x, (new A)->undefined());
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:48 - Argument 2 of'
+                    . ' array_merge cannot be mixed, expecting array<array-key, mixed',
+                'error_levels' => ['UndefinedMethod', 'MixedReturnTypeCoercion'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsTheTypeOfEachArgumentOfAVariadicParam' => [
+                'code' => '<?php
+                    /** @param list<int> ...$xs */
+                    function f(array ...$xs): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting list<int',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionToAVariadicScalarParam' => [
+                'code' => '<?php
+                    function f(int ...$xs): void {}
+                    class A {}
+                    f(1, (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Argument 2 of'
+                    . ' f cannot be mixed, expecting int',
+                'error_levels' => ['UndefinedMethod'],
+            ],
             'arrayWithoutAllNamedParametersSuppressMixed' => [
                 'code' => '<?php
                     class User {
