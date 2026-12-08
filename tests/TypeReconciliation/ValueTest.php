@@ -218,7 +218,7 @@ final class ValueTest extends TestCase
                     /** @param mixed $input */
                     function checkMixed($input, Name $expected): void {
                         if ($input == $expected) {
-                            /** @psalm-check-type-exact $input = Name|string */
+                            /** @psalm-check-type-exact $input = Name|string|true */
                         }
                     }',
             ],
@@ -233,7 +233,7 @@ final class ValueTest extends TestCase
                     /** @param mixed $value */
                     function anything($value, array $expected): void {
                         if ($value == $expected) {
-                            /** @psalm-check-type-exact $value = array<array-key, mixed>|false|null */
+                            /** @psalm-check-type-exact $value = array<array-key, mixed>|bool|null */
                         }
                     }
 
@@ -254,6 +254,73 @@ final class ValueTest extends TestCase
                     function nonEmpty(?array $old, array $new): void {
                         if ($old == $new) {
                             /** @psalm-check-type-exact $old = non-empty-array<array-key, mixed> */
+                        }
+                    }',
+            ],
+            'looseEqualityOfMixedWithAnObjectOrANonEmptyArrayKeepsTrue' => [
+                'code' => '<?php
+                    final class Name {}
+
+                    /**
+                     * @param mixed $v
+                     * @param non-empty-array $nonEmpty
+                     * @param array{} $empty
+                     */
+                    function f($v, array $array, array $nonEmpty, array $empty, Name $name, object $object): void {
+                        if ($v == $array) {
+                            /** @psalm-check-type-exact $v = array<array-key, mixed>|bool|null */
+                            if ($v === true) {}
+                        }
+                        if ($v == $nonEmpty) {
+                            /** @psalm-check-type-exact $v = non-empty-array<array-key, mixed>|true */
+                        }
+                        if ($v == $empty) {
+                            /** @psalm-check-type-exact $v = array<never, never>|false|null */
+                        }
+                        if ($v == $name) {
+                            /** @psalm-check-type-exact $v = Name|true */
+                            if ($v === true) {}
+                        }
+                        if ($v == $object) {
+                            /** @psalm-check-type-exact $v = object|string|true */
+                        }
+                    }',
+            ],
+            'looseEqualityWithAnObjectKeepsTheBoolAndStringMembers' => [
+                'code' => '<?php
+                    function f(string|int|object $value, string|bool $flag, object $object): void {
+                        if ($value == $object) {
+                            /** @psalm-check-type-exact $value = object|string */
+                        }
+                        if ($flag == $object) {
+                            /** @psalm-check-type-exact $flag = bool|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfAStringWithANumericLiteralKeepsTheNumericStrings' => [
+                'code' => '<?php
+                    function f(string $s, string $t): void {
+                        if ($s == "01") {
+                            /** @psalm-check-type-exact $s = numeric-string */
+                            if ($s === "1") {}
+                        }
+                        if ($t == "abc") {
+                            /** @psalm-check-type-exact $t = \'abc\' */
+                        }
+                    }
+
+                    /** @param class-string $c */
+                    function g(string $c): void {
+                        if ($c == "01") {}
+                    }
+
+                    /** @param "1"|"01"|"abc" $lit */
+                    function h(string $lit): void {
+                        if ($lit == "1") {
+                            /** @psalm-check-type-exact $lit = \'01\'|\'1\' */
                         }
                     }',
             ],
