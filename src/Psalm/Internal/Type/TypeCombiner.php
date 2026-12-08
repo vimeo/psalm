@@ -2729,14 +2729,11 @@ final class TypeCombiner
             return false;
         }
 
+        // keys first: comparing the values costs much more
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
-                || ($input_property->getId() !== $container_property->getId()
-                    && !($codebase
-                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
-                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2744,6 +2741,17 @@ final class TypeCombiner
 
         foreach ($container->properties as $key => $container_property) {
             if (!isset($input->properties[$key]) && !$container_property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        foreach ($input->properties as $key => $input_property) {
+            $container_property = $container->properties[$key];
+            if ($input_property->getId() !== $container_property->getId()
+                && !($codebase
+                    ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                    : self::propertyHasTypesOfProperty($container_property, $input_property))
+            ) {
                 return false;
             }
         }
