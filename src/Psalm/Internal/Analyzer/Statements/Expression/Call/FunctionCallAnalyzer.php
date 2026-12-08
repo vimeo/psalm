@@ -2230,7 +2230,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && isset($context->vars_in_scope['$this'])
                 && !self::isStaticClosure($statements_analyzer, $closure)
             ) {
-                $context->removeMutableObjectVars(false, Capabilities::WRITE_THIS_PROPS, object_var_id: '$this');
+                // a property the constructor initialised stays initialised: the initialisation pass only forgets
+                // the memoized results of the methods, as after a callable that may write `$this`
+                $context->removeMutableObjectVars(
+                    $context->collect_initializations,
+                    Capabilities::WRITE_THIS_PROPS,
+                    object_var_id: '$this',
+                );
             }
 
             $closure_capabilities &= ~Capabilities::RECEIVER_LOCAL;
