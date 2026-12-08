@@ -25,6 +25,17 @@ final class PhpDeprecationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'namespacedConstantNamedLikeADeprecatedNativeOneIsNotDeprecated' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const E_STRICT = 2048;
+                    const SORT_LOCALE_STRING = 5;
+
+                    echo E_STRICT;
+                    $list = ["b", "a"];
+                    sort($list, SORT_LOCALE_STRING);',
+            ],
             'arrayObjectSortingIsNotDeprecated' => [
                 'code' => '<?php
                     $o = new ArrayObject(["b" => 2, "a" => 1]);
