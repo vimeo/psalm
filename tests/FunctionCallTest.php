@@ -5140,6 +5140,32 @@ final class FunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'builtinCalledWithVariablesInTheConditionOfAnEarlyReturnIsCheckedOnceByAnAssert' => [
+                'code' => '<?php
+                    function identical(string $text): void {
+                        if (stristr($text, "<x") === false) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function negated(string $text): void {
+                        if (!(stristr($text, "<x") !== false)) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function rememberedAfterAnOr(string $text, bool $skip): string {
+                        if (stristr($text, "<x") === false || $skip) {
+                            return "";
+                        }
+
+                        return stristr($text, "<x");
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -6348,6 +6374,17 @@ final class FunctionCallTest extends TestCase
                         }
 
                         $haystack = strrev($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheConditionOfAnEarlyReturn' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle)) || ($haystack = strrev($haystack)) === "") {
+                            return 0;
+                        }
 
                         return strpos($haystack, $needle) - 1;
                     }',
