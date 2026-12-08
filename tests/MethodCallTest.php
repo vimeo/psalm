@@ -100,6 +100,60 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testTheIssuesOfACallWithSeveralTargetsAreReportedOncePerTarget(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function m(string $_s): void {}
+
+                    public static function f(int $_i): void {}
+
+                    /** @param-out int $out */
+                    public function fill(mixed &$out): void {
+                        $out = 1;
+                    }
+                }
+
+                final class B {
+                    public function m(string $_s): void {}
+
+                    public static function f(?int $_i): void {}
+
+                    public function fill(mixed $_out = null): void {}
+                }
+
+                function f(A|B $o, mixed $x): ?int {
+                    (random_int(0, 1) ? A::class : B::class)::f(null);
+                    $o->m($x);
+                    $o->fill($out);
+                    return $out;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // an issue of one target only is reported once, one of each target names the target; a variable only some
+        // targets set is undefined after the call when another one runs
+        self::assertSame(
+            [
+                'NullArgument 22 Argument 1 of A::f cannot be null, null value provided to parameter with type int',
+                'MixedArgument 23 Argument 1 of B::m cannot be mixed, expecting string',
+                'MixedArgument 23 Argument 1 of A::m cannot be mixed, expecting string',
+                'UndefinedVariable 24 Cannot find referenced variable $out',
+                'PossiblyUndefinedVariable 25 Possibly undefined variable $out, first seen on line 24',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * Without the soap stub (the project doesn't require ext-soap), the callmap gives the signature
      */
@@ -619,6 +673,112 @@ final class MethodCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'aReferenceStaysBoundAfterACallWithSeveralTargets' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(): void {}
+                        public static function s(): void {}
+                    }
+
+                    final class B {
+                        public function m(): void {}
+                        public static function s(): void {}
+                    }
+
+                    interface I {
+                        public function n(mixed $x): void;
+                    }
+
+                    interface J {
+                        public function n(mixed $x): void;
+                    }
+
+                    final class IJ implements I, J {
+                        public function n(mixed $x): void {}
+                    }
+
+                    $info = [];
+                    $a = &$info["a"];
+                    (random_int(0, 1) ? new A() : new B())->m();
+                    $a = 5;
+
+                    $static_info = [];
+                    $s = &$static_info["a"];
+                    (random_int(0, 1) ? A::class : B::class)::s();
+                    $s = 5;
+
+                    /** @var I&J */
+                    $ij = new IJ();
+                    $member_info = [];
+                    $m = &$member_info["a"];
+                    $ij->n($b = 1);
+                    $m = 5;',
+                'assertions' => [
+                    '$info===' => 'array{a: 5}',
+                    '$static_info===' => 'array{a: 5}',
+                    '$member_info===' => 'array{a: 5}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aByReferenceArgumentTypedDifferentlyByTwoTargetsHoldsTheTypeOfEither' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out): void {
+                            $out = 1;
+                        }
+
+                        /** @param-out int $out */
+                        public static function f(mixed &$out): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        /** @param-out string $out */
+                        public function m(mixed &$out): void {
+                            $out = "s";
+                        }
+
+                        /** @param-out string $out */
+                        public static function f(mixed &$out): void {
+                            $out = "s";
+                        }
+                    }
+
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    (random_int(0, 1) ? A::class : B::class)::f($static_out);',
+                'assertions' => [
+                    '$out===' => 'int|string',
+                    '$static_out===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnAnIntersectionInAConstructorInitializesWhatTheCalleeDoes' => [
+                'code' => '<?php
+                    interface Resets {
+                        public function init(): void;
+                    }
+
+                    class A {
+                        private int $x;
+
+                        public function __construct() {
+                            assert($this instanceof Resets);
+                            $this->init();
+                        }
+
+                        final public function init(): void {
+                            $this->x = 1;
+                        }
+
+                        public function x(): int {
+                            return $this->x;
+                        }
+                    }',
             ],
             'aByReferenceArgumentOnlySomeTargetsFillIsPossiblyUndefinedAfterTheCall' => [
                 'code' => '<?php

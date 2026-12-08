@@ -110,7 +110,6 @@ use function preg_replace;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strpbrk;
 use function strrpos;
 use function strtolower;
 use function strval;
@@ -1590,45 +1589,6 @@ abstract class CallAnalyzer
         }
 
         return $return_type_candidate;
-    }
-
-    /**
-     * The variables after a call with several possible targets, each of them analysed from the context the call
-     * starts in: what any target that can run leaves in a variable, possibly undefined when only some of them have it
-     *
-     * @param non-empty-list<array<string, Union>> $targets_vars
-     * @return array<string, Union>
-     * @psalm-external-mutation-free
-     */
-    public static function combineTargetVars(array $targets_vars, Codebase $codebase): array
-    {
-        $vars = [];
-        $target_counts = [];
-
-        foreach ($targets_vars as $target_vars) {
-            foreach ($target_vars as $var_id => $type) {
-                $target_counts[$var_id] = ($target_counts[$var_id] ?? 0) + 1;
-
-                if (!isset($vars[$var_id])) {
-                    $vars[$var_id] = $type;
-                } elseif ($vars[$var_id] !== $type) {
-                    $vars[$var_id] = Type::combineUnionTypes($vars[$var_id], $type, $codebase, false, false);
-                }
-            }
-        }
-
-        foreach ($target_counts as $var_id => $target_count) {
-            if ($target_count < count($targets_vars)) {
-                // a property or an offset some target forgot is unknown after the call, not missing
-                if (strpbrk($var_id, '[-:') !== false) {
-                    unset($vars[$var_id]);
-                } else {
-                    $vars[$var_id] = $vars[$var_id]->setPossiblyUndefined(true);
-                }
-            }
-        }
-
-        return $vars;
     }
 
     /**
