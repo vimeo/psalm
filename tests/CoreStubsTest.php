@@ -454,6 +454,46 @@ final class CoreStubsTest extends TestCase
                 '$e===' => 'non-empty-string',
             ],
         ];
+        yield 'strpos and stripos found with a needle that may be empty assert nothing of the haystack' => [
+            'code' => '<?php
+                function contains(string $haystack, string $needle): bool {
+                    if (strpos($haystack, $needle) !== false) {
+                        if ($haystack === "") {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function containsCaseInsensitive(string $haystack, string $needle): bool {
+                    if (stripos($haystack, $needle) !== false) {
+                        if ($haystack === "") {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function haystack(): string {
+                    return "";
+                }
+
+                /** @return non-empty-string */
+                function needle(): string {
+                    return "a";
+                }
+
+                $h = haystack();
+                $with_empty_needle = strpos($h, "") !== false ? $h : "-";
+                $with_non_empty_needle = strpos($h, needle()) !== false ? $h : "-";
+                $case_insensitive_with_empty_needle = stripos($h, "") !== false ? $h : "-";
+            ',
+            'assertions' => [
+                '$with_empty_needle===' => 'string',
+                '$with_non_empty_needle===' => 'non-empty-string',
+                '$case_insensitive_with_empty_needle===' => 'string',
+            ],
+        ];
         yield 'long || chain of str_starts_with asserts non-empty-string' => [
             'code' => '<?php
                 /** @return non-empty-string */
