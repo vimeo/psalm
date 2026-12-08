@@ -1271,6 +1271,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $method_storages;
     }
 
+    /**
+     * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
+     */
+    private static function canBeGlobalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+    ): bool {
+        return $function_name->isUnqualified()
+            && !isset($statements_analyzer->getAliases()->functions[strtolower($function_name->getFirst())]);
+    }
+
     private static function handleNamedFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -1300,9 +1311,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             strtolower($function_call_info->function_id),
         );
 
-        if (!$namespaced_function_exists
-            && !$function_name instanceof PhpParser\Node\Name\FullyQualified
-        ) {
+        if (!$namespaced_function_exists && self::canBeGlobalFunction($statements_analyzer, $function_name)) {
             $function_call_info->in_call_map = InternalCallMapHandler::inCallMap($original_function_id);
             $function_call_info->is_stubbed = $codebase_functions->hasStubbedFunction($original_function_id);
 
@@ -1344,8 +1353,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $is_predefined = true;
 
-        $is_maybe_root_function = !$function_name instanceof PhpParser\Node\Name\FullyQualified
-            && count($function_name->getParts()) === 1;
+        $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
 
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
