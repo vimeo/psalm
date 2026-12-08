@@ -921,8 +921,6 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        $extended_types = $property_class_storage->template_extended_params;
-
         if ($template_types) {
             if ($property_class_storage->template_types) {
                 foreach ($lhs_type_part->type_params as $param_offset => $lhs_param_type) {
@@ -952,6 +950,8 @@ final class AtomicPropertyFetchAnalyzer
 
                 $param_offset++;
             }
+
+            $extended_types = $property_class_storage->template_extended_params;
 
             // a template of a class in between (`@extends Two<string, W>`) is what the class passes to it
             $extended_template_types = [];
@@ -1439,7 +1439,7 @@ final class AtomicPropertyFetchAnalyzer
         // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
         // __get() returns (see propertyFetchCanBeAnalyzed())
         $stmt_type = Type::getMixed()->setParentNodes(
-            $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [],
+            $statements_analyzer->node_data->getType($stmt)->parent_nodes ?? [],
         );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);

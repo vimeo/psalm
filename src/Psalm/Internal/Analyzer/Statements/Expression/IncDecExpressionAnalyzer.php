@@ -90,8 +90,6 @@ final class IncDecExpressionAnalyzer
 
             $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
 
-            $codebase = $statements_analyzer->getCodebase();
-
             if ($var_id && isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = $result_type;
                 if ($context->references_in_scope) {
@@ -102,6 +100,8 @@ final class IncDecExpressionAnalyzer
                         new CodeLocation($statements_analyzer, $stmt->var),
                     );
                 }
+
+                $codebase = $statements_analyzer->getCodebase();
 
                 if ($codebase->find_unused_variables && $stmt->var instanceof PhpParser\Node\Expr\Variable) {
                     $context->assigned_var_ids[$var_id] = (int) $stmt->var->getAttribute('startFilePos');

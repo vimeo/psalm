@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -480,7 +481,7 @@ final class AndAnalyzer
         foreach ($assigned_var_ids as $assigned_var_id => $_) {
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])
-                    && FormulaGenerator::namesVarInAnOffsetOrProperty($var_id, $assigned_var_id)
+                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
                 ) {
                     $context->remove($var_id, false);
                 }

@@ -373,7 +373,7 @@ final class DataFlowNode implements Stringable
             $label,
             $param?->signature_type_location ?: $param?->type_location ?: $param?->location,
             $specialization_key,
-            $param?->sinks ?? 0,
+            $param->sinks ?? 0,
         );
     }
 
@@ -1051,7 +1051,7 @@ final class DataFlowNode implements Stringable
             $from_id . ' via ' . $path_type,
             null,
             null,
-            $from?->label ?? $from_id,
+            $from->label ?? $from_id,
             $from?->code_location,
         );
     }
