@@ -1728,15 +1728,18 @@ final class ArrayFunctionCallTest extends TestCase
                     $empty = array_keys($stock, 0, true);
                     $named = array_keys($stock, filter_value: 0);
                     $literal = array_keys(["a" => 1, "b" => 2], 1);
-                    $none = $empty === [];',
+                    $none = $empty === [];
+                    $decoded = json_decode("{}", true);
+                    $fromMixed = array_keys($decoded["extensions"], 1);',
                 'assertions' => [
                     '$all===' => 'non-empty-list<string>',
                     '$empty===' => 'list<string>',
                     '$named===' => 'list<string>',
                     '$literal===' => "list<'a'|'b'>",
                     '$none===' => 'bool',
+                    '$fromMixed===' => 'list<array-key>',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArrayAccess', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
             'arrayValues' => [
