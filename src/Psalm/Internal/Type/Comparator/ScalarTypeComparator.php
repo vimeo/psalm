@@ -63,6 +63,19 @@ final class ScalarTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // the same literal or boolean type, accepted by the same-key check below after every other check fails
+        if ($input_type_part::class === $container_type_part::class
+            && ($input_type_part instanceof TBool
+                || ($input_type_part instanceof TLiteralInt
+                    && $container_type_part instanceof TLiteralInt
+                    && $input_type_part->value === $container_type_part->value)
+                || ($input_type_part::class === TLiteralString::class
+                    && $container_type_part instanceof TLiteralString
+                    && $input_type_part->value === $container_type_part->value))
+        ) {
+            return true;
+        }
+
         if ($container_type_part::class === TString::class
             && $input_type_part instanceof TString
         ) {
