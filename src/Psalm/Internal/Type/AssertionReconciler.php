@@ -79,6 +79,7 @@ use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
@@ -1362,20 +1363,27 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, null and false
-     * where it is an array that can be empty
+     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, true where it can
+     * be truthy, null and false where it is an array that can be empty
      */
     private static function getLooselyEqualNonScalarType(Codebase $codebase, Atomic $new_type_part): Union
     {
+        $types = [$new_type_part];
+
         if (SimpleAssertionReconciler::canBeStringableObject($codebase, $new_type_part)) {
-            return new Union([$new_type_part, new TString()]);
+            $types[] = new TString();
+        }
+
+        if (SimpleAssertionReconciler::canBeLooselyEqualToTrue($new_type_part)) {
+            $types[] = new TTrue();
         }
 
         if (SimpleAssertionReconciler::getLooselyEqualJuggledAtomic(new TNull(), $new_type_part)) {
-            return new Union([$new_type_part, new TNull(), new TFalse()]);
+            $types[] = new TNull();
+            $types[] = new TFalse();
         }
 
-        return new Union([$new_type_part]);
+        return TypeCombiner::combine($types, $codebase);
     }
 
     /**
@@ -3420,7 +3428,16 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($existing_type instanceof TString) {
-            return $assertion_type instanceof TLiteralString ? $assertion_type : $existing_type;
+            if (!$assertion_type instanceof TLiteralString) {
+                return $existing_type;
+            }
+
+            // two numeric strings are compared by their numbers: `"1" == "01"`
+            if ($value_is_numeric && SimpleAssertionReconciler::canBeNumericString($existing_type)) {
+                return $existing_type instanceof TNumericString ? $existing_type : new TNumericString();
+            }
+
+            return $assertion_type;
         }
 
         // an object with `__toString()` is compared with a string by its string form
