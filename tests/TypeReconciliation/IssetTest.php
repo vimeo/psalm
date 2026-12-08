@@ -218,6 +218,135 @@ final class IssetTest extends TestCase
         );
     }
 
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerMixedIssuesOfATracedOffsetOfAMixedValue')]
+    public function testMixedIssuesOfATracedOffsetOfAMixedValue(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from;
+        }
+
+        sort($issues);
+
+        self::assertSame($expected_issues, $issues);
+    }
+
+    /**
+     * Only what the mixed value itself gives is reported: the offsets known of it stay known
+     *
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerMixedIssuesOfATracedOffsetOfAMixedValue(): iterable
+    {
+        yield 'siblingsAfterAConditionOnIt' => [
+            '<?php
+                    final class R {
+                        public function render(array $a): string { return ""; }
+                    }
+
+                    function f(array $form, string $key, R $r): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if (!empty($module["#requires"])) {
+                            $module["requires"] = $r->render(["#items" => $module["#requires"]]);
+                        }
+
+                        $rb = $module["#required_by"];
+                        /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                    }',
+            [
+                'MixedArrayAccess 8:69',
+                'MixedArrayAccess 9:72',
+                'MixedArrayAssignment 8:25',
+                'MixedArrayAssignment 9:25',
+                'MixedAssignment 7:25',
+            ],
+        ];
+
+        yield 'siblingsInTheOtherBranches' => [
+            '<?php
+                    function inAnElseif(array $form, string $key, bool $c): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if ($c) {
+                        } elseif (!empty($module["#requires"])) {
+                            $rb = $module["#required_by"];
+                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                        }
+                    }
+
+                    function inAnElse(array $form, string $key): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if (empty($module["#requires"])) {
+                        } else {
+                            $rb = $module["#required_by"];
+                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                        }
+                    }',
+            [
+                'MixedArrayAccess 16:69',
+                'MixedArrayAccess 17:72',
+                'MixedArrayAccess 4:69',
+                'MixedArrayAccess 5:72',
+                'MixedArrayAssignment 16:25',
+                'MixedArrayAssignment 17:25',
+                'MixedArrayAssignment 4:25',
+                'MixedArrayAssignment 5:25',
+                'MixedAssignment 15:25',
+                'MixedAssignment 3:25',
+            ],
+        ];
+
+        yield 'nestedWritesAfterAnIssetOfASiblingOffset' => [
+            '<?php
+                    function f(array $form, callable $callable, bool $c): void {
+                        $element = $form;
+                        foreach ($element["#after_build"] ?? [] as $cb) {
+                            $element = $callable($element);
+                        }
+
+                        if (isset($element["#type"]) && $element["#type"] == "file") {
+                            echo 1;
+                        }
+
+                        if (isset($element["#type"]) && $element["#type"] == "form") {
+                            if ($c) {
+                                $element["#attributes"]["enctype"] = "multipart/form-data";
+                            }
+
+                            $element["#attached"]["drupalSettings"]["x"] = true;
+                        }
+                    }',
+            [
+                'MixedArrayAssignment 14:33',
+                'MixedArrayAssignment 17:29',
+                'MixedArrayAssignment 17:29',
+                'MixedAssignment 4:68',
+                'MixedAssignment 5:29',
+            ],
+        ];
+    }
+
     public function testIssetNarrowingOfObjectShapeIsForgottenAfterACallWhenPropertiesAreForgotten(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -3565,67 +3694,6 @@ final class IssetTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
-                'php_version' => '8.0',
-            ],
-            'tracedOffsetOfAMixedValueKeepsItsSiblingsAfterAConditionOnIt' => [
-                'code' => '<?php
-                    final class R {
-                        public function render(array $a): string { return ""; }
-                    }
-
-                    function f(array $form, string $key, R $r): void {
-                        $module = $form[$key];
-                        $module["#requires"] = array_filter((array) $module["#requires"]);
-                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
-
-                        if (!empty($module["#requires"])) {
-                            $module["requires"] = $r->render(["#items" => $module["#requires"]]);
-                        }
-
-                        $rb = $module["#required_by"];
-                        /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [
-                    'MixedAssignment',
-                    'MixedArrayAccess',
-                    'MixedArrayAssignment',
-                    'MixedArgument',
-                ],
-                'php_version' => '8.0',
-            ],
-            'tracedOffsetOfAMixedValueKeepsItsSiblingsInTheOtherBranches' => [
-                'code' => '<?php
-                    function inAnElseif(array $form, string $key, bool $c): void {
-                        $module = $form[$key];
-                        $module["#requires"] = array_filter((array) $module["#requires"]);
-                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
-
-                        if ($c) {
-                        } elseif (!empty($module["#requires"])) {
-                            $rb = $module["#required_by"];
-                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
-                        }
-                    }
-
-                    function inAnElse(array $form, string $key): void {
-                        $module = $form[$key];
-                        $module["#requires"] = array_filter((array) $module["#requires"]);
-                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
-
-                        if (empty($module["#requires"])) {
-                        } else {
-                            $rb = $module["#required_by"];
-                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [
-                    'MixedAssignment',
-                    'MixedArrayAccess',
-                    'MixedArrayAssignment',
-                    'MixedArgument',
-                ],
                 'php_version' => '8.0',
             ],
             'mixedValueCheckedWithIssetInAnElseifCanBeFetchedFrom' => [
