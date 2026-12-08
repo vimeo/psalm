@@ -1414,6 +1414,53 @@ final class ArrayKeyExistsTest extends TestCase
                         return 1;
                     }',
             ],
+            'notSetOffsetOfAGenericArrayReadBeforeCanHoldOnlyNullWhereItExists' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $a */
+                    function inIf(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            if (array_key_exists("k", $a)) {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function inElse(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            if (!array_key_exists("k", $a)) {
+                                return null;
+                            } else {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function inElseif(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                            } elseif (array_key_exists("k", $a)) {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }',
+            ],
             'nullOffsetOfAGenericArrayMayBeMissing' => [
                 'code' => '<?php
                     /** @param array<string, ?string> $a */
