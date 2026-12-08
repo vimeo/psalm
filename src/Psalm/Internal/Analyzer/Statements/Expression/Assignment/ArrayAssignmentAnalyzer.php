@@ -3009,6 +3009,20 @@ final class ArrayAssignmentAnalyzer
             return [$offset_type, $var_id_addition, true];
         }
 
+        if (($child_stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus)
+            && ($arithmetic_key = ExpressionIdentifier::getArithmeticOffsetKey($child_stmt->dim)) !== null
+        ) {
+            if ($child_stmt_dim_type->isSingleIntLiteral()) {
+                $offset_type = $child_stmt_dim_type->getSingleIntLiteral();
+
+                return [$offset_type, '[' . $offset_type->value . ']', true];
+            }
+
+            return [null, '[' . $arithmetic_key . ']', true];
+        }
+
         if ($child_stmt->dim instanceof PhpParser\Node\Expr\Variable
             && is_string($child_stmt->dim->name)
         ) {
