@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
@@ -63,6 +64,7 @@ use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TValueOf;
@@ -1533,8 +1535,9 @@ abstract class Type
 
     /**
      * Whether two value types intersectUnionTypes() could not intersect have no value in common. null can also mean
-     * that they could not be intersected: canExpressionTypesBeIdentical() tells arrays that overlap without one
-     * containing the other apart, so values that may be arrays are never taken as disjoint.
+     * that they could not be intersected, so only types whose atomics are known to intersect exactly (scalars, null
+     * and named objects) are taken as disjoint: canExpressionTypesBeIdentical() can't tell arrays that overlap
+     * without one containing the other apart, nor values that depend on a template.
      */
     private static function haveNoValueInCommon(
         Codebase $codebase,
@@ -1543,12 +1546,8 @@ abstract class Type
         bool $allow_interface_equality,
     ): bool {
         foreach ([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()] as $atomic) {
-            if ($atomic instanceof TArray
-                || $atomic instanceof TKeyedArray
-                || $atomic instanceof TClassStringMap
-                || $atomic instanceof TIterable
-                || $atomic instanceof TMixed
-                || $atomic instanceof TTemplateParam
+            if (!($atomic instanceof Scalar || $atomic instanceof TNull || $atomic instanceof TNamedObject)
+                || $atomic instanceof TTemplateParamClass
             ) {
                 return false;
             }
