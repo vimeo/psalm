@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidArrayAccess;
@@ -2553,13 +2554,20 @@ final class ForeachAnalyzer
         // only the type is wanted here: the loop is charged for the call
         $context->inside_type_only_call = true;
 
-        // the iterated expression was analysed by the loop, which also may have side effects (`$a ??= new B()`)
+        // the iterated expression was analysed and counted by the loop, which also may have side effects
+        // (`$a ??= new B()`)
+        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
             $context,
             receiver_analyzed: true,
         );
+
+        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
         $context->inside_call = $was_inside_call;
         $context->inside_type_only_call = $was_inside_type_only_call;
@@ -2632,21 +2640,16 @@ final class ForeachAnalyzer
         if (isset($template_extended_params[$template_class][$template_name])) {
             $extended_type = $template_extended_params[$template_class][$template_name];
 
-            $return_type = null;
+            // the templates in it at any depth (`T|null`, `list<T>`) are those of the classes on the way to the
+            // calling class
+            $collector = new TemplateTypeCollector(with_bounds: false);
+            $collector->traverseArray($extended_type->getAtomicTypes());
+            $lower_bounds = [];
 
-            foreach ($extended_type->getAtomicTypes() as $extended_atomic_type) {
-                if (!$extended_atomic_type instanceof TTemplateParam) {
-                    $return_type = Type::combineUnionTypes(
-                        $return_type,
-                        $extended_type,
-                    );
-
-                    continue;
-                }
-
+            foreach ($collector->getTemplateTypes() as $template) {
                 $candidate_type = self::getExtendedType(
-                    $extended_atomic_type->param_name,
-                    $extended_atomic_type->defining_class,
+                    $template->param_name,
+                    $template->defining_class,
                     $calling_class,
                     $template_extended_params,
                     $class_template_types,
@@ -2654,16 +2657,35 @@ final class ForeachAnalyzer
                 );
 
                 if ($candidate_type) {
-                    $return_type = Type::combineUnionTypes(
-                        $return_type,
-                        $candidate_type,
-                    );
+                    $lower_bounds[$template->param_name][$template->defining_class] = $candidate_type;
                 }
             }
 
-            if ($return_type) {
-                return $return_type;
+            $template_result = new TemplateResult([], $lower_bounds);
+            $return_type = null;
+
+            foreach ($extended_type->getAtomicTypes() as $extended_atomic_type) {
+                if ($extended_atomic_type instanceof TTemplateParam) {
+                    $candidate_type = $lower_bounds[$extended_atomic_type->param_name]
+                        [$extended_atomic_type->defining_class] ?? null;
+
+                    // a template alone that the calling class doesn't pass anything for says nothing
+                    if ($candidate_type === null && $extended_type->isSingleAtomic()) {
+                        return null;
+                    }
+                } else {
+                    $candidate_type = new Union([
+                        $extended_atomic_type->replaceTemplateTypesWithArgTypes($template_result, null),
+                    ]);
+                }
+
+                $return_type = Type::combineUnionTypes(
+                    $return_type,
+                    $candidate_type ?? new Union([$extended_atomic_type]),
+                );
             }
+
+            return $return_type;
         }
 
         return null;

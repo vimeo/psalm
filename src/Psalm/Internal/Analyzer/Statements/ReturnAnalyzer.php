@@ -1009,7 +1009,10 @@ final class ReturnAnalyzer
         /** @var TClosure|TCallable $parent_callable_return_type */
         $parent_callable_return_type = $parent_fn_storage->return_type->getSingleAtomic();
 
-        if ($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null) {
+        // a generic callable takes any type its templates allow: it types no parameter of the closure
+        if (($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null)
+            || $parent_callable_return_type->templates !== null
+        ) {
             return;
         }
 

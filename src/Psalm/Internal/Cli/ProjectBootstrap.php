@@ -78,24 +78,24 @@ final class ProjectBootstrap
         }
 
         if ($config->cache_directory === null || isset($options['i'])) {
+            // no later run reads the references of this one
             $providers = new Providers(
                 new FileProvider,
                 new ParserCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
             );
         } else {
             $file_cache = isset($options['no-file-cache']) ? CacheMode::Memory : CacheMode::Persistent;
             $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : CacheMode::Persistent;
-            $reference_cache = isset($options['no-reference-cache']) ? CacheMode::Memory : CacheMode::Persistent;
-
             $providers = new Providers(
                 new FileProvider,
                 new ParserCacheProvider($config, Composer::getLockFile($current_dir), $file_cache),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir), $reference_cache),
+                isset($options['no-reference-cache'])
+                    ? null
+                    : new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir)),
                 new ProjectCacheProvider(),
             );
         }

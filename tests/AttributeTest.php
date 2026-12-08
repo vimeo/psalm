@@ -1060,6 +1060,8 @@ final class AttributeTest extends TestCase
                     $r->getAttributes(Attr::class);
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getAttributesOnMethodWithNonMethodAttribute' => [
                 'code' => '<?php
@@ -1076,6 +1078,7 @@ final class AttributeTest extends TestCase
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:39 - Attribute Attr cannot be used on a method',
                 'error_levels' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
             ],
             'getAttributesOnPropertyWithNonPropertyAttribute' => [
                 'code' => '<?php

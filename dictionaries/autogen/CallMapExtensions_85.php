@@ -9947,6 +9947,7 @@ return array (
   'swoole\\curl\\handler::hasheader' => 'swoole',
   'swoole\\curl\\handler::invokeprereqfunction' => 'swoole',
   'swoole\\curl\\handler::isavailable' => 'swoole',
+  'swoole\\curl\\handler::readcallbackupload' => 'swoole',
   'swoole\\curl\\handler::remainingtimeout' => 'swoole',
   'swoole\\curl\\handler::removedotsegments' => 'swoole',
   'swoole\\curl\\handler::reset' => 'swoole',
