@@ -56,7 +56,6 @@ use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_quote;
-use function preg_replace;
 use function serialize;
 use function str_contains;
 use function str_ends_with;
@@ -2458,9 +2457,7 @@ final class Context
             return false;
         }
 
-        $stripped_var = (string) preg_replace('/(->|\[).*$/', '', $var_name, 1);
-
-        if ($stripped_var !== '$this' || $var_name !== $stripped_var) {
+        if ($var_name !== '$this') {
             $this->cond_referenced_var_ids[$var_name] = true;
         }
 
