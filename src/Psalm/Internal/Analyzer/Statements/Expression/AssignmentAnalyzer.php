@@ -171,7 +171,7 @@ final class AssignmentAnalyzer
      * Whether we don't know where the data assigned to a target goes: it isn't a variable, an item of one or a
      * superglobal
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isGeneralUseTarget(PhpParser\Node\Expr $assign_var): bool
     {
