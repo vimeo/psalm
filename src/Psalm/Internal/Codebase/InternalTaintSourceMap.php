@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type\Union;
 
 use function dirname;
@@ -57,14 +58,10 @@ final class InternalTaintSourceMap
         Union $type,
     ): Union {
         $codebase = $statements_analyzer->getCodebase();
-        [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-            $stmt,
-            $context,
-            $statements_analyzer,
-            $codebase,
-        );
+        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
-        $taints = ($taints | $added_taints) & ~$removed_taints;
+        $taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event);
+        $taints &= ~$codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
         if ($taints === 0) {
             return $type;

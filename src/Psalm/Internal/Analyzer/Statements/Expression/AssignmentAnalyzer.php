@@ -101,6 +101,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
@@ -3203,13 +3204,10 @@ final class AssignmentAnalyzer
         } elseif (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             $var_type = $var_type->setParentNodes([]);
         } else {
-            [$added_taints, $handler_removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                $var,
-                $context,
-                $statements_analyzer,
-                $codebase,
-            );
-            $removed_taints |= $handler_removed_taints;
+            $event = new AddRemoveTaintsEvent($var, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints |= $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
             self::taintAssignment(
                 $var_type,
@@ -4264,13 +4262,10 @@ final class AssignmentAnalyzer
         } else {
             $var_location = new CodeLocation($statements_analyzer->getSource(), $assign_var);
 
-            [$added_taints, $handler_removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                $assign_var,
-                $context,
-                $statements_analyzer,
-                $codebase,
-            );
-            $removed_taints |= $handler_removed_taints;
+            $event = new AddRemoveTaintsEvent($assign_var, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints |= $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
             self::taintAssignment(
                 $context->vars_in_scope[$var_id],

@@ -35,6 +35,7 @@ use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -767,12 +768,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $removed_taints = 0;
 
         if ($context) {
-            [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                $stmt,
-                $context,
-                $statements_analyzer,
-                $codebase,
-            );
+            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
         }
 
         $call_added_taints = 0;

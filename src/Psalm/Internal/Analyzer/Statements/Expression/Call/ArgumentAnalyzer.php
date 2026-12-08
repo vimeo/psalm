@@ -51,6 +51,7 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
@@ -2321,12 +2322,9 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $dispatcher = $codebase->config->eventDispatcher;
 
-        [$added_taints, $removed_taints] = $dispatcher->dispatchAddRemoveTaints(
-            $expr,
-            $context,
-            $statements_analyzer,
-            $codebase,
-        );
+        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
+        $added_taints = $dispatcher->dispatchAddTaints($event);
+        $removed_taints = $dispatcher->dispatchRemoveTaints($event);
 
         // printed by code only running from the command line: to a terminal
         if ($expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE) === true) {

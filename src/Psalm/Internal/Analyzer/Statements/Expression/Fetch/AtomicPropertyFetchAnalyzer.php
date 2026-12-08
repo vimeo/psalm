@@ -42,6 +42,7 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
@@ -1056,12 +1057,10 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($context) {
             $codebase = $statements_analyzer->getCodebase();
-            [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                $stmt,
-                $context,
-                $statements_analyzer,
-                $codebase,
-            );
+            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
         }
 
         if (!$class_storage->specialize_instance) {

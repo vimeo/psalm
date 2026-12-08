@@ -20,6 +20,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -145,12 +146,10 @@ final class EncapsulatedStringAnalyzer
                     $parent_nodes[$new_parent_node->id] = $new_parent_node;
 
                     $codebase = $statements_analyzer->getCodebase();
-                    [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                        $stmt,
-                        $context,
-                        $statements_analyzer,
-                        $codebase,
-                    );
+                    $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+                    $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+                    $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
                     $taints = $added_taints & ~$removed_taints;
                     if ($taints !== 0 && !$graph instanceof VariableUseGraph) {

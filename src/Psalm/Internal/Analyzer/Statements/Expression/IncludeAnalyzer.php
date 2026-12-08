@@ -25,6 +25,7 @@ use Psalm\Issue\UnresolvableInclude;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualInclude;
 use Psalm\Node\Expr\VirtualTernary;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -139,12 +140,10 @@ final class IncludeAnalyzer
             $statements_analyzer->taint_flow_graph->addSink($include_param_sink);
 
             $codebase = $statements_analyzer->getCodebase();
-            [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                $stmt,
-                $context,
-                $statements_analyzer,
-                $codebase,
-            );
+            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
             $taints = $added_taints & ~$removed_taints;
             if ($taints !== 0) {

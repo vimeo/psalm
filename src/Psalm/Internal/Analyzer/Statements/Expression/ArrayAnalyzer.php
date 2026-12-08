@@ -22,6 +22,7 @@ use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\MixedArrayOffset;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -573,12 +574,10 @@ final class ArrayAnalyzer
                         // literal values carry no taint
                         $removed_taints = TaintKind::ALL;
                     } elseif ($taint_flow_graph) {
-                        [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                            $item,
-                            $context,
-                            $statements_analyzer,
-                            $codebase,
-                        );
+                        $event = new AddRemoveTaintsEvent($item, $context, $statements_analyzer, $codebase);
+
+                        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+                        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
                         $taints = $added_taints & ~$removed_taints;
                         if ($taints !== 0) {
@@ -623,12 +622,10 @@ final class ArrayAnalyzer
                         // literal keys carry no taint
                         $removed_taints = TaintKind::ALL;
                     } elseif ($taint_flow_graph) {
-                        [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
-                            $item,
-                            $context,
-                            $statements_analyzer,
-                            $codebase,
-                        );
+                        $event = new AddRemoveTaintsEvent($item, $context, $statements_analyzer, $codebase);
+
+                        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+                        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
                         $taints = $added_taints & ~$removed_taints;
                         if ($taints !== 0) {
