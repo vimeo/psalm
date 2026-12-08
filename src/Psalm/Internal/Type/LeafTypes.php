@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Type;
+
+use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
+use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\Union;
+
+/**
+ * @internal
+ */
+final class LeafTypes
+{
+    /**
+     * Exact classes, so subclasses (`TGenericObject`, `TTemplateParamClass`, `TNonEmptyMixed`, plugin types) are
+     * never leaves
+     */
+    private const LEAF_CLASSES = [
+        TArrayKey::class => true,
+        TBool::class => true,
+        TFalse::class => true,
+        TFloat::class => true,
+        TInt::class => true,
+        TIntRange::class => true,
+        TLiteralFloat::class => true,
+        TLiteralInt::class => true,
+        TLiteralString::class => true,
+        TMixed::class => true,
+        TNever::class => true,
+        TNonEmptyString::class => true,
+        TNonFalsyString::class => true,
+        TNull::class => true,
+        TNumeric::class => true,
+        TObject::class => true,
+        TResource::class => true,
+        TScalar::class => true,
+        TString::class => true,
+        TTrue::class => true,
+        TVoid::class => true,
+    ];
+
+    /**
+     * Whether every atomic of the union has no child type node and holds no template or type variable, so a
+     * visitor over it only sees the union and its atomics
+     *
+     * @psalm-pure
+     */
+    public static function isLeafUnion(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!isset(self::LEAF_CLASSES[$atomic_type::class])
+                && !($atomic_type instanceof TNamedObject
+                    && $atomic_type::class === TNamedObject::class
+                    && $atomic_type->extra_types === [])
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
