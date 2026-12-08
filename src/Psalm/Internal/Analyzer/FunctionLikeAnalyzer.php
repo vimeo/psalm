@@ -3386,24 +3386,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     public function getFunctionLikeStorage(?StatementsAnalyzer $statements_analyzer = null): FunctionLikeStorage
     {
-        $codebase = $this->codebase;
-
-        if ($this->function instanceof ClassMethod && $this instanceof MethodAnalyzer) {
-            $method_id = $this->getMethodId();
-            $codebase_methods = $codebase->methods;
-
-            try {
-                return $codebase_methods->getStorage($method_id);
-            } catch (UnexpectedValueException) {
-                $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
-
-                if ($declaring_method_id === null) {
-                    throw new UnexpectedValueException('Cannot get storage for function that doesn‘t exist');
-                }
-
-                // happens for fake constructors
-                return $codebase_methods->getStorage($declaring_method_id);
-            }
+        if ($this instanceof MethodAnalyzer) {
+            return $this->storage;
         }
 
         if ($this instanceof FunctionAnalyzer) {
@@ -3414,7 +3398,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             throw new UnexpectedValueException('This is weird');
         }
 
-        return $codebase->functions->getStorage($statements_analyzer, $function_id);
+        return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
     /** @return non-empty-string */

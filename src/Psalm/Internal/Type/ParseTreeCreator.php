@@ -48,6 +48,7 @@ final class ParseTreeCreator
         'callable' => true,
         'pure-callable' => true,
         'impure-callable' => true,
+        'callable-object' => true,
         'Closure' => true,
         '\\Closure' => true,
         'pure-Closure' => true,
@@ -820,8 +821,8 @@ final class ParseTreeCreator
 
         if ($this->current_leaf instanceof GenericTree && $this->current_leaf->terminated) {
             throw new TypeParseTreeException(
-                $this->current_leaf->value . '<...>(...) is not a type: only callable and Closure types declare'
-                . ' templates before their parameters, e.g. callable<T>(T): T',
+                $this->current_leaf->value . '<...>(...) is not a type: only callable, callable-object and Closure'
+                . ' types declare templates before their parameters, e.g. callable<T>(T): T',
             );
         }
 
@@ -1632,7 +1633,7 @@ final class ParseTreeCreator
                     throw new TypeParseTreeException(
                         'Parenthesis must be preceded by “Closure”, "pure-Closure", "impure-Closure",'
                         . ' "Closure[purity]", "callable”, "pure-callable", "impure-callable",'
-                        . ' "callable[purity]" or a valid @method name',
+                        . ' "callable[purity]", "callable-object" or a valid @method name',
                     );
                 }
 

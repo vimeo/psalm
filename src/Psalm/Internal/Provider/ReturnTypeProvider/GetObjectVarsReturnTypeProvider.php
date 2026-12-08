@@ -126,9 +126,8 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                             $statements_source,
                             $context,
                         );
-                        if (!$property_type) {
-                            continue;
-                        }
+                        // like a read of an untyped property
+                        $property_type ??= Type::getMixed();
 
                         $declaring_class_name = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 

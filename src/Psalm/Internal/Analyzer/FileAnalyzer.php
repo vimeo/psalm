@@ -247,7 +247,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         // check any leftover interfaces not already evaluated
         foreach ($this->interface_analyzers_to_analyze as $interface_analyzer) {
-            $interface_analyzer->analyze();
+            $interface_analyzer->analyze($this->context);
         }
 
         // check any leftover classes not already evaluated
