@@ -568,14 +568,17 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $name_location = new CodeLocation($source, $stmt->name);
 
-        MethodAnalyzer::checkMethodAvailability(
-            $codebase,
-            $method_id,
-            $name_location,
-            $statements_analyzer->getSuppressedIssues(),
-            false,
-            $context,
-        );
+        // PHP iterates a native Traversable without the methods foreach is analysed as calling
+        if (!$context->inside_type_only_call) {
+            MethodAnalyzer::checkMethodAvailability(
+                $codebase,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+                false,
+                $context,
+            );
+        }
 
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
