@@ -1762,6 +1762,19 @@ final class ArgumentsAnalyzer
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
 
                 $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
+
+                // a bound of a template of the function that names that template comes from an argument holding the
+                // caller's template (a recursive call) or a leaked one: the parameters read that name as its bound
+                if (str_starts_with($class, 'fn-')
+                    && self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)
+                ) {
+                    $lower_bound_type = TemplateInferredTypeReplacer::replace(
+                        $lower_bound_type,
+                        new TemplateResult([], [$template_name => [$class => $template_bound ?? Type::getMixed()]]),
+                        $codebase,
+                    );
+                }
+
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
@@ -2458,6 +2471,21 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function boundNamesItsTemplate(Union $bound, string $template_name, string $defining_class): bool
+    {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray($bound->getAtomicTypes());
+
+        return array_any(
+            $collector->getTemplateTypes(),
+            static fn(TTemplateParam $template_type): bool => $template_type->param_name === $template_name
+                && $template_type->defining_class === $defining_class,
+        );
+    }
+
+    /**
      * @param  array<int, FunctionLikeParameter> $function_params
      * @param  array<int, PhpParser\Node\Arg> $args
      * @return false|null
@@ -3040,28 +3068,10 @@ final class ArgumentsAnalyzer
         PhpParser\Node\Arg $arg,
         Context $context,
     ): ?bool {
-        // there are a bunch of things we want to evaluate even when we don't
-        // know what function/method is being called
-        if ($arg->value instanceof PhpParser\Node\Expr\Closure
-            || $arg->value instanceof PhpParser\Node\Expr\ConstFetch
-            || $arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            || $arg->value instanceof PhpParser\Node\Expr\FuncCall
-            || $arg->value instanceof PhpParser\Node\Expr\MethodCall
-            || $arg->value instanceof PhpParser\Node\Expr\StaticCall
-            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            || $arg->value instanceof PhpParser\Node\Expr\New_
-            || $arg->value instanceof PhpParser\Node\Expr\Cast
-            || $arg->value instanceof PhpParser\Node\Expr\Assign
-            || $arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch
-            || $arg->value instanceof PhpParser\Node\Expr\PropertyFetch
-            || $arg->value instanceof PhpParser\Node\Expr\Array_
-            || $arg->value instanceof PhpParser\Node\Expr\BinaryOp
-            || $arg->value instanceof PhpParser\Node\Expr\Ternary
-            || $arg->value instanceof PhpParser\Node\Scalar\InterpolatedString
-            || $arg->value instanceof PhpParser\Node\Expr\PostInc
-            || $arg->value instanceof PhpParser\Node\Expr\PostDec
-            || $arg->value instanceof PhpParser\Node\Expr\PreInc
-            || $arg->value instanceof PhpParser\Node\Expr\PreDec
+        // the function or method being called is unknown: a variable or a static property may be passed by reference
+        // and is handled below, any other expression is evaluated
+        if (!$arg->value instanceof PhpParser\Node\Expr\Variable
+            && !$arg->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
             $was_inside_call = $context->inside_call;
             $context->inside_call = true;

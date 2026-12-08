@@ -234,6 +234,36 @@ final class ScopeTest extends TestCase
                         return $db->prepare("x");
                     }',
             ],
+            'globalWrittenByAStaticMethodCalledThroughAClassAlias' => [
+                'code' => '<?php
+                    class A {
+                        public static function f(): void {
+                            $GLOBALS["g"] = "x";
+                        }
+                    }
+                    class_alias(A::class, "B");
+
+                    function viaName(): void {
+                        A::f();
+                    }
+
+                    function viaAlias(): void {
+                        B::f();
+                    }
+
+                    $g = 1;
+                    viaName();
+                    $after_name = $g;
+
+                    $g = 1;
+                    viaAlias();
+                    $after_alias = $g;',
+                'assertions' => [
+                    '$after_name===' => 'mixed',
+                    '$after_alias===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'globalDeclaredTypeAfterTransitiveCall' => [
                 'code' => '<?php
                     class Db { public function prepare(string $q): string { return $q; } }
