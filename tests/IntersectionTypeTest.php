@@ -389,6 +389,75 @@ final class IntersectionTypeTest extends TestCase
                     '$s===' => 'Foo&A&Bar|Foo&A&C|Foo&B&Bar|Foo&B&C',
                 ],
             ],
+            'templateInferredAsAUnionOfObjectsInAnIntersectionKeepsEachOfThem' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&T
+                     */
+                    function f(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return object{id: int}&T
+                     */
+                    function withId(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /** @template V */
+                    abstract class Base {
+                        /** @return V */
+                        public function get() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Base<Foo&T>
+                     */
+                    final class Mid extends Base {}
+
+                    /** @return A|B|object{id: int} */
+                    function abShape(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|object{id: int} */
+                    function aShape(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return Mid<A|B> */
+                    function mid(): Mid {
+                        throw new Exception();
+                    }
+
+                    $withShapes = f(abShape());
+                    $withAShape = f(aShape());
+                    $shapeWithEach = withId(ab());
+                    $inherited = mid()->get();',
+                'assertions' => [
+                    '$withShapes===' => 'Foo&A|Foo&B|Foo&object{id:int}',
+                    '$withAShape===' => 'Foo&A|Foo&object{id:int}',
+                    '$shapeWithEach===' => 'object{id:int}&A&B',
+                    '$inherited===' => 'Foo&A|Foo&B',
+                ],
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}
