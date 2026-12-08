@@ -2517,6 +2517,66 @@ final class ArrayAssignmentTest extends TestCase
                     '$foo' => 'array{root: array{a: int, b: list{int, int}}}',
                 ],
             ],
+            'arrayUnionOfAnItemLeavesTheArrayAsItIs' => [
+                'code' => '<?php
+                    /** @var array{db: array{host: string}} $config */
+                    $config = ["db" => ["host" => "x"]];
+                    $db = $config["db"] + ["port" => 3306];
+
+                    /** @var list<array{a: int}> $rows */
+                    $rows = [["a" => 1]];
+                    $first = $rows[0] + ["b" => 2];
+
+                    /** @var array<string, array<string, int>> $sections */
+                    $sections = [];
+                    $section = $sections["k"] + ["name" => "str"];',
+                'assertions' => [
+                    '$config===' => 'array{db: array{host: string}}',
+                    '$db===' => 'array{host: string, port: 3306}',
+                    '$rows===' => 'list<array{a: int}>',
+                    '$first===' => 'array{a: int, b: 2}',
+                    '$sections===' => 'array<string, array<string, int>>',
+                ],
+            ],
+            'arrayUnionOfAPropertyItemDoesNotAssignTheProperty' => [
+                'code' => '<?php
+                    final class Options {
+                        /** @var array{db: array{host: string}} */
+                        public array $config = ["db" => ["host" => "x"]];
+
+                        /** @var array{db: array{host: string}} */
+                        public static array $defaults = ["db" => ["host" => "x"]];
+
+                        /** @param array<string, array<string, int>> $sections */
+                        public function __construct(private readonly array $sections) {}
+
+                        /** @return array<string, int> */
+                        public function section(string $name): array {
+                            return $this->sections[$name] + ["enabled" => 1];
+                        }
+
+                        /** @return array{host: string, port: int} */
+                        public function db(): array {
+                            return $this->config["db"] + ["port" => 3306];
+                        }
+
+                        /** @return array{host: string, port: int} */
+                        public static function defaultDb(): array {
+                            return self::$defaults["db"] + ["port" => 3306];
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @return array{host: string, port: int}
+                         */
+                        public function readOnlyDb(): array {
+                            return $this->config["db"] + ["port" => 3306];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'updateStringIntKey1' => [
                 'code' => '<?php
                     $a = [];
@@ -3890,6 +3950,56 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => "list{'OR', 'a', 'b', 'x'}",
                 ],
             ],
+            'itemWithAKeyOfUnknownValueMayOverwriteTheKnownKeysAndMovesTheNextKey' => [
+                'code' => '<?php
+                    function name(): string { return "class"; }
+                    function start(): int { return 5; }
+                    /** @return int<10, 20> */
+                    function tens(): int { return 10; }
+                    /** @return \'min\'|\'max\' */
+                    function bound(): string { return "min"; }
+                    /** @return array<class-string, string> */
+                    function labels(): array { return []; }
+                    /** @return \'05\'|\'x\' */
+                    function stringKey(): string { return "x"; }
+
+                    $attrs = ["class" => "btn", name() => "x"];
+                    $range = ["min" => 0, "max" => 10, bound() => "n/a"];
+                    $numbered = [5 => "a", name() => "b"];
+                    $rows = [start() => "first", "second"];
+                    $tenRows = [tens() => "first", "second"];
+                    $afterAString = [name() => "first", "second"];
+                    $labelled = [stdClass::class => 1, ...labels()];
+                    $afterStringsOnly = [stringKey() => "first", "second"];
+                ',
+                'assertions' => [
+                    '$attrs===' => "array{class: 'btn'|'x', ...<string, 'x'>}",
+                    '$range===' => "array{max: 'n/a'|10, min: 'n/a'|0, ...<'max'|'min', 'n/a'>}",
+                    '$numbered===' => "array{5: 'a'|'b', ...<string, 'b'>}",
+                    '$rows===' => "non-empty-array<int, 'first'|'second'>",
+                    '$tenRows===' => "non-empty-array<int<10, max>, 'first'|'second'>",
+                    '$afterAString===' => "non-empty-array<int|string, 'first'|'second'>",
+                    '$labelled===' => 'array{stdClass::class: 1|string, ...<class-string, string>}',
+                    '$afterStringsOnly===' => "array{0: 'second', ...<'05'|'x'|0, 'first'>}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'knownKeyMayBeOverwrittenByAnUnpackedArrayWithTemplateKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template K of string
+                     * @param array<K, string> $overrides
+                     */
+                    function mode(array $overrides): string {
+                        $options = ["mode" => "default", ...$overrides];
+                        return $options["mode"] === "default" ? "default" : "custom";
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackNonObjectlike' => [
                 'code' => '<?php
                     /** @return list<mixed> */
@@ -4918,6 +5028,15 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAssignment',
             ],
+            'knownKeyOverwrittenByAnItemWithAKeyOfUnknownValue' => [
+                'code' => '<?php
+                    /** @param \'min\'|\'max\' $bound */
+                    function width(string $bound): int {
+                        $range = ["min" => 0, "max" => 10, $bound => "n/a"];
+                        return $range["max"] - $range["min"];
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
             'invalidArrayOffsetShowsTheFullKeyType' => [
                 'code' => '<?php
                     $a = [[1] => 2];',
@@ -5176,6 +5295,16 @@ final class ArrayAssignmentTest extends TestCase
                     $model = new TestModel();
                     $a = [$model->getName() => 1];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'arrayUnionOfAnItemDoesNotAddTheKeysToTheArray' => [
+                'code' => '<?php
+                    /** @param array{db: array{host: string}} $config */
+                    function f(array $config): void {
+                        $db = $config["db"] + ["port" => 3306];
+                        echo $db["port"];
+                        echo $config["db"]["port"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
             ],
             'templateBoundedByDecimalIntStringIsNotItsKeyType' => [
                 'code' => '<?php
