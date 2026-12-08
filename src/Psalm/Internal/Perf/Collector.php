@@ -579,10 +579,18 @@ final class Collector
     }
 
     /** @param 'init_us'|'run_us' $step the step of the pool that just ended */
-    public static function poolStep(string $step): void
+    public static function poolStep(string $step, ?int $start_ns = null): void
     {
         if (self::$pool !== null) {
-            self::$pool[$step] = self::sincePoolMark();
+            self::$pool[$step] = $start_ns === null ? self::sincePoolMark() : intdiv(self::nowNs() - $start_ns, 1000);
+        }
+    }
+
+    /** Starts timing a result that the parent is about to read while other workers are still busy. */
+    public static function poolCollectStart(): void
+    {
+        if (self::$enabled) {
+            self::$pool_mark_ns = self::nowNs();
         }
     }
 

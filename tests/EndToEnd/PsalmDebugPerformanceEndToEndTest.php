@@ -90,7 +90,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame(2, $result['CODE']);
         $this->assertSame('', $result['STDERR']);
-        $this->assertSame(1, $dump['schema']);
+        $this->assertSame(2, $dump['schema']);
         // the number of scan rounds depends on the PHP version (stubs are preloaded or not), so only the shape is pinned
         $this->assertMatchesRegularExpression(
             '/^bootstrap( scan\.setup scan\.files scan\.populate)+ scan\.setup'
@@ -220,7 +220,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
 
         $result = $this->runPsalm(['--no-cache', '--profile=' . $dump_path], self::$tmpDir, true);
 
-        $this->assertSame(1, $this->readDump($dump_path)['schema']);
+        $this->assertSame(2, $this->readDump($dump_path)['schema']);
         $this->assertStringContainsString("\nSlowest files by CPU\n", $result['STDOUT']);
 
         $both = $this->runPsalmProcess(['--no-cache', '--profile', '--debug-performance=' . $dump_path]);

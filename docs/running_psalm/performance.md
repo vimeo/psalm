@@ -38,7 +38,9 @@ Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`).
 |`taint`|Size of the taint graph|
 |`caps`|How many times each threshold that bounds the cost of an analysis was reached, in all processes, with the files where it was reached most (see below)|
 
-`schema` changes when a key is removed or changes its meaning.
+`schema` changes when a key is removed or changes its meaning. In schema 2, an analysis pool can collect final results
+while other workers are still running. Its `collect_us` measures the time the parent spends reading and decoding
+each final result file. Its `payload_bytes` and `payload_max_bytes` measure the final result files.
 
 The names of stages and steps and the keys `taint`, `parser`, `caps`, `peak_growth_bytes` and `storage` may change between releases.
 

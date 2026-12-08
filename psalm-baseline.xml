@@ -1790,8 +1790,6 @@
       <code><![CDATA[self::$method_dependencies]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
-      <code><![CDATA[self::$method_dependencies]]></code>
-      <code><![CDATA[self::$method_param_uses]]></code>
       <code><![CDATA[self::$method_param_uses]]></code>
       <code><![CDATA[self::$method_param_uses]]></code>
       <code><![CDATA[self::$method_param_uses]]></code>

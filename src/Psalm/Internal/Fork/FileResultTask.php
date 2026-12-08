@@ -12,8 +12,6 @@ use RuntimeException;
 
 use function file_put_contents;
 use function strlen;
-use function sys_get_temp_dir;
-use function tempnam;
 use function unlink;
 
 /**
@@ -34,7 +32,7 @@ final class FileResultTask implements Task
     /**
      * @param Task<TResult, void, void> $task
      */
-    public function __construct(private readonly Task $task)
+    public function __construct(private readonly Task $task, private readonly string $path)
     {
     }
 
@@ -43,10 +41,7 @@ final class FileResultTask implements Task
     {
         $serialized = Pool::createSerializer()->serialize($this->task->run($channel, $cancellation));
 
-        $path = tempnam(sys_get_temp_dir(), 'psalm-worker-');
-        if ($path === false) {
-            throw new RuntimeException('Could not create a temporary file for the worker result');
-        }
+        $path = $this->path;
 
         if (file_put_contents($path, $serialized) !== strlen($serialized)) {
             unlink($path);
