@@ -511,24 +511,33 @@ final class AssertionFinder
                 }
             }
 
-            // mixed-variable negation relies on the root assertion, even when the arithmetic
-            // offset itself has a precise key
+            // A symbolic arithmetic offset was previously unidentified, so isset() asserted
+            // the root instead. Keep that root fact for those newly identified offsets, but
+            // not for literal-valued expressions that already had a precise offset id.
             $dim_fetch = $isset_var;
-            $has_arithmetic_offset = false;
+            $has_symbolic_arithmetic_offset = false;
 
             while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                if ($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
-                    || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
-                    || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                if (($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus)
+                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim) !== null
                 ) {
-                    $has_arithmetic_offset = true;
-                    break;
+                    $dim_type = $source instanceof StatementsAnalyzer
+                        ? $source->node_data->getType($dim_fetch->dim)
+                        : null;
+                    $has_symbolic_arithmetic_offset = !$dim_type
+                        || (!$dim_type->isSingleStringLiteral() && !$dim_type->isSingleIntLiteral());
+
+                    if ($has_symbolic_arithmetic_offset) {
+                        break;
+                    }
                 }
 
                 $dim_fetch = $dim_fetch->var;
             }
 
-            if ($tracked_var_name !== null && $has_arithmetic_offset) {
+            if ($tracked_var_name !== null && $has_symbolic_arithmetic_offset) {
                 $array_root = $isset_var;
 
                 while ($array_root instanceof PhpParser\Node\Expr\ArrayDimFetch) {

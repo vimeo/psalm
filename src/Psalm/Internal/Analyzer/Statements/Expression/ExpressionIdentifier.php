@@ -407,16 +407,15 @@ final class ExpressionIdentifier
      * A canonical key for an arithmetic offset expression, parenthesizing every operation
      * so distinct expressions can never share a key: `$i + 1` becomes `($i+1)` and
      * `($i + 1) * 2` becomes `(($i+1)*2)`. Null when the expression is not arithmetic over
-     * variables and numeric literals: keys of impure or non-arithmetic expressions cannot
-     * be tracked soundly, so they keep no id, as before.
+     * variables and integer literals: keys of impure or non-arithmetic expressions cannot
+     * be tracked soundly, so they keep no id, as before. Float literals are untracked
+     * because their lossy string representation can make distinct offsets share a key.
      *
      * @psalm-capabilities read-props
      */
-    private static function getArithmeticOffsetKey(PhpParser\Node\Expr $expr): ?string
+    public static function getArithmeticOffsetKey(PhpParser\Node\Expr $expr): ?string
     {
-        if ($expr instanceof PhpParser\Node\Scalar\Int_
-            || $expr instanceof PhpParser\Node\Scalar\Float_
-        ) {
+        if ($expr instanceof PhpParser\Node\Scalar\Int_) {
             return (string) $expr->value;
         }
 

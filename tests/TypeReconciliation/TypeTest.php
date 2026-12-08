@@ -1715,6 +1715,30 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'negatedIssetNarrowsLiteralArithmeticOffset' => [
+                'code' => '<?php
+                    /** @param string|list{int, int} $foo */
+                    function ofListWithLiteralArithmeticOffset($foo): void {
+                        if (!isset($foo[0 + 1])) {
+                            /** @psalm-check-type-exact $foo = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsArithmeticExpressionOffsetForNestedWrite' => [
+                'code' => '<?php
+                    /** @param array<int, array{x: int}|int> $a */
+                    function writeNestedArithmeticOffset(array $a, int $i): void {
+                        if (\is_array($a[$i + 1])) {
+                            $a[$i + 1][\'x\'] = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'isArrayNarrowsNestedArithmeticExpressionOffset' => [
                 'code' => '<?php
                     function tokenize(string $code, int $i): void {
@@ -2284,14 +2308,15 @@ final class TypeTest extends TestCase
             ],
             'isArrayNarrowingOfArithmeticOffsetForgottenWhenOffsetVariableAssigned' => [
                 'code' => '<?php
-                    function tokenize(string $code, int $i): void {
+                    function tokenize(string $code, int $i, int $k): void {
                         $tokens = \token_get_all($code);
                         if (\is_array($tokens[$i + 1])) {
-                            $i = 5;
+                            $i = $k;
                             $tokens[$i + 1][2]--;
                         }
                     }',
                 'error_message' => 'StringIncrement',
+                'error_levels' => [],
                 'php_version' => '8.3',
             ],
             'isArrayNarrowingOfArithmeticOffsetForgottenWhenSecondVariableAssigned' => [
@@ -2304,6 +2329,7 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'StringIncrement',
+                'error_levels' => [],
                 'php_version' => '8.3',
             ],
             'isArrayNarrowingOfArithmeticOffsetDoesNotApplyToADifferentExpression' => [
@@ -2315,18 +2341,20 @@ final class TypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'StringIncrement',
+                'error_levels' => [],
                 'php_version' => '8.3',
             ],
             'isArrayNarrowingOfArithmeticOffsetForgottenWhenElementReplaced' => [
                 'code' => '<?php
-                    function tokenize(string $code, int $i): void {
+                    function tokenize(string $code, int $i, string $replacement): void {
                         $tokens = \token_get_all($code);
                         if (\is_array($tokens[$i + 1])) {
-                            $tokens[$i + 1] = "x";
+                            $tokens[$i + 1] = $replacement;
                             $tokens[$i + 1][2]--;
                         }
                     }',
                 'error_message' => 'StringIncrement',
+                'error_levels' => [],
                 'php_version' => '8.3',
             ],
         ];
