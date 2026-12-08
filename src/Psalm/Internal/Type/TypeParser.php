@@ -2880,20 +2880,6 @@ final class TypeParser
             $is_optional = false;
             $is_by_ref = false;
             $param_name = '';
-            $outer_name = null;
-
-            // `$x=` wraps the named parameter in a parameter that only carries the default, and `...int &$x` the
-            // variadic parameter the leading `...` made in one passed by reference
-            if ($child_tree instanceof CallableParamTree
-                && isset($child_tree->children[0])
-                && $child_tree->children[0] instanceof CallableParamTree
-            ) {
-                $is_variadic = $child_tree->variadic;
-                $is_optional = $child_tree->has_default;
-                $is_by_ref = $child_tree->by_ref;
-                $outer_name = $child_tree->name;
-                $child_tree = $child_tree->children[0];
-            }
 
             if ($child_tree instanceof CallableParamTree) {
                 if (isset($child_tree->children[0])) {
@@ -2909,10 +2895,10 @@ final class TypeParser
                     $tree_type = new TMixed(false, $from_docblock);
                 }
 
-                $is_variadic = $is_variadic || $child_tree->variadic;
-                $is_optional = $is_optional || $child_tree->has_default;
-                $is_by_ref = $is_by_ref || $child_tree->by_ref;
-                $param_name = $child_tree->name ?? $outer_name ?? '';
+                $is_variadic = $child_tree->variadic;
+                $is_optional = $child_tree->has_default;
+                $is_by_ref = $child_tree->by_ref;
+                $param_name = $child_tree->name ?? '';
             } else {
                 if ($child_tree instanceof Value && strpos($child_tree->value, '$') > 0) {
                     $child_tree->value = (string) preg_replace('/(.+)\$.*/', '$1', $child_tree->value);

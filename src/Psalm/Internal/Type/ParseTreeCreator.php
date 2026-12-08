@@ -487,22 +487,35 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Unexpected token after callable parameter name');
         }
 
-        $new_leaf = new CallableParamTree($current_parent);
-        $new_leaf->has_default = $has_default;
-        $new_leaf->variadic = $variadic;
-        $new_leaf->by_ref = $by_ref;
+        $param = $this->callableParam($current_parent);
+        $param->has_default = $param->has_default || $has_default;
+        $param->variadic = $param->variadic || $variadic;
+        $param->by_ref = $param->by_ref || $by_ref;
         $potential_name = $current_token ? substr($current_token[0], 1) : '';
         if ($potential_name !== '') {
-            $new_leaf->name = $potential_name;
+            $param->name = $potential_name;
+        }
+    }
+
+    /**
+     * The param of `$callable` that the current leaf is, or that it is the type of. A marker or a name after the
+     * `...` of `...int` or the name of `int $x` (`...int &$x`, `int $x=`) goes on the param they already made.
+     */
+    private function callableParam(ParseTree $callable): CallableParamTree
+    {
+        if ($this->current_leaf instanceof CallableParamTree) {
+            return $this->current_leaf;
         }
 
-        if ($current_parent !== $this->current_leaf) {
-            $new_leaf->children = [$this->current_leaf];
-            array_pop($current_parent->children);
-        }
-        $current_parent->children[] = $new_leaf;
+        $param = new CallableParamTree($callable);
 
-        $this->current_leaf = $new_leaf;
+        if ($callable !== $this->current_leaf) {
+            $param->children = [$this->current_leaf];
+            array_pop($callable->children);
+        }
+        $callable->children[] = $param;
+
+        return $this->current_leaf = $param;
     }
 
     private function handleLessThan(): void
@@ -1025,17 +1038,13 @@ final class ParseTreeCreator
             );
         }
 
-        $new_leaf = new CallableParamTree($current_parent);
-        $new_leaf->has_default = $type_token[0] === '=';
-        $new_leaf->variadic = $type_token[0] === '...';
+        $param = $this->callableParam($current_parent);
 
-        if ($has_type) {
-            $new_leaf->children = [$this->current_leaf];
-            array_pop($current_parent->children);
+        if ($type_token[0] === '=') {
+            $param->has_default = true;
+        } else {
+            $param->variadic = true;
         }
-        $current_parent->children[] = $new_leaf;
-
-        $this->current_leaf = $new_leaf;
     }
 
     /**
