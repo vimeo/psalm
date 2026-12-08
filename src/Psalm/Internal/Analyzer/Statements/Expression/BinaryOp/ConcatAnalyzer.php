@@ -412,41 +412,14 @@ final class ConcatAnalyzer
             $result_type = Type::getString();
 
             if ($left_type->hasMixed() || $right_type->hasMixed()) {
-                $statements_analyzer->countMixed($context, true);
-
-                [$side, $operand, $operand_type] = $left_type->hasMixed()
-                    ? ['Left', $left, $left_type]
-                    : ['Right', $right, $right_type];
-
-                $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($operand_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-                if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-                    $origin_location = null;
-                }
-
-                IssueBuffer::maybeAdd(
-                    new MixedOperand(
-                        $side . ' operand cannot be mixed',
-                        $arg_location,
-                        $origin_location,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-
-                $result_type = self::getResultTypeFromKnownOperand($left_type->hasMixed() ? $right_type : $left_type)
-                    ?? $result_type;
+                $result_type = self::analyzeOperandsWithAMixedOne(
+                    $statements_analyzer,
+                    $left,
+                    $right,
+                    $left_type,
+                    $right_type,
+                    $context,
+                ) ?? $result_type;
 
                 return;
             }
@@ -667,6 +640,69 @@ final class ConcatAnalyzer
         }
 
         return $result;
+    }
+
+    /**
+     * Report the mixed operand of a concatenation and check the other one, returning the type of the result if the
+     * other one tells it
+     */
+    private static function analyzeOperandsWithAMixedOne(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        Union $left_type,
+        Union $right_type,
+        Context $context,
+    ): ?Union {
+        $statements_analyzer->countMixed($context, true);
+
+        [$side, $operand, $operand_type] = $left_type->hasMixed()
+            ? ['Left', $left, $left_type]
+            : ['Right', $right, $right_type];
+
+        $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
+        $origin_locations = [];
+
+        if ($statements_analyzer->variable_use_graph) {
+            foreach ($operand_type->parent_nodes as $parent_node) {
+                $origin_locations = [
+                    ...$origin_locations,
+                    ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
+                ];
+            }
+        }
+
+        $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
+
+        if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
+            $origin_location = null;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedOperand(
+                $side . ' operand cannot be mixed',
+                $arg_location,
+                $origin_location,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        // what the other operand can be concatenated with doesn't depend on the mixed one
+        [$other_side, $other_operand, $other_operand_type] = $left_type->hasMixed()
+            ? ['Right', $right, $right_type]
+            : ['Left', $left, $left_type];
+
+        if (!$other_operand_type->hasMixed()) {
+            self::analyzeOperand(
+                $statements_analyzer,
+                $other_operand,
+                $other_operand_type,
+                $other_side,
+                $context,
+            );
+        }
+
+        return self::getResultTypeFromKnownOperand($other_operand_type);
     }
 
     private static function analyzeOperand(
