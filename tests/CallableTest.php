@@ -2649,6 +2649,59 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'closureReturningTheClassTemplateOfTheCallerToAnotherInstance' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Opt {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /**
+                         * @template Tu
+                         * @param Closure(T): Tu $c
+                         * @return Opt<Tu>
+                         */
+                        public function map(Closure $c): Opt {
+                            return new Opt($c($this->v));
+                        }
+
+                        /**
+                         * @template Tr
+                         * @param Closure(T): Opt<Tr> $c
+                         * @return Opt<Tr>
+                         */
+                        public function andThen(Closure $c): Opt {
+                            return $c($this->v);
+                        }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zip(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => $other->map(static fn(mixed $b): array => [$a, $b]),
+                            );
+                        }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zipInNestedStaticClosures(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => (
+                                    static fn(): Opt => $other->map(static fn(mixed $b): array => [$a, $b])
+                                )(),
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'untypedClosureParamInATraitTakesTheClassTemplateOfTheUsingClass' => [
                 'code' => '<?php
                     /**
