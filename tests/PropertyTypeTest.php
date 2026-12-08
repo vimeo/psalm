@@ -1208,6 +1208,45 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'objectAnalyzedOnceUnderOneOfSeveralNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $n = rand(0, 1) ? "a" : "b";
+                    $objects[$i++]->$n = "x";',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+            ],
+            'objectAnalyzedOnceUnderASingleLiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $n = "a";
+                    $objects[$i++]->$n = "x";',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+            ],
+            'objectAnalyzedOnceUnderAnyName' => [
+                'code' => '<?php
+                    function f(string $n): void {
+                        $objects = [new stdClass(), new stdClass(), new stdClass()];
+                        $i = 0;
+                        $objects[$i++]->$n = "x";
+                        /** @psalm-check-type-exact $i = 1 */;
+                    }',
+            ],
             'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;

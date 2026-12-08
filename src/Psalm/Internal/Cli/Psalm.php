@@ -1132,7 +1132,7 @@ final class Psalm
         }
 
         Perf\Collector::step('preload');
-        Preloader::preload($progress, $hasJit);
+        Preloader::preload($threads, $scanThreads, $progress, $hasJit);
     }
 
     private static function explainIssue(mixed $query): never
