@@ -225,11 +225,15 @@ final class UnionTypeComparator
             $unconditional_match = false;
             $part_by_reference_mismatch = null;
 
-            $container_parts_to_compare = self::getPartsThatCanContain(
-                $input_type_part,
-                $container_type_parts,
-                $container_parts_by_key,
-            );
+            $container_parts_to_compare = $input_type_part::class === TLiteralInt::class
+                || $input_type_part::class === TLiteralString::class
+                || $input_type_part::class === TEnumCase::class
+                ? self::getPartsThatCanContain(
+                    $input_type_part,
+                    $container_type_parts,
+                    $container_parts_by_key,
+                )
+                : $container_type_parts;
 
             foreach ($container_parts_to_compare as $container_type_part) {
                 if ($ignore_null

@@ -85,6 +85,21 @@ final class AtomicTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // an object of the same class without intersections is contained, unless only the container is static
+        if ($input_type_part::class === TNamedObject::class
+            && $container_type_part::class === TNamedObject::class
+            && $input_type_part->value === $container_type_part->value
+            && !$input_type_part->extra_types
+            && !$container_type_part->extra_types
+            && ($input_type_part->is_static || !$container_type_part->is_static)
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->to_string_cast = false;
+            }
+
+            return true;
+        }
+
         // a rigid template of a callable type stands for any type its bound allows: it is contained by what contains
         // its whole bound or a type it is intersected with, and contains only itself (see ObjectComparator) and what
         // any type contains
