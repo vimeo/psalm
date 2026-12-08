@@ -177,6 +177,10 @@ final class MethodCallReturnTypeFetcher
             );
 
             if ($return_type_candidate) {
+                // a provider gives the type of the call, not whether the method returns by reference
+                $result->returns_by_ref = $result->returns_by_ref
+                    || $codebase->methods->getMethodReturnsByRef($method_id);
+
                 return self::taintReturnType(
                     $statements_analyzer,
                     $stmt,
@@ -210,6 +214,9 @@ final class MethodCallReturnTypeFetcher
         );
 
         if ($return_type_candidate) {
+            $result->returns_by_ref = $result->returns_by_ref
+                || $codebase->methods->getMethodReturnsByRef($method_id);
+
             return self::taintReturnType(
                 $statements_analyzer,
                 $stmt,
