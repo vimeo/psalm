@@ -4042,6 +4042,18 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.5',
             ],
+            'overrideAttributeOnANativeMethodOfALaterPhpVersion' => [
+                'code' => '<?php
+                    final class D extends DateTime {
+                        #[Override]
+                        public function getMicrosecond(): int {
+                            return 0;
+                        }
+                    }',
+                'error_message' => 'InvalidOverride',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'floatParamOverridingIntParam' => [
                 'code' => '<?php
                     class A {
