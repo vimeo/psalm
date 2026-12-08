@@ -2276,6 +2276,19 @@ final class AssertAnnotationTest extends TestCase
                         echo "valid";
                     }',
             ],
+            'assertionAboutAPropertyOfANonVariableArgument' => [
+                'code' => '<?php
+                    final class HasP {
+                        public ?string $p = null;
+                    }
+
+                    /**
+                     * @psalm-assert-if-true !null $h->p
+                     */
+                    function hasP(HasP $h): bool { return $h->p !== null; }
+
+                    if (hasP(new HasP())) {}',
+            ],
             'assertionAboutAPropertyOfAnArgumentThatIsNotAVariableOrIsNotPassed' => [
                 'code' => '<?php
                     final class User {
@@ -6553,8 +6566,6 @@ final class AssertAnnotationTest extends TestCase
                         if (isThis()) {}
                         /** @psalm-suppress InvalidDocblock */
                         assertNotAnArgument(new Foo());
-                        /** @psalm-suppress InvalidDocblock */
-                        assertProperty(new Foo());
                         $i = 1;
                         /** @psalm-suppress InvalidDocblock */
                         assertProperty($i);
@@ -7992,20 +8003,6 @@ final class AssertAnnotationTest extends TestCase
                     function takesOne(int $_arg): void {}
                 ',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40',
-            ],
-            'assertionAboutAPropertyOfANonVariableArgument' => [
-                'code' => '<?php
-                    final class HasP {
-                        public ?string $p = null;
-                    }
-
-                    /**
-                     * @psalm-assert-if-true !null $h->p
-                     */
-                    function hasP(HasP $h): bool { return $h->p !== null; }
-
-                    if (hasP(new HasP())) {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Variable being asserted',
             ],
             'assertionAboutAPropertyOfANullableStaticPropertyArgument' => [
                 'code' => '<?php
