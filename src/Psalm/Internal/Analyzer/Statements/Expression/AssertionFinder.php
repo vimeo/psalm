@@ -1456,8 +1456,9 @@ final class AssertionFinder
 
     /**
      * Reports a type check of a remembered call (`is_float(round($f))`) that always or never holds, as for a call
-     * without an id: the reconciler, which sees the id of the call, doesn't report every check of a variable that
-     * always holds (`is_float()`, an int from a calculation). Such a check tells nothing to remember.
+     * without an id: the reconciler, which sees the id of the call, doesn't report `is_float()` of a float. Such a
+     * check tells nothing to remember. An int from a calculation (`pow($i, 2)`) may overflow to a float, so it is left
+     * to the reconciler, as for a variable.
      */
     private static function processIrreconcilableTypeCheckOfRememberedCall(
         PhpParser\Node\Expr $checked_expr,
@@ -1471,6 +1472,7 @@ final class AssertionFinder
             && $assertion instanceof IsType
             && $source instanceof StatementsAnalyzer
             && ($checked_type = $source->node_data->getType($checked_expr)) !== null
+            && !($checked_type->from_calculation && $checked_type->hasInt())
             && self::processIrreconcilableTypeCheck(
                 $checked_type,
                 $assertion,
