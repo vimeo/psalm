@@ -267,30 +267,29 @@ final class ConstantTypeResolver
                 $statements_analyzer,
                 $visited_constant_ids,
             );
-            $if = $c->if ? self::resolve(
-                $classlikes,
-                $c->if,
-                $statements_analyzer,
-                $visited_constant_ids,
-            ) : null;
-            $else = self::resolve(
-                $classlikes,
-                $c->else,
-                $statements_analyzer,
-                $visited_constant_ids,
-            );
 
-            if ($cond instanceof TLiteralFloat
-                || $cond instanceof TLiteralInt
-                || $cond instanceof TLiteralString
+            // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
+            if ($cond instanceof TTrue
+                || (($cond instanceof TLiteralFloat
+                        || $cond instanceof TLiteralInt
+                        || $cond instanceof TLiteralString)
+                    && $cond->value)
             ) {
-                if ($cond->value) {
-                    return $if ?? $cond;
-                }
-            } elseif ($cond instanceof TFalse || $cond instanceof TNull) {
-                return $else;
-            } elseif ($cond instanceof TTrue) {
-                return $if ?? $cond;
+                return $c->if ? self::resolve(
+                    $classlikes,
+                    $c->if,
+                    $statements_analyzer,
+                    $visited_constant_ids,
+                ) : $cond;
+            }
+
+            if ($cond instanceof TFalse || $cond instanceof TNull) {
+                return self::resolve(
+                    $classlikes,
+                    $c->else,
+                    $statements_analyzer,
+                    $visited_constant_ids,
+                );
             }
         }
 

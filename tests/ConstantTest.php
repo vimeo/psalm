@@ -2001,6 +2001,21 @@ final class ConstantTest extends TestCase
 
                     echo Clazz::cons2;',
             ],
+            'ternaryBranchNotTakenMayReferToTheConstant' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? 1 : self::X;
+                        const Y = false ? self::Y : 2;
+                    }
+
+                    $x = A::X;
+                    $y = A::Y;',
+                'assertions' => [
+                    '$x===' => '1',
+                    '$y===' => '2',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -4808,6 +4823,15 @@ final class ConstantTest extends TestCase
                     class C {
                         const FOO = A::FOO;
                     }',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryBranchTaken' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? self::X : 1;
+                    }
+
+                    echo A::X;',
                 'error_message' => 'CircularReference',
             ],
             'keyOfBadValue' => [
