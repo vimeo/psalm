@@ -380,6 +380,21 @@ final class TemplateInferredTypeReplacer
 
         $class_template_types = [];
 
+        $template_bound = $atomic_type->template_bound;
+
+        // the template is not known, but the template it is bounded by is
+        if (!$template_type
+            && $template_bound
+            && isset($inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class])
+        ) {
+            return [
+                $atomic_type->replaceTemplateBound(TemplateStandinTypeReplacer::getReadTypeFromBounds(
+                    $inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class],
+                    $codebase,
+                )),
+            ];
+        }
+
         if ($template_type) {
             foreach ($template_type->getAtomicTypes() as $template_type_part) {
                 if ($template_type_part instanceof TMixed

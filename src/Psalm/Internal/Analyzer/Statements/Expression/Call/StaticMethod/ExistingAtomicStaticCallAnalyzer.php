@@ -516,7 +516,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($lhs_type_part instanceof TTemplateParam) {
                 $assertion_static_type = $lhs_type_part;
             } elseif ($lhs_type_part instanceof TTemplateParamClass) {
-                $assertion_static_type = self::getTemplateParamOfClass($lhs_type_part);
+                $assertion_static_type = $lhs_type_part->getTemplateParam();
             } elseif ($assertion_static_class === 'static' && $context->self !== null) {
                 $self_storage = $codebase->classlike_storage_provider->get($context->self);
                 $assertion_static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self)
@@ -764,20 +764,6 @@ final class ExistingAtomicStaticCallAnalyzer
     }
 
     /**
-     * The template a `class-string<T>` names
-     *
-     * @psalm-pure
-     */
-    private static function getTemplateParamOfClass(TTemplateParamClass $class_string): TTemplateParam
-    {
-        return new TTemplateParam(
-            $class_string->param_name,
-            $class_string->as_type ? new Union([$class_string->as_type]) : Type::getObject(),
-            $class_string->defining_class,
-        );
-    }
-
-    /**
      * What `static` stands for in the signature of the method $stmt calls on $fq_class_name, and whether it is that
      * class exactly
      *
@@ -797,7 +783,7 @@ final class ExistingAtomicStaticCallAnalyzer
         if ($lhs_type_part instanceof TTemplateParam) {
             $static_type = $lhs_type_part;
         } elseif ($lhs_type_part instanceof TTemplateParamClass) {
-            $static_type = self::getTemplateParamOfClass($lhs_type_part);
+            $static_type = $lhs_type_part->getTemplateParam();
         } elseif ($stmt->class instanceof PhpParser\Node\Name
             && count($stmt->class->getParts()) === 1
             && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)

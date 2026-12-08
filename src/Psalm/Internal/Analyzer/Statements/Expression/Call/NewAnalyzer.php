@@ -1886,13 +1886,7 @@ final class NewAnalyzer extends CallAnalyzer
 
             if ($lhs_type_part instanceof TTemplateParamClass) {
                 if (!$statements_analyzer->node_data->getType($stmt)) {
-                    $new_type_part = new TTemplateParam(
-                        $lhs_type_part->param_name,
-                        $lhs_type_part->as_type
-                            ? new Union([$lhs_type_part->as_type])
-                            : Type::getObject(),
-                        $lhs_type_part->defining_class,
-                    );
+                    $new_type_part = $lhs_type_part->getTemplateParam();
 
                     if (!$lhs_type_part->as_type) {
                         IssueBuffer::maybeAdd(

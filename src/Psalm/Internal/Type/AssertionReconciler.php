@@ -3825,11 +3825,7 @@ final class AssertionReconciler extends Reconciler
 
         if ($existing_has_object && !$existing_has_string) {
             if ($assertion_type instanceof TTemplateParamClass) {
-                return [new TTemplateParam(
-                    $assertion_type->param_name,
-                    new Union([$assertion_type->as_type ?: new TObject()]),
-                    $assertion_type->defining_class,
-                )];
+                return [$assertion_type->getTemplateParam()];
             }
             return [$assertion_type];
         }
