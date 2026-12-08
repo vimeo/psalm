@@ -375,7 +375,14 @@ final class Reflection
                 $param_array = $this->getReflectionParamData($param);
                 $storage->addParam($param_array);
             }
-            $storage->return_type = $storage->signature_return_type;
+            // a method a later bundled PHP version introduced is only callable in a branch guarded by that
+            // version: the runtime's type serves its calls, but is no signature overrides must follow
+            $reflected_return_type = $method->getReturnType() ?? $method->getTentativeReturnType();
+            $storage->return_type = $storage->signature_return_type
+                ?? ($reflected_return_type !== null
+                    && InternalCallMapHandler::getIntroducingPhpVersionId($method_id) !== null
+                    ? self::getPsalmTypeFromReflectionType($reflected_return_type)
+                    : null);
         }
 
         $storage->required_param_count = 0;
@@ -502,13 +509,11 @@ final class Reflection
         $storage->signature_return_type = InternalCallMapHandler::getSignatureReturnType($id);
         $storage->has_tentative_return_type = $kind === 'tentative';
         // An installed extension can provide APIs absent from the generator images. Its reflection
-        // describes the running PHP version, so do not use it to infer contracts of another version,
-        // except for a symbol a later PHP version introduced, only reachable in a branch guarded by it.
+        // describes the running PHP version, so do not use it to infer contracts of another version.
         if ($kind !== null
             || $reflection === null
-            || (($this->codebase->getMajorAnalysisPhpVersion() !== PHP_MAJOR_VERSION
-                    || $this->codebase->getMinorAnalysisPhpVersion() !== PHP_MINOR_VERSION)
-                && InternalCallMapHandler::getIntroducingPhpVersionId($id) === null)
+            || $this->codebase->getMajorAnalysisPhpVersion() !== PHP_MAJOR_VERSION
+            || $this->codebase->getMinorAnalysisPhpVersion() !== PHP_MINOR_VERSION
         ) {
             return;
         }

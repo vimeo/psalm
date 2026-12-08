@@ -2291,6 +2291,34 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.1',
             ],
+            'nativeMethodOfALaterPhpVersionImposesNoSignatureOnAnOverride' => [
+                'code' => '<?php
+                    /** @extends ReflectionClass<object> */
+                    final class Ref extends ReflectionClass {
+                        public function isEnum(): int {
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stubbedNativeMethodOfALaterPhpVersionImposesNoSignatureOnAnOverride' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplFixedArray<int>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Ints extends SplFixedArray {
+                        /** @return list<int> */
+                        public function jsonSerialize() {
+                            return [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'consistentConstructor' => [
                 'code' => '<?php
                     /**
