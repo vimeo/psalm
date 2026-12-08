@@ -6064,6 +6064,48 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'functionParamReferenceAsTheTypeOfACallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($value is null ? int : string): void
+                     */
+                    function makeConditional(?string $value): Closure {
+                        return function (int|string $v): void {};
+                    }
+
+                    /**
+                     * @return Closure($value $arg): void
+                     */
+                    function makeNamed(string $value): Closure {
+                        return function (string $arg): void {};
+                    }
+
+                    $conditional = makeConditional(null);
+                    $named = makeNamed("Ann");',
+                'assertions' => [
+                    '$conditional===' => 'Closure[impure](int):void',
+                    '$named===' => 'Closure[impure](\'Ann\'):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableParamWithoutATypeAfterPurityWithBrackets' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int>|int $tag
+                     * @return Closure[($tag is list<int[]> ? pure : io)]($value): void
+                     */
+                    function makeHandler($tag, int $value): Closure {
+                        throw new RuntimeException();
+                    }
+
+                    $handler = makeHandler(1, 2);',
+                'assertions' => [
+                    '$handler===' => 'Closure[io](mixed):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 

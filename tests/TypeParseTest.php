@@ -1900,6 +1900,9 @@ final class TypeParseTest extends TestCase
         yield 'by-reference marker without a type or a name' => ['callable(&): void'];
         yield 'param without a type followed by a union' => ['callable($a|int): void'];
         yield 'param without a type with a default value' => ['callable($a = 1): void'];
+        yield 'by-reference marker after a spread without a type' => ['callable(...&): void'];
+        yield 'optional by-reference marker after a spread' => ['callable(...int&=): void'];
+        yield 'by-reference $this without a type' => ['callable(&$this): void'];
         yield 'spread without a type after a param followed by a union' => ['callable(int, ...|string): void'];
     }
 
@@ -1963,6 +1966,18 @@ final class TypeParseTest extends TestCase
         yield 'variadic with a name and no space' => ['callable(int...$a): void', 'callable[impure](int...):void'];
         yield 'optional with a name and no space' => ['callable(int=$a): void', 'callable[impure](int=):void'];
         yield 'spread before the type' => ['callable(...int): void', 'callable[impure](int...):void'];
+        yield 'spread before the type of a by-reference param without a name' => [
+            'callable(...int&): void',
+            'callable[impure](int &...$_):void',
+        ];
+        yield 'spread before the type of a by-reference param' => [
+            'callable(...int &$a): void',
+            'callable[impure](int &...$_):void',
+        ];
+        yield 'by-reference spread without a type and a space before the name' => [
+            'callable(&... $a): void',
+            'callable[impure](mixed &...$_):void',
+        ];
         yield 'spread before the type in a nested callable' => [
             'callable(callable(...int)): void',
             'callable[impure](callable[impure](int...)):void',
@@ -2002,6 +2017,17 @@ final class TypeParseTest extends TestCase
         $this->assertInstanceOf(TCallable::class, $callable);
         $this->assertSame(
             ['a', 'b', 'c', 'd'],
+            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
+        );
+    }
+
+    public function testCallableParamNamesWithoutATypeOrAfterTheByReferenceMarkerAreKept(): void
+    {
+        $callable = Type::parseString('callable($a, &$b, ...$c, int&= $d, ...int &$e, int&): void')->getSingleAtomic();
+
+        $this->assertInstanceOf(TCallable::class, $callable);
+        $this->assertSame(
+            ['a', 'b', 'c', 'd', 'e', ''],
             array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
         );
     }
