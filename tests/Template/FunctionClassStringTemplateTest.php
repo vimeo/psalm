@@ -104,6 +104,65 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return $shelter->adopt(Dog::class);
                     }',
             ],
+            'objectOfAClassStringOfATemplateBoundedByAnotherTemplateIsOfThatTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /**
+                     * @template U of object
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return array{C, U}
+                     */
+                    function both(string $class): array {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U
+                     */
+                    function passedOn(string $class): Animal {
+                        [, $u] = both($class);
+                        return $u;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U|null
+                     */
+                    function checkedByInstanceof(object $o, string $class): ?Animal {
+                        return $o instanceof $class ? $o : null;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U|null
+                     */
+                    function checkedByClassName(object $o, string $class): ?Animal {
+                        return $o::class === $class ? $o : null;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string-map<T of Animal, T> $map
+                     * @param class-string<C> $class
+                     * @return U
+                     */
+                    function fetchedFromAClassStringMap(array $map, string $class): Animal {
+                        return $map[$class];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getClassOfAUnionFitsWhatEveryMemberFits' => [
                 'code' => '<?php
                     class P {}

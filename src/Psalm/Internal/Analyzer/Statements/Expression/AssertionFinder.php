@@ -2079,11 +2079,7 @@ final class AssertionFinder
                         $literal_class_strings[] = new IsType(new TNamedObject($atomic_type->value));
                     } elseif ($atomic_type instanceof TTemplateParamClass) {
                         $literal_class_strings[] = new IsIdentical(
-                            new TTemplateParam(
-                                $atomic_type->param_name,
-                                new Union([$atomic_type->as_type ?: new TObject()]),
-                                $atomic_type->defining_class,
-                            ),
+                            $atomic_type->getTemplateParam(),
                         );
                     } elseif ($atomic_type instanceof TClassString && $atomic_type->as !== 'object') {
                         $literal_class_strings[] = new IsIdentical(
@@ -3852,11 +3848,7 @@ final class AssertionFinder
                         // compared with the class the operand holds: `!==` being false makes the object of it
                         $if_types[$var_name] = [[self::withPolarity(
                             new IsIdentical(
-                                new TTemplateParam(
-                                    $type_part->param_name,
-                                    new Union([$type_part->as_type ?: new TObject()]),
-                                    $type_part->defining_class,
-                                ),
+                                $type_part->getTemplateParam(),
                                 self::getOperandId($whichclass_expr, $this_class_name, $source),
                             ),
                             $negated,
