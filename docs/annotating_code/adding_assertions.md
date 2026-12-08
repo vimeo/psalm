@@ -86,6 +86,29 @@ function takesA(A $a) : void {
 }
 ```
 
+Combined, each side gets its own assertions:
+
+```php
+<?php
+/**
+ * @psalm-assert-if-true string $s
+ * @psalm-assert-if-true null $i
+ * @psalm-assert-if-false null $s
+ * @psalm-assert-if-false int $i
+ */
+function hasString(?string $s, ?int $i): bool {
+    return $s !== null;
+}
+
+function f(?string $s, ?int $i): int {
+    if (hasString($s, $i)) {
+        return strlen($s); // $s is string
+    }
+
+    return $i; // $i is int
+}
+```
+
 As well as getting Psalm to understand that the given data must be a certain type, you can also show that a variable must be not null:
 
 ```php
@@ -107,6 +130,27 @@ And you can check on null values:
  */
 function isNull($value): bool {
   return ($value === null);
+}
+```
+
+### Asserting empty values
+
+In an assertion, `empty` and `falsy` are the values `empty()` is true for, also inside a union or a generic (elsewhere, `empty` is `never`):
+
+```php
+<?php
+/** @psalm-assert empty $value */
+function isEmpty(mixed $value): void {}
+
+/** @psalm-assert iterable<empty|null> $value */
+function allNullOrEmpty(mixed $value): void {}
+
+/** @param list<int|bool> $l */
+function f(?string $s, array $l): void {
+  isEmpty($s);
+  /** @psalm-check-type-exact $s = ''|'0'|null */
+  allNullOrEmpty($l);
+  /** @psalm-check-type-exact $l = list<0|false> */
 }
 ```
 

@@ -9,7 +9,6 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
@@ -236,8 +235,6 @@ final class Psalter
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 

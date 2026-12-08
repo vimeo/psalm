@@ -499,6 +499,275 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return bar($s);
                     }',
             ],
+            'classStringOutsideTheBoundTakenByStringInConditionalReturn' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+
+                    interface Container {
+                        /**
+                         * @template T of I
+                         * @param class-string<T>|string $id
+                         * @return ($id is class-string<T> ? T : I)
+                         */
+                        public function get(string $id): mixed;
+                    }
+
+                    final class Other {}
+
+                    function container(): Container {
+                        throw new RuntimeException();
+                    }
+
+                    $outside = container()->get(Other::class);
+                    $inside = container()->get(Impl::class);
+                    $name = container()->get("foo");',
+                'assertions' => [
+                    '$outside===' => 'I',
+                    '$inside===' => 'Impl',
+                    '$name===' => 'I',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOutsideTheBoundTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    /** @var class-string $class_string */
+                    $class_string = Impl::class;
+
+                    $outside = f(Other::class);
+                    $any_class = f($class_string);
+                    $either = f(rand(0, 1) ? Impl::class : Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                    '$any_class===' => 'list<I>',
+                    '$either===' => 'list<Impl>',
+                ],
+            ],
+            'classStringInsideAUnionBoundTakenByStringStillBinds' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    final class Bc implements B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $inside = f(Bc::class);',
+                'assertions' => [
+                    '$inside===' => 'list<Bc>',
+                ],
+            ],
+            'classStringOfABoundWithANestedTemplateTakenByStringStillBinds' => [
+                'code' => '<?php
+                    final class Payload {}
+
+                    /** @template X of object */
+                    final class Box {}
+
+                    /**
+                     * @template U of object
+                     * @template T of Box<U>
+                     * @param class-string<T>|string $id
+                     * @return list{list<T>, list<U>}
+                     */
+                    function f(string $id): array {
+                        return [[], []];
+                    }
+
+                    /** @var class-string<Box<Payload>> $class_string */
+                    $class_string = Box::class;
+
+                    $inside = f($class_string);',
+                'assertions' => [
+                    '$inside===' => 'list{list<Box<Payload>>, list<Payload>}',
+                ],
+            ],
+            'classStringOutsideABoundWithANestedTemplateTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    /** @template X of object */
+                    final class Box {}
+
+                    /**
+                     * @template U of object
+                     * @template T of Box<U>
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $outside = f(Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<Box<U:fn-f as object>>',
+                ],
+            ],
+            'classStringOutsideANullableBoundTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I|null
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $outside = f(Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                ],
+            ],
+            'classStringOutsideTheBoundOfANonFinalClassTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    interface I {}
+                    class Base {}
+
+                    /**
+                     * @template T of I
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    /** @var class-string<Base> $class_string */
+                    $class_string = Base::class;
+
+                    $outside = f($class_string);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                ],
+            ],
+            'classStringOutsideTheBoundTakenByStringInAnArrayBindsNothing' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param array<class-string<T>|string> $ids
+                     * @return list<T>
+                     */
+                    function f(array $ids): array {
+                        return [];
+                    }
+
+                    $outside = f([Other::class]);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                ],
+            ],
+            'classStringOutsideTheBoundTakenByStringLeavesTheOtherArgumentsBinding' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param T $object
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(I $object, string $id): array {
+                        return [];
+                    }
+
+                    $outside = f(new Impl(), Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<Impl>',
+                ],
+            ],
+            'classStringOutsideTheBoundTakenByAnotherClassStringTemplate' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    final class OtherJ implements J {}
+
+                    /**
+                     * @template T of I
+                     * @template U of J
+                     * @param class-string<T>|class-string<U> $id
+                     * @return list{list<T>, list<U>}
+                     */
+                    function f(string $id): array {
+                        return [[], []];
+                    }
+
+                    $outside = f(OtherJ::class);',
+                'assertions' => [
+                    '$outside===' => 'list{list<I>, list<OtherJ>}',
+                ],
+            ],
+            'classStringOutsideTheBoundTakenByAnotherBareTemplate' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @template U
+                     * @param class-string<T>|U $id
+                     * @return list<T>
+                     */
+                    function f($id): array {
+                        return [];
+                    }
+
+                    $outside = f(Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                ],
+            ],
+            'classStringOutsideTheBoundTakenByStringBindsNoClassTemplate' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Impl implements I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @psalm-immutable
+                     */
+                    final class Box {
+                        /** @param class-string<T>|string $id */
+                        public function __construct(string $id) {}
+                    }
+
+                    $outside = new Box(Other::class);
+                    $inside = new Box(Impl::class);',
+                'assertions' => [
+                    '$outside===' => 'Box<I>',
+                    '$inside===' => 'Box<Impl>',
+                ],
+            ],
 
             'allowTemplatedIntersectionFirst' => [
                 'code' => '<?php
@@ -1033,6 +1302,40 @@ final class FunctionClassStringTemplateTest extends TestCase
                     }
 
                     f(C::class);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'classStringOutsideTheBoundNotTakenByAnotherAtom' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param class-string<T>|null $id
+                     * @return list<T>
+                     */
+                    function f(?string $id): array {
+                        return [];
+                    }
+
+                    f(Other::class);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'classStringOutsideTheBoundNotTakenByItsOwnBareTemplate' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I
+                     * @param class-string<T>|T $id
+                     * @return list<T>
+                     */
+                    function f($id): array {
+                        return [];
+                    }
+
+                    f(Other::class);',
                 'error_message' => 'InvalidArgument',
             ],
             'bindToClassString' => [

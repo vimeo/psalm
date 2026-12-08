@@ -445,7 +445,7 @@ final class CrashReport
             'Extensions: ' . self::describeExtensions(),
             'OS: ' . self::describeOs(),
             'Command: ' . $command_line,
-            'Config: ' . ($this->config?->source_filename ?? 'none'),
+            'Config: ' . ($this->config->source_filename ?? 'none'),
             'Config attributes: ' . $this->describeConfigAttributes(),
             'Plugins: ' . $this->describePlugins(),
             'Phase: ' . ($this->context->activity ?? ($this->context->line === null ? 'unknown' : 'analysing')),
