@@ -9232,6 +9232,83 @@ final class ClassTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'indexedAccessOfClassTemplatesWithANullableBoundIsNotWithinTheNonNullValues' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, ?string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function get(): string {
+                            return $this->values[$this->key];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesWithANullableBoundIsNotANonNullArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, ?string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function len(): int {
+                            return strlen($this->values[$this->key]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:43',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesWithAFalsableBoundIsNotWithinTheNonFalseValues' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, string|false>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function get(): string {
+                            return $this->values[$this->key];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfATemplateWithNullableValuesIsNotWithinTheNonNullValues' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?string>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function f(array $a, $v): string {
+                        return $v;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'indexedAccessOfFunctionTemplatesIsNotWithinTheValuesOfTheBound' => [
                 'code' => '<?php
                     /**

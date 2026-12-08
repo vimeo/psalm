@@ -131,12 +131,17 @@ final class UnionTypeComparator
             }
         }
 
+        // the caller reports a null or false of the input union itself, but not one only a part of it stands for
+        // (`value-of<T>`, `T[K]`), so that one is compared
+        $skip_null = $ignore_null && !$has_type_variable_part && $input_type->isNullable();
+        $skip_false = $ignore_false && !$has_type_variable_part && $input_type->isFalsable();
+
         while ($input_type_part = array_pop($input_atomic_types)) {
-            if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
+            if ($input_type_part instanceof TNull && $skip_null) {
                 continue;
             }
 
-            if ($input_type_part instanceof TFalse && $ignore_false && !$has_type_variable_part) {
+            if ($input_type_part instanceof TFalse && $skip_false) {
                 continue;
             }
 
