@@ -478,6 +478,7 @@ final class AssertionFinder
             );
 
             $var_name ??= self::getIdOfSetNullsafeChain($isset_var, $this_class_name, $source);
+            $tracked_var_name = $var_name;
 
             if ($var_name) {
                 if ($isset_var instanceof PhpParser\Node\Expr\Variable
@@ -507,6 +508,41 @@ final class AssertionFinder
 
                 if ($var_name) {
                     $if_types[$var_name] = [[new IsEqualIsset]];
+                }
+            }
+
+            // mixed-variable negation relies on the root assertion, even when the arithmetic
+            // offset itself has a precise key
+            $dim_fetch = $isset_var;
+            $has_arithmetic_offset = false;
+
+            while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if ($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
+                    || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                    || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                ) {
+                    $has_arithmetic_offset = true;
+                    break;
+                }
+
+                $dim_fetch = $dim_fetch->var;
+            }
+
+            if ($tracked_var_name !== null && $has_arithmetic_offset) {
+                $array_root = $isset_var;
+
+                while ($array_root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    $array_root = $array_root->var;
+                }
+
+                $array_root_var_name = ExpressionIdentifier::getExtendedVarId(
+                    $array_root,
+                    $this_class_name,
+                    $source,
+                );
+
+                if ($array_root_var_name !== null) {
+                    $if_types[$array_root_var_name][] = [new IsEqualIsset];
                 }
             }
 

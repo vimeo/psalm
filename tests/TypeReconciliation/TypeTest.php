@@ -1691,6 +1691,54 @@ final class TypeTest extends TestCase
                     '$line===' => 'string',
                 ],
             ],
+            'isArrayNarrowsArithmeticExpressionOffset' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsArithmeticExpressionOffsetInAndCondition' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1]) && $tokens[$i + 1][2] > 0) {
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsNestedArithmeticExpressionOffset' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[($i + 1) * 2])) {
+                            $tokens[($i + 1) * 2][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsArithmeticExpressionOffsetWithTwoVariables' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i, int $j): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + $j])) {
+                            $tokens[$i + $j][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
         ];
     }
 
@@ -2233,6 +2281,53 @@ final class TypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetForgottenWhenOffsetVariableAssigned' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $i = 5;
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetForgottenWhenSecondVariableAssigned' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i, int $j): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + $j])) {
+                            $j = 5;
+                            $tokens[$i + $j][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetDoesNotApplyToADifferentExpression' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $tokens[$i + 2][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetForgottenWhenElementReplaced' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $tokens[$i + 1] = "x";
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'php_version' => '8.3',
             ],
         ];
     }
