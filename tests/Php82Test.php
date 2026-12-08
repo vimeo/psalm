@@ -71,6 +71,86 @@ final class Php82Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'iteratorToArrayOfTemplatedArray' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $a
+                     * @return array<K, V>
+                     */
+                    function f(array $a): array {
+                        return iterator_to_array($a);
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $a
+                     * @return T
+                     */
+                    function g(array $a): array {
+                        return iterator_to_array($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfArray' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $GLOBALS["a"];
+                    /** @var non-empty-array<string, int> */
+                    $b = $GLOBALS["b"];
+                    /** @var list<int> */
+                    $c = $GLOBALS["c"];
+                    /** @var array{foo: int, bar?: string} */
+                    $d = $GLOBALS["d"];
+                    /** @var bool */
+                    $keys = $GLOBALS["keys"];
+
+                    $r = iterator_to_array($a);
+                    $t = iterator_to_array($a, true);
+                    $l = iterator_to_array($a, false);
+                    $u = iterator_to_array($a, $keys);
+                    $n = iterator_to_array($b, false);
+                    $c2 = iterator_to_array($c);
+                    $s = iterator_to_array($d);
+                    $v = iterator_to_array($d, false);
+                    $e = iterator_to_array([]);
+                    $f = iterator_to_array([], false);',
+                'assertions' => [
+                    '$r===' => 'array<string, int>',
+                    '$t===' => 'array<string, int>',
+                    '$l===' => 'list<int>',
+                    '$u===' => 'array<array-key, int>',
+                    '$n===' => 'non-empty-list<int>',
+                    '$c2===' => 'list<int>',
+                    '$s===' => 'array{bar?: string, foo: int}',
+                    '$v===' => 'non-empty-list<int|string>',
+                    '$e===' => 'array<never, never>',
+                    '$f===' => 'array<never, never>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfArrayOrTraversable' => [
+                'code' => '<?php
+                    /** @var array<int, string>|ArrayIterator<string, float> */
+                    $a = $GLOBALS["a"];
+                    /** @var array<int, string>|iterable<string, float> */
+                    $b = $GLOBALS["b"];
+
+                    $r = iterator_to_array($a);
+                    $l = iterator_to_array($a, false);
+                    $s = iterator_to_array($b);',
+                'assertions' => [
+                    '$r===' => 'array<int|string, float|string>',
+                    '$l===' => 'list<float|string>',
+                    '$s===' => 'array<int|string, float|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
         ];
     }
 }

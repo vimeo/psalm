@@ -14,12 +14,15 @@ use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_merge;
 use function array_shift;
+use function array_values;
 use function assert;
 
 /**
@@ -60,15 +63,51 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
 
             $atomic_types = $first_arg_type->getAtomicTypes();
 
+            $second_arg_type = isset($call_args[1])
+                ? $statements_source->node_data->getType($call_args[1]->value)
+                : null;
+            $preserves_keys = !isset($call_args[1]) || ($second_arg_type && $second_arg_type->isTrue());
+
+            // Since PHP 8.2 arrays are accepted too
+            $only_arrays = true;
+            $only_non_empty_arrays = true;
+
             while ($call_arg_atomic_type = array_shift($atomic_types)) {
                 if ($call_arg_atomic_type instanceof TTemplateParam) {
                     $atomic_types = array_merge($atomic_types, $call_arg_atomic_type->as->getAtomicTypes());
                     continue;
                 }
 
+                if ($call_arg_atomic_type instanceof TArray) {
+                    [$array_key_type, $array_value_type] = $call_arg_atomic_type->type_params;
+                    $key_type = Type::combineUnionTypes($key_type, $array_key_type, $codebase);
+                    $value_type = Type::combineUnionTypes($value_type, $array_value_type, $codebase);
+                    $only_non_empty_arrays = $only_non_empty_arrays
+                        && $call_arg_atomic_type instanceof TNonEmptyArray;
+                    continue;
+                }
+
+                if ($call_arg_atomic_type instanceof TKeyedArray) {
+                    $key_type = Type::combineUnionTypes(
+                        $key_type,
+                        $call_arg_atomic_type->getGenericKeyType(),
+                        $codebase,
+                    );
+                    $value_type = Type::combineUnionTypes(
+                        $value_type,
+                        $call_arg_atomic_type->getGenericValueType(),
+                        $codebase,
+                    );
+                    $only_non_empty_arrays = $only_non_empty_arrays && $call_arg_atomic_type->isNonEmpty();
+                    continue;
+                }
+
+                $only_arrays = false;
+
                 if ($call_arg_atomic_type instanceof TIterable) {
-                    $key_type = $call_arg_atomic_type->type_params[0];
-                    $value_type = $call_arg_atomic_type->type_params[1];
+                    [$iterable_key_type, $iterable_value_type] = $call_arg_atomic_type->type_params;
+                    $key_type = Type::combineUnionTypes($key_type, $iterable_key_type, $codebase);
+                    $value_type = Type::combineUnionTypes($value_type, $iterable_value_type, $codebase);
                     continue;
                 }
 
@@ -94,19 +133,23 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
             }
 
             if ($value_type) {
-                $second_arg_type = isset($call_args[1])
-                    ? $statements_source->node_data->getType($call_args[1]->value)
-                    : null;
+                // An array is returned unchanged, so keep its shape, list-ness and templates
+                if ($only_arrays && $preserves_keys) {
+                    return new Union(
+                        array_values($first_arg_type->getAtomicTypes()),
+                        ['from_docblock' => $first_arg_type->from_docblock],
+                    );
+                }
 
                 if ($second_arg_type
                     && $second_arg_type->isFalse()
                 ) {
-                    return Type::getList($value_type);
+                    return $only_arrays && $only_non_empty_arrays && !$value_type->isNever()
+                        ? Type::getNonEmptyList($value_type)
+                        : Type::getList($value_type);
                 }
 
-                $key_type = $key_type
-                    && (!isset($call_args[1])
-                        || ($second_arg_type && $second_arg_type->isTrue()))
+                $key_type = $key_type && $preserves_keys
                     ? $key_type
                     : Type::getArrayKey();
 
