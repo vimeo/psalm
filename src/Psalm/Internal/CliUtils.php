@@ -1016,13 +1016,18 @@ final class CliUtils
         $report_options->use_color = self::useColor($options, true);
         $report_options->in_ci = $in_ci;
 
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        Preloader::preload($threads, $scan_threads);
+
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,
             $report_options,
             [],
-            Psalm::getThreads($options, $config, false),
-            Psalm::getThreads($options, $config, true),
+            $threads,
+            $scan_threads,
             self::getAlterProgress($options, $in_ci),
         );
 
