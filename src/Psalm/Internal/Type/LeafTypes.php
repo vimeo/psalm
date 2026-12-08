@@ -35,6 +35,7 @@ use Psalm\Type\Union;
 
 /**
  * @internal
+ * @psalm-immutable
  */
 final class LeafTypes
 {
