@@ -2607,6 +2607,11 @@ final class ArrayFetchAnalyzer
         if ($key_values) {
             $properties = $type->properties;
             $missing_key_in_isset = false;
+            $distinct_keys = [];
+            foreach ($key_values as $key_value) {
+                $distinct_keys[$key_value->value] = true;
+            }
+            $has_several_keys = count($distinct_keys) > 1;
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -2625,7 +2630,10 @@ final class ArrayFetchAnalyzer
                 ) {
                     $has_valid_offset = true;
 
-                    if ($replacement_type) {
+                    if ($replacement_type && $has_several_keys && !isset($properties[$key_value->value])) {
+                        // another of the keys may be the one written
+                        $properties[$key_value->value] = new Union([new TNever]);
+                    } elseif ($replacement_type) {
                         $properties[$key_value->value] = Type::combineUnionTypes(
                             $properties[$key_value->value] ?? null,
                             $replacement_type,
