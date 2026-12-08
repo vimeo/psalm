@@ -261,43 +261,7 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof UnresolvedTernary) {
-            $cond = self::resolve(
-                $classlikes,
-                $c->cond,
-                $statements_analyzer,
-                $visited_constant_ids,
-            );
-
-            // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
-            if ($cond instanceof TTrue
-                || $cond instanceof TFalse
-                || $cond instanceof TNull
-                || $cond instanceof TLiteralFloat
-                || $cond instanceof TLiteralInt
-                || $cond instanceof TLiteralString
-            ) {
-                if ($cond instanceof TTrue || (!$cond instanceof TFalse && !$cond instanceof TNull && $cond->value)) {
-                    return $c->if ? self::resolve(
-                        $classlikes,
-                        $c->if,
-                        $statements_analyzer,
-                        $visited_constant_ids,
-                    ) : $cond;
-                }
-
-                return self::resolve(
-                    $classlikes,
-                    $c->else,
-                    $statements_analyzer,
-                    $visited_constant_ids,
-                );
-            }
-
-            // the branch taken is unknown: resolve both to report cycles in either
-            if ($c->if) {
-                self::resolve($classlikes, $c->if, $statements_analyzer, $visited_constant_ids);
-            }
-            self::resolve($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
+            return self::resolveTernary($classlikes, $c, $statements_analyzer, $visited_constant_ids);
         }
 
         if ($c instanceof ArrayValue) {
@@ -461,6 +425,40 @@ final class ConstantTypeResolver
                 }
             }
         }
+
+        return new TMixed;
+    }
+
+    private static function resolveTernary(
+        ClassLikes $classlikes,
+        UnresolvedTernary $c,
+        ?StatementsAnalyzer $statements_analyzer,
+        array $visited_constant_ids,
+    ): Atomic {
+        $cond = self::resolve($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
+
+        // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
+        if ($cond instanceof TTrue
+            || $cond instanceof TFalse
+            || $cond instanceof TNull
+            || $cond instanceof TLiteralFloat
+            || $cond instanceof TLiteralInt
+            || $cond instanceof TLiteralString
+        ) {
+            if ($cond instanceof TTrue || (!$cond instanceof TFalse && !$cond instanceof TNull && $cond->value)) {
+                return $c->if
+                    ? self::resolve($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
+                    : $cond;
+            }
+
+            return self::resolve($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
+        }
+
+        // the branch taken is unknown: resolve both to report cycles in either
+        if ($c->if) {
+            self::resolve($classlikes, $c->if, $statements_analyzer, $visited_constant_ids);
+        }
+        self::resolve($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
         return new TMixed;
     }
