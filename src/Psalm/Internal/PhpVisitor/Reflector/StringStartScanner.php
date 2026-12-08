@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
-use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\ClassConstFetch;
@@ -25,7 +25,10 @@ use PhpParser\Node\Param;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\Node\Stmt\Trait_;
@@ -121,7 +124,7 @@ final class StringStartScanner
 
         foreach ($class->getMethods() as $method) {
             $body = $nodes->getBody($method);
-            $return_start = self::getReturnStart($aliases, $self, $method->stmts ?? [], $body);
+            $return_start = self::getReturnStart($aliases, $self, $method, $body);
             if ($return_start !== null) {
                 $encoded['m:' . $method->name->toLowerString()] = $return_start;
             }
@@ -201,7 +204,7 @@ final class StringStartScanner
         $return_start = self::getReturnStart(
             $aliases,
             '',
-            $function->stmts,
+            $function,
             StringStartVisitor::collect($function->stmts, [$function])->getBody($function),
         );
 
@@ -218,7 +221,7 @@ final class StringStartScanner
     public static function getMethodStart(Codebase $codebase, string $class, string $method): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['m:' . strtolower($method)] ?? null;
+        $encoded = $storage->string_starts['m:' . strtolower($method)] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -257,7 +260,7 @@ final class StringStartScanner
         }
 
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
+        $encoded = $storage->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
 
         return $storage === null || $encoded === null
             ? null
@@ -270,7 +273,7 @@ final class StringStartScanner
     public static function getPropertyStart(Codebase $codebase, string $class, string $property): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['p:' . $property] ?? null;
+        $encoded = $storage->string_starts['p:' . $property] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -387,16 +390,14 @@ final class StringStartScanner
      * The starts of what a function-like ending in a return returns, separated by START_SEPARATOR: those of all its
      * returns (`return "lock_$id";`), or the items of the list it returns from a variable that it only sets to literal
      * lists and assigns items of (`$keys[] = "lock_$id"; ... return $keys;`), null if neither
-     *
-     * @param array<array-key, Node\Stmt> $stmts
      */
     private static function getReturnStart(
         Aliases $aliases,
         string $self,
-        array $stmts,
+        ClassMethod|Function_ $function_like,
         StringStartBody $body,
     ): ?string {
-        $stmts = array_values($stmts);
+        $stmts = array_values($function_like->stmts ?? []);
         $return = $stmts === [] ? null : $stmts[count($stmts) - 1];
         if (!$return instanceof Return_ || $return->expr === null) {
             return null;
@@ -450,6 +451,16 @@ final class StringStartScanner
             }
         }
 
+        // a parameter holds the items the caller gives it, unless the function first sets it to a literal list
+        foreach ($function_like->params as $param) {
+            if ($param->var instanceof Variable
+                && $param->var->name === $name
+                && !self::isFirstSetToAList($stmts, $body, $name)
+            ) {
+                return null;
+            }
+        }
+
         // the variable used in any other way may get anything
         foreach ($body->variables as $variable) {
             if ($variable->name === $name && !isset($known[spl_object_id($variable)])) {
@@ -458,6 +469,35 @@ final class StringStartScanner
         }
 
         return $starts === [] ? null : implode(self::START_SEPARATOR, $starts);
+    }
+
+    /**
+     * Whether the first use of the variable is a statement setting it to a literal list
+     *
+     * @param list<Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function isFirstSetToAList(array $stmts, StringStartBody $body, string $name): bool
+    {
+        foreach ($body->variables as $variable) {
+            if ($variable->name !== $name) {
+                continue;
+            }
+
+            foreach ($stmts as $stmt) {
+                if ($stmt instanceof Expression
+                    && $stmt->expr instanceof Assign
+                    && $stmt->expr->var === $variable
+                    && $stmt->expr->expr instanceof Array_
+                ) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
     }
 
     /**
@@ -621,7 +661,7 @@ final class StringStartScanner
             }
         }
 
-        foreach ($class->getMethod('__construct')?->params ?? [] as $param) {
+        foreach ($class->getMethod('__construct')->params ?? [] as $param) {
             if (($param->isPrivate() || $param->isReadonly())
                 && $param->var instanceof Variable
                 && is_string($param->var->name)

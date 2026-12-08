@@ -64,6 +64,7 @@ use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
@@ -98,6 +99,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_intersect;
 use function array_key_first;
 use function array_keys;
 use function array_merge;
@@ -127,6 +129,7 @@ use function str_starts_with;
 use function strlen;
 use function strpbrk;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -220,6 +223,7 @@ class Reconciler
         // make sure array keys come after base keys
         ksort($new_types);
         $new_types = self::moveOffsetsAfterTheirIndexVars($new_types);
+        $new_types = self::moveNestedAssertionsLast($new_types);
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -357,6 +361,22 @@ class Reconciler
                 }
             }
 
+            // a property no fetch put in scope was derived from its receiver, which isset() has just narrowed to not
+            // null (`isset($a?->b)` sets `$a`): the property is null where the receiver was
+            if ($has_isset
+                && !$did_type_exist
+                && $result_type
+                && !$result_type->isNullable()
+                && !$result_type->hasMixed()
+                && ($receiver_end = strrpos($key, '->')) !== false
+                && strpbrk(substr($key, $receiver_end), '[]') === false
+                && ($receiver_type_before = $types_before_reconciling[substr($key, 0, $receiver_end)] ?? null) !== null
+                && ($receiver_type_before->isNullable() || $receiver_type_before->hasMixed())
+                && self::isOnlyNarrowedToNotNull($new_types[substr($key, 0, $receiver_end)] ?? [])
+            ) {
+                $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
+            }
+
             $before_adjustment = $result_type;
 
             // a magic property that is not set is still read through __get() (one that can return null is taken to)
@@ -367,6 +387,14 @@ class Reconciler
                 && self::isReadThroughMagicGetter($codebase, $key, $existing_types);
 
             $failed_reconciliation = self::RECONCILIATION_OK;
+
+            // on the first pass of a loop, `isset()` of a variable or of its offset that nothing has set yet finds
+            // what a later iteration assigns (`is_array($a[$k] ?? null)`): the next pass knows its type, and the
+            // asserted type would widen it. What was already in scope, a property included, stays unknown.
+            $keeps_loop_placeholder = $inside_loop
+                && !$did_type_exist
+                && str_starts_with($key, '$')
+                && !array_intersect(self::breakUpPathIntoParts($key), ['->', '::$']);
 
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
@@ -401,6 +429,26 @@ class Reconciler
                             $data = self::negateNestedAssertions($data);
                         }
 
+                        if ($code_location) {
+                            // they are checked against the types before the condition, which the other assertions,
+                            // reconciled first, may have narrowed from a later operand
+                            $ignored_changed_var_ids = $changed_var_ids;
+
+                            self::reconcileKeyedTypes(
+                                $data,
+                                $data,
+                                $types_before_reconciling,
+                                $existing_references,
+                                $ignored_changed_var_ids,
+                                $referenced_var_ids,
+                                $statements_analyzer,
+                                $template_type_map,
+                                $inside_loop,
+                                $code_location,
+                                $negated,
+                            );
+                        }
+
                         [$nested_types, $_] = self::reconcileKeyedTypes(
                             $data,
                             $data,
@@ -411,7 +459,7 @@ class Reconciler
                             $statements_analyzer,
                             $template_type_map,
                             $inside_loop,
-                            $code_location,
+                            null,
                             $negated,
                         );
 
@@ -480,9 +528,16 @@ class Reconciler
                         IssueBuffer::startRecording();
                     }
 
-                    $result_type_candidate = $not_set_reads_through_magic_getter
-                        && $result_type
-                        && $new_type_part_part instanceof IsNotIsset
+                    $result_type_candidate = ($not_set_reads_through_magic_getter
+                            && $result_type
+                            && $new_type_part_part instanceof IsNotIsset)
+                        || ($keeps_loop_placeholder
+                            && $result_type
+                            && !$new_type_part_part->isNegation()
+                            && $new_type_part_part->getAtomicType() !== null
+                            && $result_type->isSingleAtomic()
+                            && ($placeholder = $result_type->getSingleAtomic()) instanceof TMixed
+                            && $placeholder->from_loop_isset)
                         ? $result_type
                         : AssertionReconciler::reconcile(
                             $new_type_part_part,
@@ -1343,6 +1398,50 @@ class Reconciler
     }
 
     /**
+     * The nested assertions of a variable assigned in the condition (`($p = $t['k']) && ...`) narrow other variables,
+     * so they come last: a direct assertion on those variables is checked against their type before the condition. An
+     * offset whose index is such a variable still comes after it.
+     *
+     * @param array<string, array<array<int, Assertion>>> $new_types
+     * @return array<string, array<array<int, Assertion>>>
+     * @psalm-pure
+     */
+    private static function moveNestedAssertionsLast(array $new_types): array
+    {
+        $nested = [];
+
+        foreach ($new_types as $key => $type) {
+            foreach ($type as $orred_parts) {
+                foreach ($orred_parts as $part) {
+                    if ($part instanceof NestedAssertions || $part instanceof NotNestedAssertions) {
+                        $nested[$key] = $type;
+                        unset($new_types[$key]);
+                        continue 3;
+                    }
+                }
+            }
+        }
+
+        $offsets = [];
+
+        foreach ($new_types as $key => $type) {
+            if (!str_contains($key, '[$')) {
+                continue;
+            }
+
+            foreach ($nested as $index_var => $_) {
+                if (str_contains($key, '[' . $index_var . ']')) {
+                    $offsets[$key] = $type;
+                    unset($new_types[$key]);
+                    break;
+                }
+            }
+        }
+
+        return $new_types + $nested + $offsets;
+    }
+
+    /**
      * Whether what is known about $var_id may be stale after $narrowed_var_id has been narrowed. It is not when
      * $narrowed_var_id is only an index of $var_id into an array whose value type is the same for every key and whose
      * keys include the narrowed index.
@@ -1864,6 +1963,30 @@ class Reconciler
     }
 
     /**
+     * @param array<array<Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isOnlyNarrowedToNotNull(array $assertions): bool
+    {
+        if ($assertions === []) {
+            return false;
+        }
+
+        foreach ($assertions as $alternatives) {
+            $assertion = reset($alternatives);
+
+            if (count($alternatives) !== 1
+                || !($assertion instanceof IsIsset
+                    || $assertion instanceof IsEqualIsset
+                    || ($assertion instanceof IsNotType && $assertion->type instanceof TNull))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+    /**
      * Gets the type for a given (non-existent key) based on the passed keys
      *
      * @param array<string, Union>  $existing_keys
@@ -2129,11 +2252,12 @@ class Reconciler
                                 return null;
                             }
 
-                            $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
+                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(true);
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
+                            $reads_fallback = false;
 
                             foreach ($lookup_keys as $lookup_key) {
                                 $key_parts_key = $lookup_key;
@@ -2150,12 +2274,10 @@ class Reconciler
                                 } elseif ($existing_key_type_part->fallback_params === null) {
                                     // a sealed shape has nothing under a key it doesn't list
                                     continue;
-                                } elseif (count($lookup_keys) === 1) {
-                                    $value_type = $existing_key_type_part->fallback_params[1]->setDifferent(true);
                                 } else {
-                                    // one of several keys the shape may not have is any of its values
-                                    $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
-                                    break;
+                                    // a key the shape doesn't list holds what its unlisted keys hold
+                                    $value_type = $existing_key_type_part->fallback_params[1];
+                                    $reads_fallback = true;
                                 }
 
                                 $new_base_type_candidate = Type::combineUnionTypes(
@@ -2165,12 +2287,21 @@ class Reconciler
                                 );
                             }
 
+                            if ($reads_fallback && $new_base_type_candidate !== null) {
+                                $new_base_type_candidate = $new_base_type_candidate->setProperties([
+                                    'different' => true,
+                                    // the shape may have none of the keys
+                                    'possibly_undefined' => $new_base_type_candidate->possibly_undefined
+                                        || count($lookup_keys) > 1,
+                                ]);
+                            }
+
                             if ($new_base_type_candidate === null) {
                                 if (count($lookup_keys) === 1) {
                                     return null;
                                 }
 
-                                // none of the keys is listed: what the shape holds, as for a key of no known value
+                                // none of the keys is in this sealed shape: what it holds, as for an unknown key
                                 $new_base_type_candidate = $existing_key_type_part->getGenericValueType(true);
                             }
                         }
@@ -3931,7 +4062,7 @@ class Reconciler
      */
     private static function getTaintsRemovedByPatterns(array $new_type_parts, ?Union $existing_type): int
     {
-        $existing_node_ids = array_keys($existing_type?->parent_nodes ?? []);
+        $existing_node_ids = array_keys($existing_type->parent_nodes ?? []);
         sort($existing_node_ids);
 
         $removed_taints = 0;

@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -147,7 +148,8 @@ final class Populator
         }
 
         // the overridden methods are populated now, whatever the order the classes were populated in
-        $signature_inheritor = new MethodSignatureInheritor(ProjectAnalyzer::getInstance()->getCodebase());
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $signature_inheritor = new MethodSignatureInheritor($codebase);
 
         foreach ($this->populated_storages as $class_storage) {
             $signature_inheritor->inherit($class_storage);
@@ -169,28 +171,32 @@ final class Populator
 
         Perf\Collector::step('populate.dependents');
 
-        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-            $dependents = $class_storage->dependent_classlikes;
-            $level = $dependents;
+        // only the taint analysis reads the descendants of a class from dependent_classlikes, which otherwise
+        // lists the classes extending or implementing it directly
+        if ($codebase->mayRunTaintAnalysis()) {
+            foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+                $dependents = $class_storage->dependent_classlikes;
+                $level = $dependents;
 
-            while ($level !== []) {
-                $next_level = [];
+                while ($level !== []) {
+                    $next_level = [];
 
-                foreach ($level as $dependent_classlike_lc => $_) {
-                    try {
-                        $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
-                    } catch (InvalidArgumentException) {
-                        continue;
+                    foreach ($level as $dependent_classlike_lc => $_) {
+                        try {
+                            $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
+                        } catch (InvalidArgumentException) {
+                            continue;
+                        }
+
+                        $next_level += $dependee_storage->dependent_classlikes;
                     }
 
-                    $next_level += $dependee_storage->dependent_classlikes;
+                    $level = array_diff_key($next_level, $dependents);
+                    $dependents += $level;
                 }
 
-                $level = array_diff_key($next_level, $dependents);
-                $dependents += $level;
+                $class_storage->dependent_classlikes = $dependents;
             }
-
-            $class_storage->dependent_classlikes = $dependents;
         }
 
         $this->progress->debug('FileStorage is populated' . "\n");
@@ -301,7 +307,7 @@ final class Populator
 
         foreach ($storage->purity_from_templates as $template_name) {
             $bounds = $storage->template_types[$template_name]
-                ?? $class_storage?->template_types[$template_name]
+                ?? $class_storage->template_types[$template_name]
                 ?? [];
 
             foreach ($bounds as $defining_class => $bound) {
@@ -2130,6 +2136,24 @@ final class Populator
     }
 
     /**
+     * A native method a later PHP version introduces is no method of the parent in the analysed version, so a method
+     * of the same name doesn't override it
+     */
+    private static function isNativeMethodOfLaterVersion(
+        ClassLikeStorage $declaring_class_storage,
+        MethodIdentifier $method_id,
+    ): bool {
+        if ($declaring_class_storage->user_defined) {
+            return false;
+        }
+
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId($codebase, $method_id);
+
+        return $since_php_version_id !== null && $since_php_version_id > $codebase->analysis_php_version_id;
+    }
+
+    /**
      * Whether the constant the class holds under $constant_name is the one of a trait it uses before $trait_storage
      * (also when it was taken in an earlier run, which a later trait can't have left there for an earlier one)
      *
@@ -2290,8 +2314,10 @@ final class Populator
                     $declaring_visibility = $parent_storage->trait_visibility_map[$method_name_lc]
                         ?? $declaring_method_storage?->visibility;
 
-                    if ($declaring_method_storage === null
-                        || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                    if (($declaring_method_storage === null
+                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                        && !(isset($storage->methods[$method_name_lc])
+                            && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
                         $storage->overridden_method_ids[$method_name_lc][$declaring_method_id->fq_class_name]
                             = $declaring_method_id;
@@ -2442,7 +2468,7 @@ final class Populator
                 }
             }
 
-            $documenting_class = $parent_storage?->declaring_property_ids[$property_name] ?? null;
+            $documenting_class = $parent_storage->declaring_property_ids[$property_name] ?? null;
 
             if ($parent_storage === null
                 || $documenting_class === null
