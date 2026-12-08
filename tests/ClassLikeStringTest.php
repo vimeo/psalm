@@ -376,6 +376,22 @@ final class ClassLikeStringTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'isSubclassOfAnObjectOrAStringIsNotRedundant' => [
+                'code' => '<?php
+                    abstract class Base {}
+
+                    /** @param Base|string $c */
+                    function f($c): void {
+                        if (is_subclass_of($c, Base::class)) {
+                            /** @psalm-check-type-exact $c = Base|class-string<Base> */;
+                        } else {
+                            /** @psalm-check-type-exact $c = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'isAWithStringsNarrowsANullableUnionOfObjectsAndClassStrings' => [
                 'code' => '<?php
                     interface X {}
