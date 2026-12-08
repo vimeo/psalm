@@ -2881,6 +2881,77 @@ final class ForeachTest extends TestCase
                         echo $item->prop;
                     }',
             ],
+            'traversableExtendedWithATemplateInsideAnotherTypeGetsTheTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends Traversable<int, T|null>
+                     */
+                    interface Stream extends Traversable {}
+
+                    /**
+                     * @template T
+                     * @extends Traversable<int, list<T>>
+                     */
+                    interface Batches extends Traversable {}
+
+                    /**
+                     * @template U
+                     * @extends Stream<list<U>>
+                     */
+                    interface Chained extends Stream {}
+
+                    /**
+                     * @template T
+                     * @extends ArrayAccess<int, T|null>
+                     */
+                    interface Row extends ArrayAccess {}
+
+                    /** @param Stream<int> $x */
+                    function sum(Stream $x): int {
+                        $total = 0;
+                        foreach ($x as $v) {
+                            if ($v !== null) {
+                                $total += $v;
+                            }
+                        }
+                        return $total;
+                    }
+
+                    /** @return Stream<string> */
+                    function strings(): Stream {
+                        throw new Exception();
+                    }
+
+                    /** @return Batches<string> */
+                    function batches(): Batches {
+                        throw new Exception();
+                    }
+
+                    /** @return Chained<string> */
+                    function chained(): Chained {
+                        throw new Exception();
+                    }
+
+                    /** @return Row<string> */
+                    function row(): Row {
+                        throw new Exception();
+                    }
+
+                    $string = null;
+                    foreach (strings() as $string) {}
+                    $batch = [];
+                    foreach (batches() as $batch) {}
+                    $chained = null;
+                    foreach (chained() as $chained) {}
+                    [$cell] = row();',
+                'assertions' => [
+                    '$string===' => 'null|string',
+                    '$batch===' => 'list<string>',
+                    '$chained===' => 'list<string>|null',
+                    '$cell===' => 'null|string',
+                ],
+            ],
             'foreachIntersectionTraversable' => [
                 'code' => '<?php
                     /** @var Countable&Traversable<int> */

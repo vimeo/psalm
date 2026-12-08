@@ -76,6 +76,35 @@ final class GetObjectVarsTest extends TestCase
             'assertions' => ['$ret' => 'array{prop: string}'],
         ];
 
+        yield 'untypedPropertiesAreMixed' => [
+            'code' => '<?php
+                final class Point {
+                    public $x = 0;
+                    public $y = 0;
+                    public string $label = "";
+                }
+
+                final class Legacy {
+                    public $id = 1;
+                    public $name = "x";
+                }
+
+                class Open {
+                    public $id = 1;
+                    public string $name = "x";
+                }
+
+                $point = get_object_vars(new Point);
+                $legacy = get_object_vars(new Legacy);
+                $open = get_object_vars(new Open);',
+            'assertions' => [
+                '$point===' => 'array{label: string, x: mixed, y: mixed}',
+                '$legacy===' => 'array{id: mixed, name: mixed}',
+                '$open===' => 'array{id: mixed, name: string, ...<string, mixed>}',
+            ],
+            'ignored_issues' => ['MissingPropertyType'],
+        ];
+
         yield 'omitsPrivateAndProtectedPropertiesWhenCalledOutsideOfClassScope' => [
             'code' => '<?php
                 final class C {
