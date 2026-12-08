@@ -1948,6 +1948,10 @@ final class TypeParseTest extends TestCase
             'callable[impure](int &$_, string):void',
         ];
         yield 'by-reference variadic without a name' => ['callable(int&...): void', 'callable[impure](int &...$_):void'];
+        yield 'by-reference variadic with a space before the name' => [
+            'callable(int &... $a, int&... $b): void',
+            'callable[impure](int &...$_, int &...$_):void',
+        ];
         yield 'optional by-reference without a name' => ['callable(int&=): void', 'callable[impure](int &$_=):void'];
         yield 'optional by-reference with the name after the marker' => [
             'callable(int&= $a): void',
