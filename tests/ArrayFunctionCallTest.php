@@ -3961,6 +3961,50 @@ final class ArrayFunctionCallTest extends TestCase
                     '$l===' => "list{'a', 'b'}",
                 ],
             ],
+            'arrayColumnOfShapeRowsWithAnOptionalValueColumn' => [
+                'code' => '<?php
+                    /** @var array{array{v: "a"}, array{v?: "b"}} $last */
+                    $last = [];
+                    $a = array_column($last, "v");
+
+                    /** @var array{array{v?: "a"}, array{v: "b"}} $first */
+                    $first = [];
+                    $b = array_column($first, "v");
+
+                    /** @var array{array{v?: "a"}} $only */
+                    $only = [];
+                    $c = array_column($only, "v");
+
+                    /** @var array{array{k: "x", v?: "a"}, array{k: "y", v: "b"}} $keyed */
+                    $keyed = [];
+                    $d = array_column($keyed, "v", "k");
+
+                    /** @var array{array{k: 0, v?: "a"}, array{k: 1, v: "b"}} $int_keyed */
+                    $int_keyed = [];
+                    $e = array_column($int_keyed, "v", "k");
+
+                    /** @var array{array{k: "x", v: "a"}, array{k: "x", v?: "b"}} $same_key */
+                    $same_key = [];
+                    $f = array_column($same_key, "v", "k");
+
+                    /** @var array{0: array{v: "a"}, 1?: array{v: "b"}, 2: array{v: "c"}} $optional_row */
+                    $optional_row = [];
+                    $g = array_column($optional_row, "v");
+
+                    /** @var array{array{k: 0, v?: "a"}, array{k: 1, v?: "b"}} $int_keyed_both_optional */
+                    $int_keyed_both_optional = [];
+                    $h = array_column($int_keyed_both_optional, "v", "k");',
+                'assertions' => [
+                    '$a===' => "list{0: 'a', 1?: 'b'}",
+                    '$b===' => "list<'a'|'b'>",
+                    '$c===' => "list{0?: 'a'}",
+                    '$d===' => "array{x?: 'a', y: 'b'}",
+                    '$e===' => "array{0?: 'a', 1: 'b'}",
+                    '$f===' => "array{x: 'a'|'b'}",
+                    '$g===' => "non-empty-list<'a'|'b'|'c'>",
+                    '$h===' => "array{0?: 'a', 1?: 'b'}",
+                ],
+            ],
             'splatArrayIntersect' => [
                 'code' => '<?php
                     $foo = [
