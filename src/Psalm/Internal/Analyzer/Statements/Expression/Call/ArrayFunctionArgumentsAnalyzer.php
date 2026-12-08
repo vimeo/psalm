@@ -490,6 +490,19 @@ final class ArrayFunctionArgumentsAnalyzer
 
                             $arg_value_type->addType($arg_value_atomic_type);
                         }
+
+                        // the values unpacked are added with int keys: an internal function takes no unknown named
+                        // argument, so the keys of the unpacked array are never kept
+                        if ($arg_value_atomic_type instanceof TArray
+                            && !$arg_value_atomic_type->type_params[0]->isInt()
+                        ) {
+                            $arg_value_type->addType(
+                                $arg_value_atomic_type->setTypeParams([
+                                    $new_offset_type,
+                                    $arg_value_atomic_type->type_params[1],
+                                ]),
+                            );
+                        }
                     }
                     $arg_value_type = $arg_value_type->freeze();
 
@@ -1057,11 +1070,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         continue;
                     }
 
-                    $function_storage = $codebase->functions->getStorage(
-                        $statements_analyzer,
-                        $function_id,
-                    );
-
                     if (InternalCallMapHandler::inCallMap($function_id)) {
                         $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
@@ -1095,6 +1103,11 @@ final class ArrayFunctionArgumentsAnalyzer
                             $closure_types[] = $callmap_callables[0];
                         }
                     } else {
+                        $function_storage = $codebase->functions->getStorage(
+                            $statements_analyzer,
+                            $function_id,
+                        );
+
                         $closure_types[] = new TClosure(
                             $function_storage->params,
                             $function_storage->return_type ?: Type::getMixed(),

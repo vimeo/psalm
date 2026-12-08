@@ -83,28 +83,31 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                     continue;
                 }
 
-                if ($call_arg_atomic_type instanceof TArray) {
-                    [$array_key_type, $array_value_type] = $call_arg_atomic_type->type_params;
-                    $key_type = Type::combineUnionTypes($key_type, $array_key_type, $codebase);
-                    $value_type = Type::combineUnionTypes($value_type, $array_value_type, $codebase);
-                    $only_non_empty_arrays = $only_non_empty_arrays
-                        && $call_arg_atomic_type instanceof TNonEmptyArray;
-                    continue;
-                }
+                // an array is taken as it is since PHP 8.2, and throws before
+                if ($codebase->analysis_php_version_id >= 8_02_00) {
+                    if ($call_arg_atomic_type instanceof TArray) {
+                        [$array_key_type, $array_value_type] = $call_arg_atomic_type->type_params;
+                        $key_type = Type::combineUnionTypes($key_type, $array_key_type, $codebase);
+                        $value_type = Type::combineUnionTypes($value_type, $array_value_type, $codebase);
+                        $only_non_empty_arrays = $only_non_empty_arrays
+                            && $call_arg_atomic_type instanceof TNonEmptyArray;
+                        continue;
+                    }
 
-                if ($call_arg_atomic_type instanceof TKeyedArray) {
-                    $key_type = Type::combineUnionTypes(
-                        $key_type,
-                        $call_arg_atomic_type->getGenericKeyType(),
-                        $codebase,
-                    );
-                    $value_type = Type::combineUnionTypes(
-                        $value_type,
-                        $call_arg_atomic_type->getGenericValueType(),
-                        $codebase,
-                    );
-                    $only_non_empty_arrays = $only_non_empty_arrays && $call_arg_atomic_type->isNonEmpty();
-                    continue;
+                    if ($call_arg_atomic_type instanceof TKeyedArray) {
+                        $key_type = Type::combineUnionTypes(
+                            $key_type,
+                            $call_arg_atomic_type->getGenericKeyType(),
+                            $codebase,
+                        );
+                        $value_type = Type::combineUnionTypes(
+                            $value_type,
+                            $call_arg_atomic_type->getGenericValueType(),
+                            $codebase,
+                        );
+                        $only_non_empty_arrays = $only_non_empty_arrays && $call_arg_atomic_type->isNonEmpty();
+                        continue;
+                    }
                 }
 
                 $only_arrays = false;
@@ -124,24 +127,22 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                     )
                 ) {
                     $has_valid_iterator = true;
-                    $iterable_key_type = null;
-                    $iterable_value_type = null;
+                    // resolved on its own: handleIterable() only falls back to the Traversable type parameters when
+                    // nothing was collected yet
+                    $part_key_type = null;
+                    $part_value_type = null;
                     ForeachAnalyzer::handleIterable(
                         $statements_source,
                         $call_arg_atomic_type,
                         $call_args[0]->value,
                         $codebase,
                         $context,
-                        $iterable_key_type,
-                        $iterable_value_type,
+                        $part_key_type,
+                        $part_value_type,
                         $has_valid_iterator,
                     );
-                    if ($iterable_key_type !== null) {
-                        $key_type = Type::combineUnionTypes($key_type, $iterable_key_type, $codebase);
-                    }
-                    if ($iterable_value_type !== null) {
-                        $value_type = Type::combineUnionTypes($value_type, $iterable_value_type, $codebase);
-                    }
+                    $key_type = Type::combineUnionTypes($key_type, $part_key_type ?? Type::getMixed(), $codebase);
+                    $value_type = Type::combineUnionTypes($value_type, $part_value_type ?? Type::getMixed(), $codebase);
                 }
             }
 
@@ -152,6 +153,11 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                         array_values($first_arg_type->getAtomicTypes()),
                         ['from_docblock' => $first_arg_type->from_docblock],
                     );
+                }
+
+                // a docblock `mixed` from an untyped iterator doesn't absorb the values it is combined with
+                if ($value_type->hasMixed()) {
+                    $value_type = Type::getMixed();
                 }
 
                 if ($second_arg_type

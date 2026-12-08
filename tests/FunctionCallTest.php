@@ -53,6 +53,37 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayIsListOfAPossiblyEmptyArrayOfStringKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @return list<T>
+                     */
+                    function g(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+                        return [];
+                    }
+
+                    /** @param array{a?: int, ...<string, int>} $a */
+                    function shape(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'strtolowerAndStrtoupperOfLiterals' => [
                 'code' => '<?php
                     $lower = strtolower("Hello");
@@ -2683,6 +2714,62 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'list<string>',
                 ],
             ],
+            'iteratorToArrayOfAnArrayOrAnIteratorTakesTheArrayToo' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     * @param array{x: int}|ArrayIterator<int, string> $shape_or_iterator
+                     * @param list<int> $list
+                     * @param array<string, int>|iterable<int, string> $map_or_iterable
+                     */
+                    function f($map_or_generator, $shape_or_iterator, $list, $map_or_iterable): void {
+                        $from_a_map_or_a_generator = iterator_to_array($map_or_generator);
+                        $renumbered = iterator_to_array($map_or_generator, false);
+                        $from_a_shape_or_an_iterator = iterator_to_array($shape_or_iterator);
+                        $from_a_list = iterator_to_array($list);
+                        $from_a_map_or_an_iterable = iterator_to_array($map_or_iterable);
+                        /** @psalm-check-type-exact $from_a_map_or_a_generator = array<string, int|string> */
+                        /** @psalm-check-type-exact $renumbered = list<int|string> */
+                        /** @psalm-check-type-exact $from_a_shape_or_an_iterator = array<"x"|int, int|string> */
+                        /** @psalm-check-type-exact $from_a_list = list<int> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterable = array<int|string, int|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorKeepsWhatTheIteratorGives' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Iterator<string, string> $map_or_iterator
+                     * @param array<string, int>|Iterator $map_or_untyped_iterator
+                     * @param Iterator<int, string>|IteratorAggregate<string, float> $two_iterators
+                     */
+                    function f($map_or_iterator, $map_or_untyped_iterator, $two_iterators): void {
+                        $from_a_map_or_an_iterator = iterator_to_array($map_or_iterator);
+                        $from_a_map_or_an_untyped_iterator = iterator_to_array($map_or_untyped_iterator);
+                        $from_two_iterators = iterator_to_array($two_iterators);
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterator = array<string, int|string> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_untyped_iterator = array<array-key, mixed> */
+                        /** @psalm-check-type-exact $from_two_iterators = array<int|string, float|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorBeforePhp82TakesOnlyTheIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     */
+                    function f($map_or_generator): void {
+                        $from_the_generator = iterator_to_array($map_or_generator);
+                        /** @psalm-check-type-exact $from_the_generator = array<string, string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.1',
+            ],
             'strtrWithPossiblyFalseFirstArg' => [
                 'code' => '<?php
                     /**
@@ -5140,6 +5227,42 @@ final class FunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'builtinCalledWithVariablesInTheConditionOfAnEarlyReturnIsCheckedOnceByAnAssert' => [
+                'code' => '<?php
+                    function identical(string $text): void {
+                        if (stristr($text, "<x") === false) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function negated(string $text): void {
+                        if (!(stristr($text, "<x") !== false)) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function rememberedAfterAnOr(string $text, bool $skip): string {
+                        if (stristr($text, "<x") === false || $skip) {
+                            return "";
+                        }
+
+                        return stristr($text, "<x");
+                    }',
+            ],
+            'typeCheckOfARememberedCallReturningAnIntThatMayOverflowIsNotRedundant' => [
+                'code' => '<?php
+                    function isInt(int $i): void {
+                        if (is_int(pow($i, 2))) {}
+                    }
+
+                    function isFloat(int $i): void {
+                        if (is_float(pow($i, 2))) {}
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -5820,6 +5943,22 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $a
+                     */
+                    function f($a): int {
+                        foreach (iterator_to_array($a) as $v) {
+                            return strlen($v);
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'filterVarPossiblyUndefinedOptionsKeyOfWrongType' => [
                 'code' => '<?php
                     /** @param array{options?: string} $options */
@@ -6340,6 +6479,44 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'PossiblyFalseArgument',
             ],
+            'typeCheckOfARememberedBuiltinCallWithAVariableIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (is_float(round(3.5))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfACallRememberedBeforeTheConditionIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        echo round($f);
+
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'isFloatOfARememberedCallThatIsNotAnIntIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): float {
+                        if (is_int(pow($i, 2))) {
+                            return 0.0;
+                        }
+
+                        if (is_float(pow($i, 2))) {
+                            return pow($i, 2);
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {
@@ -6348,6 +6525,17 @@ final class FunctionCallTest extends TestCase
                         }
 
                         $haystack = strrev($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheConditionOfAnEarlyReturn' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle)) || ($haystack = strrev($haystack)) === "") {
+                            return 0;
+                        }
 
                         return strpos($haystack, $needle) - 1;
                     }',

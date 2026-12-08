@@ -1205,6 +1205,7 @@ final class PreloaderList {
         \Psalm\Internal\Type\IntBoundReconciler::class,
         \Psalm\Internal\Type\IntMask::class,
         \Psalm\Internal\Type\IterationPurity::class,
+        \Psalm\Internal\Type\LeafTypes::class,
         \Psalm\Internal\Type\LegacyEmptyArrayFinder::class,
         \Psalm\Internal\Type\LiteralCast::class,
         \Psalm\Internal\Type\NegatedAssertionReconciler::class,

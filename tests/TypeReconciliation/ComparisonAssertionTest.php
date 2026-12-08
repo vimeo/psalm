@@ -861,6 +861,58 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeOfANonFinalClassIsTheExactClass' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    function f(A $x): void {
+                        if (get_debug_type($x) === A::class) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function g(A|int $x): void {
+                        if (get_debug_type($x) !== A::class) {
+                            /** @psalm-check-type-exact $x = A|int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getClassComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class scalar {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|scalar $y): void {
+                        if (is_object($y) && get_class($y) === scalar::class) {
+                            $y->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class numeric {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|numeric $x): void {
+                        if (get_debug_type($x) === "numeric") {
+                            $x->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getDebugTypeComparedWithSelfParentStaticClass' => [
                 'code' => '<?php
                     class Base {}
@@ -1475,6 +1527,31 @@ final class ComparisonAssertionTest extends TestCase
                         if ($s != "") {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'getDebugTypeOfAFinalClassComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    final class F {}
+
+                    function f(F $x): void {
+                        if (get_debug_type($x) === F::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeOfAnEnumComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                    }
+
+                    function g(E $e): void {
+                        if (get_debug_type($e) === E::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
         ];
     }

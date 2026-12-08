@@ -155,6 +155,35 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
+                'code' => '<?php
+                    final class CountedInt implements Countable {
+                        public function count(): int { return 0; }
+                        public function __invoke(): int { return 1; }
+                    }
+
+                    /** @param Countable&callable(): int $c */
+                    function callCountable(Countable $c): int {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Countable&callable(): T $c
+                     * @return T
+                     */
+                    function callCountableT(Countable $c): mixed {
+                        return $c();
+                    }
+
+                    callCountable(new CountedInt());
+                    $d = callCountableT(new CountedInt());',
+                'assertions' => [
+                    '$d===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -2619,6 +2648,59 @@ final class CallableTest extends TestCase
                             });
                         }
                     }',
+            ],
+            'closureReturningTheClassTemplateOfTheCallerToAnotherInstance' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Opt {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /**
+                         * @template Tu
+                         * @param Closure(T): Tu $c
+                         * @return Opt<Tu>
+                         */
+                        public function map(Closure $c): Opt {
+                            return new Opt($c($this->v));
+                        }
+
+                        /**
+                         * @template Tr
+                         * @param Closure(T): Opt<Tr> $c
+                         * @return Opt<Tr>
+                         */
+                        public function andThen(Closure $c): Opt {
+                            return $c($this->v);
+                        }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zip(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => $other->map(static fn(mixed $b): array => [$a, $b]),
+                            );
+                        }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zipInNestedStaticClosures(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => (
+                                    static fn(): Opt => $other->map(static fn(mixed $b): array => [$a, $b])
+                                )(),
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'untypedClosureParamInATraitTakesTheClassTemplateOfTheUsingClass' => [
                 'code' => '<?php
@@ -6058,6 +6140,21 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
+                'code' => '<?php
+                    final class CountedString implements Countable {
+                        public function count(): int { return 0; }
+                        public function __invoke(): string { return ""; }
+                    }
+
+                    /** @param Countable&callable(): int $c */
+                    function callCountable(Countable $c): int {
+                        return $c();
+                    }
+
+                    callCountable(new CountedString());',
+                'error_message' => 'InvalidArgument',
+            ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php
                     /** @param object&pure-callable(int): string $o */
@@ -7950,6 +8047,27 @@ final class CallableTest extends TestCase
 
                     c("hii");',
                 'error_message' => 'InvalidArgument',
+            ],
+            'negatedArgumentOfALiteralCallableStringCallIsAnalysed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function take(bool $_b): void {}
+                    }
+
+                    /** @param mixed $value */
+                    function f($value): void {
+                        $cb = "Foo::take";
+                        $cb(!$value->flag);
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30',
+            ],
+            'argumentOfACallableStringCallIsAnalysed' => [
+                'code' => '<?php
+                    /** @param callable-string $cb */
+                    function f(string $cb, int $i): void {
+                        $cb(-$undefined, $i);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
             ],
             'nonFalsyStringIsNotCallableString' => [
                 'code' => '<?php
