@@ -130,7 +130,7 @@ final class TaintedCall
             }
         }
 
-        $template_result = ConditionalTaintSinks::getTemplateResult($storage, $types_by_param);
+        $template_result = ConditionalTaintSinks::getTemplateResult($codebase, $storage, $types_by_param);
 
         ConditionalTaintSinks::addSinks(
             $codebase,

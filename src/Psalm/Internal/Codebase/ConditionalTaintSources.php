@@ -60,7 +60,12 @@ final class ConditionalTaintSources
 
         $taints = 0;
         foreach ($source_storages as $source_storage) {
-            $template_result = ConditionalTaintSinks::getTemplateResult($source_storage, $types_by_param);
+            $template_result = ConditionalTaintSinks::getTemplateResult(
+                $codebase,
+                $source_storage,
+                $types_by_param,
+                $statements_analyzer,
+            );
 
             foreach ($source_storage->conditional_taint_sources as $source) {
                 $taints |= ConditionalTaintSinks::getTaints(

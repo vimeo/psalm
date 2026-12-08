@@ -96,7 +96,12 @@ final class ConditionalTaintSinks
             $statements_analyzer->getCodebase(),
             $graph,
             $storage,
-            self::getTemplateResult($storage, $args_by_param === null ? null : $types_by_param),
+            self::getTemplateResult(
+                $statements_analyzer->getCodebase(),
+                $storage,
+                $args_by_param === null ? null : $types_by_param,
+                $statements_analyzer,
+            ),
             $cased_function_id,
             $call_location,
             $args_by_param === null ? null : $nodes_by_param,
@@ -159,10 +164,13 @@ final class ConditionalTaintSinks
      *
      * @param array<int, Union|null>|null $types_by_param by the offset of the parameter; null if which parameters
      *                                                    the arguments are given to isn't known
-     * @psalm-mutation-free
      */
-    public static function getTemplateResult(FunctionLikeStorage $storage, ?array $types_by_param): TemplateResult
-    {
+    public static function getTemplateResult(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        ?array $types_by_param,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): TemplateResult {
         if ($types_by_param === null) {
             return new TemplateResult([], []);
         }
@@ -183,7 +191,7 @@ final class ConditionalTaintSinks
             if (array_key_exists($offset, $types_by_param)) {
                 $type = $types_by_param[$offset];
             } else {
-                $type = $param->default_type instanceof Union ? $param->default_type : null;
+                $type = $param->getDefaultType($codebase, $statements_analyzer);
             }
 
             if ($type === null) {
