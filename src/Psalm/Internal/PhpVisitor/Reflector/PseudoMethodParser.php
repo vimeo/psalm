@@ -194,6 +194,7 @@ final class PseudoMethodParser
                     $method_tokens,
                     TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
                     $param_template_map,
+                    $aliases->namespace,
                 );
             }
 
@@ -339,17 +340,23 @@ final class PseudoMethodParser
      * those are printed fully qualified into the docblock of a pseudo-method parsed in the class's template scope,
      * where only an unqualified name is read back as the template. The defaults (PHP expressions) and the return
      * type (printed against the namespace and the imports) keep their qualified names, as an unqualified template
-     * there would be read as a same-named import alias. The templates in the return type are kept: it is parsed
-     * with them, and a template is printed by its name.
+     * there would be read as a same-named import alias. A name in the return type that no import resolved is read as
+     * the template it names, as the return type is parsed with them and prints a template by its name.
      *
      * @param list<array{0: string, 1: int, 2?: string}> $tokens
      * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
      *                                                                   class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
+     * @param string|null $namespace the namespace of the docblock
      * @return list<array{0: string, 1: int, 2?: string}>
      * @psalm-pure
      */
-    private static function keepTemplatesInParamTypes(array $tokens, array $template_tokens, array $template_map): array
+    private static function keepTemplatesInParamTypes(
+        array $tokens,
+        array $template_tokens,
+        array $template_map,
+        ?string $namespace,
+    ): array
     {
         $depth = 0;
         $in_default = false;
@@ -358,7 +365,10 @@ final class PseudoMethodParser
         // in a default, `<` and `>` are operators
         foreach ($tokens as $i => [$token]) {
             if ($in_return_type) {
-                if (isset($template_map[$template_tokens[$i][0]])) {
+                if (isset($template_map[$template_tokens[$i][0]])
+                    && $token === ($namespace !== null && $namespace !== '' ? $namespace . '\\' : '')
+                        . $template_tokens[$i][0]
+                ) {
                     $tokens[$i] = $template_tokens[$i];
                 }
             } elseif ($token === '(' || $token === '{' || $token === '[' || ($token === '<' && !$in_default)) {

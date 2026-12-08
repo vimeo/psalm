@@ -2496,6 +2496,33 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticFactoryOfATemplateBoundByAGenericClassKeepsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class Collection {
+                        /**
+                         * @template U
+                         * @param U $v
+                         * @return static<U>
+                         */
+                        public static function make($v) {
+                            return new static();
+                        }
+                    }
+
+                    /**
+                     * @template C of Collection<int>
+                     * @param class-string<C> $c
+                     * @return C
+                     */
+                    function build(string $c, int $i) {
+                        return $c::make($i);
+                    }',
+            ],
             'indexedAccessOfATemplateBoundByAUnionOfShapes' => [
                 'code' => '<?php
                     /**
