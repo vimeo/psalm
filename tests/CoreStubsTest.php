@@ -84,6 +84,54 @@ final class CoreStubsTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testReflectionClassLookupsOfAnUnknownMemberThatReturnFalseDoNotThrow(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ReflectionClass<object> $r */
+                function hasName(ReflectionClass $r): bool {
+                    return $r->hasProperty("name");
+                }
+
+                /** @param ReflectionClass<object> $r */
+                function getC(ReflectionClass $r): mixed {
+                    return $r->getConstant("NAME");
+                }
+
+                /** @param ReflectionClass<object> $r */
+                function getRC(ReflectionClass $r): ReflectionClassConstant|false {
+                    return $r->getReflectionConstant("NAME");
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testReflectionClassGetMethodOfAnUnknownMethodThrows(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'MissingThrowsDocblock - somefile.php:4:32 - ReflectionException is thrown',
+        );
+
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ReflectionClass<object> $r */
+                function getM(ReflectionClass $r): ReflectionMethod {
+                    return $r->getMethod("name");
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
