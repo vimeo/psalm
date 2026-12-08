@@ -1617,6 +1617,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Counts the check of an argument against its parameter: once per argument, also for a call analysed once for
+     * each of its targets (see CallTargets)
+     */
+    public function countArgument(Context $context, PhpParser\Node\Expr $arg_value, bool $is_mixed): void
+    {
+        if ($this->shouldCountMixed($context)) {
+            $this->codebase->analyzer->countArgument($this->getFilePath(), $arg_value, $is_mixed);
+        }
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addVariableInitialization(string $var_id, int $branch_point): void

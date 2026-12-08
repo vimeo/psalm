@@ -335,56 +335,67 @@ final class StaticCallAnalyzer extends CallAnalyzer
             ? NullsafeChainState::of($stmt->class)
             : NullsafeChainState::None;
 
-        self::analyzeAtomicCalls(
-            $statements_analyzer,
-            $stmt,
-            $context,
-            $lhs_type->getAtomicTypes(),
-            $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
-            $moved_call,
-            $has_mock,
-            $has_existing_method,
-            $args_analyzed,
-            $template_result,
-        );
+        $lhs_type_parts = $lhs_type->getAtomicTypes();
+        $ignore_nullable_issues = $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit();
 
-        if ($class_state !== NullsafeChainState::None) {
-            $stmt_type = $statements_analyzer->node_data->getType($stmt);
+        $tracks_targets = (count($lhs_type_parts) > 1 || !$stmt->name instanceof PhpParser\Node\Identifier)
+            && CallTargets::start($statements_analyzer, $stmt);
 
-            $class_state->afterLink($stmt_type)->markOn($stmt);
+        try {
+            self::analyzeAtomicCalls(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $lhs_type_parts,
+                $ignore_nullable_issues,
+                $moved_call,
+                $has_mock,
+                $has_existing_method,
+                $args_analyzed,
+                $template_result,
+            );
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
-                $statements_analyzer->node_data->setType(
-                    $stmt,
-                    Type::combineUnionTypes($stmt_type, Type::getNull()),
+            if ($class_state !== NullsafeChainState::None) {
+                $stmt_type = $statements_analyzer->node_data->getType($stmt);
+
+                $class_state->afterLink($stmt_type)->markOn($stmt);
+
+                if ($stmt_type && !$stmt_type->isNullable()) {
+                    $statements_analyzer->node_data->setType(
+                        $stmt,
+                        Type::combineUnionTypes($stmt_type, Type::getNull()),
+                    );
+                }
+            }
+
+            if (!$stmt->isFirstClassCallable() && !$has_existing_method) {
+                CallTargets::next($statements_analyzer, $stmt);
+                return $args_analyzed || self::checkMethodArgs(
+                    $method_id,
+                    $stmt->getArgs(),
+                    new TemplateResult([], []),
+                    $context,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer,
                 );
             }
-        }
 
-        if (!$stmt->isFirstClassCallable() && !$has_existing_method) {
-            return $args_analyzed || self::checkMethodArgs(
-                $method_id,
-                $stmt->getArgs(),
-                new TemplateResult([], []),
-                $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                $statements_analyzer,
-            );
-        }
+            if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
+                // a method that cannot write properties or globals leaves every refinement in place
+                $context->removeMutableObjectVars(
+                    false,
+                    NewAnalyzer::getCalleeCapabilities($stmt) ?? Capabilities::ALL,
+                );
+            }
 
-        if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
-            // a method that cannot write properties or globals leaves every refinement in place
-            $context->removeMutableObjectVars(
-                false,
-                NewAnalyzer::getCalleeCapabilities($stmt) ?? Capabilities::ALL,
-            );
-        }
+            if (!$statements_analyzer->node_data->getType($stmt)) {
+                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            }
 
-        if (!$statements_analyzer->node_data->getType($stmt)) {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            return true;
+        } finally {
+            CallTargets::stop($statements_analyzer, $tracks_targets);
         }
-
-        return true;
     }
 
     /**
@@ -429,6 +440,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
                 $has_existing_method = false;
+
+                CallTargets::next($statements_analyzer, $stmt);
 
                 try {
                     AtomicStaticCallAnalyzer::analyze(

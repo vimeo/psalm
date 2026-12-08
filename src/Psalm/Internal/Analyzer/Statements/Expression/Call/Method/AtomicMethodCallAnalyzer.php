@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -91,6 +92,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // every type of a union bound has to have the method
             if (!$lhs_type_part->as->isSingleAtomic()) {
                 foreach ($lhs_type_part->as->getAtomicTypes() as $bound_atomic_type) {
+                    CallTargets::next($statements_analyzer, $stmt);
+
                     self::analyze(
                         $statements_analyzer,
                         $stmt,
@@ -423,6 +426,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $intersection_types,
                     $intersection_siblings,
                 );
+
+            // the type the intersection is part of is analysed after its other parts
+            CallTargets::next($statements_analyzer, $stmt);
         }
 
         if (($fake_method_exists
@@ -646,6 +652,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             /** @var ?Union $intersection_result->return_type */
             $intersection_result->return_type = null;
             $intersection_result->existent_method_ids = [];
+
+            CallTargets::next($statements_analyzer, $stmt);
 
             self::analyze(
                 $statements_analyzer,

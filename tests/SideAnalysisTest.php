@@ -11,12 +11,15 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\SideAnalysis;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualVariable;
+use Psalm\Node\VirtualArg;
 use Psalm\Type;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -64,6 +67,8 @@ final class SideAnalysisTest extends TestCase
         'setMixedCountsForFile',
         'startUncounted',
         'stopUncounted',
+        'startCallTargets',
+        'stopCallTargets',
     ];
 
     /**
@@ -108,6 +113,11 @@ final class SideAnalysisTest extends TestCase
         'Psalm/Internal/Analyzer/Statements/Expression/CallAnalyzer.php' => self::ONE_RECORDING,
         'Psalm/Internal/Type/AssertionReconciler.php' => self::ONE_RECORDING,
         'Psalm/Type/Reconciler.php' => self::ONE_RECORDING,
+        // a call analysed once for each of its targets: an argument a later target analyses again counts once
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/CallTargets.php' => [
+            'startCallTargets' => 1,
+            'stopCallTargets' => 1,
+        ],
     ];
 
     private const ONE_RECORDING = ['clearRecordingLevel' => 1, 'startRecording' => 1, 'stopRecording' => 1];
@@ -119,7 +129,6 @@ final class SideAnalysisTest extends TestCase
      * analyses on the side: a node analysed again, or analysed for a call PHP makes itself, goes in a run().
      */
     private const SIDE_ANALYSES = [
-        'Psalm/Internal/Algebra/FormulaGenerator.php' => ['built outside run' => 39],
         'Psalm/Internal/Analyzer/ClassAnalyzer.php' => ['built outside run' => 17],
         'Psalm/Internal/Analyzer/FileAnalyzer.php' => ['built outside run' => 1],
         'Psalm/Internal/Analyzer/FunctionLikeAnalyzer.php' => [
@@ -152,7 +161,10 @@ final class SideAnalysisTest extends TestCase
         'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/CoalesceAnalyzer.php' => ['built outside run' => 3],
         'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/OrAnalyzer.php' => ['built outside run' => 3],
         'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/PipeAnalyzer.php' => ['built outside run' => 8],
-        'Psalm/Internal/Analyzer/Statements/Expression/Call/ArgumentsAnalyzer.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/ArgumentsAnalyzer.php' => [
+            'built outside run' => 1,
+            'calls in run' => 1,
+        ],
         'Psalm/Internal/Analyzer/Statements/Expression/Call/ArrayFunctionArgumentsAnalyzer.php' => [
             'built outside run' => 1,
         ],
@@ -198,7 +210,7 @@ final class SideAnalysisTest extends TestCase
         ],
         'Psalm/Internal/Analyzer/Statements/Expression/NullsafeAnalyzer.php' => ['built outside run' => 19],
         'Psalm/Internal/Analyzer/Statements/Expression/TernaryAnalyzer.php' => ['built outside run' => 1],
-        'Psalm/Internal/Analyzer/Statements/ExpressionAnalyzer.php' => ['built outside run' => 4, 'calls in run' => 1],
+        'Psalm/Internal/Analyzer/Statements/ExpressionAnalyzer.php' => ['built outside run' => 4, 'calls in run' => 2],
         'Psalm/Internal/Codebase/DynamicPropertyTaints.php' => [
             'built in run' => 2,
             'built outside run' => 9,
@@ -209,8 +221,15 @@ final class SideAnalysisTest extends TestCase
             'built outside run' => 11,
             'calls in run' => 5,
         ],
-        'Psalm/Internal/Stubs/Generator/ClassLikeStubGenerator.php' => ['built outside run' => 22],
-        'Psalm/Internal/Stubs/Generator/StubsGenerator.php' => ['built outside run' => 41],
+    ];
+
+    /**
+     * The files whose built nodes are printed or reasoned about, never analysed
+     */
+    private const NOT_ANALYSED = [
+        'Psalm/Internal/Algebra/FormulaGenerator.php',
+        'Psalm/Internal/Stubs/Generator/ClassLikeStubGenerator.php',
+        'Psalm/Internal/Stubs/Generator/StubsGenerator.php',
     ];
 
     private StatementsAnalyzer $statements_analyzer;
@@ -271,6 +290,13 @@ final class SideAnalysisTest extends TestCase
                     : null;
             },
         );
+
+        foreach (self::NOT_ANALYSED as $file) {
+            unset($side_analyses[$file]['built outside run']);
+            if (($side_analyses[$file] ?? []) === []) {
+                unset($side_analyses[$file]);
+            }
+        }
 
         $this->assertSame(
             self::SIDE_ANALYSES,
@@ -520,6 +546,28 @@ final class SideAnalysisTest extends TestCase
         $passes->supersede();
         $analyzer->incrementMixedCount($file_path);
 
+        $this->assertSame([1, 1], $analyzer->getMixedCountsForFile($file_path));
+    }
+
+    public function testTheVerdictOfAnArgumentCountsWhenTheFrameCloses(): void
+    {
+        $statements_analyzer = $this->statements_analyzer;
+        $analyzer = $this->project_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $context = new Context();
+        $argument = new VirtualVariable('x');
+        $call = new VirtualMethodCall(new VirtualVariable('o'), 'f', [new VirtualArg($argument)]);
+
+        $started = CallTargets::start($statements_analyzer, $call);
+        CallTargets::next($statements_analyzer, $call);
+        $statements_analyzer->countArgument($context, $argument, false);
+        $this->assertSame([0, 0], $analyzer->getMixedCountsForFile($file_path));
+
+        CallTargets::stop($statements_analyzer, $started);
+
+        $this->assertSame([0, 1], $analyzer->getMixedCountsForFile($file_path));
+
+        $statements_analyzer->countArgument($context, $argument, true);
         $this->assertSame([1, 1], $analyzer->getMixedCountsForFile($file_path));
     }
 }

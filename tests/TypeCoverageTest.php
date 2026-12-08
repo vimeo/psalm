@@ -38,12 +38,22 @@ final class TypeCoverageTest extends TestCase
      */
     #[DataProvider('providerSameCounts')]
     #[DataProvider('providerOneVerdictPerExpression')]
+    #[DataProvider('providerOneVerdictPerArgument')]
     public function testSameCounts(string $code, string $equivalent_code, string $php_version = '8.1'): void
     {
         $this->assertSame(
             $this->getMixedCounts($equivalent_code, false, $php_version),
             $this->getMixedCounts($code, false, $php_version),
         );
+    }
+
+    /**
+     * @param array{int, int} $expected_counts the mixed and the non-mixed expressions
+     */
+    #[DataProvider('providerSpreadCounts')]
+    public function testSpreadCounts(string $code, array $expected_counts): void
+    {
+        $this->assertSame($expected_counts, $this->getMixedCounts($code, false));
     }
 
     /**
@@ -352,6 +362,150 @@ final class TypeCoverageTest extends TestCase
             'incrementOfANestedItemAsAdditionThenAssignment' => [
                 self::snippet('array $a, ', '$a[0][0]++;', '', '@param array{0: array{0: int}} $a'),
                 self::snippet('array $a, ', '$a[0][0] = $a[0][0] + 1;', '', '@param array{0: array{0: int}} $a'),
+            ],
+        ];
+    }
+
+    /**
+     * An argument of a call analysed for each of its targets counts once, as the target that analyses it first
+     * counts it, and its checks against the parameters of all the targets give one verdict: mixed if one of them is.
+     * The checks of the items of an unpacked argument count once per target, in any order of the targets.
+     *
+     * @return array<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerOneVerdictPerArgument(): array
+    {
+        $classes = 'final class A {
+                public function h(int $x): int { return $x; }
+                public static function g(int $x): int { return $x; }
+                /** @param non-empty-mixed $x */
+                public function k(mixed $x): void {}
+                public function foo(int $i, bool $b): void {}
+                public function n(int $x, int $y): void {}
+                public function r(int &$x): void {}
+            }
+            final class B {
+                public function h(int $x): int { return $x; }
+                public static function g(int $x): int { return $x; }
+                public function k(int $x): void {}
+                public function foo(int $i, bool $b): void {}
+                public function n(int $y, int $x): void {}
+                public function r(int &$x): void {}
+            }
+            interface K { public function h(int $x): int; }
+            interface L { public function h(int $x): int; }
+            final class Y {
+                public bool $flag = true;
+                public function nested(): int { return 1; }
+            }
+            /** @psalm-no-seal-methods */
+            final class S { public static function __callStatic(string $n, array $a): void {} }
+            final class C1 { public static function foo(bool $b): void {} }
+            final class C2 { public static function foo(bool $b): void {} }
+            final class P { public int $i = 0; }';
+
+        return [
+            'unionReceiverWithArgumentAsSingleReceiver' => [
+                self::snippet('A|B $o, int $x, ', '$o->h($x);', $classes),
+                self::snippet('A $o, int $x, ', '$o->h($x);', $classes),
+            ],
+            'unionReceiverWithNestedCallArgumentAsSingleReceiver' => [
+                self::snippet('A|B $o, Y $y, ', '$o->h($y->nested());', $classes),
+                self::snippet('A $o, Y $y, ', '$o->h($y->nested());', $classes),
+            ],
+            // a guard: the null target skips the arguments, which A then counts
+            'nullableReceiverInConditionAsReceiver' => [
+                self::snippet('?A $o, int $x, ', 'if ($o->h($x + 1) && rand(0, 1)) {}', $classes, '@psalm-suppress PossiblyNullReference'),
+                self::snippet('A $o, int $x, ', 'if ($o->h($x + 1) && rand(0, 1)) {}', $classes, '@psalm-suppress PossiblyNullReference'),
+            ],
+            'intersectionReceiverWithNestedCallArgumentAsSingleReceiver' => [
+                self::snippet('K&L $o, Y $y, ', '$o->h($y->nested());', $classes),
+                self::snippet('K $o, Y $y, ', '$o->h($y->nested());', $classes),
+            ],
+            'templateBoundReceiverWithNestedCallArgumentAsSingleReceiver' => [
+                self::snippet('$o, Y $y, ', '$o->h($y->nested());', $classes, '@template T of A|B
+             * @param T $o'),
+                self::snippet('A $o, Y $y, ', '$o->h($y->nested());', $classes),
+            ],
+            'templateIntersectionBoundReceiverWithNestedCallArgumentAsSingleReceiver' => [
+                self::snippet('$o, Y $y, ', '$o->h($y->nested());', $classes, '@template T of K&L
+             * @param T $o'),
+                self::snippet('K $o, Y $y, ', '$o->h($y->nested());', $classes),
+            ],
+            'templateOfTemplateBoundReceiverWithNestedCallArgumentAsSingleReceiver' => [
+                self::snippet('$o, Y $y, ', '$o->h($y->nested());', $classes, '@template U of A|B
+             * @template T of U
+             * @param T $o'),
+                self::snippet('A $o, Y $y, ', '$o->h($y->nested());', $classes),
+            ],
+            'partlyMixedReceiverWithNestedCallArgumentAsCallBefore' => [
+                self::snippet('$x, Y $y, ', '$x->foo($y->nested(), !$y->flag);', $classes, '@template T
+             * @param T|A $x
+             * @psalm-suppress MixedMethodCall'),
+                self::snippet('$x, Y $y, ', '$y->nested(); $x->foo(1, !$y->flag);', $classes, '@template T
+             * @param T|A $x
+             * @psalm-suppress MixedMethodCall'),
+            ],
+            'argumentMixedForTheLaterReceiverAsMixedArgument' => [
+                // A, whose parameter takes the argument, is checked first
+                self::snippet('B|A $o, $v, ', '$o->k($v);', $classes, '@param non-empty-mixed $v'),
+                self::snippet('B $o, $v, ', '$o->k($v);', $classes, '@param non-empty-mixed $v'),
+            ],
+            'argumentMixedForTheFirstReceiverAsMixedArgument' => [
+                // B, whose parameter doesn't take the argument, is checked first
+                self::snippet('A|B $o, $v, ', '$o->k($v);', $classes, '@param non-empty-mixed $v'),
+                self::snippet('B $o, $v, ', '$o->k($v);', $classes, '@param non-empty-mixed $v'),
+            ],
+            'namedSpreadOfUnionReceiverInEitherOrder' => [
+                self::snippet('A|B $o, ', '$o->n(...[\'x\' => 1, \'y\' => 2]);', $classes),
+                self::snippet('B|A $o, ', '$o->n(...[\'x\' => 1, \'y\' => 2]);', $classes),
+            ],
+            'mixedNamedSpreadOfUnionReceiverInEitherOrder' => [
+                self::snippet('A|B $o, ', '$o->n(...[\'x\' => 1, \'y\' => $m]);', $classes),
+                self::snippet('B|A $o, ', '$o->n(...[\'x\' => 1, \'y\' => $m]);', $classes),
+            ],
+            'byReferenceArrayItemOfUnionReceiverAsOfSingleReceiver' => [
+                self::snippet('A|B $o, array $a, ', '$o->r($a[0]);', $classes, '@param non-empty-list<int> $a'),
+                self::snippet('A $o, array $a, ', '$o->r($a[0]);', $classes, '@param non-empty-list<int> $a'),
+            ],
+            'byReferencePropertyOfUnionReceiverAsOfSingleReceiver' => [
+                self::snippet('A|B $o, P $p, ', '$o->r($p->i);', $classes),
+                self::snippet('A $o, P $p, ', '$o->r($p->i);', $classes),
+            ],
+            'classStringUnionStaticCallAsSingleClass' => [
+                self::snippet('string $c, int $x, ', '$c::g($x);', $classes, '@param class-string<A|B> $c'),
+                self::snippet('string $c, int $x, ', '$c::g($x);', $classes, '@param class-string<A> $c'),
+            ],
+            'magicStaticTargetFirstAsTypedTarget' => [
+                // __callStatic() doesn't analyse the negation: the typed targets do, and count it once
+                self::snippet('string $c, Y $y, ', '$c::foo(!$y->flag);', $classes, '@param class-string<S|C1|C2> $c'),
+                self::snippet('string $c, Y $y, ', '$c::foo(!$y->flag);', $classes, '@param class-string<C1> $c'),
+            ],
+        ];
+    }
+
+    /**
+     * An unpacked argument of a call analysed for each of its targets counts once, and the checks of its items once
+     * per target: two targets count the two checks of each of its items
+     *
+     * @return array<string, array{string, array{int, int}}>
+     * @psalm-pure
+     */
+    public static function providerSpreadCounts(): array
+    {
+        $classes = 'final class D1 { public function foo(int $x = 0, int ...$values): void {} }
+            final class D2 { public function foo(int $x = 0, int ...$values): void {} }
+            final class Y { public function nested(): int { return 1; } }';
+
+        return [
+            'itemChecksOfASpreadCountOncePerTarget' => [
+                self::snippet('D1|D2 $o, int $v, ', '$o->foo(...[1, \'y\' => $v]);', $classes),
+                [1, 6],
+            ],
+            'nestedExpressionOfASpreadCountsOnce' => [
+                self::snippet('D1|D2 $o, Y $y, int $v, ', '$o->foo(...[$y->nested(), \'y\' => $v]);', $classes),
+                [1, 7],
             ],
         ];
     }

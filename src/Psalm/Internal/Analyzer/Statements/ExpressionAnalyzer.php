@@ -138,16 +138,34 @@ final class ExpressionAnalyzer
             $context->inside_isset = false;
         }
 
-        $handled = self::handleExpression(
-            $statements_analyzer,
-            $stmt,
-            $context,
-            $array_assignment,
-            $global_context,
-            $from_stmt,
-            $template_result,
-            $assigned_to_reference,
-        );
+        if ($codebase->analyzer->analysesArgumentAgain($stmt)) {
+            // an earlier target of the call counted the argument (see CallTargets)
+            $handled = SideAnalysis::run(
+                $statements_analyzer,
+                static fn(): bool => self::handleExpression(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $array_assignment,
+                    $global_context,
+                    $from_stmt,
+                    $template_result,
+                    $assigned_to_reference,
+                ),
+                SideAnalysis::KEEP_ALL,
+            );
+        } else {
+            $handled = self::handleExpression(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $array_assignment,
+                $global_context,
+                $from_stmt,
+                $template_result,
+                $assigned_to_reference,
+            );
+        }
 
         if ($leaves_isset_mode) {
             $context->inside_isset = true;

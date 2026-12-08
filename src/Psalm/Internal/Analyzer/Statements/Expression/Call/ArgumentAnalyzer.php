@@ -224,7 +224,7 @@ final class ArgumentAnalyzer
 
         if (!$arg_value_type) {
             if ($function_param && !$function_param->by_ref) {
-                $statements_analyzer->countMixed($context, true);
+                self::countCheck($statements_analyzer, $context, $arg->value, $arg->unpack, true);
 
                 // the type of a variadic parameter is that of each of its arguments
                 $param_type = $function_param->type;
@@ -738,6 +738,24 @@ final class ArgumentAnalyzer
                 null,
                 $unpacked_argument_offset,
             );
+        }
+    }
+
+    /**
+     * Counts the check of an argument against its parameter. The checks of the items of an unpacked argument count
+     * once for each target of the call.
+     */
+    private static function countCheck(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $arg_value,
+        bool $unpack,
+        bool $is_mixed,
+    ): void {
+        if ($unpack) {
+            $statements_analyzer->countMixed($context, $is_mixed);
+        } else {
+            $statements_analyzer->countArgument($context, $arg_value, $is_mixed);
         }
     }
 
@@ -1299,7 +1317,7 @@ final class ArgumentAnalyzer
             && UnionTypeComparator::isContainedBy($codebase, $input_type, $param_type);
 
         if ($input_type->hasMixed() && !$non_empty_mixed_fits) {
-            $statements_analyzer->countMixed($context, true);
+            self::countCheck($statements_analyzer, $context, $input_expr, $unpack, true);
 
             IssueBuffer::maybeAdd(
                 new MixedArgument(
@@ -1394,7 +1412,7 @@ final class ArgumentAnalyzer
             return null;
         }
 
-        $statements_analyzer->countMixed($context, false);
+        self::countCheck($statements_analyzer, $context, $input_expr, $unpack, false);
 
         if ($function_param->by_ref || $function_param->is_optional) {
             //if the param is optional or a ref, we'll allow the input to be possibly_undefined

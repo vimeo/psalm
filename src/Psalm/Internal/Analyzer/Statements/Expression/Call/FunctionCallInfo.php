@@ -55,6 +55,12 @@ final class FunctionCallInfo
      */
     public bool $calls_mixed = false;
 
+    /**
+     * Whether the `__invoke()` calls of the types of the object started the frame of the call's targets (see
+     * CallTargets)
+     */
+    public bool $invoke_targets_started = false;
+
     public ?FunctionLikeStorage $function_storage = null;
 
     public ?PhpParser\Node\Name $new_function_name = null;

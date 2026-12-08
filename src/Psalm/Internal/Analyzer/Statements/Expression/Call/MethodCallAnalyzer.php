@@ -280,18 +280,25 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // a memoized call returns what the same call returned before, even if it may change what it returns next
         $memoized_type = $method_var_id !== null ? $context->vars_in_scope[$method_var_id] ?? null : null;
 
-        $possible_new_class_types = self::analyzeAtomicCalls(
-            $statements_analyzer,
-            $stmt,
-            $codebase,
-            $context,
-            $class_type,
-            $lhs_types,
-            $lhs_var_id,
-            $result,
-            $template_result,
-            $literal_method_names,
-        );
+        $tracks_targets = self::hasSeveralTargets($lhs_types, $literal_method_names)
+            && CallTargets::start($statements_analyzer, $stmt);
+
+        try {
+            $possible_new_class_types = self::analyzeAtomicCalls(
+                $statements_analyzer,
+                $stmt,
+                $codebase,
+                $context,
+                $class_type,
+                $lhs_types,
+                $lhs_var_id,
+                $result,
+                $template_result,
+                $literal_method_names,
+            );
+        } finally {
+            CallTargets::stop($statements_analyzer, $tracks_targets);
+        }
 
         if ($result->counted_as_mixed !== null) {
             if ($real_method_call) {
@@ -606,6 +613,39 @@ final class MethodCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * Whether the call is analysed for several targets: several types of the receiver or methods, the parts of an
+     * intersection, the types of a template's bound, also through the bound of a template (see
+     * AtomicMethodCallAnalyzer)
+     *
+     * @param array<Atomic> $lhs_types
+     * @param non-empty-list<PhpParser\Node\Identifier>|null $literal_method_names
+     * @psalm-mutation-free
+     */
+    private static function hasSeveralTargets(array $lhs_types, ?array $literal_method_names): bool
+    {
+        if (count($lhs_types) > 1 || count($literal_method_names ?? []) > 1) {
+            return true;
+        }
+
+        foreach ($lhs_types as $lhs_type_part) {
+            if (($lhs_type_part instanceof TNamedObject || $lhs_type_part instanceof TTemplateParam)
+                && $lhs_type_part->getIntersectionTypes() !== []
+            ) {
+                return true;
+            }
+
+            if ($lhs_type_part instanceof TTemplateParam
+                && !$lhs_type_part->as->isMixed()
+                && self::hasSeveralTargets($lhs_type_part->as->getAtomicTypes(), null)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Analyses the call on each type of the receiver, with each method its name can be
      *
      * @param array<Atomic> $lhs_types
@@ -665,6 +705,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
+
+                CallTargets::next($statements_analyzer, $stmt);
 
                 try {
                     AtomicMethodCallAnalyzer::analyze(
