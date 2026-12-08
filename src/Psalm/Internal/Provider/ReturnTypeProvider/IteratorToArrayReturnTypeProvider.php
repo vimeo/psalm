@@ -8,6 +8,7 @@ use Override;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -67,8 +68,15 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                 }
 
                 if ($call_arg_atomic_type instanceof TIterable) {
-                    $key_type = $call_arg_atomic_type->type_params[0];
-                    $value_type = $call_arg_atomic_type->type_params[1];
+                    $key_type = Type::combineUnionTypes($key_type, $call_arg_atomic_type->type_params[0]);
+                    $value_type = Type::combineUnionTypes($value_type, $call_arg_atomic_type->type_params[1]);
+                    continue;
+                }
+
+                // an array is taken as it is since PHP 8.2
+                if ($array_type = ArrayType::infer($call_arg_atomic_type)) {
+                    $key_type = Type::combineUnionTypes($key_type, $array_type->key);
+                    $value_type = Type::combineUnionTypes($value_type, $array_type->value);
                     continue;
                 }
 
