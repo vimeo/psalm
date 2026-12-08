@@ -37,16 +37,18 @@ use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\TaintedInput;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Union;
 use SplObjectStorage;
 use UnexpectedValueException;
 
 use function array_filter;
 use function array_pop;
-use function array_slice;
+use function array_reverse;
 use function array_unshift;
 use function count;
 use function defined;
@@ -78,14 +80,21 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private readonly bool $scan_deep;
 
     /**
-     * @var array<FunctionLikeNodeScanner>
+     * @var list<FunctionLikeNodeScanner>
      */
     private array $functionlike_node_scanners = [];
 
     /**
-     * @var array<ClassLikeNodeScanner>
+     * @var list<ClassLikeNodeScanner>
      */
     private array $classlike_node_scanners = [];
+
+    /**
+     * The number of function-likes around each class of $classlike_node_scanners when it was entered
+     *
+     * @var list<int>
+     */
+    private array $classlike_functionlike_depths = [];
 
     private ?Name $namespace_name = null;
 
@@ -266,6 +275,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->classlike_node_scanners[] = $classlike_node_scanner;
+            $this->classlike_functionlike_depths[] = count($this->functionlike_node_scanners);
 
             if ($classlike_node_scanner->storage) {
                 $this->scanned_classlikes[strtolower($classlike_node_scanner->storage->name)] = true;
@@ -351,40 +361,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             // a named function declared inside a function or a method is an ordinary global function: it has no
             // class scope and sees no templates of the function-likes around it
-            $is_global_function = $node instanceof PhpParser\Node\Stmt\Function_;
-
-            $classlike_storage = null;
-
-            if ($this->classlike_node_scanners && !$is_global_function) {
-                $classlike_node_scanner = end($this->classlike_node_scanners);
-                $classlike_storage = $classlike_node_scanner->storage;
-            }
-
-            $functionlike_types = [];
-
-            if (!$is_global_function) {
-                // a closure sees the templates of the function-likes around it up to the nearest named function
-                $outermost_scanner_offset = count($this->functionlike_node_scanners) - 1;
-
-                while ($outermost_scanner_offset > 0) {
-                    $functionlike_storage = $this->functionlike_node_scanners[$outermost_scanner_offset]->storage;
-
-                    if ($functionlike_storage instanceof FunctionStorage
-                        && $functionlike_storage->cased_name !== null
-                    ) {
-                        break;
-                    }
-
-                    $outermost_scanner_offset--;
-                }
-
-                $enclosing_scanners = array_slice($this->functionlike_node_scanners, $outermost_scanner_offset);
-
-                foreach ($enclosing_scanners as $functionlike_node_scanner) {
-                    $functionlike_storage = $functionlike_node_scanner->storage;
-                    $functionlike_types += $functionlike_storage->template_types ?? [];
-                }
-            }
+            [$classlike_storage, $functionlike_types] = $node instanceof PhpParser\Node\Stmt\Function_
+                ? [null, []]
+                : $this->getEnclosingScope();
 
             $functionlike_node_scanner = new FunctionLikeNodeScanner(
                 $this->codebase,
@@ -792,6 +771,45 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
+     * The class and the templates of the function-likes the code being scanned sees: those of the function-likes
+     * around it up to the nearest named function, or else up to the class around it. Inside a named function, the
+     * code sees no class.
+     *
+     * @return array{?ClassLikeStorage, array<string, non-empty-array<string, Union>>}
+     * @psalm-capabilities read-props
+     */
+    private function getEnclosingScope(): array
+    {
+        $class_offset = count($this->classlike_node_scanners) - 1;
+        $class_depth = $class_offset >= 0 ? $this->classlike_functionlike_depths[$class_offset] : 0;
+
+        $scanners = [];
+        $in_named_function = false;
+
+        for ($offset = count($this->functionlike_node_scanners) - 1; $offset >= $class_depth; $offset--) {
+            $scanner = $this->functionlike_node_scanners[$offset];
+            $scanners[] = $scanner;
+
+            if ($scanner->storage instanceof FunctionStorage && $scanner->storage->cased_name !== null) {
+                $in_named_function = true;
+                break;
+            }
+        }
+
+        $template_types = [];
+
+        foreach (array_reverse($scanners) as $scanner) {
+            $template_types += $scanner->storage->template_types ?? [];
+        }
+
+        $classlike_storage = $class_offset >= 0 && !$in_named_function
+            ? $this->classlike_node_scanners[$class_offset]->storage
+            : null;
+
+        return [$classlike_storage, $template_types];
+    }
+
+    /**
      * Clears MethodStorage::$writes_only_this_properties of the method being scanned when $node may change
      * something else than a property of `$this` or a local variable: a call (except building the exception thrown,
      * when the method catches nothing), a write to anything else, a reference, the iteration of an object (in a
@@ -1161,6 +1179,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $classlike_node_scanner = array_pop($this->classlike_node_scanners);
+            array_pop($this->classlike_functionlike_depths);
 
             $classlike_storage = $classlike_node_scanner->finish($node);
 

@@ -5339,6 +5339,30 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
             ],
+            'closureInsideANamedFunctionInsideAMethodDoesNotSeeTheTemplatesOfItsClass' => [
+                'code' => '<?php
+                    /** @template U */
+                    final class Box {
+                        public function m(): void {
+                            function inMethod(): void {
+                                $c = /** @param U $w */ function ($w): void {};
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:49',
+            ],
+            'closureInsideAMethodOfAClassDeclaredInATemplatedFunctionDoesNotSeeItsTemplates' => [
+                'code' => '<?php
+                    /** @template T */
+                    function outer(): void {
+                        final class Inside {
+                            public function m(): void {
+                                $c = /** @param T $w */ function ($w): void {};
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:49',
+            ],
             'callableOfATemplateOfTheCallerStillChecksItsArgument' => [
                 'code' => '<?php
                     /**
