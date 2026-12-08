@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -233,7 +234,7 @@ final class MethodCallReturnTypeFetcher
                 && $codebase->classlike_storage_provider->get($fq_class_name)->is_enum)
         ) {
             if (($template_result->lower_bounds || $class_storage->stubbed)
-                && ($method_storage = ($class_storage->methods[$method_id->method_name] ?? null))
+                && $method_storage
                 && $method_storage->return_type
             ) {
                 $return_type_candidate = $method_storage->return_type;
@@ -242,7 +243,7 @@ final class MethodCallReturnTypeFetcher
                     $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
+                    CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
                     $codebase,
                 );
             } else {
@@ -305,7 +306,7 @@ final class MethodCallReturnTypeFetcher
                     $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
+                    CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
                     $codebase,
                 );
 
@@ -1586,7 +1587,7 @@ final class MethodCallReturnTypeFetcher
         Union $return_type_candidate,
         TemplateResult $template_result,
         MethodIdentifier $method_id,
-        int $arg_count,
+        Union $arg_count_type,
         Codebase $codebase,
         ?ClassLikeStorage $static_call_class_storage = null,
     ): Union {
@@ -1607,7 +1608,7 @@ final class MethodCallReturnTypeFetcher
                     $template_result->lower_bounds[$template_type->param_name] = self::getUnboundTemplateLowerBound(
                         $template_type,
                         $method_id,
-                        $arg_count,
+                        $arg_count_type,
                         $codebase,
                         $static_call_class_storage,
                     );
@@ -1680,12 +1681,12 @@ final class MethodCallReturnTypeFetcher
     private static function getUnboundTemplateLowerBound(
         TTemplateParam $template_type,
         MethodIdentifier $method_id,
-        int $arg_count,
+        Union $arg_count_type,
         Codebase $codebase,
         ?ClassLikeStorage $static_call_class_storage,
     ): array {
         $bound = match ($template_type->param_name) {
-            'TFunctionArgCount' => Type::getInt(false, $arg_count),
+            'TFunctionArgCount' => $arg_count_type,
             'TPhpMajorVersion' => Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
             'TPhpVersionId' => Type::getInt(false, $codebase->analysis_php_version_id),
             default => null,

@@ -2910,7 +2910,7 @@ class Reconciler
             $return_type,
             $template_result,
             $declaring_method_id,
-            0,
+            Type::getInt(false, 0),
             $codebase,
         );
 
@@ -2926,7 +2926,7 @@ class Reconciler
             $return_type,
             $template_result,
             $declaring_method_id,
-            0,
+            Type::getInt(false, 0),
             $codebase,
         );
     }
