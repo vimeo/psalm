@@ -1677,6 +1677,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $method_id_lc,
                     $i,
                     $method_id_lc,
+                    $this->getRootFilePath(),
                 );
 
                 $method_name_lc = strtolower($storage->cased_name);
@@ -1690,6 +1691,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         strtolower((string) $parent_method_id),
                         $i,
                         $method_id_lc,
+                        $this->getRootFilePath(),
                     );
                 }
             }

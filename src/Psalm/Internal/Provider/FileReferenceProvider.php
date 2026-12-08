@@ -86,7 +86,9 @@ final class FileReferenceProvider
     private static array $mixed_counts = [];
 
     /**
-     * @var array<string, array<int, array<string, bool>>>
+     * The methods using each parameter of a method, with the file analysing each of them
+     *
+     * @var array<string, array<int, array<string, string>>>
      */
     private static array $method_param_uses = [];
 
@@ -140,9 +142,13 @@ final class FileReferenceProvider
     /**
      * @psalm-external-mutation-free
      */
-    public function addMethodParamUse(string $method_id, int $offset, string $referencing_method_id): void
-    {
-        self::$method_param_uses[$method_id][$offset][$referencing_method_id] = true;
+    public function addMethodParamUse(
+        string $method_id,
+        int $offset,
+        string $referencing_method_id,
+        string $referencing_file_path,
+    ): void {
+        self::$method_param_uses[$method_id][$offset][$referencing_method_id] = $referencing_file_path;
     }
 
     /**
@@ -264,7 +270,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @return array<string, array<int, array<string, bool>>>
+     * @return array<string, array<int, array<string, string>>>
      * @psalm-external-mutation-free
      */
     public function getAllMethodParamUses(): array
@@ -453,7 +459,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @param array<string, array<int, array<string, bool>>> $references
+     * @param array<string, array<int, array<string, string>>> $references
      * @psalm-external-mutation-free
      */
     public function addMethodParamUses(array $references): void
@@ -495,7 +501,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @param array<string, array<int, array<string, bool>>> $references
+     * @param array<string, array<int, array<string, string>>> $references
      * @psalm-external-mutation-free
      */
     public function setMethodParamUses(array $references): void
