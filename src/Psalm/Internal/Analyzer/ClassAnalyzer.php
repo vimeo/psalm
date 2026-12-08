@@ -103,6 +103,7 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -119,6 +120,7 @@ use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_shift;
+use function array_unique;
 use function array_values;
 use function assert;
 use function count;
@@ -850,6 +852,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             : null;
 
         $self_class_names = [];
+        // Psalm takes the types and default values of a builtin class from stubs, which don't match its declarations
+        $builtin_declarations = [];
 
         // before PHP 8.5, a trait's property the class doesn't declare must also be the same as an inherited one
         foreach ($parent_storage ? $declarations : [] as $property_name => $property_declarations) {
@@ -867,6 +871,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $declarations[$property_name] = [$declaring_storage->name => $inherited] + $property_declarations;
                 // Psalm keeps no `self` of a class, and PHP takes two `self` for the same type: either name may be one
                 $self_class_names[$property_name] = $declaring_storage->name;
+                $builtin_declarations[$property_name] = !$declaring_storage->user_defined;
             }
         }
 
@@ -883,6 +888,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $first_declaration,
                     $other_declaration,
                     $self_names,
+                    !($builtin_declarations[$property_name] ?? false),
                 );
 
                 if ($difference === null) {
@@ -911,12 +917,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      *
      * @param non-empty-list<string> $self_class_names the composing class, and the class `self` may stand for in an
      *                                                 inherited declaration
+     * @param bool $compare_type_and_default whether the type and the default value of the declarations are known
      * @psalm-mutation-free
      */
     private static function getPropertyDeclarationDifference(
         PropertyStorage $first,
         PropertyStorage $second,
         array $self_class_names,
+        bool $compare_type_and_default,
     ): ?string {
         if ((bool) $first->is_static !== (bool) $second->is_static) {
             return 'static modifier';
@@ -928,6 +936,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         if ($first->native_readonly !== $second->native_readonly) {
             return 'readonly modifier';
+        }
+
+        if (!$compare_type_and_default) {
+            return null;
         }
 
         if (($first->signature_type === null) !== ($second->signature_type === null)) {
@@ -1000,6 +1012,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
+            // PHP takes `iterable` for `Traversable|array`
+            if ($atomic_type instanceof TIterable) {
+                $ids[] = strtolower(Type::getArrayAtomic()->getId());
+                $ids[] = 'traversable';
+                continue;
+            }
+
             $ids[] = strtolower((string) preg_replace(
                 '/(?<![\\\\\w])(?:' . $names_pattern . ')(?![\\\\\w])/i',
                 'self',
@@ -1007,6 +1026,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             ));
         }
 
+        $ids = array_values(array_unique($ids));
         sort($ids);
 
         return $ids;
