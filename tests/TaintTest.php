@@ -10397,6 +10397,43 @@ final class TaintTest extends TestCase
                     echoInt($_GET["a"]);
                     echoNumber($_GET["b"]);',
             ],
+            'aTemplateBoundByAStringOrAnArrayKeyIsNotTaintedNoSql' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink nosql $filter */
+                    function query($filter): void {}
+
+                    /**
+                     * @template T of string
+                     * @param T $x
+                     */
+                    function queryString($x): void {
+                        query($x);
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $x
+                     */
+                    function queryKey($x): void {
+                        query($x);
+                    }
+
+                    queryString($_GET["a"]);
+                    queryKey($_GET["b"]);',
+            ],
+            'aTemplateBoundByATemplateBoundByANumberIsNotTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template U of int
+                     * @template T of U
+                     * @param T $x
+                     */
+                    function echoInt($x): void {
+                        echo $x;
+                    }
+
+                    echoInt($_GET["a"]);',
+            ],
             'dontTaintWithAStaticVariableCounter' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -12832,6 +12869,46 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'anUnboundTemplateIsStillTaintedNoSql' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink nosql $filter */
+                    function query($filter): void {}
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function queryAnything($x): void {
+                        query($x);
+                    }
+
+                    queryAnything($_GET["a"]);',
+                'error_message' => 'TaintedNosql',
+            ],
+            'aTemplateBoundByANumberKeepsACustomTaint' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    /**
+                     * @template T of int
+                     * @param T $x
+                     */
+                    function sinkInt($x): void {
+                        sink($x);
+                    }
+
+                    sinkInt(input());',
+                'error_message' => 'TaintedCustom',
+            ],
             'anUnboundTemplateIsStillTaintedHtml' => [
                 'code' => '<?php
                     /**
