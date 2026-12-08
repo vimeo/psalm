@@ -6397,6 +6397,48 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'PossiblyFalseArgument',
             ],
+            'typeCheckOfARememberedBuiltinCallWithAVariableIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - float always contains float',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (is_float(round(3.5))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - float(4) always contains float',
+            ],
+            'typeCheckOfARememberedBuiltinCallInANegatedConditionIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if (!is_int(pow($i, 2))) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - !int does not contain int',
+            ],
+            'nullCheckOfARememberedPureFunctionCallIsRedundant' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function lookup(string $name): string {
+                        return $name;
+                    }
+
+                    function f(string $name): void {
+                        if (lookup($name) !== null) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'secondTypeCheckOfARememberedCallIsRedundant' => [
+                'code' => '<?php
+                    function f(string $haystack, string $needle): void {
+                        if (is_int(strpos($haystack, $needle))) {
+                            if (is_int(strpos($haystack, $needle))) {}
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+            ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {
