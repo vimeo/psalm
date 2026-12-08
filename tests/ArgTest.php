@@ -921,6 +921,18 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'argumentOfACallableStringCallIsAnalyzed' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-string $cb
+                     * @param mixed $value
+                     */
+                    function f(string $cb, $value): void {
+                        $cb(!$value->flag);
+                    }',
+                'error_message' => 'MixedPropertyFetch',
+            ],
+
             'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */
