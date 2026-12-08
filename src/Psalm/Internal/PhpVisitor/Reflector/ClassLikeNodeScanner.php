@@ -75,7 +75,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -1921,16 +1920,13 @@ final class ClassLikeNodeScanner
                 }
             }
             $unresolved_node = null;
+            // a concat with a part the scanner can't infer, like a constant of another class, is a string that isn't
+            // a literal here, at any depth of nesting: it's resolved once the constants it uses are known
             if ($inferred_type
-                && !(
-                    $const->value instanceof Concat
-                    && $inferred_type->isSingleAtomic()
-                    && $inferred_type->getSingleAtomic()::class === TString::class
-                )
+                && !($const->value instanceof Concat && !$inferred_type->isSingleStringLiteral())
             ) {
                 $exists = true;
             } else {
-                $exists = false;
                 $unresolved_const_expr = ExpressionResolver::getUnresolvedClassConstExpr(
                     $const->value,
                     $this->aliases,
@@ -1939,8 +1935,13 @@ final class ClassLikeNodeScanner
                 );
 
                 if ($unresolved_const_expr) {
+                    $exists = false;
                     $unresolved_node = $unresolved_const_expr;
+                } elseif ($inferred_type) {
+                    // the resolver can't express it, like a concat of a magic constant: the inferred type is all
+                    $exists = true;
                 } else {
+                    $exists = false;
                     $const_type = Type::getMixed();
                 }
             }

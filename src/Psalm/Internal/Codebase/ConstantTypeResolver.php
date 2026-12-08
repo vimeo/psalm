@@ -46,6 +46,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
@@ -102,6 +103,18 @@ final class ConstantTypeResolver
         return new TMixed;
     }
 
+    /**
+     * Whether a concat with this operand can't be empty: a non-empty string, or a literal int or float, which is
+     * never cast to ''
+     */
+    private static function isNonEmptyConcatOperand(Atomic $operand): bool
+    {
+        return $operand instanceof TNonEmptyString
+            || ($operand instanceof TLiteralString && $operand->value !== '')
+            || $operand instanceof TLiteralInt
+            || $operand instanceof TLiteralFloat;
+    }
+
     private static function resolveShift(UnresolvedShift $c, Atomic $left, Atomic $right): Atomic
     {
         if ($left instanceof TLiteralInt && $right instanceof TLiteralInt) {
@@ -151,10 +164,7 @@ final class ConstantTypeResolver
                 $visited_constant_ids,
             );
 
-            if ($left instanceof TMixed || $right instanceof TMixed) {
-                return new TMixed;
-            }
-
+            // a concat is a string whatever its operands are, also ones the resolver can't tell
             if ($c instanceof UnresolvedConcatOp) {
                 if (($left instanceof TLiteralString
                         || $left instanceof TLiteralFloat
@@ -168,7 +178,15 @@ final class ConstantTypeResolver
                     );
                 }
 
+                if (self::isNonEmptyConcatOperand($left) || self::isNonEmptyConcatOperand($right)) {
+                    return new TNonEmptyString();
+                }
+
                 return new TString();
+            }
+
+            if ($left instanceof TMixed || $right instanceof TMixed) {
+                return new TMixed;
             }
 
             if ($c instanceof UnresolvedBitwiseOr
