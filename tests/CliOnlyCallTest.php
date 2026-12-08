@@ -40,6 +40,44 @@ final class CliOnlyCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'calledFromAnAnonymousClassDeclaredInCliOnlyCode' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    final class Runner {
+                        public function record(string $line): void {
+                            echo $line;
+                        }
+
+                        public function run(): void {
+                            $sink = new class ($this) {
+                                public function __construct(private Runner $runner) {}
+
+                                public function push(string $line): void {
+                                    $this->runner->record($line);
+                                    array_map(fn(string $l) => $this->runner->record($l), [$line]);
+                                }
+                            };
+
+                            $sink->push("x");
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    /** @psalm-cli-only */
+                    function main(): void {
+                        $job = new class {
+                            public function run(): void {
+                                import();
+                            }
+                        };
+                        $job->run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'calledFromCliOnlyCode' => [
                 'code' => '<?php
                     /** @psalm-cli-only */
