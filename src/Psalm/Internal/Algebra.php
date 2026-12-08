@@ -18,7 +18,6 @@ use Psalm\Type\Atomic\TKeyedArray;
 use UnexpectedValueException;
 
 use function array_filter;
-use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
 use function array_pop;
@@ -27,7 +26,6 @@ use function assert;
 use function count;
 use function in_array;
 use function mt_rand;
-use function reset;
 use function strcspn;
 use function substr;
 
@@ -157,31 +155,46 @@ final class Algebra
             if (!$clause_a->reconcilable || $clause_a->wedge) {
                 continue;
             }
-            $clause_a_keys = array_keys($clause_a->possibilities);
+            $clause_a_count = count($clause_a->possibilities);
+            $clause_var = array_key_first($clause_a->possibilities);
 
-            if (count($clause_a->possibilities) !== 1 || count(array_values($clause_a->possibilities)[0]) !== 1) {
+            if ($clause_var === null || $clause_a_count !== 1 || count($clause_a->possibilities[$clause_var]) !== 1) {
+                $clause_a_keys = array_keys($clause_a->possibilities);
+
                 foreach ($cloned_clauses as $clause_b) {
                     if ($clause_a === $clause_b || !$clause_b->reconcilable || $clause_b->wedge) {
                         continue;
                     }
 
-                    if ($clause_a_keys === array_keys($clause_b->possibilities)) {
+                    // the same count and first key are needed for the same keys, and are cheaper to compare
+                    if (count($clause_b->possibilities) === $clause_a_count
+                        && array_key_first($clause_b->possibilities) === $clause_var
+                        && ($clause_a_count === 1 || $clause_a_keys === array_keys($clause_b->possibilities))
+                    ) {
                         $opposing_keys = [];
 
                         foreach ($clause_a->possibilities as $key => $a_possibilities) {
                             $b_possibilities = $clause_b->possibilities[$key];
+                            $possibility_count = count($a_possibilities);
 
-                            if (array_keys($clause_a->possibilities[$key])
-                                === array_keys($clause_b->possibilities[$key])
-                            ) {
-                                continue;
+                            if ($possibility_count !== count($b_possibilities)) {
+                                continue 2;
                             }
 
-                            if (count($a_possibilities) === 1 && count($b_possibilities) === 1) {
-                                if (reset($a_possibilities)->isNegationOf(reset($b_possibilities))) {
+                            if ($possibility_count === 1) {
+                                $a_key = array_key_first($a_possibilities);
+                                $b_key = array_key_first($b_possibilities);
+
+                                if ($a_key === $b_key) {
+                                    continue;
+                                }
+
+                                if ($a_possibilities[$a_key]->isNegationOf($b_possibilities[$b_key])) {
                                     $opposing_keys[] = $key;
                                     continue;
                                 }
+                            } elseif (array_keys($a_possibilities) === array_keys($b_possibilities)) {
+                                continue;
                             }
 
                             continue 2;
@@ -199,6 +212,8 @@ final class Algebra
                             $cloned_clauses[$clause_a->hash] = $clause_a;
                             $clause_a_hash = $clause_a->hash;
                             $clause_a_keys = array_keys($clause_a->possibilities);
+                            $clause_a_count = count($clause_a_keys);
+                            $clause_var = array_key_first($clause_a->possibilities);
                         }
                     }
                 }
@@ -206,8 +221,8 @@ final class Algebra
                 continue;
             }
 
-            $clause_var = array_keys($clause_a->possibilities)[0];
-            $only_type = array_pop(array_values($clause_a->possibilities)[0]);
+            $only_possibilities = $clause_a->possibilities[$clause_var];
+            $only_type = $only_possibilities[array_key_first($only_possibilities)];
             $negated_clause_type = $only_type->getNegation();
             $negated_clause_type_string = (string)$negated_clause_type;
 
@@ -338,62 +353,63 @@ final class Algebra
                         continue;
                     }
 
-                    $common_keys = array_keys(
-                        array_intersect_key($clause_a->possibilities, $clause_b->possibilities),
-                    );
-                    if ($common_keys) {
-                        $common_negated_keys = [];
-                        foreach ($common_keys as $common_key) {
-                            if (count($clause_a->possibilities[$common_key]) === 1
-                                && count($clause_b->possibilities[$common_key]) === 1
-                                && reset($clause_a->possibilities[$common_key])->isNegationOf(
-                                    reset($clause_b->possibilities[$common_key]),
-                                )
-                            ) {
-                                $common_negated_keys[] = $common_key;
+                    $common_negated_keys = [];
+
+                    foreach ($clause_a->possibilities as $common_key => $a_possibilities) {
+                        if (!isset($clause_b->possibilities[$common_key]) || count($a_possibilities) !== 1) {
+                            continue;
+                        }
+
+                        $b_possibilities = $clause_b->possibilities[$common_key];
+
+                        if (count($b_possibilities) === 1
+                            && $a_possibilities[array_key_first($a_possibilities)]->isNegationOf(
+                                $b_possibilities[array_key_first($b_possibilities)],
+                            )
+                        ) {
+                            $common_negated_keys[] = $common_key;
+                        }
+                    }
+
+                    // the resolvent of clauses that clash on two keys is a tautology
+                    if (count($common_negated_keys) === 1) {
+                        $new_possibilities = [];
+
+                        foreach ($clause_a->possibilities as $var_id => $possibilities) {
+                            if (in_array($var_id, $common_negated_keys, true)) {
+                                continue;
+                            }
+
+                            if (!isset($new_possibilities[$var_id])) {
+                                $new_possibilities[$var_id] = $possibilities;
+                            } else {
+                                $new_possibilities[$var_id] += $possibilities;
                             }
                         }
 
-                        // the resolvent of clauses that clash on two keys is a tautology
-                        if (count($common_negated_keys) === 1) {
-                            $new_possibilities = [];
-
-                            foreach ($clause_a->possibilities as $var_id => $possibilities) {
-                                if (in_array($var_id, $common_negated_keys, true)) {
-                                    continue;
-                                }
-
-                                if (!isset($new_possibilities[$var_id])) {
-                                    $new_possibilities[$var_id] = $possibilities;
-                                } else {
-                                    $new_possibilities[$var_id] += $possibilities;
-                                }
+                        foreach ($clause_b->possibilities as $var_id => $possibilities) {
+                            if (in_array($var_id, $common_negated_keys, true)) {
+                                continue;
                             }
 
-                            foreach ($clause_b->possibilities as $var_id => $possibilities) {
-                                if (in_array($var_id, $common_negated_keys, true)) {
-                                    continue;
-                                }
-
-                                if (!isset($new_possibilities[$var_id])) {
-                                    $new_possibilities[$var_id] = $possibilities;
-                                } else {
-                                    $new_possibilities[$var_id] += $possibilities;
-                                }
+                            if (!isset($new_possibilities[$var_id])) {
+                                $new_possibilities[$var_id] = $possibilities;
+                            } else {
+                                $new_possibilities[$var_id] += $possibilities;
                             }
-
-                            $conflict_clause = (new Clause(
-                                $new_possibilities,
-                                $clause_a->creating_conditional_id,
-                                $clause_a->creating_conditional_id,
-                                false,
-                                true,
-                                true,
-                                [],
-                            ));
-
-                            unset($simplified_clauses[$conflict_clause->hash]);
                         }
+
+                        $conflict_clause = (new Clause(
+                            $new_possibilities,
+                            $clause_a->creating_conditional_id,
+                            $clause_a->creating_conditional_id,
+                            false,
+                            true,
+                            true,
+                            [],
+                        ));
+
+                        unset($simplified_clauses[$conflict_clause->hash]);
                     }
                 }
             }

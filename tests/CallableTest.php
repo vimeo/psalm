@@ -460,6 +460,43 @@ final class CallableTest extends TestCase
                     }
                 ',
             ],
+            'templatesAreInferredFromTheSignatureOfACallableObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $f
+                     * @param list<T> $l
+                     * @return list<U>
+                     */
+                    function mapList(callable $f, array $l): array { return []; }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $f
+                     * @return T
+                     */
+                    function call0(callable $f) { return $f(); }
+
+                    /** @return object&callable(int): string */
+                    function toString(): object { return fn (int $i): string => (string) $i; }
+
+                    /** @return object&callable(): int */
+                    function makeInt(): object { return fn (): int => 1; }
+
+                    /** @return list<int> */
+                    function ints(): array { return [1, 2]; }
+
+                    $r = mapList(toString(), ints());
+                    $m = array_map(toString(), ints());
+                    $i = call0(makeInt());
+                ',
+                'assertions' => [
+                    '$r===' => 'list<string>',
+                    '$m===' => 'list<string>',
+                    '$i===' => 'int',
+                ],
+            ],
             'isCallableOnAShapeWhoseOtherElementsAreOptionalKeepsTheCallableArray' => [
                 'code' => '<?php
                     /**
@@ -4232,6 +4269,34 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'setErrorHandlerTakesAnInvokableRequiringTheFourArgumentsPhpPasses' => [
+                'code' => '<?php
+                    final class ErrorHandler {
+                        public static function register(): void {
+                            set_error_handler(new ErrorHandler());
+                        }
+
+                        public function __invoke(int $type, string $message, string $file, int $line): bool {
+                            return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'setErrorHandlerTakesAClosureRequiringFewerArguments' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $type, string $message): bool => false);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'setErrorHandlerTakesAHandlerRequiringTheContextArgumentBeforePhp8' => [
+                'code' => '<?php
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line, array $context): bool => false,
+                    );',
+            ],
             'invokableProperties' => [
                 'code' => '<?php
                     class A {
@@ -5737,6 +5802,93 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableObjectWithASignatureIsWrittenAsPsalmPrintsIt' => [
+                'code' => '<?php
+                    /** @param callable-object(int): string $o */
+                    function takesIntToString(object $o): void {}
+
+                    /** @param callable(int): string|array $c */
+                    function f($c): void {
+                        if (!is_array($c) && !is_string($c)) {
+                            takesIntToString($c);
+                        }
+                    }
+
+                    /** @return mixed */
+                    function get() {
+                        return null;
+                    }
+
+                    /** @var callable-object(int): string */
+                    $a = get();
+                    /** @var callable-object<T>(T): T */
+                    $b = get();
+                    /** @var callable-object&Countable */
+                    $c = get();
+                    /** @var Countable&(callable-object(int): string) */
+                    $d = get();
+                    /** @var object&pure-callable(int): string */
+                    $e = get();',
+                'assertions' => [
+                    '$a===' => 'callable-object(int):string',
+                    '$b===' => 'callable-object<T>(T):T',
+                    '$c===' => 'Countable&callable-object',
+                    '$d===' => 'Countable&(callable-object(int):string)',
+                    '$e===' => 'callable-object[pure](int):string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'interfaceAndPureCallableIsAcceptedForACallable' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param Countable&pure-callable $c */
+                    function forward($c): void {
+                        takesCallable($c);
+                        takesPure($c);
+                    }
+
+                    /** @param Countable&callable(int): string $c */
+                    function forwardSigned($c): void {
+                        takesCallable($c);
+                    }',
+            ],
+            'objectFoundCallableOfUnknownSignatureIsAcceptedForASignedCallable' => [
+                'code' => '<?php
+                    /** @param callable(string): list<string> $c */
+                    function takesAutocompleter(callable $c): void {}
+
+                    /** @param iterable|(callable(string): list<string>) $choices */
+                    function ask($choices): void {
+                        if (is_callable($choices)) {
+                            takesAutocompleter($choices);
+                        }
+                    }
+
+                    /** @param Countable&callable-object $c */
+                    function countableCallable(object $c): void {
+                        takesAutocompleter($c);
+                    }',
+            ],
+            'objectFoundCallableWhoseClassDeclaresInvokeIsAccepted' => [
+                'code' => '<?php
+                    interface Invokable {
+                        public function __invoke(int $i): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function fromInvokable(Invokable $o): void {
+                        if (is_callable($o)) {
+                            takesIntToString($o);
+                        }
+                    }',
+            ],
             'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
                 'code' => '<?php
                     /** @param callable(int): string $c */
@@ -5906,6 +6058,66 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'impureCallableObjectForAPureOne' => [
+                'code' => '<?php
+                    /** @param object&pure-callable(int): string $o */
+                    function takesPure(object $o): void {}
+
+                    /** @param object&callable(int): string $c */
+                    function impure(object $c): void {
+                        takesPure($c);
+                    }',
+                'error_message' => 'expects callable-object[pure](int):string, but parent type'
+                    . ' callable-object(int):string provided',
+            ],
+            'interfaceAndImpureCallableForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param Countable&callable $c */
+                    function impure($c): void {
+                        takesPure($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
+                    . ' takesPure expects callable[pure], but parent type Countable&callable-object provided',
+            ],
+            'objectFoundCallableForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable(int): string $c */
+                    function takesPure(callable $c): void {}
+
+                    function f(Countable $o): void {
+                        if (is_callable($o)) {
+                            takesPure($o);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of'
+                    . ' takesPure expects callable[pure](int):string, but parent type Countable&callable-object provided',
+            ],
+            'callableObjectOfUnknownSignatureForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-object $c */
+                    function f(object $c): void {
+                        takesPure($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
+                    . ' takesPure expects callable[pure], but parent type callable-object provided',
+            ],
+            'interfaceAndCallableOfAnotherSignatureForACallable' => [
+                'code' => '<?php
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    /** @param Countable&callable(int): string $c */
+                    function f($c): void {
+                        takesStringToString($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}
@@ -5916,6 +6128,26 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Cannot resolve types for $c - callable[impure] does not contain Fin',
+            ],
+            'callableObjectWhoseSignatureDoesNotAcceptTheTemplateArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $f
+                     * @param list<T> $l
+                     * @return list<U>
+                     */
+                    function mapList(callable $f, array $l): array { return []; }
+
+                    /**
+                     * @param object&callable(string): string $wrong
+                     * @param list<int> $ints
+                     */
+                    function f(object $wrong, array $ints): void {
+                        mapList($wrong, $ints);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'isCallableOfAnArrayWhoseKeysAreTemplatesBoundByStringIsImpossible' => [
                 'code' => '<?php
@@ -7028,6 +7260,15 @@ final class CallableTest extends TestCase
                     foo("bar");',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['InvalidReturnType'],
+            ],
+            'setErrorHandlerTakesNoHandlerRequiringTheContextArgumentRemovedInPhp8' => [
+                'code' => '<?php
+                    set_error_handler(
+                        static fn(int $type, string $message, string $file, int $line, array $context): bool => false,
+                    );',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callableMultipleParamsWithOptional' => [
                 'code' => '<?php

@@ -39,6 +39,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TemplateBound;
@@ -46,6 +47,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
@@ -53,6 +55,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -88,6 +91,7 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strrpos;
@@ -133,11 +137,15 @@ final class FunctionCallReturnTypeFetcher
             );
 
             if ($candidate_callable) {
-                $stmt_type = new Union([new TClosure(
-                    $candidate_callable->params,
-                    $candidate_callable->return_type,
-                    $candidate_callable->purity,
-                    callable_id: strtolower($function_id),
+                $stmt_type = new Union([self::getFirstClassCallable(
+                    $codebase,
+                    new TClosure(
+                        $candidate_callable->params,
+                        $candidate_callable->return_type,
+                        $candidate_callable->purity,
+                        callable_id: strtolower($function_id),
+                    ),
+                    $in_call_map && !$is_stubbed ? null : $function_storage,
                 )]);
             } else {
                 $stmt_type = Type::getClosure();
@@ -1438,7 +1446,16 @@ final class FunctionCallReturnTypeFetcher
                 $fake_call->setAttributes($attributes);
             }
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context) === false) {
+            // the arguments were counted already
+            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+
+            if ($analyzed === false) {
                 continue;
             }
 
@@ -3518,5 +3535,77 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return true;
+    }
+
+    /**
+     * The closure of a first-class callable of a function: generic, as `Closure<T>(T): T` is, if the function
+     * declares templates its signature can keep, else with the bounds of those templates
+     *
+     * @param TClosure $closure the closure with the bounds of the templates
+     */
+    private static function getFirstClassCallable(
+        Codebase $codebase,
+        TClosure $closure,
+        ?FunctionLikeStorage $storage,
+    ): TClosure {
+        if ($storage === null || $storage->template_types === null || $storage->template_types === []) {
+            return $closure;
+        }
+
+        foreach ($storage->template_types as $template_name => $bounds) {
+            foreach ($bounds as $bound) {
+                // the templates of its purity, and those a call gives a value of its own
+                if (Capabilities::isPurityType($bound)
+                    || str_starts_with($template_name, 'TGeneratedFromParam')
+                    || in_array($template_name, ['TFunctionArgCount', 'TPhpMajorVersion', 'TPhpVersionId'], true)
+                ) {
+                    return $closure;
+                }
+            }
+        }
+
+        $expand = static fn(Union $type): Union => TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            null,
+            null,
+            null,
+            true,
+            true,
+        );
+        $params = [];
+        $types = [];
+
+        foreach ($storage->params as $param) {
+            if ($param->type) {
+                $types[] = $type = $expand($param->type);
+                $param = $param->setType($type);
+            }
+
+            $params[] = $param;
+        }
+
+        $return_type = $storage->return_type ? $expand($storage->return_type) : null;
+
+        if ($return_type) {
+            $types[] = $return_type;
+        }
+
+        // a type computed from the templates, as a conditional one, keeps the bounds
+        $template_expression_visitor = new ContainsTemplateExpressionVisitor();
+
+        if ($types !== []) {
+            $template_expression_visitor->traverseArray($types);
+        }
+
+        if ($template_expression_visitor->matches()) {
+            return $closure;
+        }
+
+        return CallableTemplates::bind(
+            $codebase,
+            new TClosure($params, $return_type, $closure->purity, callable_id: $closure->callable_id),
+            $storage,
+        );
     }
 }
