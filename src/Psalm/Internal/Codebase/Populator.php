@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -1115,16 +1116,6 @@ final class Populator
             }
 
             foreach ($interface_method_ids as $interface_method_id) {
-                $interface_storage = $storage_provider->get($interface_method_id->fq_class_name);
-
-                if (self::isReflectedMethodOfALaterPhpVersion(
-                    $interface_storage,
-                    $interface_storage->methods[$method_name] ?? null,
-                    $interface_method_id,
-                )) {
-                    continue;
-                }
-
                 $storage->overridden_method_ids[$method_name][$interface_method_id->fq_class_name]
                     = $interface_method_id;
             }
@@ -2145,6 +2136,24 @@ final class Populator
     }
 
     /**
+     * A native method a later PHP version introduces is no method of the parent in the analysed version, so a method
+     * of the same name doesn't override it
+     */
+    private static function isNativeMethodOfLaterVersion(
+        ClassLikeStorage $declaring_class_storage,
+        MethodIdentifier $method_id,
+    ): bool {
+        if ($declaring_class_storage->user_defined) {
+            return false;
+        }
+
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId($codebase, $method_id);
+
+        return $since_php_version_id !== null && $since_php_version_id > $codebase->analysis_php_version_id;
+    }
+
+    /**
      * Whether the constant the class holds under $constant_name is the one of a trait it uses before $trait_storage
      * (also when it was taken in an earlier run, which a later trait can't have left there for an earlier one)
      *
@@ -2307,11 +2316,8 @@ final class Populator
 
                     if (($declaring_method_storage === null
                             || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
-                        && !self::isReflectedMethodOfALaterPhpVersion(
-                            $declaring_class_storage,
-                            $declaring_method_storage,
-                            $declaring_method_id,
-                        )
+                        && !(isset($storage->methods[$method_name_lc])
+                            && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
                         $storage->overridden_method_ids[$method_name_lc][$declaring_method_id->fq_class_name]
                             = $declaring_method_id;
@@ -2540,20 +2546,5 @@ final class Populator
                 $promoted_param->type_location ??= $promoted_param->location;
             }
         }
-    }
-
-    /**
-     * A native method a later PHP version introduced, which only the running PHP's reflection declares, does not
-     * exist in the analysed version: nothing overrides it
-     */
-    private static function isReflectedMethodOfALaterPhpVersion(
-        ClassLikeStorage $class_storage,
-        ?MethodStorage $method_storage,
-        MethodIdentifier $method_id,
-    ): bool {
-        return !$class_storage->user_defined
-            && $method_storage !== null
-            && !$method_storage->stubbed
-            && InternalCallMapHandler::getIntroducingPhpVersionId((string) $method_id) !== null;
     }
 }

@@ -568,14 +568,17 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $name_location = new CodeLocation($source, $stmt->name);
 
-        MethodAnalyzer::checkMethodAvailability(
-            $codebase,
-            $method_id,
-            $name_location,
-            $statements_analyzer->getSuppressedIssues(),
-            false,
-            $context,
-        );
+        // PHP iterates a native Traversable without the methods foreach is analysed as calling
+        if (!$context->inside_type_only_call) {
+            MethodAnalyzer::checkMethodAvailability(
+                $codebase,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+                false,
+                $context,
+            );
+        }
 
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
@@ -914,6 +917,37 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         string $method_name_lc,
         bool $self_call,
     ): array {
+        $method_exists = static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
+            new MethodIdentifier($mixin_storage->name, $method_name_lc),
+            $context->calling_method_id,
+            $codebase->collect_locations
+                ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
+                : null,
+            !$context->collect_initializations
+                ? $statements_analyzer
+                : null,
+            $statements_analyzer->getFilePath(),
+            false,
+            $context->insideUse(),
+        );
+
+        /**
+         * @var array{
+         *     class: string,
+         *     mixin: array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam},
+         * }|null $static_mixin set by AtomicStaticCallAnalyzer
+         */
+        $static_mixin = $stmt->getAttribute(CallAnalyzer::STATIC_MIXIN_ATTRIBUTE);
+
+        // a static call forwarded here reaches the method through the mixin its own lookup found on the class, not on
+        // the other members of an intersection
+        if ($static_mixin !== null
+            && strtolower($static_mixin['class']) === strtolower($class_storage->name)
+            && $method_exists($static_mixin['mixin']['storage'])
+        ) {
+            return [$static_mixin['mixin'], true];
+        }
+
         $mixin_method_exists = false;
         $is_interface = $class_storage->is_interface;
         $has_magic_call = isset($class_storage->declaring_method_ids['__call']);
@@ -923,28 +957,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $class_storage,
             $lhs_type_part,
             static function (ClassLikeStorage $mixin_storage) use (
-                $statements_analyzer,
-                $stmt,
-                $codebase,
-                $context,
+                $method_exists,
                 $method_name_lc,
                 $is_interface,
                 $has_magic_call,
                 &$mixin_method_exists,
             ): bool {
-                $mixin_method_exists = $codebase->methodExists(
-                    new MethodIdentifier($mixin_storage->name, $method_name_lc),
-                    $context->calling_method_id,
-                    $codebase->collect_locations
-                        ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
-                        : null,
-                    !$context->collect_initializations
-                        ? $statements_analyzer
-                        : null,
-                    $statements_analyzer->getFilePath(),
-                    false,
-                    $context->insideUse(),
-                );
+                $mixin_method_exists = $method_exists($mixin_storage);
 
                 // an interface has no __call(): a `@method` of its mixin goes through the mixin's
                 return $mixin_method_exists

@@ -457,10 +457,18 @@ final class AtomicStaticCallAnalyzer
                 $context->insideUse(),
             );
 
-            $mixin = MixinLookup::findMember($codebase, $class_storage, $receiver, $has_member);
+            // a `@mixin T` the class-string binds to what lacks the method (`Host<A|B>`) is looked up through `T`'s
+            // bound, as without template params, at its place among the mixins
+            $mixin = MixinLookup::findMember(
+                $codebase,
+                $class_storage,
+                $receiver,
+                $has_member,
+                false,
+                $receiver !== $lhs_type_part ? $lhs_type_part : null,
+            );
 
-            // a `@mixin T` bound to what is not a single class (`Host<A|B>`) is looked up as `T`'s bound, as without
-            // template params
+            // as is a template the class-string binds further down (`@mixin Wrapper<T>`)
             if ($mixin === null && $receiver !== $lhs_type_part) {
                 $mixin = MixinLookup::findMember($codebase, $class_storage, $lhs_type_part, $has_member);
 
@@ -471,7 +479,7 @@ final class AtomicStaticCallAnalyzer
 
             // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
             // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
-            // class and of the mixin
+            // class and of the mixin, through the mixin found here
             if ($mixin !== null && $mixin['declared'] instanceof TGenericObject) {
                 $mixin_context = clone $context;
                 $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
@@ -485,6 +493,7 @@ final class AtomicStaticCallAnalyzer
                     $mixin_context,
                     '__tmp_mixin_var__',
                     true,
+                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => ['class' => $fq_class_name, 'mixin' => $mixin]],
                 );
             }
 
