@@ -1210,7 +1210,11 @@ final class ArgumentsAnalyzer
                     && $param_storage->default_type->isNull()
                     && !$newly_inferred_type->isNullable()
                 ) {
-                    $newly_inferred_type = $newly_inferred_type->getBuilder()->addType(new TNull())->freeze();
+                    $newly_inferred_type = Type::combineUnionTypes(
+                        $newly_inferred_type,
+                        Type::getNull(),
+                        $codebase,
+                    );
                 }
 
                 $param_storage->type = $newly_inferred_type;

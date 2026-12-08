@@ -158,6 +158,18 @@ final class ClosureTest extends TestCase
                         array_map(static fn(?int $x = null): int => $x ?? 0, $list);
                     }',
             ],
+            'closureParamDefaultingToNullStaysMixedWhereTheExpectedCallablePassesMixed' => [
+                'code' => '<?php
+                    /** @param callable(mixed): void $c */
+                    function takeMixed(callable $c): void {}
+
+                    takeMixed(static function ($s = null): void {
+                        echo $s->foo();
+                        echo strlen($s);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedArgument'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
