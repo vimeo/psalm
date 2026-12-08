@@ -62,6 +62,7 @@ final class CallTargetsVars
 
     /**
      * @param bool $returns whether the call of the target can return: what a target that can't leaves doesn't count
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function endTarget(Context $context, bool $returns = true): void
     {
