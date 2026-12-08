@@ -6058,6 +6058,28 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callableStringGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-string $s */
+                    function callableString(string $s): void {
+                        takesPure($s);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableArrayGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-array $a */
+                    function callableArray(array $a): void {
+                        takesPure($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php
                     /** @param object&pure-callable(int): string $o */
