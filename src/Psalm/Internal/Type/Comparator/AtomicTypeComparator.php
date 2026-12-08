@@ -85,7 +85,7 @@ final class AtomicTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
-        // the same class: what the checks below conclude, without them
+        // an object of the same class without intersections is contained, unless only the container is static
         if ($input_type_part::class === TNamedObject::class
             && $container_type_part::class === TNamedObject::class
             && $input_type_part->value === $container_type_part->value
