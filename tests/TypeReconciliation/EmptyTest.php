@@ -1561,7 +1561,7 @@ final class EmptyTest extends TestCase
                     function f(array $x): void {
                         if (!$x) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'emptyOnDefinedBool' => [
                 'code' => '<?php

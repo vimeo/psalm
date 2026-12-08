@@ -1202,6 +1202,7 @@ final class PreloaderList {
         \Psalm\Internal\Type\Comparator\ScalarTypeComparator::class,
         \Psalm\Internal\Type\Comparator\TypeComparisonResult::class,
         \Psalm\Internal\Type\Comparator\UnionTypeComparator::class,
+        \Psalm\Internal\Type\DocblockRefinement::class,
         \Psalm\Internal\Type\IntBoundReconciler::class,
         \Psalm\Internal\Type\IntMask::class,
         \Psalm\Internal\Type\IterationPurity::class,

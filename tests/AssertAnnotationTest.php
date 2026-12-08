@@ -7297,7 +7297,7 @@ final class AssertAnnotationTest extends TestCase
                     function f(array $a): void {
                         if (isIntList($a)) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'assertIfFalseOfANullsafeMethodCallDoesNotHoldWhereItIsFalsy' => [
                 'code' => '<?php
@@ -7393,7 +7393,7 @@ final class AssertAnnotationTest extends TestCase
                     function f(array $arr): void {
                         exceptionIfEmpty($arr);
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'assertIfTrueSelfStaticPropertyIsNotOfTheCallerClass' => [
                 'code' => '<?php

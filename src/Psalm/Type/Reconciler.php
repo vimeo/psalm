@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\DocblockRefinement;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
@@ -647,6 +648,15 @@ class Reconciler
                     'ignore_nullable_issues' => $result_type->ignore_nullable_issues
                         || $before_adjustment->ignore_nullable_issues,
                 ]);
+            }
+
+            if ($before_adjustment) {
+                $result_type = DocblockRefinement::keepAfterReconciliation(
+                    $codebase,
+                    $before_adjustment,
+                    $result_type,
+                    $new_type_parts,
+                );
             }
 
             if ($undefined_reads_as_null) {
@@ -2626,16 +2636,18 @@ class Reconciler
         array $suppressed_issues,
     ): void {
         $offset = substr($key, strlen($array_key) + 1, -1);
-        $message = ($array_type->from_docblock ? 'Docblock-defined type ' : 'Type ')
+        // a native `array` may have any key, so only the docblock says the refined array has none
+        $from_docblock = $array_type->from_docblock || DocblockRefinement::hasRefinement($array_type);
+        $message = ($from_docblock ? 'Docblock-defined type ' : 'Type ')
             . $array_type->getId() . ' for ' . $array_key . ' has no key ' . $offset;
         $dupe_key = $array_type->getId() . ' ' . $offset;
 
         if ($redundant !== $negated) {
-            $issue = $array_type->from_docblock
+            $issue = $from_docblock
                 ? new RedundantConditionGivenDocblockType($message, $code_location, $dupe_key)
                 : new RedundantCondition($message, $code_location, $dupe_key);
         } else {
-            $issue = $array_type->from_docblock
+            $issue = $from_docblock
                 ? new DocblockTypeContradiction($message, $code_location, $dupe_key)
                 : new TypeDoesNotContainType($message, $code_location, $dupe_key);
         }
@@ -2942,6 +2954,13 @@ class Reconciler
             $not = false;
         }
 
+        $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
+
+        $from_docblock = $existing_var_type->from_docblock
+            || (isset($existing_var_atomic_types[$assertion_string])
+                && $existing_var_atomic_types[$assertion_string]->from_docblock)
+            || DocblockRefinement::isNeededForAssertion($existing_var_type, $assertion, $redundant);
+
         if ($negated) {
             $redundant = !$redundant;
             $not = !$not;
@@ -2955,20 +2974,6 @@ class Reconciler
                 || $assertion->type instanceof TEnumCase)
             ? $assertion->type->getId()
             : $assertion_string;
-
-        $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
-
-        $existing_array_type = $existing_var_atomic_types['array'] ?? null;
-
-        $from_docblock = $existing_var_type->from_docblock
-            || (isset($existing_var_atomic_types[$assertion_string])
-                && $existing_var_atomic_types[$assertion_string]->from_docblock)
-            // that the array is a list is only the docblock's: a check of it is a guard of the docblock
-            || (($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
-                && $asserted_list->is_list
-                && $existing_array_type instanceof TKeyedArray
-                && $existing_array_type->is_list
-                && $existing_array_type->refines_native_array);
 
         if ($redundant) {
             if ($existing_var_type->from_property
@@ -3790,7 +3795,7 @@ class Reconciler
                         if ($shape_is_impossible) {
                             $new_base_type_builder->removeType($base_atomic_type->getKey());
                         } else {
-                            $new_base_type_builder->addType($base_atomic_type);
+                            $new_base_type_builder->addType($base_atomic_type->setRefinedByDocblock(false));
                         }
 
                         // the offset of null is null

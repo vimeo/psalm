@@ -9797,7 +9797,7 @@ final class ConditionalTest extends TestCase
                     function f(string $s): void {
                         if ($s != null) {}
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'looseNullEqualityOfNonFalsyStringIsImpossible' => [
                 'code' => '<?php
@@ -9805,7 +9805,7 @@ final class ConditionalTest extends TestCase
                     function f(string $s): void {
                         if ($s == null) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'looseNullEqualityOfNonEmptyStringIsImpossible' => [
                 'code' => '<?php
@@ -10725,7 +10725,7 @@ final class ConditionalTest extends TestCase
                     function f(array $a): void {
                         if (0 < count($a)) {}
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type non-empty-list<int> for $a is always has-at-least-1',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type non-empty-list<int> for $a is always has-at-least-1',
             ],
             'smallerOrEqualComparisonWithCountOnTheRightNeverHolds' => [
                 'code' => '<?php
@@ -10733,7 +10733,7 @@ final class ConditionalTest extends TestCase
                     function f(array $a): void {
                         if (2 <= count($a)) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type array<never, never> for $a is never has-at-least-2',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type array<never, never> for $a is never has-at-least-2',
             ],
             'greaterComparisonWithIntOnTheLeftIsRedundant' => [
                 'code' => '<?php

@@ -1737,7 +1737,7 @@ final class TypeTest extends TestCase
                     function check(array $li): void {
                         assertStrings($li);
                     }',
-                'error_message' => 'Cannot resolve types for $li - list<int> does not contain list<string',
+                'error_message' => 'Cannot resolve types for $li - docblock-defined type list<int> does not contain list<string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1750,7 +1750,7 @@ final class TypeTest extends TestCase
                     function foo(array $a, array $b): bool {
                         return $a === $b;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -1476,7 +1476,7 @@ final class ArrayKeyExistsTest extends TestCase
                         if (array_key_exists("bar", $a) && $a["bar"] === true) {}
                         if (array_key_exists("bar", $a) && $a["bar"] === false) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type array{foo: string} for $a has no key \'bar',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type array{foo: string} for $a has no key \'bar',
             ],
             'arrayKeyExistsOfAKeyALiteralArrayDoesNotHaveIsImpossible' => [
                 'code' => '<?php
@@ -1496,7 +1496,7 @@ final class ArrayKeyExistsTest extends TestCase
                     function f(array $l): void {
                         if (array_key_exists(2, $l)) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type list{int, int} for $l has no key 2',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type list{int, int} for $l has no key 2',
             ],
             'arrayKeyExistsOfAKeyNoShapeOfAUnionListsIsImpossible' => [
                 'code' => '<?php
@@ -1504,7 +1504,7 @@ final class ArrayKeyExistsTest extends TestCase
                     function f(array $x): void {
                         if (array_key_exists("c", $x)) {}
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type array{a: int}|array{b: string} for $x has no key \'c',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type array{a: int}|array{b: string} for $x has no key \'c',
             ],
             'arrayKeyExistsOfAKeyAnAssertedSealedShapeDoesNotList' => [
                 'code' => '<?php

@@ -6233,7 +6233,7 @@ final class CallableTest extends TestCase
                             echo "callable";
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'isCallableOnAListOfThreeElementsIsNeverTrue' => [
                 'code' => '<?php
@@ -6243,7 +6243,7 @@ final class CallableTest extends TestCase
                             echo "callable";
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'isCallableOnAListWhoseFirstElementIsAnIntIsNeverTrue' => [
                 'code' => '<?php
@@ -6253,7 +6253,7 @@ final class CallableTest extends TestCase
                             echo "callable";
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'isCallableOnAShapeWithAnotherRequiredKeyIsNeverTrue' => [
                 'code' => '<?php
@@ -6263,7 +6263,7 @@ final class CallableTest extends TestCase
                             echo "callable";
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'literalArrayOfAnUnknownClassIsNotACallableArray' => [
                 'code' => '<?php
@@ -6902,7 +6902,7 @@ final class CallableTest extends TestCase
                     function f(array $headers, callable $c): bool {
                         return $headers === $c;
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
             ],
             'intKeyedGenericArrayOfStringsIsCoercedToCallableArgument' => [
                 'code' => '<?php

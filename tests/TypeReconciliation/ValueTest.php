@@ -2234,7 +2234,7 @@ final class ValueTest extends TestCase
                         if (is_callable($a)) {}
                     }
                     PHP,
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'arrayOfEmptyStringsIsNeverCallable' => [
                 'code' => <<<'PHP'
@@ -2244,7 +2244,7 @@ final class ValueTest extends TestCase
                         if (is_callable($a)) {}
                     }
                     PHP,
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'callableNeverIdenticalToFinalNonInvokableObject' => [
                 'code' => <<<'PHP'
