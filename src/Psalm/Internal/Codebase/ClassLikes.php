@@ -2670,13 +2670,11 @@ final class ClassLikes
                                 if ($method_storage->params[$offset]->default_type instanceof Union) {
                                     $default_type = $method_storage->params[$offset]->default_type;
                                 } else {
-                                    $default_type_atomic = ConstantTypeResolver::resolve(
+                                    $default_type = ConstantTypeResolver::resolveUnion(
                                         $codebase->classlikes,
                                         $method_storage->params[$offset]->default_type,
                                         null,
                                     );
-
-                                    $default_type = new Union([$default_type_atomic]);
                                 }
 
                                 $possible_type = Type::combineUnionTypes(
@@ -3229,19 +3227,12 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                $resolved_from_calculation = false;
-                $resolved_atomic = ConstantTypeResolver::resolve(
+                /** @psalm-suppress InaccessibleProperty Lazy resolution */
+                $constant_storage->inferred_type = ConstantTypeResolver::resolveUnion(
                     $this,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                    $resolved_from_calculation,
-                );
-
-                /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union(
-                    [$resolved_atomic],
-                    ['from_calculation' => $resolved_from_calculation],
                 );
 
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {

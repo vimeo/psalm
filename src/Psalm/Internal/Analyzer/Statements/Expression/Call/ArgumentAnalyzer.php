@@ -781,13 +781,11 @@ final class ArgumentAnalyzer
         if ($function_param->is_optional && $function_param->default_type) {
             return $function_param->default_type instanceof Union
                 ? $function_param->default_type
-                : new Union([
-                    ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $function_param->default_type,
-                        $statements_analyzer,
-                    ),
-                ]);
+                : ConstantTypeResolver::resolveUnion(
+                    $codebase->classlikes,
+                    $function_param->default_type,
+                    $statements_analyzer,
+                );
         }
 
         // the parameter has no key here: another unpacked argument can give it
