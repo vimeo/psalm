@@ -29,6 +29,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -1403,7 +1404,7 @@ abstract class Type
         );
 
         if ($value_intersection === null
-            && !UnionTypeComparator::canExpressionTypesBeIdentical(
+            && self::haveNoValueInCommon(
                 $codebase,
                 $list->fallback_params[1],
                 $wider_value_type,
@@ -1472,9 +1473,8 @@ abstract class Type
                 $allow_float_int_equality,
             );
 
-            // null can also mean that the values could not be intersected, not that they have nothing in common
             if ($value_intersection === null
-                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                && self::haveNoValueInCommon(
                     $codebase,
                     $type_1_atomic->fallback_params[1],
                     $type_2_atomic->fallback_params[1],
@@ -1529,6 +1529,37 @@ abstract class Type
         }
 
         return null;
+    }
+
+    /**
+     * Whether two value types intersectUnionTypes() could not intersect have no value in common. null can also mean
+     * that they could not be intersected: canExpressionTypesBeIdentical() tells arrays that overlap without one
+     * containing the other apart, so values that may be arrays are never taken as disjoint.
+     */
+    private static function haveNoValueInCommon(
+        Codebase $codebase,
+        Union $type_1,
+        Union $type_2,
+        bool $allow_interface_equality,
+    ): bool {
+        foreach ([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()] as $atomic) {
+            if ($atomic instanceof TArray
+                || $atomic instanceof TKeyedArray
+                || $atomic instanceof TClassStringMap
+                || $atomic instanceof TIterable
+                || $atomic instanceof TMixed
+                || $atomic instanceof TTemplateParam
+            ) {
+                return false;
+            }
+        }
+
+        return !UnionTypeComparator::canExpressionTypesBeIdentical(
+            $codebase,
+            $type_1,
+            $type_2,
+            $allow_interface_equality,
+        );
     }
 
     /**

@@ -1324,6 +1324,32 @@ final class TypeTest extends TestCase
                         return 0;
                     }',
             ],
+            'identicalListsOfOverlappingArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<array-key, int>> $a
+                     * @param ?list<array<int, int|string>> $b
+                     */
+                    function nestedArrays(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfAShapeAndAnOverlappingArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{a: int|string}> $a
+                     * @param ?list<array<string, string|bool>> $b
+                     */
+                    function shapeVsArray(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
             'identicalShapesWithOptionalKey' => [
                 'code' => '<?php
                     /**
