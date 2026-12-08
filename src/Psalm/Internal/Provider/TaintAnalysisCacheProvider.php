@@ -46,6 +46,7 @@ final class TaintAnalysisCacheProvider
      * @param array<string, string> $fragments sorted in graph merge order
      * @param array<string, int> $mutation_levels
      * @param array<string, true> $reportable_files
+     * @param array<lowercase-string, true> $cli_only_methods
      * @param array<int, string> $custom_taints
      */
     public function resolutionFingerprint(
@@ -53,6 +54,7 @@ final class TaintAnalysisCacheProvider
         TaintFlowGraph $root_graph,
         array $mutation_levels,
         array $reportable_files,
+        array $cli_only_methods,
         int $input_taints,
         array $custom_taints,
     ): ?string {
@@ -69,6 +71,7 @@ final class TaintAnalysisCacheProvider
             $root_graph,
             $mutation_levels,
             $reportable_files,
+            $cli_only_methods,
             $input_taints,
             $custom_taints,
         ]));

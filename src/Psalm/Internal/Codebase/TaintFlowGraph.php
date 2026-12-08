@@ -844,13 +844,16 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * Removes the HTML taints of the sinks and paths of what only the methods only running from the command line print
      */
-    private function removeCliOutputTaints(Codebase $codebase): void
+    /**
+     * @param array<lowercase-string, true>|null $cli_only_methods CliOutput::getCliOnlyMethods(), if already known
+     */
+    private function removeCliOutputTaints(Codebase $codebase, ?array $cli_only_methods): void
     {
         if ($this->cli_output_sinks === [] && $this->cli_output_paths === []) {
             return;
         }
 
-        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        $cli_only_methods ??= CliOutput::getCliOnlyMethods($codebase);
         if ($cli_only_methods === []) {
             return;
         }
@@ -1726,8 +1729,14 @@ final class TaintFlowGraph extends DataFlowGraph
         return $out;
     }
 
-    public function connectSinksAndSources(Progress $progress, ?TaintResolutionReport $report = null): void
-    {
+    /**
+     * @param array<lowercase-string, true>|null $cli_only_methods CliOutput::getCliOnlyMethods(), if already known
+     */
+    public function connectSinksAndSources(
+        Progress $progress,
+        ?TaintResolutionReport $report = null,
+        ?array $cli_only_methods = null,
+    ): void {
         $this->resolution_report = $report;
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
         Perf\Collector::step('taint.prepare.sort');
@@ -1740,7 +1749,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $codebase = $project_analyzer->getCodebase();
 
         Perf\Collector::step('taint.prepare.cli_output');
-        $this->removeCliOutputTaints($codebase);
+        $this->removeCliOutputTaints($codebase, $cli_only_methods);
 
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);

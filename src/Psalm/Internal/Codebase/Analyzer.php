@@ -448,11 +448,15 @@ final class Analyzer
         ksort($mutation_levels);
         $reportable_files = $codebase->getReportableFiles();
         ksort($reportable_files);
+        // an annotation can make a method run only from the command line without changing any fragment
+        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        ksort($cli_only_methods);
         $fingerprint = $this->taint_cache->resolutionFingerprint(
             $this->taint_file_versions,
             $graph,
             $mutation_levels,
             $reportable_files,
+            $cli_only_methods,
             $codebase->getInputTaints(),
             $codebase->custom_taints,
         );
@@ -469,7 +473,7 @@ final class Analyzer
             $graph->addGraph($this->taint_cache->load($file, $version));
         }
         $report = $fingerprint === null ? null : new TaintResolutionReport();
-        $graph->connectSinksAndSources($codebase->progress, $report);
+        $graph->connectSinksAndSources($codebase->progress, $report, $cli_only_methods);
         if ($fingerprint !== null && $report !== null && $report->captureFiles($this->file_provider)) {
             $this->taint_cache->saveResolution($fingerprint, $report);
         }

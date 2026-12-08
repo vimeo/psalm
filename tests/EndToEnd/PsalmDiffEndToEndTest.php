@@ -310,38 +310,47 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($updated, $this->runDiffProfile(true, 1, taint: true, taint_step: 'taint.replayed'));
     }
 
-    public function testTaintDiffInvalidatesCliOutputWhenAWebCallerAppears(): void
+    public function testTaintDiffResolvesAgainWhenAMethodStopsRunningOnlyFromTheCommandLine(): void
     {
         $this->configureProject();
-        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP_SOURCE'
-            <?php
-            final class DiffCommand {
-                /** @psalm-cli-only */
-                public static function run(): void { DiffReporter::run(); }
-            }
-            PHP_SOURCE);
-        file_put_contents(self::$tmpDir . '/src/Reporter.php', <<<'PHP_SOURCE'
-            <?php
-            final class DiffReporter {
-                /** @psalm-cli-only */
-                public static function run(): void { (new self())->show(); }
-                private function show(): void { echo (string) $_GET['name']; }
-            }
-            PHP_SOURCE);
-        file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function unrelated(): int { return 1; }');
-        $entry = self::$tmpDir . '/src/Web.php';
-        file_put_contents($entry, '<?php');
+        $reporter = self::$tmpDir . '/src/FileWithErrors.php';
+        $unrelated = self::$tmpDir . '/src/Unrelated.php';
+        $this->writeReporter($reporter, '@psalm-cli-only');
+        file_put_contents($unrelated, '<?php function plain(): void {}');
 
-        $cli = $this->runDiffProfile(true, 4, taint: true);
-        $this->assertSame($cli, $this->runDiffProfile(false, 4, taint: true));
+        $cli = $this->runDiffProfile(true, 2, taint: true, taint_step: 'taint.resolve');
         $this->assertStringNotContainsString('TaintedHtml', $cli);
-        file_put_contents($entry, '<?php DiffReporter::run();');
-        $web = $this->runDiffProfile(true, 3, taint: true);
-        $this->assertStringContainsString('TaintedHtml', $web);
-        $this->assertSame($web, $this->runDiffProfile(false, 4, taint: true));
+        file_put_contents($unrelated, "\n// A comment outside the trace.\n", FILE_APPEND);
+        $this->assertSame($cli, $this->runDiffProfile(true, 1, taint: true, taint_step: 'taint.replayed'));
 
-        file_put_contents($entry, '<?php');
-        $this->assertSame($cli, $this->runDiffProfile(true, 3, taint: true));
+        // the taint graph of the file stays the same: only the methods running only from the command line change
+        $this->writeReporter($reporter, '@internal      ');
+        $web = $this->runDiffProfile(true, 1, taint: true, taint_step: 'taint.resolve');
+        $this->assertStringContainsString('TaintedHtml', $web);
+        $this->assertSame($this->runDiffProfile(false, 2, taint: true), $web);
+
+        $this->writeReporter($reporter, '@psalm-cli-only');
+        $this->assertSame($cli, $this->runDiffProfile(true, 1, taint: true, taint_step: 'taint.resolve'));
+    }
+
+    private function writeReporter(string $file, string $tag): void
+    {
+        file_put_contents($file, <<<PHP_SOURCE
+            <?php
+            final class DiffReporter
+            {
+                /** $tag */
+                public static function run(): void
+                {
+                    (new self())->show();
+                }
+
+                private function show(): void
+                {
+                    echo (string) \$_GET['name'];
+                }
+            }
+            PHP_SOURCE);
     }
 
     public function testTaintDiffReanalyzesAnUnchangedSinkWhenAPluginChangesItsContext(): void
