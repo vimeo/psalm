@@ -3738,7 +3738,7 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * Whether the code has no object whose class templates it reads: a static closure has those of the code defining it
+     * Whether the code runs without an object: a static closure runs in the scope of the code that defines it
      */
     private static function isInStaticScope(StatementsAnalyzer $statements_analyzer): bool
     {

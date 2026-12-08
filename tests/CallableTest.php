@@ -2655,6 +2655,19 @@ final class CallableTest extends TestCase
                                 static fn(mixed $a): Opt => $other->map(static fn(mixed $b): array => [$a, $b]),
                             );
                         }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zipInNestedStaticClosures(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => (
+                                    static fn(): Opt => $other->map(static fn(mixed $b): array => [$a, $b])
+                                )(),
+                            );
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
