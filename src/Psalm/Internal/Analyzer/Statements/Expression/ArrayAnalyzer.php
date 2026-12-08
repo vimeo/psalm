@@ -16,6 +16,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DuplicateArrayKey;
 use Psalm\Issue\InvalidArrayOffset;
@@ -47,6 +48,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
@@ -228,6 +230,19 @@ final class ArrayAnalyzer
 
                     $has_bad_types = true;
                     $good_types[] = new TArrayKey;
+
+                    continue;
+                }
+
+                if ($atomic_key_type instanceof TTypeVariable) {
+                    // a type variable is a key, constrained from above to array-key
+                    $statements_analyzer->type_variable_tracker->addBounds(
+                        [],
+                        [[$atomic_key_type->name, new TemplateBound(Type::getArrayKey())]],
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    );
+
+                    $good_types[] = $atomic_key_type;
 
                     continue;
                 }
