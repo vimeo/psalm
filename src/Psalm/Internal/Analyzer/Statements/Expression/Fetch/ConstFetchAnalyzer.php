@@ -116,17 +116,19 @@ final class ConstFetchAnalyzer
                     $is_fully_qualified,
                 );
 
-                $codebase->analyzer->addNodeReference(
-                    $statements_analyzer->getFilePath(),
-                    $stmt,
-                    $const_type
-                        ? $fq_const_name
-                        : '*'
-                            . ($is_fully_qualified
-                                ? '\\'
-                                : $statements_analyzer->getNamespace() . '-')
-                            . $const_name,
-                );
+                if ($codebase->store_node_types) {
+                    $codebase->analyzer->addNodeReference(
+                        $statements_analyzer->getFilePath(),
+                        $stmt,
+                        $const_type
+                            ? $fq_const_name
+                            : '*'
+                                . ($is_fully_qualified
+                                    ? '\\'
+                                    : $statements_analyzer->getNamespace() . '-')
+                                . $const_name,
+                    );
+                }
 
                 // an unqualified name falls back to the global constant
                 $global_const_name = $is_unqualified ? $const_name : $fq_const_name;
