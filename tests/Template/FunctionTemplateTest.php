@@ -6983,6 +6983,51 @@ final class FunctionTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'docblockTypeOfANativeParamOfATemplatedFunctionStaysNative' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @param string $s
+                     * @return T
+                     */
+                    function f($t, string $s) {
+                        if (is_string($s)) {}
+                        return $t;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+            ],
+            'argumentOfANativeParamOfATemplatedFunctionIsCheckedAgainstTheNativeType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @param string $s
+                     * @return T
+                     */
+                    function f($t, string $s) {
+                        return $t;
+                    }
+
+                    /** @param numeric $n */
+                    function g($n): void {
+                        f(1, $n);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'templatedDocblockTypeOfANativeParamStaysADocblockType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<T> $list
+                     * @return list<T>
+                     */
+                    function f(array $list) {
+                        if (is_array($list)) {}
+                        return array_values($list);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:',
+            ],
         ];
     }
 }
