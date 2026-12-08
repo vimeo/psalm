@@ -2105,6 +2105,31 @@ final class BinaryOperationTest extends TestCase
                     foo(-123.456 . 789);
                 ',
             ],
+            'concatenationWithANumericStringOrAFloatIsNotLowercase' => [
+                'code' => '<?php
+                    /** @var numeric-string $numeric */
+                    $numeric = "1E5";
+                    /** @var float $float */
+                    $float = 1.0E25;
+                    /** @var int $int */
+                    $int = 5;
+                    /** @var lowercase-string&numeric-string $lowercase_numeric */
+                    $lowercase_numeric = "1e5";
+
+                    $prefixed_numeric = "amount_" . $numeric;
+                    $suffixed_numeric = $numeric . "_amount";
+                    $prefixed_float = "x" . $float;
+                    $prefixed_int = "x" . $int;
+                    $prefixed_lowercase_numeric = "x" . $lowercase_numeric;
+                    $lowered = strtolower($prefixed_numeric);',
+                'assertions' => [
+                    '$prefixed_numeric===' => 'non-falsy-string',
+                    '$suffixed_numeric===' => 'non-falsy-string',
+                    '$prefixed_float===' => 'non-falsy-string',
+                    '$prefixed_int===' => 'non-empty-lowercase-string',
+                    '$prefixed_lowercase_numeric===' => 'non-empty-lowercase-string',
+                ],
+            ],
             'concatenateIntIsLowercase' => [
                 'code' => '<?php
                     /**
@@ -4560,6 +4585,57 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'MixedOperand',
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithoutToString' => [
+                'code' => '<?php
+                    final class Cart {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row, Cart $cart): string {
+                        return $row["label"] . $cart;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:48 - Cannot concatenate with a Cart',
+                'error_levels' => ['MixedOperand'],
+            ],
+            'concatOfAnArrayAndAMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $items
+                     */
+                    function f(array $items, mixed $label): string {
+                        return $items . $label;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Cannot concatenate with a list<string',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndNull' => [
+                'code' => '<?php
+                    function f(mixed $label): string {
+                        return $label . null;
+                    }',
+                'error_message' => 'NullOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Cannot concatenate with a null',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithAnImpureToStringInAPureFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function __toString(): string {
+                            $this->n++;
+                            return (string) $this->n;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function f(mixed $label, Counter $c): string {
+                        return $label . $c;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:41',
+                'error_levels' => ['MixedOperand'],
                 'php_version' => '8.0',
             ],
         ];
