@@ -5486,6 +5486,29 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'onlyVariadicClosureAssignability' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param Closure(): int $f */
+                    function none(Closure $f): void {}
+
+                    /** @param Closure(int, int): int $f */
+                    function int_int(Closure $f): void {}
+
+                    /** @param Closure(int...): int $f */
+                    function ints(Closure $f): void {}
+
+                    none(sum(...));
+                    int_int(sum(...));
+                    ints(sum(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayTypes' => [
                 'code' => '<?php
                     /** @var callable-list $c */
@@ -8194,6 +8217,51 @@ final class CallableTest extends TestCase
                     int_int_int_string_int(add(...));
                     int_int_int_int_string(add(...));',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicFirstClassCallableIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string(sum(...));',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicFunctionNameIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string("sum");',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicArrowFunctionIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string(fn(int ...$nums): int => array_sum($nums));',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
