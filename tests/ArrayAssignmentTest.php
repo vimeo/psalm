@@ -2517,6 +2517,66 @@ final class ArrayAssignmentTest extends TestCase
                     '$foo' => 'array{root: array{a: int, b: list{int, int}}}',
                 ],
             ],
+            'arrayUnionOfAnItemLeavesTheArrayAsItIs' => [
+                'code' => '<?php
+                    /** @var array{db: array{host: string}} $config */
+                    $config = ["db" => ["host" => "x"]];
+                    $db = $config["db"] + ["port" => 3306];
+
+                    /** @var list<array{a: int}> $rows */
+                    $rows = [["a" => 1]];
+                    $first = $rows[0] + ["b" => 2];
+
+                    /** @var array<string, array<string, int>> $sections */
+                    $sections = [];
+                    $section = $sections["k"] + ["name" => "str"];',
+                'assertions' => [
+                    '$config===' => 'array{db: array{host: string}}',
+                    '$db===' => 'array{host: string, port: 3306}',
+                    '$rows===' => 'list<array{a: int}>',
+                    '$first===' => 'array{a: int, b: 2}',
+                    '$sections===' => 'array<string, array<string, int>>',
+                ],
+            ],
+            'arrayUnionOfAPropertyItemDoesNotAssignTheProperty' => [
+                'code' => '<?php
+                    final class Options {
+                        /** @var array{db: array{host: string}} */
+                        public array $config = ["db" => ["host" => "x"]];
+
+                        /** @var array{db: array{host: string}} */
+                        public static array $defaults = ["db" => ["host" => "x"]];
+
+                        /** @param array<string, array<string, int>> $sections */
+                        public function __construct(private readonly array $sections) {}
+
+                        /** @return array<string, int> */
+                        public function section(string $name): array {
+                            return $this->sections[$name] + ["enabled" => 1];
+                        }
+
+                        /** @return array{host: string, port: int} */
+                        public function db(): array {
+                            return $this->config["db"] + ["port" => 3306];
+                        }
+
+                        /** @return array{host: string, port: int} */
+                        public static function defaultDb(): array {
+                            return self::$defaults["db"] + ["port" => 3306];
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @return array{host: string, port: int}
+                         */
+                        public function readOnlyDb(): array {
+                            return $this->config["db"] + ["port" => 3306];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'updateStringIntKey1' => [
                 'code' => '<?php
                     $a = [];
@@ -5235,6 +5295,16 @@ final class ArrayAssignmentTest extends TestCase
                     $model = new TestModel();
                     $a = [$model->getName() => 1];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'arrayUnionOfAnItemDoesNotAddTheKeysToTheArray' => [
+                'code' => '<?php
+                    /** @param array{db: array{host: string}} $config */
+                    function f(array $config): void {
+                        $db = $config["db"] + ["port" => 3306];
+                        echo $db["port"];
+                        echo $config["db"]["port"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
             ],
             'templateBoundedByDecimalIntStringIsNotItsKeyType' => [
                 'code' => '<?php
