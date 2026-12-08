@@ -37,6 +37,7 @@ use function hash;
 use function hash_final;
 use function hash_init;
 use function hash_update;
+use function ini_get;
 use function intdiv;
 use function is_dir;
 use function is_file;
@@ -147,6 +148,9 @@ final class Cache
         hash_update($hash, $config->computeHash());
         hash_update($hash, "\0");
         hash_update($hash, $this->serializer->serialize($this->serializer));
+        hash_update($hash, "\0");
+        // what function_exists() finds, which the code of the project may depend on
+        hash_update($hash, (string) ini_get('disable_functions'));
         hash_update($hash, "\0");
         hash_update($hash, self::LAYOUT_VERSION);
 
