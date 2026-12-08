@@ -285,6 +285,7 @@ final class TemplateDefaults
             $default_bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
             $default_bound->from_constraint_fallback = true;
             $default_bound->from_default = true;
+            $default_bound->default = self::getUsedTemplates($default) === [] ? null : $default;
 
             $template_result->lower_bounds[$template_name][$defining_id] = [$default_bound];
         }

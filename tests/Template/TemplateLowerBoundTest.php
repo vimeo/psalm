@@ -7,6 +7,7 @@ namespace Psalm\Tests\Template;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
@@ -186,11 +187,8 @@ final class TemplateLowerBoundTest extends TestCase
                     /** @template E of object */
                     final class Box {}
 
-                    /**
-                     * @template T super Box<int>
-                     * @param T $v
-                     */
-                    function f(mixed $v): void {}',
+                    /** @template T super Box<int> */
+                    function f(): void {}',
                 'issue_type' => 'InvalidTemplateParam',
                 'message' => 'Extended template param E of Box<int> expects type object, type int given',
             ],
@@ -505,6 +503,72 @@ final class TemplateLowerBoundTest extends TestCase
             '<?php
                 $x = keepsInvalidLowerBound(1);',
         ));
+    }
+
+    /**
+     * A function declared in two files, only one of them with a lower bound, keeps the inference of the other one
+     */
+    public function testConditionalDeclarationWithoutLowerBound(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $first_path = (string) getcwd() . '/src/first.php';
+        $second_path = (string) getcwd() . '/src/second.php';
+        $this->addFile($first_path, '<?php
+            if (!function_exists("dup")) {
+                /**
+                 * @template T super int
+                 * @param T $v
+                 * @return T
+                 */
+                function dup(mixed $v): mixed { return $v; }
+            }');
+        $this->addFile($second_path, '<?php
+            if (!function_exists("dup")) {
+                /**
+                 * @template T
+                 * @param T $v
+                 * @return T
+                 */
+                function dup(mixed $v): mixed { return $v; }
+            }
+            $x = dup("s");');
+
+        $context = new Context();
+        $this->analyzeFile($second_path, $context);
+
+        self::assertSame("'s'", $context->vars_in_scope['$x']->getId());
+    }
+
+    /**
+     * With allFunctionsGlobal, a function of the project is validated as any other, not as one of a stub
+     */
+    public function testGlobalFunctionLowerBoundIsValidated(): void
+    {
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1" allFunctionsGlobal="true">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+        $this->project_analyzer = new ProjectAnalyzer(
+            $config,
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        );
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $config->setIncludeCollector(new IncludeCollector());
+        $this->project_analyzer->getCodebase()->all_functions_global = true;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @template T of int super string */
+            function f(): void {}');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('The lower bound string of template T is not within its bound int');
+        $this->analyzeFile($file_path, new Context());
     }
 
     /**
@@ -1630,6 +1694,88 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // `static` in the lower bound of a class template is the class `new` creates
+            'staticLowerBoundAtNewOfFinalClass' => [
+                'code' => '<?php
+                    /** @template T super static */
+                    final class Keeper {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+                    $v = (new Keeper(1))->v;',
+                'assertions' => [
+                    '$v===' => '1|Keeper',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            // a default naming a template takes what the call infers for it, with its lower bound
+            'dependentDefaultTakesTheJoin' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @template U = T
+                     * @param T $v
+                     * @return list<U>
+                     */
+                    function make(mixed $v): array { /** @var list<U> */ return [$v]; }
+                    $x = make(1);',
+                'assertions' => [
+                    '$x===' => 'list<1|Cat>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            // a property that can't be read from outside, or only after a coercion, proves no shape
+            'nonPublicOrCoercedPropertyIsNoProofOfAShape' => [
+                'code' => '<?php
+                    final class Hidden { private int $n = 1; }
+                    final class Negative { public int $n = -1; }
+                    /**
+                     * @template T super object{n:int}
+                     * @param T $x
+                     * @return T
+                     */
+                    function keep(mixed $x): mixed { return $x; }
+                    /**
+                     * @template T super object{n:positive-int}
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepPositive(mixed $x): mixed { return $x; }
+                    $r = keep(new Hidden());
+                    $p = keepPositive(new Negative());',
+                'assertions' => [
+                    '$r===' => 'Hidden|object{n:int}',
+                    '$p===' => 'Negative|object{n:int<1, max>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            // a closure that must be given an argument the lower bound may leave out proves nothing
+            'arityIsPartOfTheProof' => [
+                'code' => '<?php
+                    /**
+                     * @template T super Closure(int=):void
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepOptional(mixed $x): mixed { return $x; }
+                    /**
+                     * @template T super Closure(int, string):void
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepTwo(mixed $x): mixed { return $x; }
+                    $a = keepOptional(static function (int $i): void {});
+                    $b = keepTwo(static function (int ...$xs): void {});',
+                'assertions' => [
+                    '$a===' => 'Closure[impure](int=):void|Closure[pure](int):void',
+                    '$b===' => 'Closure[impure](int, string):void|Closure[pure](int...):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // a callable given to a higher-order function infers its templates with their lower bounds
             'higherOrderCallableKeepsLowerBound' => [
                 'code' => self::ANIMALS . '
@@ -2320,7 +2466,16 @@ final class TemplateLowerBoundTest extends TestCase
                          */
                         public function alias(Box $one): Box { return $one; }
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => "does not match the declared return type 'Box<T:Mut as mixed>' for Mut::alias",
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'undefinedConstantInLowerBound' => [
+                'code' => '<?php
+                    final class Known { public const A = 1; }
+                    /** @template T super Known::MISSING */
+                    function f(): void {}',
+                'error_message' => 'UndefinedConstant',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

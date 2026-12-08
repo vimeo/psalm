@@ -89,6 +89,12 @@ final class TemplateBound
     public bool $from_default = false;
 
     /**
+     * The default as declared, for a default naming other templates (`@template U = T`): it is resolved again once
+     * the call joins their lower bounds
+     */
+    public ?Union $default = null;
+
+    /**
      * True for a constraint fallback for an argument that only matched parts of the parameter type not naming the
      * template (`null` for `(callable(): T)|null`): it says nothing about the template, unlike a bare `callable` or
      * generic object, which infers the constraint. A template with a default and only such lower bounds takes it.

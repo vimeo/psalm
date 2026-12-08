@@ -2835,35 +2835,33 @@ final class TypeParser
         }
 
         foreach ($parse_tree->templates ?? [] as $template_tree) {
+            // a callable type's templates have no lower bound
+            if ($template_tree->super !== null) {
+                throw new TypeParseTreeException(
+                    'The template ' . $template_tree->name . ' of a callable type cannot have a lower bound (super)',
+                );
+            }
+
             $as = Type::getMixed(false, $from_docblock);
 
-            foreach ([$template_tree->as, $template_tree->super, $template_tree->default] as $tree) {
+            foreach ([$template_tree->as, $template_tree->default] as $tree) {
                 if ($tree) {
                     self::unqualifyTemplateNames($tree, $template_names);
                 }
             }
 
             // the bound may only use the templates declared before it
-            foreach ([$template_tree->as, $template_tree->super] as $bound_tree) {
-                if ($bound_tree === null) {
-                    continue;
-                }
-
-                $bound = self::getTypeFromTree(
-                    $bound_tree,
+            if ($template_tree->as !== null) {
+                $as = self::getTypeFromTree(
+                    $template_tree->as,
                     $codebase,
                     null,
                     $template_type_map,
                     $type_aliases,
                     $from_docblock,
                 );
-                $bound = $bound instanceof Union ? $bound : new Union([$bound], ['from_docblock' => $from_docblock]);
-                self::checkNoHiddenTemplate($bound);
-
-                // `super` reads as `of`, as for `@template T super Bound`, unless `of` gives the bound
-                if ($bound_tree === $template_tree->as || $template_tree->as === null) {
-                    $as = $bound;
-                }
+                $as = $as instanceof Union ? $as : new Union([$as], ['from_docblock' => $from_docblock]);
+                self::checkNoHiddenTemplate($as);
             }
 
             $default = null;

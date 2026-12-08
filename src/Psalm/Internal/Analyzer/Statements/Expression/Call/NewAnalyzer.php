@@ -2523,6 +2523,17 @@ final class NewAnalyzer extends CallAnalyzer
                     : $template_result->lower_bounds;
 
             $type_lower_bound = $codebase->type_template_lower_bounds->get(array_key_first($base_type), $template_name);
+            // `static` in it is the class constructed
+            $type_lower_bound = $type_lower_bound === null ? null : TypeExpander::expandUnion(
+                $codebase,
+                $type_lower_bound,
+                $storage->name,
+                $storage->name,
+                $storage->parent_class,
+                true,
+                false,
+                $storage->final,
+            );
 
             // what the object is created with, also through a parent template an inherited constructor takes
             // (`new Holder(1)` is a `Holder<1|Cat>`)

@@ -167,8 +167,9 @@ final class CallableTypeComparator
                     }
                 }
 
-                // a callable that may be called without the parameter must not require it
-                if ($codebase->config->strict_optional_callable_params
+                // a callable that may be called without the parameter must not require it, always in a lower bound
+                // proof
+                if (($codebase->config->strict_optional_callable_params || LowerBoundProof::isRunning())
                     && $container_param->is_optional
                     && !$input_param->is_optional
                     && !$input_param->is_variadic
@@ -190,7 +191,11 @@ final class CallableTypeComparator
             }
         }
 
-        if ($input_variadic_param_idx && isset($input_type_part->params[$input_variadic_param_idx])) {
+        // a variadic first parameter is compared too in a lower bound proof
+        if ($input_variadic_param_idx !== null
+            && ($input_variadic_param_idx > 0 || LowerBoundProof::isRunning())
+            && isset($input_type_part->params[$input_variadic_param_idx])
+        ) {
             $input_param = $input_type_part->params[$input_variadic_param_idx];
 
             foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {

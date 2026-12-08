@@ -27,6 +27,7 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidTemplateParam;
+use Psalm\Issue\UndefinedConstant;
 use Psalm\Issue\UndefinedDocblockClass;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
@@ -39,11 +40,11 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
+use ReflectionProperty;
 
 use function array_key_first;
 use function array_keys;
 use function array_search;
-use function count;
 use function in_array;
 use function reset;
 use function str_contains;
@@ -214,29 +215,39 @@ final class TypeTemplateLowerBounds
 
         $stubbed_functions = $this->codebase->functions->getAllStubbedFunctions();
         $function_declarations = [];
+        // how many files declare each function (conditionally), with lower bounds or not
+        $declaration_counts = [];
 
         foreach (FileStorageProvider::getAll() as $file_path => $file_storage) {
             foreach ($file_storage->functions as $function_id => $function_storage) {
                 $stub = $stubbed_functions[$function_id] ?? null;
 
                 // a stub's declaration replaces the function's own
-                if ($function_storage->type_template_lower_bounds !== []
-                    && ($stub === null || $stub === $function_storage)
-                ) {
-                    $function_declarations[$function_id][$file_path] = $function_storage;
+                if ($stub !== null && $stub !== $function_storage) {
+                    continue;
+                }
+
+                $declaration_counts[$function_id] = ($declaration_counts[$function_id] ?? 0) + 1;
+
+                if ($function_storage->type_template_lower_bounds !== []) {
+                    $function_declarations[$function_id][$file_path] = [
+                        $function_storage,
+                        // a function of a file the analysis doesn't meet, as one of a stub, is not validated
+                        !$this->codebase->config->isInProjectDirs($file_storage->file_path),
+                    ];
                 }
             }
         }
 
         foreach ($function_declarations as $function_id => $storages) {
-            foreach ($storages as $file_path => $function_storage) {
+            foreach ($storages as $file_path => [$function_storage, $stubbed]) {
                 $declarations[] = [
                     'fn-' . $function_id,
                     $function_storage,
                     $function_storage->cased_name ?? $function_id,
                     null,
-                    count($storages) > 1 ? $file_path : null,
-                    isset($stubbed_functions[$function_id]),
+                    $declaration_counts[$function_id] > 1 ? $file_path : null,
+                    $stubbed,
                 ];
             }
         }
@@ -683,6 +694,23 @@ final class TypeTemplateLowerBounds
                     'Docblock-defined class, interface or enum named ' . $named_object->value . ' does not exist',
                     $location,
                     $named_object->value,
+                );
+            }
+        }
+
+        foreach ($named_objects->getClassConstants() as $class_constant) {
+            if (!str_contains($class_constant->const_name, '*')
+                && $this->codebase->classlikes->classOrInterfaceOrEnumExists($class_constant->fq_classlike_name)
+                && $this->codebase->classlikes->getClassConstantType(
+                    $class_constant->fq_classlike_name,
+                    $class_constant->const_name,
+                    ReflectionProperty::IS_PRIVATE,
+                ) === null
+            ) {
+                return new UndefinedConstant(
+                    'Constant ' . $class_constant->fq_classlike_name . '::' . $class_constant->const_name
+                        . ' is not defined',
+                    $location,
                 );
             }
         }

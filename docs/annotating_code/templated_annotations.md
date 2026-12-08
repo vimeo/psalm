@@ -354,7 +354,7 @@ interface Shelter {}
 function f(Shelter $shelter): void {} // no issue
 ```
 
-A call infers a template with a lower bound as Hack does: the lower bound is one more type the template takes, joined with what the arguments give (`keep(1)` is `1|Cat`). So a value argument can only be invalid against the constraint. An invariant argument (`Cage<int>` for `Cage<T>`) and a callback parameter must contain the lower bound. `new` infers class templates the same way.
+A call infers a template with a lower bound as Hack does: the lower bound is one more type the template takes, joined with what the arguments give (`keep(1)` is `1|Cat`). So a value argument can only be invalid against the constraint. An invariant argument (`Cage<int>` for `Cage<T>`) and a callback parameter must contain the lower bound. `new` infers class templates the same way. Only a call of the function or method infers a template with its lower bound: its closure (`keep(...)`, or a closure declaring `@template T super Cat`) has the template at its upper bound (`keep(...)` is a `Closure(mixed): mixed`).
 
 ```php
 <?php

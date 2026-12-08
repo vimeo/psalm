@@ -46,8 +46,9 @@ function demo(Closure $id, callable $count): void {
 ```
 
 `callable` takes the same forms as `Closure`, and `pure-Closure<T>(T): T` is `Closure[pure]<T>(T): T`.
-`T as int` and `T super int` mean `T of int`, as for `@template`. A template has no variance:
-`callable<covariant T>(T): T` is `InvalidDocblock`.
+`T as int` means `T of int`, as for `@template`. A template of a callable type has no lower bound:
+`callable<T super int>(T): T` is `InvalidDocblock`. Nor does it have a variance: `callable<covariant T>(T): T` is
+`InvalidDocblock`.
 
 A union of callables calls a generic one with its templates at their bounds. So do `array_filter()`,
 `array_reduce()`, and `array_map()` unless it gets a single generic callback and one array:
