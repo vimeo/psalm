@@ -460,9 +460,7 @@ final class TypeCombiner
 
         [$new_types, $has_never] = self::addValueTypes($combination, $new_types, $from_docblock);
 
-        if ($combination->iterable_purity !== null) {
-            $new_types = self::setIterablePurity($new_types, $combination->iterable_purity);
-        }
+        $new_types = self::setIterablePurity($new_types, $combination);
 
         if ($arrays_refine_native_array === true) {
             $new_types = array_map(
@@ -827,13 +825,17 @@ final class TypeCombiner
      *
      * @param list<Atomic> $new_types
      * @return list<Atomic>
-     * @psalm-pure
+     * @psalm-mutation-free
      */
-    private static function setIterablePurity(array $new_types, Union $purity): array
+    private static function setIterablePurity(array $new_types, TypeCombination $combination): array
     {
+        if ($combination->iterable_purity === null) {
+            return $new_types;
+        }
+
         foreach ($new_types as $i => $new_type) {
             if ($new_type instanceof TIterable) {
-                $new_types[$i] = $new_type->setPurity($purity);
+                $new_types[$i] = $new_type->setPurity($combination->iterable_purity);
             }
         }
 
