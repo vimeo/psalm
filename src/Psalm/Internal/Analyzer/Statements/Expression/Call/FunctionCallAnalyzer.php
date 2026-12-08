@@ -574,15 +574,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context->has_returned = true;
             }
 
-            $event = new AfterEveryFunctionCallAnalysisEvent(
-                $stmt,
-                $function_call_info->function_id,
-                $context,
-                $statements_analyzer->getSource(),
-                $codebase,
-            );
-
-            $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis($event);
+            if ($config->eventDispatcher->after_every_function_checks !== []) {
+                $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis(
+                    new AfterEveryFunctionCallAnalysisEvent(
+                        $stmt,
+                        $function_call_info->function_id,
+                        $context,
+                        $statements_analyzer->getSource(),
+                        $codebase,
+                    ),
+                );
+            }
 
             if ($is_first_class_callable) {
                 self::checkDeprecatedOrInternalFunction(
