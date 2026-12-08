@@ -940,6 +940,23 @@ final class TypeCombiner
     }
 
     /**
+     * Widens an `empty-scalar` or a `non-empty-scalar` already combined to `scalar` if it doesn't hold the scalar
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function addToScalar(Scalar $type, TypeCombination $combination): void
+    {
+        $scalar = $combination->value_types['scalar'];
+
+        if ($scalar::class !== TScalar::class
+            && $scalar instanceof TScalar
+            && !self::isInScalarOfATruthiness($type, $scalar)
+        ) {
+            $combination->value_types['scalar'] = new TScalar();
+        }
+    }
+
+    /**
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     private static function scrapeTypeProperties(
@@ -987,6 +1004,8 @@ final class TypeCombiner
         // shortcut for the most common types: no check before the scalar ones applies to them
         if ($type instanceof TString || $type instanceof TInt || $type instanceof TFloat) {
             if (isset($combination->value_types['scalar'])) {
+                self::addToScalar($type, $combination);
+
                 return null;
             }
 
@@ -1734,14 +1753,7 @@ final class TypeCombiner
         }
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {
-            $scalar = $combination->value_types['scalar'];
-
-            if ($scalar::class !== TScalar::class
-                && $scalar instanceof TScalar
-                && !self::isInScalarOfATruthiness($type, $scalar)
-            ) {
-                $combination->value_types['scalar'] = new TScalar();
-            }
+            self::addToScalar($type, $combination);
 
             return null;
         }
