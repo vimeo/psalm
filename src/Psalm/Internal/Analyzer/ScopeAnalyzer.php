@@ -335,12 +335,12 @@ final class ScopeAnalyzer
                     && $nodes
                     && ($stmt_expr_type = $nodes->getType($stmt->cond))
                     && $stmt_expr_type->isAlwaysTruthy()
-                    && !in_array(self::ACTION_LEAVE_LOOP, $loop_actions, true)
+                    && !in_array(self::ACTION_LEAVE_LOOP, $control_actions, true)
                 ) {
                     //infinite while loop that only return don't have an exit path
                     $have_exit_path = (bool)array_diff(
-                        $loop_actions,
-                        [self::ACTION_END, self::ACTION_RETURN, self::ACTION_NONE],
+                        $control_actions,
+                        [self::ACTION_END, self::ACTION_RETURN],
                     );
 
                     if (!$have_exit_path) {
@@ -351,7 +351,7 @@ final class ScopeAnalyzer
 
                 if ($stmt instanceof PhpParser\Node\Stmt\For_
                     && $nodes
-                    && !in_array(self::ACTION_LEAVE_LOOP, $loop_actions, true)
+                    && !in_array(self::ACTION_LEAVE_LOOP, $control_actions, true)
                 ) {
                     $is_infinite_loop = true;
                     if ($stmt->cond) {
@@ -365,8 +365,8 @@ final class ScopeAnalyzer
                     if ($is_infinite_loop) {
                         //infinite while loop that only return don't have an exit path
                         $have_exit_path = (bool)array_diff(
-                            $loop_actions,
-                            [self::ACTION_END, self::ACTION_RETURN, self::ACTION_NONE],
+                            $control_actions,
+                            [self::ACTION_END, self::ACTION_RETURN],
                         );
 
                         if (!$have_exit_path) {

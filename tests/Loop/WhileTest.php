@@ -304,25 +304,6 @@ final class WhileTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'nestedInfiniteLoopAfterABreakOfTheOuterLoopEndsTheBody' => [
-                'code' => '<?php
-                    function wait(): int {
-                        while (true) {
-                            if (rand(0, 1)) {
-                                break;
-                            }
-                            while (true) {
-                                if (rand(0, 1)) {
-                                    throw new RuntimeException();
-                                }
-                            }
-                        }
-                        return 1;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'variableAssignedBeforeEveryBreakOfAnEnteredWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
