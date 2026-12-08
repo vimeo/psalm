@@ -2156,6 +2156,60 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => 'array{a: \'x\'|1, b: \'y\'|1, c: null}|array{a: 1|null, b: 1|null}',
                 ],
             ],
+            'writeUnderOneOfSeveralKeysMayLeaveAKeyTheShapeLacksUnset' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "c";
+                    $a = ["a" => 1, "t" => "t"];
+                    $a[$k] = "x";
+
+                    $l = [[1]];
+                    $i = rand(0, 1) ? 0 : 1;
+                    $l[$i][] = 2;',
+                'assertions' => [
+                    '$a===' => "array{a: 'x'|1, c?: 'x', t: 't'}",
+                    '$l===' => 'list{0: list{0: 1|2, 1?: 2, ...<2>}, 1?: list{0: 1|2, 1?: 2, ...<2>}}',
+                ],
+            ],
+            'writeUnderOneOfSeveralKeysOfDisjointShapesMayLeaveAKeyAShapeLacksUnset' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "c";
+                    $a = rand(0, 1) ? ["a" => null] : ["a" => "x", "c" => null];
+                    $a[$k] = 1;',
+                'assertions' => [
+                    '$a===' => "array{a: 'x'|1, c: 1|null}|array{a: 1|null, c?: 1}",
+                ],
+            ],
+            'writeUnderOneOfSeveralRestKeysKeepsWhatTheRestHolds' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, int>} $l
+                     * @param "c"|"d" $k
+                     */
+                    function f(array $l, string $k): void {
+                        $l[$k] = "x";
+                        /** @psalm-check-type-exact $l = array{a: int, c?: \'x\'|int, d?: \'x\'|int, ...<string, int>} */;
+                    }',
+            ],
+            'writeUnderOneOfSeveralKeysOfAListKeepsEachKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0: int, 1?: int} $l
+                     * @param 1|2 $k
+                     */
+                    function afterAnItemThatMayBeMissing(array $l, int $k): void {
+                        $l[$k] = "x";
+                        /** @psalm-check-type-exact $l = array{0: int, 1?: \'x\'|int, 2?: \'x\'} */;
+                    }
+
+                    /**
+                     * @param list{int, int} $l
+                     * @param 1|2 $k
+                     */
+                    function afterTheLastItem(array $l, int $k): void {
+                        $l[$k] = "x";
+                        /** @psalm-check-type-exact $l = list{0: int, 1: \'x\'|int, 2?: \'x\'} */;
+                    }',
+            ],
             'writeUnderAKeyOfTheShapeInALoopKeepsTheOtherItems' => [
                 'code' => '<?php
                     /** @param list<string> $names */

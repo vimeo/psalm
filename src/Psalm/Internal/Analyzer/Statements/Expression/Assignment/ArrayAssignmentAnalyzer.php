@@ -1089,6 +1089,38 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The item of a shape after a write under its key, or under another key when there are several: then an item
+     * that is there may stay, and one the shape lacks (read as never) may still be missing, or be one of the rest
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function writeItemUnderOneOfTheKeys(
+        Codebase $codebase,
+        Union $item_type,
+        Union $written_type,
+        bool $has_several_keys,
+        ?Union $rest_type,
+        bool $is_list = false,
+    ): Union {
+        if (!$has_several_keys) {
+            return $written_type;
+        }
+
+        if ($item_type->possibly_undefined && !$item_type->isNever()) {
+            // a loop over the keys writes each of them, a list is one only with the items before
+            return $is_list
+                ? Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true)
+                : $written_type;
+        }
+
+        if ($item_type->isNever()) {
+            return Type::combineUnionTypes($rest_type, $written_type, $codebase)->setPossiblyUndefined(true);
+        }
+
+        return Type::combineUnionTypes($item_type, $written_type, $codebase);
+    }
+
+    /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      * @param bool $created_if_undefined whether the array is a variable that may not be defined, which the write
      *     then creates holding only the assigned offset
@@ -1145,22 +1177,13 @@ final class ArrayAssignmentAnalyzer
                 foreach ($type->disjoint_shapes as $shape) {
                     $properties = $shape->properties;
                     foreach ($key_values as $key_value) {
-                        if ($has_several_keys
-                            && isset($properties[$key_value->value])
-                            && !$properties[$key_value->value]->possibly_undefined
-                        ) {
-                            // another of the keys may be the one written: the item there may stay
-                            $properties[$key_value->value] = Type::combineUnionTypes(
-                                $properties[$key_value->value],
-                                $current_type,
-                                $codebase,
-                            );
-                        } else {
-                            $properties[$key_value->value] = isset($properties[$key_value->value])
-                                || count($key_values) === 1
-                                    ? $current_type
-                                    : $current_type->setPossiblyUndefined(true);
-                        }
+                        $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
+                            $codebase,
+                            $properties[$key_value->value] ?? new Union([new TNever()]),
+                            $current_type,
+                            $has_several_keys,
+                            null,
+                        );
                     }
                     $written_shapes[] = $shape->setProperties($properties);
                 }
@@ -1176,11 +1199,30 @@ final class ArrayAssignmentAnalyzer
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
 
-                        // with several keys, another one may be the one written: an item that is there may stay
-                        $properties[$key_value->value] = $has_several_keys
-                            && !$properties[$key_value->value]->possibly_undefined
-                                ? Type::combineUnionTypes($properties[$key_value->value], $current_type, $codebase)
-                                : $current_type;
+                        $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
+                            $codebase,
+                            $properties[$key_value->value],
+                            $current_type,
+                            $has_several_keys,
+                            $type->fallback_params[1] ?? null,
+                            $type->is_list,
+                        );
+                    }
+                }
+
+                $leaves_a_gap = false;
+                if ($has_matching_objectlike_property && $has_several_keys) {
+                    foreach ($key_values as $key_value) {
+                        $properties[$key_value->value] ??= self::writeItemUnderOneOfTheKeys(
+                            $codebase,
+                            new Union([new TNever()]),
+                            $current_type,
+                            true,
+                            $type->fallback_params[1] ?? null,
+                        );
+                        $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
+                            && $key_value->value > 0
+                            && ($properties[$key_value->value - 1]->possibly_undefined ?? true));
                     }
                 }
 
@@ -1191,6 +1233,15 @@ final class ArrayAssignmentAnalyzer
                 ) {
                     $type = self::writeKeyOfTheRestOfAShape($type, $key_values[0], $current_type);
                     $has_matching_objectlike_property = true;
+                } elseif ($type->is_list && $leaves_a_gap) {
+                    // the key written may be one after an item that is missing
+                    $type = TKeyedArray::make(
+                        $properties,
+                        $type->class_strings,
+                        $type->fallback_params,
+                        false,
+                        $type->from_docblock,
+                    );
                 } else {
                     $type = $type->setProperties($properties);
                 }
