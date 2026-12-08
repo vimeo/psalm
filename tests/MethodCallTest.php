@@ -1012,6 +1012,42 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classKeywordsWhateverTheirCase' => [
+                'code' => '<?php
+                    class A {
+                        public static function m(): string {
+                            return (string) rand(0, 1);
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @return "b" */
+                        public static function m(): string {
+                            return "b";
+                        }
+
+                        public static function viaParent(): string {
+                            return PARENT::m();
+                        }
+
+                        public static function make(): Self {
+                            return new Self();
+                        }
+
+                        public static function makeStatic(): B {
+                            return new STATIC();
+                        }
+                    }
+
+                    $a = B::viaParent();
+                    $b = B::make();
+                    $c = B::makeStatic();',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'B',
+                    '$c===' => 'B',
+                ],
+            ],
             'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -6578,6 +6614,26 @@ final class MethodCallTest extends TestCase
                     class Foo {
                         public function barBar(): void {
                             parent::barBar();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'noParentWhateverTheCaseOfTheKeyword' => [
+                'code' => '<?php
+                    class Foo {
+                        public function barBar(): void {
+                            Parent::barBar();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'noParentForAStaticPropertyWhateverTheCaseOfTheKeyword' => [
+                'code' => '<?php
+                    class Foo {
+                        public static int $x = 1;
+
+                        public function barBar(): int {
+                            return PARENT::$x;
                         }
                     }',
                 'error_message' => 'ParentNotFound',

@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
@@ -19,6 +20,7 @@ use Psalm\Report\ReportOptions;
 use function array_keys;
 use function ksort;
 use function microtime;
+use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function sort;
@@ -140,6 +142,36 @@ final class IssueBufferTest extends TestCase
         $output = (string) ob_get_clean();
         $this->assertStringContainsString('No errors found!', $output, 'all issues baselined');
         IssueBuffer::clear();
+    }
+
+    #[DataProvider('providerWorkerOrders')]
+    #[RunInSeparateProcess]
+    public function testBaselinePicksTheSameIssueAtOneLocationRegardlessOfWorkerOrder(bool $reverse): void
+    {
+        $first = self::issue('one.php', 3, 4, 'same code', 'Alpha', type: 'UndefinedClass', group_key: null);
+        $second = self::issue('one.php', 3, 4, 'same code', 'Beta', type: 'UndefinedClass', group_key: null);
+        $second->severity = IssueData::SEVERITY_INFO;
+        IssueBuffer::clear();
+        foreach ($reverse ? [$second, $first] : [$first, $second] as $issue) {
+            IssueBuffer::addIssues(['/path/one.php' => [$issue]]);
+        }
+
+        $project_analyzer = $this->project_analyzer;
+        $project_analyzer->getCodebase()->config->find_unused_issue_handler_suppression = false;
+        $project_analyzer->stdout_report_options = self::reportOptions(Report::TYPE_JSON);
+        $project_analyzer->stdout_report_options->show_info = true;
+
+        ob_start();
+        try {
+            IssueBuffer::finish($project_analyzer, false, microtime(true), false, [
+                'one.php' => ['UndefinedClass' => ['o' => 1, 's' => ['same code']]],
+            ]);
+            self::assertSame([$first, $second], IssueBuffer::getIssuesDataForFile('/path/one.php'));
+            self::assertSame(IssueData::SEVERITY_INFO, $first->severity);
+        } finally {
+            ob_end_clean();
+            IssueBuffer::clear();
+        }
     }
 
     public function testTheUnusedBaselineEntriesAreKeyedByTheirFile(): void

@@ -479,6 +479,7 @@ final class AssertionFinder
             );
 
             $var_name ??= self::getIdOfSetNullsafeChain($isset_var, $this_class_name, $source);
+            $tracked_var_name = $var_name;
 
             if ($var_name) {
                 if ($isset_var instanceof PhpParser\Node\Expr\Variable
@@ -508,6 +509,50 @@ final class AssertionFinder
 
                 if ($var_name) {
                     $if_types[$var_name] = [[new IsEqualIsset]];
+                }
+            }
+
+            // A symbolic arithmetic offset was previously unidentified, so isset() asserted
+            // the root instead. Keep that root fact for those newly identified offsets, but
+            // not for literal-valued expressions that already had a precise offset id.
+            $dim_fetch = $isset_var;
+            $has_symbolic_arithmetic_offset = false;
+
+            while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if (($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus)
+                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim) !== null
+                ) {
+                    $dim_type = $source instanceof StatementsAnalyzer
+                        ? $source->node_data->getType($dim_fetch->dim)
+                        : null;
+                    $has_symbolic_arithmetic_offset = !$dim_type
+                        || (!$dim_type->isSingleStringLiteral() && !$dim_type->isSingleIntLiteral());
+
+                    if ($has_symbolic_arithmetic_offset) {
+                        break;
+                    }
+                }
+
+                $dim_fetch = $dim_fetch->var;
+            }
+
+            if ($tracked_var_name !== null && $has_symbolic_arithmetic_offset) {
+                $array_root = $isset_var;
+
+                while ($array_root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    $array_root = $array_root->var;
+                }
+
+                $array_root_var_name = ExpressionIdentifier::getExtendedVarId(
+                    $array_root,
+                    $this_class_name,
+                    $source,
+                );
+
+                if ($array_root_var_name !== null) {
+                    $if_types[$array_root_var_name][] = [new IsEqualIsset];
                 }
             }
 
@@ -1879,7 +1924,7 @@ final class AssertionFinder
 
     /**
      * The id of the property of an argument that an `@psalm-assert-if-*` of `N->property` is about, or null, after
-     * reporting why it can't be asserted
+     * reporting why it can't be asserted if the docblock is at fault
      *
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -1893,7 +1938,7 @@ final class AssertionFinder
         $var_id = $exploded_id[0];
         $property = $exploded_id[1] ?? null;
 
-        if (!is_numeric($var_id) || !isset($args[(int) $var_id]) || $property === null) {
+        if (!is_numeric($var_id) || $property === null) {
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     'Variable '.$var_id.' is not an argument so cannot be asserted',
@@ -1905,19 +1950,17 @@ final class AssertionFinder
             return null;
         }
 
+        // like an assertion on the argument itself, one on an argument that isn't passed or isn't a variable has
+        // nothing to narrow
+        if (!isset($args[(int) $var_id])) {
+            return null;
+        }
+
         $arg_value = $args[(int) $var_id]->value;
 
         $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg_value, null, $source);
 
         if (null === $arg_var_id) {
-            IssueBuffer::maybeAdd(
-                new InvalidDocblock(
-                    'Variable being asserted as argument ' . ((int) $var_id + 1) . ' cannot be found in local scope',
-                    new CodeLocation($source, $expr),
-                ),
-                $source->getSuppressedIssues(),
-            );
-
             return null;
         }
 
