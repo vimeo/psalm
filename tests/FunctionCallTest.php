@@ -6432,6 +6432,16 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - !float does not contain float',
             ],
+            'calculationWithARememberedCallNarrowedToAnExactIntIsNotAnOverflow' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if (pow($i, 2) === 4) {
+                            $d = pow($i, 2) * 2;
+                            if (is_int($d)) {}
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Type 8 for $d is always int',
+            ],
             'nullCheckOfARememberedPureFunctionCallIsRedundant' => [
                 'code' => '<?php
                     /** @psalm-pure */
