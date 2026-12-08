@@ -2541,7 +2541,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
-                    $function_call_info->arguments_counted = true;
+                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
+                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
+                        || $var_type_part->callable !== null;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,

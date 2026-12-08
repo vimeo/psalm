@@ -86,6 +86,21 @@ final class TypeCoverageTest extends TestCase
                         return $format->__invoke($price->cents());
                     }',
             ],
+            'callableObjectWithoutASignatureAsAClosure' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+
+                    /** @param callable-object $f */
+                    function show(object $f, Price $price): void {
+                        $f($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+
+                    function show(Closure $f, Price $price): void {
+                        $f($price->cents());
+                    }',
+            ],
             'unionOfInvokedObjectsAsTheirInvokeMethod' => [
                 '<?php
                     final class Price { public function cents(): int { return 100; } }
