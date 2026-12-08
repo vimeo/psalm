@@ -455,7 +455,7 @@ final class ArgumentAnalyzer
 
         $bindable_template_params = [];
 
-        if ($template_result) {
+        if ($template_result && $template_result->template_types) {
             $bindable_template_params = $param_type->getTemplateTypes();
         }
 
