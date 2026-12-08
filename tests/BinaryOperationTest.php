@@ -3300,6 +3300,52 @@ final class BinaryOperationTest extends TestCase
                     '$b===' => 'non-falsy-string',
                 ],
             ],
+            'concatNumberWithPossiblyEmptyStringMayBeZero' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var float $f */
+                    $f = 0.0;
+                    /** @var numeric-string $n */
+                    $n = "0";
+                    /** @var string $s */
+                    $s = "";
+
+                    $a = $i . $s;
+                    $b = $s . $i;
+                    $c = $f . $s;
+                    $d = $n . $s;
+                    $label = ($i . $s) ?: "none";',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                    '$label===' => 'non-falsy-string',
+                ],
+            ],
+            'concatNonZeroNumberOrTwoNonEmptyPartsIsNonFalsy' => [
+                'code' => '<?php
+                    /** @var positive-int $p */
+                    $p = 1;
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $s */
+                    $s = "";
+                    /** @var non-empty-string $ne */
+                    $ne = "0";
+
+                    $a = $p . $s;
+                    $b = $s . $p;
+                    $c = $i . $ne;
+                    $d = $ne . $i;',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-falsy-string',
+                    '$c===' => 'non-falsy-string',
+                    '$d===' => 'non-falsy-string',
+                ],
+            ],
             'coalesceOnSeveralCallsOfOneExpressionKeepsTheirOwnTypes' => [
                 'code' => '<?php
                     function getInt(): ?int {
