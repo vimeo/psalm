@@ -391,7 +391,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // the initializations pass analyzes the code again
         if ($uses_class
             && !$context->collect_initializations
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
+            && !$statements_analyzer->getCodebase()->classlikes->mayUseInternal(
+                $caller_identifier,
+                $statements_analyzer->getFilePath(),
+                $storage->internal,
+                $storage->unshipped_internal,
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new InternalClass(
