@@ -865,7 +865,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * @param CapabilitySet $capabilities
      * @param array<string, true> $kept_memoized_results memoized results the callables cannot change
      */
-    private static function forgetWhatCallablesMayWrite(
+    public static function forgetWhatCallablesMayWrite(
         Context $context,
         Config $config,
         int $capabilities,
@@ -2765,6 +2765,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!isset($suppressed_issues['InternalMethod'])) {
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
+        }
+
+        // what `__invoke` returns from global state, the call returns
+        if ($fake_method_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
+            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
         }
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);

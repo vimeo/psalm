@@ -897,6 +897,84 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templateOfACallableObjectSignatureIsInferred' => [
+                'code' => '<?php
+                    final class MakesInt {
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param object&callable(): T $c
+                     * @return T
+                     */
+                    function callObject(object $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function callIt(callable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Countable&callable(): T $c
+                     * @return T
+                     */
+                    function callCountable(Countable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return object&callable(): T
+                     */
+                    function constantOf(mixed $x): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param object&callable(list<int>): T $c
+                     * @return T
+                     */
+                    function callList(object $c): mixed {
+                        return $c([1]);
+                    }
+
+                    /**
+                     * @param object&callable(): string $s
+                     * @param object&callable(list<int>): string $ls
+                     * @param Countable&callable(): string $cs
+                     */
+                    function check(object $s, Countable $cs, object $ls): void {
+                        $a = callObject(new MakesInt());
+                        $b = callObject($s);
+                        $c = callIt($s);
+                        $d = callCountable($cs);
+                        $e = constantOf(1)();
+                        $f = callList($ls);
+
+                        /** @psalm-check-type-exact $a = int */
+                        /** @psalm-check-type-exact $b = string */
+                        /** @psalm-check-type-exact $c = string */
+                        /** @psalm-check-type-exact $d = string */
+                        /** @psalm-check-type-exact $e = 1 */
+                        /** @psalm-check-type-exact $f = string */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'defaultNullOfATemplateOrNullParamDoesNotBoundTheTemplate' => [
                 'code' => '<?php
                     /**

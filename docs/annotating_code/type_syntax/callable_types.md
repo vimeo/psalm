@@ -26,6 +26,26 @@ $adder = delayedAdd(3, 4);
 echo $adder(true);
 ```
 
+`callable-object(...)` is an object that can be called with the given signature:
+
+```php
+<?php
+/** @param callable-object(int): string $c */ // same as object&callable(int): string
+function callWithOne(object $c): string {
+    return $c(1);
+}
+
+/** @param callable-object<T>(T): T $c */ // same as object&callable<T>(T): T
+function callIdentity(object $c): int {
+    return $c(1);
+}
+
+/** @param (callable-object(int): string)&Countable $c */ // parenthesised: the return type is string, not string&Countable
+function callCountable(object $c): string {
+    return $c(count($c));
+}
+```
+
 ## Generic callables
 
 A callable type can declare templates before its parameters. Each call infers them from its arguments:

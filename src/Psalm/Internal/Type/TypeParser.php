@@ -446,46 +446,19 @@ final class TypeParser
                 throw new TypeParseTreeException('Invalid return type');
             }
 
-            // the templates of the callable are in scope in its return type
-            if ($parse_tree->children[0] instanceof CallableTree && $parse_tree->children[0]->templates !== null) {
-                return self::getTypeFromCallableTree(
-                    $parse_tree->children[0],
-                    $codebase,
-                    $template_type_map,
-                    $type_aliases,
-                    $from_docblock,
-                    $parse_tree->children[1],
-                );
+            if (!$parse_tree->children[0] instanceof CallableTree) {
+                throw new InvalidArgumentException('A callable return type should follow a callable');
             }
 
-            $callable_type = self::getTypeFromTree(
+            // the templates of the callable are in scope in its return type
+            return self::getTypeFromCallableTree(
                 $parse_tree->children[0],
                 $codebase,
-                null,
                 $template_type_map,
                 $type_aliases,
                 $from_docblock,
-            );
-
-            if (!$callable_type instanceof TCallable && !$callable_type instanceof TClosure) {
-                throw new InvalidArgumentException('Parsing callable tree node should return TCallable');
-            }
-
-            $return_type = self::getTypeFromTree(
                 $parse_tree->children[1],
-                $codebase,
-                null,
-                $template_type_map,
-                $type_aliases,
-                $from_docblock,
             );
-
-            $callable_type->return_type = $return_type instanceof Union
-                ? $return_type
-                : new Union([$return_type], ['from_docblock' => $from_docblock])
-            ;
-
-            return $callable_type;
         }
 
         if ($parse_tree instanceof CallableTree) {
@@ -805,7 +778,7 @@ final class TypeParser
         }
 
         if (in_array($generic_type, ['Closure', '\\Closure', 'pure-Closure', 'impure-Closure'], true)
-            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable'], true)
+            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable', 'callable-object'], true)
         ) {
             // `Closure[purity]` / `callable[purity]` without a parameter list
             if ($parse_tree->children !== [] || count($purity_trees) !== 1) {
@@ -828,7 +801,9 @@ final class TypeParser
                 return new TClosure(null, null, $purity, [], [], $from_docblock);
             }
 
-            return new TCallable(null, null, $purity, $from_docblock);
+            $callable = new TCallable(null, null, $purity, $from_docblock);
+
+            return $n === 'callable-object' ? new TCallableObject($from_docblock, $callable) : $callable;
         }
 
         $purity_params = [];
@@ -2806,7 +2781,7 @@ final class TypeParser
         array $type_aliases,
         bool $from_docblock,
         ?ParseTree $return_tree = null,
-    ): TCallable|TClosure {
+    ): TCallable|TClosure|TCallableObject {
         // the purity is the enclosing scope's: `Closure[P]<P>(P): P` is pure as the purity template P
         [$n, $purity] = self::getCallablePurity(
             $parse_tree->value,
@@ -2983,13 +2958,14 @@ final class TypeParser
             ? new TClosure($params, $return_type, $purity, [], [], $from_docblock)
             : new TCallable($params, $return_type, $purity, $from_docblock);
 
-        if ($templates === []) {
-            return $callable;
+        if ($templates !== []) {
+            $callable = $callable->setTemplates($templates);
+            $callable = CallableTemplates::distinct($codebase, $callable, $callable, true);
         }
 
-        $callable = $callable->setTemplates($templates);
-
-        return CallableTemplates::distinct($codebase, $callable, $callable, true);
+        return $callable instanceof TCallable && $n === 'callable-object'
+            ? new TCallableObject($from_docblock, $callable)
+            : $callable;
     }
 
     /**
@@ -3489,6 +3465,7 @@ final class TypeParser
     ): array {
         $keyed_intersection_types = [];
         $callable_intersection = null;
+        $callable_object = null;
         $any_object_type_found = $any_array_found = false;
 
         foreach ($intersection_types as $intersection_type) {
@@ -3535,6 +3512,20 @@ final class TypeParser
                 continue;
             }
 
+            // `callable-object(int): void` is `object&callable(int): void`
+            if ($intersection_type instanceof TCallableObject) {
+                foreach ($intersection_type->extra_types as $extra_type) {
+                    $keyed_intersection_types[self::extractIntersectionKey($extra_type)] = $extra_type;
+                }
+
+                if ($intersection_type->callable === null) {
+                    $callable_object = new TCallableObject($intersection_type->from_docblock);
+                    continue;
+                }
+
+                $intersection_type = $intersection_type->callable;
+            }
+
             if ($intersection_type instanceof TCallable) {
                 if ($callable_intersection !== null) {
                     throw new TypeParseTreeException(
@@ -3552,12 +3543,11 @@ final class TypeParser
         }
 
         if ($callable_intersection !== null) {
-            $callable_object_type = new TCallableObject(
-                $callable_intersection->from_docblock,
-                $callable_intersection,
-            );
+            $callable_object = new TCallableObject($callable_intersection->from_docblock, $callable_intersection);
+        }
 
-            $keyed_intersection_types[self::extractIntersectionKey($callable_object_type)] = $callable_object_type;
+        if ($callable_object !== null) {
+            $keyed_intersection_types[self::extractIntersectionKey($callable_object)] = $callable_object;
         }
 
         if ($any_object_type_found && $any_array_found) {
