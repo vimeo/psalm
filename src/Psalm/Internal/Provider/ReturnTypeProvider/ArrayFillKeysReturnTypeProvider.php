@@ -40,12 +40,12 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
-        if (!$statements_source instanceof StatementsAnalyzer) {
-            return Type::getMixed();
-        }
         // an unpacked argument may give several
         if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
             return null;
+        }
+        if (!$statements_source instanceof StatementsAnalyzer) {
+            return Type::getMixed();
         }
         if (count($call_args) !== 2) {
             return Type::getNever();
