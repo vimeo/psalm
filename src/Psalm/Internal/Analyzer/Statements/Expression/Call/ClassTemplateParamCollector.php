@@ -486,7 +486,7 @@ final class ClassTemplateParamCollector
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function resolveTemplateParam(
         Codebase $codebase,
