@@ -11,10 +11,10 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -31,6 +31,8 @@ final class LeafTypesTest extends TestCase
         yield 'void' => ['void', true];
         yield 'never' => ['never', true];
         yield 'mixed' => ['mixed', true];
+        yield 'refined strings' => ['lowercase-string|non-empty-lowercase-string|numeric-string', true];
+        yield 'non-empty mixed' => ['non-empty-mixed', true];
         yield 'object' => ['object|resource', true];
         yield 'named object' => ['Foo|null', true];
         yield 'intersection' => ['Foo&Bar', false];
@@ -50,7 +52,7 @@ final class LeafTypesTest extends TestCase
 
     public function testSubclassOfALeafIsNotALeaf(): void
     {
-        $this->assertFalse(LeafTypes::isLeafUnion(new Union([new TNonEmptyMixed()])));
+        $this->assertFalse(LeafTypes::isLeafUnion(new Union([new TEnumCase('Foo', 'A')])));
     }
 
     public function testResolvingTypeVariablesKeepsALeafUnion(): void

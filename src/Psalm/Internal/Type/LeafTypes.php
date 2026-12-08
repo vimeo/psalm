@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -13,13 +14,17 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
@@ -34,12 +39,13 @@ use Psalm\Type\Union;
 final class LeafTypes
 {
     /**
-     * Exact classes, so subclasses (`TGenericObject`, `TTemplateParamClass`, `TNonEmptyMixed`, plugin types) are
+     * Exact classes, so subclasses (`TGenericObject`, `TTemplateParamClass`, `TEnumCase`, plugin types) are
      * never leaves
      */
     private const LEAF_CLASSES = [
         TArrayKey::class => true,
         TBool::class => true,
+        TClosedResource::class => true,
         TFalse::class => true,
         TFloat::class => true,
         TInt::class => true,
@@ -47,12 +53,16 @@ final class LeafTypes
         TLiteralFloat::class => true,
         TLiteralInt::class => true,
         TLiteralString::class => true,
+        TLowercaseString::class => true,
         TMixed::class => true,
         TNever::class => true,
+        TNonEmptyLowercaseString::class => true,
+        TNonEmptyMixed::class => true,
         TNonEmptyString::class => true,
         TNonFalsyString::class => true,
         TNull::class => true,
         TNumeric::class => true,
+        TNumericString::class => true,
         TObject::class => true,
         TResource::class => true,
         TScalar::class => true,
