@@ -1384,6 +1384,16 @@ final class InstancePropertyAssignmentAnalyzer
                     }
                 }
 
+                $missing_class = $class_exists
+                    ? null
+                    : ClassLikeAnalyzer::findMissingClassOfIntersection($codebase, $intersection_types, $context);
+
+                if ($missing_class !== null) {
+                    PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $missing_class, true);
+
+                    return null;
+                }
+
                 if ($hook_interface !== null && !$class_exists) {
                     $interface_setter = true;
                     $fq_class_name = $hook_interface->value;
@@ -1702,14 +1712,24 @@ final class InstancePropertyAssignmentAnalyzer
             && $codebase->properties->getStorage($property_id)->is_static
         )
         ) {
-            PropertyAccessAnalyzer::reportUndefinedProperty(
-                $statements_analyzer,
-                $stmt,
-                $property_id,
-                true,
-                $stmt->var instanceof PhpParser\Node\Expr\Variable && $stmt->var->name === 'this',
-                $has_magic_setter,
+            $missing_class = ClassLikeAnalyzer::findMissingClassOfIntersection(
+                $codebase,
+                $intersection_types,
+                $context,
             );
+
+            if ($missing_class !== null) {
+                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $missing_class, true);
+            } else {
+                PropertyAccessAnalyzer::reportUndefinedProperty(
+                    $statements_analyzer,
+                    $stmt,
+                    $property_id,
+                    true,
+                    $stmt->var instanceof PhpParser\Node\Expr\Variable && $stmt->var->name === 'this',
+                    $has_magic_setter,
+                );
+            }
 
             return null;
         }

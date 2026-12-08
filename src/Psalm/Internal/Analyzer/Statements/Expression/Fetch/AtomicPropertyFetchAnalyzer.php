@@ -1411,6 +1411,7 @@ final class AtomicPropertyFetchAnalyzer
         bool $has_magic_getter,
         ?string $var_id,
         bool &$missing_in_isset,
+        ?TNamedObject $missing_class_of_intersection,
     ): void {
         if ($context->inside_isset || $context->collect_initializations) {
             // isset() sees null where the object doesn't have the property
@@ -1427,14 +1428,23 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        PropertyAccessAnalyzer::reportUndefinedProperty(
-            $statements_analyzer,
-            $stmt,
-            $property_id,
-            false,
-            $stmt_var_id === '$this',
-            $has_magic_getter,
-        );
+        if ($missing_class_of_intersection !== null) {
+            PropertyAccessAnalyzer::reportUndefinedClass(
+                $statements_analyzer,
+                $stmt,
+                $missing_class_of_intersection,
+                false,
+            );
+        } else {
+            PropertyAccessAnalyzer::reportUndefinedProperty(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                false,
+                $stmt_var_id === '$this',
+                $has_magic_getter,
+            );
+        }
 
         // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
         // __get() returns (see propertyFetchCanBeAnalyzed())
@@ -1491,6 +1501,18 @@ final class AtomicPropertyFetchAnalyzer
                         return;
                     }
                 }
+            }
+
+            $missing_class = ClassLikeAnalyzer::findMissingClassOfIntersection(
+                $codebase,
+                $intersection_types,
+                null,
+            );
+
+            if ($missing_class !== null) {
+                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $missing_class, false);
+                $interface_exists = false;
+                return;
             }
 
             $first_class_type = null;
@@ -1760,6 +1782,11 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
             $var_id,
             $missing_in_isset,
+            ClassLikeAnalyzer::findMissingClassOfIntersection(
+                $codebase,
+                $lhs_type_part->getIntersectionTypes(),
+                $context,
+            ),
         );
     }
 

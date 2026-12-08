@@ -223,6 +223,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$does_class_exist) {
+            // a missing class of an intersection may have the method, so the call is of an unknown method
+            if ($is_intersection && $stmt->name instanceof PhpParser\Node\Identifier) {
+                $result->existent_method_ids[$fq_class_name . '::' . strtolower($stmt->name->name)] = true;
+            }
+
             return;
         }
 

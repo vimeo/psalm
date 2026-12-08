@@ -297,6 +297,7 @@ final class AtomicStaticCallAnalyzer
     }
 
     /**
+     * @param array<Atomic> $intersection_types
      * @psalm-suppress ComplexMethod to be refactored
      */
     private static function handleNamedCall(
@@ -351,6 +352,35 @@ final class AtomicStaticCallAnalyzer
                     break;
                 }
             }
+        }
+
+        // a missing class of the intersection may have the method, so the call is of an unknown method
+        $missing_class = $intersection_types && !$codebase->methodExists($method_id)
+            ? ClassLikeAnalyzer::findMissingClassOfIntersection($codebase, $intersection_types, $context)
+            : null;
+
+        if ($missing_class !== null) {
+            ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                $statements_analyzer,
+                $missing_class->value,
+                new CodeLocation($statements_analyzer->getSource(), $stmt->class),
+                $context,
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            if (!$args_analyzed && ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            ) === false) {
+                return false;
+            }
+
+            $args_analyzed = true;
+
+            return true;
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);

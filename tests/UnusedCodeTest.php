@@ -557,6 +557,64 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testAMemberOfAnIntersectionWithAMissingClassIsUnknown(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Manager {
+                    public function known(): int;
+                }
+
+                abstract class Known {
+                    public int $p = 1;
+                }
+
+                function takesInt(int $i): void {
+                    echo $i;
+                }
+
+                function f(Manager $m, Known $k): void {
+                    if ($m instanceof MissingEm) {
+                        $m->getCache();
+                        $m::staticOne();
+                        $m->prop = 1;
+                        echo (string) $m->prop;
+                        takesInt($m->known());
+                    }
+
+                    if ($k instanceof MissingEm) {
+                        $k->prop = 1;
+                        echo (string) $k->other;
+                        takesInt($k->p);
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                'UndefinedClass:15',
+                'UndefinedClass:16',
+                'UndefinedClass:17',
+                'UndefinedClass:18',
+                'UndefinedClass:19',
+                'UndefinedClass:20',
+                'UndefinedClass:23',
+                'UndefinedClass:24',
+                'UndefinedClass:25',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAVariableAssignedInTheArgumentsOfACallOfAMissingClassIsDefinedAfterIt(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

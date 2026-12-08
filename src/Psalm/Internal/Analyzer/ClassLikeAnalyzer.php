@@ -47,6 +47,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -493,6 +494,27 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * A member of an intersection whose class is missing: it may declare any member
+     *
+     * @param array<Atomic> $intersection_types
+     */
+    public static function findMissingClassOfIntersection(
+        Codebase $codebase,
+        array $intersection_types,
+        ?Context $context,
+    ): ?TNamedObject {
+        foreach ($intersection_types as $intersection_type) {
+            if ($intersection_type instanceof TNamedObject
+                && !$codebase->classOrInterfaceOrEnumExists($intersection_type->value, null, $context)
+            ) {
+                return $intersection_type;
+            }
+        }
+
+        return null;
     }
 
     /**
