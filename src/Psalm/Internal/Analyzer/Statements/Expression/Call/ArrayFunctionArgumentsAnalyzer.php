@@ -1070,11 +1070,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         continue;
                     }
 
-                    $function_storage = $codebase->functions->getStorage(
-                        $statements_analyzer,
-                        $function_id,
-                    );
-
                     if (InternalCallMapHandler::inCallMap($function_id)) {
                         $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
@@ -1108,6 +1103,11 @@ final class ArrayFunctionArgumentsAnalyzer
                             $closure_types[] = $callmap_callables[0];
                         }
                     } else {
+                        $function_storage = $codebase->functions->getStorage(
+                            $statements_analyzer,
+                            $function_id,
+                        );
+
                         $closure_types[] = new TClosure(
                             $function_storage->params,
                             $function_storage->return_type ?: Type::getMixed(),
