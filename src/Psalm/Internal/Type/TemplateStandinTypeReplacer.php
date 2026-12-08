@@ -21,19 +21,12 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TArrayKey;
-use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
-use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
-use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -41,32 +34,18 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TLowercaseString;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNever;
-use Psalm\Type\Atomic\TNonEmptyLowercaseString;
-use Psalm\Type\Atomic\TNonEmptyMixed;
-use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TNumeric;
-use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
-use Psalm\Type\Atomic\TResource;
-use Psalm\Type\Atomic\TScalar;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
-use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
@@ -94,59 +73,6 @@ use function usort;
  */
 final class TemplateStandinTypeReplacer
 {
-    /**
-     * Atomic classes that hold no template and that replacing templates keeps as they are. The class is matched
-     * exactly: a subclass may hold one (`TGenericObject`, `TTemplateParamClass`).
-     */
-    private const TEMPLATE_FREE_ATOMIC_CLASSES = [
-        TArrayKey::class => true,
-        TBool::class => true,
-        TClosedResource::class => true,
-        TFalse::class => true,
-        TFloat::class => true,
-        TInt::class => true,
-        TIntRange::class => true,
-        TLiteralFloat::class => true,
-        TLiteralInt::class => true,
-        TLiteralString::class => true,
-        TLowercaseString::class => true,
-        TMixed::class => true,
-        TNamedObject::class => true,
-        TNever::class => true,
-        TNonEmptyLowercaseString::class => true,
-        TNonEmptyMixed::class => true,
-        TNonEmptyString::class => true,
-        TNonFalsyString::class => true,
-        TNull::class => true,
-        TNumeric::class => true,
-        TNumericString::class => true,
-        TObject::class => true,
-        TResource::class => true,
-        TScalar::class => true,
-        TString::class => true,
-        TTrue::class => true,
-        TVoid::class => true,
-    ];
-
-    /**
-     * Whether replacing the templates of the type, with standins or with inferred types, gives it back as it is and
-     * records no bound
-     *
-     * @psalm-pure
-     */
-    public static function isTemplateFree(Union $union): bool
-    {
-        foreach ($union->getAtomicTypes() as $atomic_type) {
-            if (!isset(self::TEMPLATE_FREE_ATOMIC_CLASSES[$atomic_type::class])
-                || ($atomic_type instanceof TNamedObject && $atomic_type->extra_types !== [])
-            ) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /**
      * This method fills in the values in $template_result based on how the various atomic types
      * of $union_type match up to the types inside $input_type.
@@ -202,7 +128,7 @@ final class TemplateStandinTypeReplacer
         ?string $bound_equality_classlike = null,
         int $depth = 1,
     ): Union {
-        if (self::isTemplateFree($union_type)) {
+        if (LeafTypes::isLeafUnion($union_type)) {
             return $union_type;
         }
 

@@ -68,7 +68,7 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Union {
-        if (TemplateStandinTypeReplacer::isTemplateFree($union)) {
+        if (LeafTypes::isLeafUnion($union)) {
             return $union;
         }
 
