@@ -620,6 +620,92 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'isArrayOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     * @return non-empty-string|null
+                     */
+                    function methodName($c): ?string {
+                        if (is_array($c)) {
+                            return $c[1];
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isStringOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     * @return callable-string|null
+                     */
+                    function functionName($c): ?string {
+                        if (is_string($c)) {
+                            return $c;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isObjectOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     * @return callable-object|null
+                     */
+                    function invokable($c): ?object {
+                        if (is_object($c)) {
+                            return $c;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isObjectOfATemplateBoundedByACallableOrAnIntIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable|int
+                     * @param T $c
+                     * @return callable-object|null
+                     */
+                    function invokable($c): ?object {
+                        if (is_object($c)) {
+                            return $c;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isArrayOfANestedTemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template U of callable
+                     * @template T of U
+                     * @param T $c
+                     */
+                    function nested($c): void {
+                        if (is_array($c)) {
+                            echo "array";
+                        }
+                    }',
+            ],
+            'isObjectOfANestedTemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template U of callable
+                     * @template T of U
+                     * @param T $c
+                     */
+                    function nested($c): void {
+                        if (is_object($c)) {
+                            echo "object";
+                        }
+                    }',
+            ],
             'strictFalseComparisonOfACoalesceWithNullIsReachableAfterATruthyCoalesce' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $context */
@@ -9246,6 +9332,19 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isArrayOfATemplateBoundedByAClosureIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Closure
+                     * @param T $c
+                     */
+                    function f($c): void {
+                        if (is_array($c)) {
+                            echo "array";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'isScalarOfAClosureIsNeverTrue' => [
                 'code' => '<?php
                     function f(Closure $c): void {
