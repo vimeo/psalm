@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\DocComment;
@@ -111,11 +112,14 @@ final class ExpressionAnalyzer
             return true;
         }
 
-        if (self::dispatchBeforeExpressionAnalysis($stmt, $context, $statements_analyzer) === false) {
+        $codebase = $statements_analyzer->getCodebase();
+        $event_dispatcher = $codebase->config->eventDispatcher;
+
+        if ($event_dispatcher->before_expression_checks !== []
+            && self::dispatchBeforeExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        ) {
             return false;
         }
-
-        $codebase = $statements_analyzer->getCodebase();
 
         $suppressed_issues = $from_stmt === null ? self::addDocblockSuppressions($statements_analyzer, $stmt) : [];
 
@@ -199,7 +203,9 @@ final class ExpressionAnalyzer
             }
         }
 
-        if (self::dispatchAfterExpressionAnalysis($stmt, $context, $statements_analyzer) === false) {
+        if ($event_dispatcher->after_expression_checks !== []
+            && self::dispatchAfterExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        ) {
             return false;
         }
 
@@ -835,9 +841,8 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new BeforeExpressionAnalysisEvent(
             $expr,
             $context,
@@ -863,9 +868,8 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new AfterExpressionAnalysisEvent(
             $expr,
             $context,

@@ -755,7 +755,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
             $event = new AfterClassLikeExistenceCheckEvent(
                 $fq_class_name,
                 $code_location,
