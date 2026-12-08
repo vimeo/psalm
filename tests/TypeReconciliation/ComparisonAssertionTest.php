@@ -883,23 +883,30 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'classComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+            'getClassComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class scalar {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|scalar $y): void {
+                        if (is_object($y) && get_class($y) === scalar::class) {
+                            $y->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
                 'code' => '<?php
                     final class numeric {
                         public function foo(): void {}
                     }
 
-                    final class scalar {
-                        public function foo(): void {}
-                    }
-
-                    function f(int|numeric $x, int|scalar $y): void {
+                    function f(int|numeric $x): void {
                         if (get_debug_type($x) === "numeric") {
                             $x->foo();
-                        }
-
-                        if (is_object($y) && get_class($y) === scalar::class) {
-                            $y->foo();
                         }
                     }',
                 'assertions' => [],
@@ -1520,6 +1527,31 @@ final class ComparisonAssertionTest extends TestCase
                         if ($s != "") {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'getDebugTypeOfAFinalClassComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    final class F {}
+
+                    function f(F $x): void {
+                        if (get_debug_type($x) === F::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeOfAnEnumComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                    }
+
+                    function g(E $e): void {
+                        if (get_debug_type($e) === E::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
         ];
     }
