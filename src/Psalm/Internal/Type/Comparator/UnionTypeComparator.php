@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Type;
@@ -580,7 +581,11 @@ final class UnionTypeComparator
         $parts = [];
 
         while ($input_part = array_shift($input_parts)) {
-            if ($input_part instanceof TTemplateParam && !$input_part->extra_types) {
+            // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && !$input_part->extra_types
+                && ($input_part->defining_class !== CallableTemplates::RIGID_OWNER || !$input_part->as->hasMixed())
+            ) {
                 $input_parts = [
                     ...$input_parts,
                     ...array_values(self::getTemplatePartsToCompare(
@@ -590,6 +595,17 @@ final class UnionTypeComparator
                         $union_comparison_result,
                     )),
                 ];
+                continue;
+            }
+
+            // an intersected one is contained by what contains its whole bound, else by what contains a type it is
+            // intersected with, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && $input_part->extra_types
+                && $input_part->defining_class === CallableTemplates::RIGID_OWNER
+                && !$input_part->as->hasMixed()
+                && self::isContainedBy($codebase, $input_part->as, $container_type)
+            ) {
                 continue;
             }
 
@@ -916,6 +932,17 @@ final class UnionTypeComparator
         foreach (self::withDependentGetClassesOfUnionsSplit(
             self::getTypeParts($codebase, $input_type),
         ) as $input_type_part) {
+            // a rigid template of a callable type fits no part of a union alone: it fits the union or not at all
+            if ($input_type_part instanceof TTemplateParam
+                && $input_type_part->defining_class === CallableTemplates::RIGID_OWNER
+            ) {
+                if (self::isContainedBy($codebase, new Union([$input_type_part]), $container_type)) {
+                    $matching_input_keys[$input_type_part->getKey()] = true;
+                }
+
+                continue;
+            }
+
             if (!$input_type_part instanceof TTypeVariable
                 && (($ignore_null && AtomicTypeComparator::isContainedBy($codebase, $input_type_part, new TNull()))
                     || ($ignore_false

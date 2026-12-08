@@ -52,6 +52,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -196,7 +197,11 @@ final class AssignmentAnalyzer
             $storage->params,
         );
 
-        return new Union([new TClosure($params, $storage->return_type, $storage->capabilities)]);
+        return new Union([CallableTemplates::bind(
+            $codebase,
+            new TClosure($params, $storage->return_type, $storage->capabilities),
+            $storage,
+        )]);
     }
 
     /**
@@ -751,8 +756,14 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($extended_var_id !== null) {
-            // the keys taken from a list are no keys of what is assigned to it
+        if ($extended_var_id !== null
+            && ($assign_value === null || ExpressionIdentifier::getExtendedVarId(
+                $assign_value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) !== $extended_var_id)
+        ) {
+            // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
         }
 

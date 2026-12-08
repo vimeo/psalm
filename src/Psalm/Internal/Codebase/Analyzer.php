@@ -349,7 +349,17 @@ final class Analyzer
         $codebase->file_reference_provider->setAnalyzedMethods($this->analyzed_methods);
         $codebase->file_reference_provider->setFileMaps($this->getFileMaps());
         $codebase->file_reference_provider->setTypeCoverage($this->mixed_counts);
-        $codebase->file_reference_provider->updateReferenceCache($codebase, $scanned_files);
+        // the files referencing each file only tell what a changed file affects: a later run reads them from the cache,
+        // a server and a diff run from memory
+        $codebase->file_reference_provider->updateReferenceCache(
+            $codebase,
+            $codebase->file_reference_provider->cache
+                || $codebase->diff_methods
+                || $codebase->server_mode
+                || $codebase->language_server
+                ? $scanned_files
+                : [],
+        );
 
         Perf\Collector::step('unused_suppressions');
 

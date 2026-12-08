@@ -138,6 +138,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_push;
+use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
@@ -3578,20 +3579,36 @@ final class AssertionFinder
             $source,
         );
 
+        $var_type = $source instanceof StatementsAnalyzer ? $source->node_data->getType($base_conditional) : null;
+
         if ($var_name) {
-            $if_types = $strict
-                ? [$var_name => [[self::withPolarity(new NotNonEmptyCountable(), $negated)]]]
-                : self::getLooseEmptyArrayComparisonAssertions(
-                    $var_name,
-                    $source instanceof StatementsAnalyzer ? $source->node_data->getType($base_conditional) : null,
-                    $negated,
-                );
+            if ($strict) {
+                $if_types[$var_name] = [[self::withPolarity(new NotNonEmptyCountable(), $negated)]];
+
+                // only an array is identical to `[]`. When no part of the type can be, the comparison is reported as
+                // never identical and the type is left alone
+                if ($codebase
+                    && $var_type
+                    && !$var_type->isArray()
+                    && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getEmptyArray(), $var_type)
+                ) {
+                    $is_array = new IsType(new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]));
+
+                    if ($negated) {
+                        array_unshift($if_types[$var_name][0], $is_array->getNegation());
+                    } else {
+                        array_unshift($if_types[$var_name], [$is_array]);
+                    }
+                }
+            } else {
+                $if_types = self::getLooseEmptyArrayComparisonAssertions($var_name, $var_type, $negated);
+            }
         }
 
         if ($strict
             && $codebase
             && $source instanceof StatementsAnalyzer
-            && ($var_type = $source->node_data->getType($base_conditional))
+            && $var_type
         ) {
             self::reportNeverIdenticalValue(
                 $source,

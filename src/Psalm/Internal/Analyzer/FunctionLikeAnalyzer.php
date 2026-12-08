@@ -42,6 +42,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -721,7 +722,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if ($storage->signature_return_type && $storage->signature_return_type_location) {
+        if ($codebase->store_node_types
+            && $storage->signature_return_type
+            && $storage->signature_return_type_location
+        ) {
             [$start, $end] = $storage->signature_return_type_location->getSelectionBounds();
 
             $codebase->analyzer->addOffsetReference(
@@ -1224,16 +1228,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     // what is known of an offset or property of a capture can change while the capture keeps its type
                     if (!array_diff_key($this->captured_by_ref_enclosing_types, $byref_vars)) {
                         foreach ($byref_vars as $var_id => $creation_type) {
-                            $byref_use_creation_types[substr($var_id, 1)] = $creation_type;
+                            $byref_use_creation_types[substr($var_id, 1)] = CallableTemplates::atOwnBounds(
+                                $codebase,
+                                $creation_type,
+                                $storage,
+                            );
                         }
                     }
 
                     foreach ($this->captured_by_ref_writes as $var_id => $_) {
                         if (isset($byref_vars[$var_id])) {
-                            $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
-                                $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
-                                $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                            $byref_use_types[substr($var_id, 1)] = CallableTemplates::atOwnBounds(
                                 $codebase,
+                                self::combineByRefPathTypes(
+                                    $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
+                                    $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                                    $codebase,
+                                ),
+                                $storage,
                             );
                         }
                     }
@@ -1243,7 +1255,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $statements_analyzer->node_data->setType(
                     $this->function,
                     new Union([
-                        new TClosure(
+                        CallableTemplates::bind($this->codebase, new TClosure(
                             $closure_atomic->params,
                             $new_closure_return_type,
                             $closure_purity,
@@ -1254,7 +1266,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
                             $byref_use_creation_types,
-                        ),
+                        ), $storage),
                     ], ['reference_free' => true]),
                 );
             }
@@ -2402,7 +2414,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($own_params[$offset])
                 && !$own_params[$offset]->has_docblock_type;
 
-            if ($signature_type && $signature_type_location && $signature_type->hasObjectType()) {
+            if ($codebase->store_node_types
+                && $signature_type
+                && $signature_type_location
+                && $signature_type->hasObjectType()
+            ) {
                 $referenced_type = $signature_type;
                 if ($referenced_type->isNullable()) {
                     $referenced_type = $referenced_type->getBuilder();
@@ -3370,24 +3386,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     public function getFunctionLikeStorage(?StatementsAnalyzer $statements_analyzer = null): FunctionLikeStorage
     {
-        $codebase = $this->codebase;
-
-        if ($this->function instanceof ClassMethod && $this instanceof MethodAnalyzer) {
-            $method_id = $this->getMethodId();
-            $codebase_methods = $codebase->methods;
-
-            try {
-                return $codebase_methods->getStorage($method_id);
-            } catch (UnexpectedValueException) {
-                $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
-
-                if ($declaring_method_id === null) {
-                    throw new UnexpectedValueException('Cannot get storage for function that doesn‘t exist');
-                }
-
-                // happens for fake constructors
-                return $codebase_methods->getStorage($declaring_method_id);
-            }
+        if ($this instanceof MethodAnalyzer) {
+            return $this->storage;
         }
 
         if ($this instanceof FunctionAnalyzer) {
@@ -3398,7 +3398,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             throw new UnexpectedValueException('This is weird');
         }
 
-        return $codebase->functions->getStorage($statements_analyzer, $function_id);
+        return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
     /** @return non-empty-string */
@@ -3940,14 +3940,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             $byref_uses = $storage instanceof FunctionStorage ? $storage->byref_uses : [];
 
-            $closure_type = new TClosure(
+            $closure_type = CallableTemplates::bind($this->codebase, new TClosure(
                 $closure_params,
                 $closure_return_type,
                 $storage->capabilities,
                 $byref_uses,
                 callable_id: $this->getClosureId(),
                 byref_use_scopes: ClosureAnalyzer::getByRefUseScopes($this->source, $byref_uses),
-            );
+            ), $storage);
             $this->closure_type = $closure_type;
 
             $type_provider->setType(

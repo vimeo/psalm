@@ -897,6 +897,84 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templateOfACallableObjectSignatureIsInferred' => [
+                'code' => '<?php
+                    final class MakesInt {
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param object&callable(): T $c
+                     * @return T
+                     */
+                    function callObject(object $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function callIt(callable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Countable&callable(): T $c
+                     * @return T
+                     */
+                    function callCountable(Countable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return object&callable(): T
+                     */
+                    function constantOf(mixed $x): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param object&callable(list<int>): T $c
+                     * @return T
+                     */
+                    function callList(object $c): mixed {
+                        return $c([1]);
+                    }
+
+                    /**
+                     * @param object&callable(): string $s
+                     * @param object&callable(list<int>): string $ls
+                     * @param Countable&callable(): string $cs
+                     */
+                    function check(object $s, Countable $cs, object $ls): void {
+                        $a = callObject(new MakesInt());
+                        $b = callObject($s);
+                        $c = callIt($s);
+                        $d = callCountable($cs);
+                        $e = constantOf(1)();
+                        $f = callList($ls);
+
+                        /** @psalm-check-type-exact $a = int */
+                        /** @psalm-check-type-exact $b = string */
+                        /** @psalm-check-type-exact $c = string */
+                        /** @psalm-check-type-exact $d = string */
+                        /** @psalm-check-type-exact $e = 1 */
+                        /** @psalm-check-type-exact $f = string */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'defaultNullOfATemplateOrNullParamDoesNotBoundTheTemplate' => [
                 'code' => '<?php
                     /**
@@ -3314,9 +3392,9 @@ final class FunctionTemplateTest extends TestCase
 
                     $test = $list->sortByArr(
                         /**
-                         * @return list{0: mixed, 1: mixed}
+                         * @return list{0: int, 1: int}
                          */
-                        static fn ($item): array => [$item, $item],
+                        static fn ($item): array => [spl_object_id($item), spl_object_id($item)],
                         1,
                     );',
             ],
@@ -3566,7 +3644,7 @@ final class FunctionTemplateTest extends TestCase
 
                     $callable = emptyListWithDefault(...);',
                 'assertions' => [
-                    '$callable===' => 'Closure[impure]():list<mixed>',
+                    '$callable===' => 'Closure[impure]<T = int>():list<T>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -6575,6 +6653,65 @@ final class FunctionTemplateTest extends TestCase
 
                     (new Garage)->find(Countable::class);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'methodTemplateRejectsAnArgumentWiderThanItsBound' => [
+                'code' => '<?php
+                    final class Ints {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         * @return T
+                         */
+                        public function get($x) {
+                            return $x;
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): void {
+                        (new Ints)->get($key);
+                    }',
+                'error_message' => 'Argument 1 of Ints::get expects int, but parent type array-key provided',
+            ],
+            'methodTemplateRejectsACallerTemplateWiderThanItsBound' => [
+                'code' => '<?php
+                    final class Ints {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         * @return T
+                         */
+                        public function get($x) {
+                            return $x;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function f($u): void {
+                        (new Ints)->get($u);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'methodClassStringTemplateRejectsAClassStringWiderThanItsBound' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class Factory {
+                        /**
+                         * @template T of I
+                         * @param class-string<T> $class
+                         */
+                        public function make(string $class): void {}
+                    }
+
+                    function f(object $o): void {
+                        (new Factory)->make(get_class($o));
+                    }',
+                'error_message' => 'Argument 1 of Factory::make expects class-string<I>, but parent type'
+                    . ' class-string provided',
             ],
             'methodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
                 'code' => '<?php
