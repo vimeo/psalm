@@ -4587,6 +4587,57 @@ final class BinaryOperationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'concatOfAMixedAndAnObjectWithoutToString' => [
+                'code' => '<?php
+                    final class Cart {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row, Cart $cart): string {
+                        return $row["label"] . $cart;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:48 - Cannot concatenate with a Cart',
+                'error_levels' => ['MixedOperand'],
+            ],
+            'concatOfAnArrayAndAMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $items
+                     */
+                    function f(array $items, mixed $label): string {
+                        return $items . $label;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Cannot concatenate with a list<string',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndNull' => [
+                'code' => '<?php
+                    function f(mixed $label): string {
+                        return $label . null;
+                    }',
+                'error_message' => 'NullOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Cannot concatenate with a null',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithAnImpureToStringInAPureFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function __toString(): string {
+                            $this->n++;
+                            return (string) $this->n;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function f(mixed $label, Counter $c): string {
+                        return $label . $c;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:41',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
