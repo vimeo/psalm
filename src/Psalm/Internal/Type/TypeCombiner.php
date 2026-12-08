@@ -946,10 +946,10 @@ final class TypeCombiner
      */
     private static function addToScalar(Scalar $type, TypeCombination $combination): void
     {
-        $scalar = $combination->value_types['scalar'];
+        $scalar = $combination->value_types['scalar'] ?? null;
 
-        if ($scalar::class !== TScalar::class
-            && $scalar instanceof TScalar
+        if ($scalar instanceof TScalar
+            && $scalar::class !== TScalar::class
             && !self::isInScalarOfATruthiness($type, $scalar)
         ) {
             $combination->value_types['scalar'] = new TScalar();
