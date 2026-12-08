@@ -12029,6 +12029,38 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testGlobalsWrittenByTheCalleeOfACalleeAreThoseOfTheCurrentAnalysis(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function helper(): void {}
+
+                function f(): void { helper(); }
+
+                $a = 1;
+                /** @psalm-check-type-exact $a = 1 */
+                f();',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        // a new analysis, as for the next test, of the same file path where the callee writes the global
+        $this->setUp();
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function helper(): void { global $a; $a = "s"; }
+
+                function f(): void { helper(); }
+
+                $a = 1;
+                /** @psalm-check-type-exact $a = mixed */
+                f();',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testWriteGlobalsMethodCallForgetsStaticPropertyRefinements(): void
     {
         $this->expectException(CodeException::class);

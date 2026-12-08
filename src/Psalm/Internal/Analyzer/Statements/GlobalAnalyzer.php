@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -27,6 +28,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 use WeakMap;
+use WeakReference;
 
 use function array_pop;
 use function explode;
@@ -56,12 +58,36 @@ final class GlobalAnalyzer
     private static ?string $globals_written_by_file = null;
 
     /**
+     * Of the file being analyzed ($callee_storages_file, analyzed by $callee_storages_file_analyzer): the
+     * function-like of each id of FunctionLikeStorage::$called_function_like_ids, false if there is none
+     *
+     * @see getCalleeStorage()
+     * @var array<string, FunctionLikeStorage|false>
+     */
+    private static array $callee_storages = [];
+
+    /**
+     * The root and checked file paths of $callee_storages
+     */
+    private static ?string $callee_storages_file = null;
+
+    /**
+     * The analysis of $callee_storages_file: a new analysis of the same path may see other function-likes
+     *
+     * @var ?WeakReference<FileAnalyzer>
+     */
+    private static ?WeakReference $callee_storages_file_analyzer = null;
+
+    /**
      * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
         self::$globals_written_by = null;
         self::$globals_written_by_file = null;
+        self::$callee_storages = [];
+        self::$callee_storages_file = null;
+        self::$callee_storages_file_analyzer = null;
     }
 
     public static function analyze(
@@ -390,6 +416,17 @@ final class GlobalAnalyzer
         FunctionLikeStorage $storage,
     ): array {
         $codebase = $statements_analyzer->getCodebase();
+        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_analyzer = $statements_analyzer->getFileAnalyzer();
+
+        if (self::$callee_storages_file !== $file_key
+            || self::$callee_storages_file_analyzer?->get() !== $file_analyzer
+        ) {
+            self::$callee_storages = [];
+            self::$callee_storages_file = $file_key;
+            self::$callee_storages_file_analyzer = WeakReference::create($file_analyzer);
+        }
+
         $callee_storages = [];
         $seen = new WeakMap();
         $seen[$storage] = true;
@@ -397,9 +434,10 @@ final class GlobalAnalyzer
 
         while ($queue) {
             foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
-                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
+                $callee_storage = self::$callee_storages[$function_like_id]
+                    ??= self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id) ?? false;
 
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                if ($callee_storage !== false && !isset($seen[$callee_storage])) {
                     $seen[$callee_storage] = true;
                     $callee_storages[] = $callee_storage;
                     $queue[] = $callee_storage;
