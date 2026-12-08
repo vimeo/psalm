@@ -83,6 +83,29 @@ abstract class TaintCasesTestCase extends TestCase
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
 
         $this->analyzeFile($file_path, new Context(), false);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $counts = $codebase->analyzer->getMixedCountsForFile($file_path);
+        $tracks_unused_variables = $codebase->find_unused_variables;
+
+        // what taint analysis analyses on the side is not the code: it goes through SideAnalysis::run()
+        $this->setUp();
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        if ($tracks_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+        foreach (TaintTest::IGNORE as $issue_name) {
+            Config::getInstance()->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            $this->project_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path),
+            $counts,
+            'The type coverage is the same with taint analysis',
+        );
     }
 
     #[DataProvider('invalidCases')]

@@ -23,17 +23,27 @@ use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
 
+use function array_filter;
 use function array_map;
+use function array_pop;
+use function array_values;
+use function count;
 use function dirname;
 use function file_get_contents;
 use function in_array;
+use function is_string;
 use function ksort;
+use function ord;
+use function preg_match;
 use function str_replace;
 use function strlen;
 use function substr;
 
 use const DIRECTORY_SEPARATOR;
 use const T_DOUBLE_COLON;
+use const T_NAME_FULLY_QUALIFIED;
+use const T_NAME_QUALIFIED;
+use const T_NEW;
 use const T_NULLSAFE_OBJECT_OPERATOR;
 use const T_OBJECT_OPERATOR;
 use const T_STRING;
@@ -102,6 +112,107 @@ final class SideAnalysisTest extends TestCase
 
     private const ONE_RECORDING = ['clearRecordingLevel' => 1, 'startRecording' => 1, 'stopRecording' => 1];
 
+    /**
+     * By file: the nodes Psalm builds (`new VirtualMethodCall(...)`) inside an argument of SideAnalysis::run() or
+     * outside one, and the method calls made inside one. A node built outside is the only analysis of the code it
+     * stands for (`$i++` as `$i = $i + 1`), or is analysed in a run() further on. A change here changes what Psalm
+     * analyses on the side: a node analysed again, or analysed for a call PHP makes itself, goes in a run().
+     */
+    private const SIDE_ANALYSES = [
+        'Psalm/Internal/Algebra/FormulaGenerator.php' => ['built outside run' => 39],
+        'Psalm/Internal/Analyzer/ClassAnalyzer.php' => ['built outside run' => 17],
+        'Psalm/Internal/Analyzer/FileAnalyzer.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/FunctionLikeAnalyzer.php' => [
+            'built in run' => 4,
+            'built outside run' => 2,
+            'calls in run' => 4,
+        ],
+        'Psalm/Internal/Analyzer/InheritedMethodTaints.php' => ['calls in run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Block/DoAnalyzer.php' => ['calls in run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Block/ForeachAnalyzer.php' => [
+            'built outside run' => 6,
+            'calls in run' => 1,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Block/IfElse/IfAnalyzer.php' => [
+            'built in run' => 4,
+            'built outside run' => 1,
+            'calls in run' => 7,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Block/LoopAnalyzer.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Block/SwitchCaseAnalyzer.php' => ['built outside run' => 28],
+        'Psalm/Internal/Analyzer/Statements/Block/TryAnalyzer.php' => ['calls in run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Expression/AssertionFinder.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Expression/Assignment/ArrayAssignmentAnalyzer.php' => ['calls in run' => 2],
+        'Psalm/Internal/Analyzer/Statements/Expression/Assignment/InstancePropertyAssignmentAnalyzer.php' => [
+            'built outside run' => 7,
+            'calls in run' => 1,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/AssignmentAnalyzer.php' => ['built outside run' => 15],
+        'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/AndAnalyzer.php' => ['built outside run' => 2],
+        'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/CoalesceAnalyzer.php' => ['built outside run' => 3],
+        'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/OrAnalyzer.php' => ['built outside run' => 3],
+        'Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/PipeAnalyzer.php' => ['built outside run' => 8],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/ArgumentsAnalyzer.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/ArrayFunctionArgumentsAnalyzer.php' => [
+            'built outside run' => 1,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/BuiltinCallArguments.php' => ['built outside run' => 7],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallAnalyzer.php' => [
+            'built outside run' => 11,
+            'calls in run' => 4,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallReturnTypeFetcher.php' => [
+            'built outside run' => 4,
+            'calls in run' => 1,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/Method/ExistingAtomicMethodCallAnalyzer.php' => [
+            'built outside run' => 2,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/Method/MissingMethodCallHandler.php' => [
+            'built outside run' => 6,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/NamedFunctionCallHandler.php' => ['built outside run' => 4],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/OverloadSelector.php' => ['calls in run' => 2],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/RekeyedArrayTaints.php' => ['calls in run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Expression/Call/StaticMethod/AtomicStaticCallAnalyzer.php' => [
+            'built outside run' => 2,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/CallAnalyzer.php' => ['built outside run' => 4],
+        'Psalm/Internal/Analyzer/Statements/Expression/Fetch/ArrayFetchAnalyzer.php' => [
+            'built outside run' => 22,
+            'calls in run' => 1,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Fetch/AtomicPropertyFetchAnalyzer.php' => [
+            'built outside run' => 4,
+            'calls in run' => 1,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/Fetch/StaticPropertyFetchAnalyzer.php' => [
+            'built outside run' => 4,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/IncDecExpressionAnalyzer.php' => ['built outside run' => 5],
+        'Psalm/Internal/Analyzer/Statements/Expression/IncludeAnalyzer.php' => ['built outside run' => 3],
+        'Psalm/Internal/Analyzer/Statements/Expression/IssetAnalyzer.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/Statements/Expression/MatchAnalyzer.php' => [
+            'built outside run' => 23,
+            'calls in run' => 2,
+        ],
+        'Psalm/Internal/Analyzer/Statements/Expression/NullsafeAnalyzer.php' => ['built outside run' => 19],
+        'Psalm/Internal/Analyzer/Statements/Expression/TernaryAnalyzer.php' => ['built outside run' => 1],
+        'Psalm/Internal/Analyzer/Statements/ExpressionAnalyzer.php' => ['built outside run' => 4, 'calls in run' => 1],
+        'Psalm/Internal/Codebase/DynamicPropertyTaints.php' => [
+            'built in run' => 2,
+            'built outside run' => 9,
+            'calls in run' => 6,
+        ],
+        'Psalm/Internal/Provider/ReturnTypeProvider/ArrayFilterReturnTypeProvider.php' => ['built outside run' => 2],
+        'Psalm/Internal/Provider/ReturnTypeProvider/ArrayMapReturnTypeProvider.php' => [
+            'built outside run' => 11,
+            'calls in run' => 5,
+        ],
+        'Psalm/Internal/Stubs/Generator/ClassLikeStubGenerator.php' => ['built outside run' => 22],
+        'Psalm/Internal/Stubs/Generator/StubsGenerator.php' => ['built outside run' => 41],
+    ];
+
     private StatementsAnalyzer $statements_analyzer;
 
     #[Override]
@@ -118,8 +229,65 @@ final class SideAnalysisTest extends TestCase
 
     public function testOnlySideAnalysisBracketsAnalyses(): void
     {
+        $calls = self::countInSrc(
+            static fn(array $tokens, int $i): ?string => $tokens[$i]->id === T_STRING
+                && in_array($tokens[$i]->text, self::BRACKETS, true)
+                && ($tokens[$i - 1] ?? null)?->is([T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])
+                    === true
+                ? $tokens[$i]->text
+                : null,
+        );
+
+        $expected = self::CALLS;
+        ksort($expected);
+
+        $this->assertSame(
+            $expected,
+            $calls,
+            'An analysis Psalm runs besides the one of the code as written goes through SideAnalysis::run(), which'
+                . ' brackets its issues, its node data and the type coverage together',
+        );
+    }
+
+    public function testWhatIsAnalysedOnTheSideIsListed(): void
+    {
+        $side_analyses = self::countInSrc(
+            static function (array $tokens, int $i, bool $in_run): ?string {
+                $token = $tokens[$i];
+                $previous = $tokens[$i - 1] ?? null;
+
+                if ($previous?->id === T_NEW
+                    && $token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])
+                    && preg_match('/(^|\\\\)Virtual[A-Z]\w*$/', $token->text) === 1
+                ) {
+                    return $in_run ? 'built in run' : 'built outside run';
+                }
+
+                return $in_run
+                    && $token->id === T_STRING
+                    && $previous?->is([T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR]) === true
+                    && ($tokens[$i + 1] ?? null)?->id === ord('(')
+                    ? 'calls in run'
+                    : null;
+            },
+        );
+
+        $this->assertSame(
+            self::SIDE_ANALYSES,
+            $side_analyses,
+            'What Psalm analyses on the side changed: see SIDE_ANALYSES',
+        );
+    }
+
+    /**
+     * @param callable(list<PhpToken>, int, bool): ?string $name what the token at an offset of the file's tokens is
+     *     counted as, given whether it is in an argument of SideAnalysis::run()
+     * @return array<string, array<string, int>> the counts of each file of src/ that has some, sorted
+     */
+    private static function countInSrc(callable $name): array
+    {
         $src_dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
-        $calls = [];
+        $counts = [];
 
         $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src_dir, FilesystemIterator::SKIP_DOTS));
 
@@ -129,39 +297,50 @@ final class SideAnalysisTest extends TestCase
                 continue;
             }
 
-            $previous = null;
+            $tokens = array_values(array_filter(
+                PhpToken::tokenize((string) file_get_contents($file->getPathname())),
+                static fn(PhpToken $token): bool => !$token->isIgnorable(),
+            ));
+            $depth = 0;
+            // the parenthesis depths of the arguments of SideAnalysis::run() calls the token is in
+            $run_depths = [];
 
-            foreach (PhpToken::tokenize((string) file_get_contents($file->getPathname())) as $token) {
-                if ($token->isIgnorable()) {
-                    continue;
+            foreach ($tokens as $i => $token) {
+                // by id: the text of a part of a string can be a parenthesis too (`"$label)"`)
+                if ($token->id === ord('(')) {
+                    $depth++;
+
+                    if ($i >= 3
+                        && $tokens[$i - 1]->text === 'run'
+                        && $tokens[$i - 2]->id === T_DOUBLE_COLON
+                        && $tokens[$i - 3]->text === 'SideAnalysis'
+                    ) {
+                        $run_depths[] = $depth;
+                    }
+                } elseif ($token->id === ord(')')) {
+                    if ($run_depths !== [] && $run_depths[count($run_depths) - 1] === $depth) {
+                        array_pop($run_depths);
+                    }
+
+                    $depth--;
                 }
 
-                if ($token->id === T_STRING
-                    && in_array($token->text, self::BRACKETS, true)
-                    && $previous?->is([T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR]) === true
-                ) {
+                $counted_as = $name($tokens, $i, $run_depths !== []);
+
+                if (is_string($counted_as)) {
                     $path = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($src_dir)));
-                    $calls[$path][$token->text] = ($calls[$path][$token->text] ?? 0) + 1;
+                    $counts[$path][$counted_as] = ($counts[$path][$counted_as] ?? 0) + 1;
                 }
-
-                $previous = $token;
             }
         }
 
-        $expected = self::CALLS;
-        ksort($expected);
-        ksort($calls);
+        ksort($counts);
 
-        foreach ($calls as &$file_calls) {
-            ksort($file_calls);
+        foreach ($counts as &$file_counts) {
+            ksort($file_counts);
         }
 
-        $this->assertSame(
-            $expected,
-            $calls,
-            'An analysis Psalm runs besides the one of the code as written goes through SideAnalysis::run(), which'
-                . ' brackets its issues, its node data and the type coverage together',
-        );
+        return $counts;
     }
 
     public function testAThrowLeavesWhatWasThereBefore(): void
