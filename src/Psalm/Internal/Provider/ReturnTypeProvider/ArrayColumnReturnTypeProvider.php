@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -38,6 +39,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
 use function count;
 use function is_string;
 
@@ -57,10 +59,14 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give several
+        if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         if (!$statements_source instanceof StatementsAnalyzer
             || count($call_args) < 2
         ) {
