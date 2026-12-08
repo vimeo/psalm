@@ -159,6 +159,15 @@ final class AssignmentAnalyzer
     public const CHANGED_BY_LOOP_ATTRIBUTE = 'changedByLoop';
 
     /**
+     * What a variable doesn't keep of the property its value was read from
+     */
+    private const NOT_FROM_A_PROPERTY = [
+        'from_property' => false,
+        'from_static_property' => false,
+        'ignore_isset' => false,
+    ];
+
+    /**
      * The type of a variable a closure calls itself through (`$f = function () use (&$f) { $f(); }`): its own signature
      */
     private static function getRecursiveClosureType(
@@ -460,7 +469,8 @@ final class AssignmentAnalyzer
         if ($base_assign_value !== null && $base_assign_value !== $assign_value) {
             ExpressionAnalyzer::analyze($statements_analyzer, $base_assign_value, $context);
 
-            $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value) ?? $assign_value_type;
+            $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value)
+                ?->setProperties(self::NOT_FROM_A_PROPERTY) ?? $assign_value_type;
 
             // PHP evaluates it once: the assignments it is nested in don't analyse it again
             $evaluated_base_value = [$base_assign_value];
@@ -711,11 +721,7 @@ final class AssignmentAnalyzer
             }
 
             if ($assign_value_type) {
-                $assign_value_type = $assign_value_type->setProperties([
-                    'from_property' => false,
-                    'from_static_property' => false,
-                    'ignore_isset' => false,
-                ]);
+                $assign_value_type = $assign_value_type->setProperties(self::NOT_FROM_A_PROPERTY);
             } else {
                 $assign_value_type = Type::getMixed();
             }

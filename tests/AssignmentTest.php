@@ -627,6 +627,28 @@ final class AssignmentTest extends TestCase
                     '$j===' => '1',
                 ],
             ],
+            'variableOfAChainedAssignmentOfAPropertyIsNotAProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                        }
+
+                        public function f(): void {
+                            try {
+                                $a = $b = $this->p;
+                                echo $a + $b;
+                                throw new Exception();
+                            } catch (Exception $e) {
+                                if (!isset($a)) {
+                                    echo "not set";
+                                }
+                            }
+                        }
+                    }',
+            ],
             'constantNarrowedByTheConditionOfATernaryIsNotCopiedFromABranch' => [
                 'code' => '<?php
                     function f(): array {
