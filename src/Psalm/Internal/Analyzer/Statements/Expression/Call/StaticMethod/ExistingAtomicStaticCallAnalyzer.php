@@ -30,6 +30,7 @@ use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
@@ -118,6 +119,30 @@ final class ExistingAtomicStaticCallAnalyzer
             $template_result->lower_bounds += $inferred_template_result->lower_bounds;
         }
 
+        // the closures among the arguments take the templates of the method the earlier arguments bind, as for an
+        // instance call (see ExistingAtomicMethodCallAnalyzer)
+        $method_template_types = self::getMethodStorage(
+            $codebase,
+            $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+        )?->template_types;
+
+        if ($method_template_types !== null && $method_template_types !== []) {
+            // the `as` types of the method's templates name the class templates, which take the receiver's bindings
+            if ($found_generic_params !== null && $found_generic_params !== []) {
+                $receiver_template_result = new TemplateResult([], $found_generic_params);
+
+                foreach ($method_template_types as $template_name => $type_map) {
+                    foreach ($type_map as $defining_id => $as_type) {
+                        $method_template_types[$template_name][$defining_id]
+                            = TemplateInferredTypeReplacer::replace($as_type, $receiver_template_result, $codebase);
+                        $template_result->receiver_bound_template_types[$template_name][$defining_id] = true;
+                    }
+                }
+            }
+
+            $template_result->template_types += $method_template_types;
+        }
+
         $method_storage = $codebase->methods->getUserMethodStorage($method_id);
 
         $overload = null;
@@ -192,8 +217,6 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context->include_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
                 $context->self = $appearing_method_class_name;
 
-                $file_analyzer = $statements_analyzer->getFileAnalyzer();
-
                 $local_vars_in_scope = [];
                 $local_vars_possibly_in_scope = [];
 
@@ -212,6 +235,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 if (!isset($context->initialized_methods[(string) $appearing_method_id])) {
                     $context->initialized_methods[(string) $appearing_method_id] = true;
 
+                    $file_analyzer = $statements_analyzer->getFileAnalyzer();
                     $file_analyzer->getMethodMutations($appearing_method_id, $context);
 
                     foreach ($local_vars_in_scope as $var => $type) {
@@ -257,7 +281,7 @@ final class ExistingAtomicStaticCallAnalyzer
         if ($static_property_mutations !== null
             && !$context->collect_initializations
         ) {
-            $appearing_class = $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name
+            $appearing_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                 ?? $declaring_method_id->fq_class_name;
 
             // parent::, self:: and static:: forward the late static binding of the caller
@@ -275,8 +299,6 @@ final class ExistingAtomicStaticCallAnalyzer
         $fq_class_name = $stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']
             ? (string) $statements_analyzer->getFQCLN()
             : $fq_class_name;
-
-        $self_fq_class_name = $fq_class_name;
 
         $return_type_candidate = null;
 
@@ -316,6 +338,8 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         if (!$return_type_candidate) {
+            $self_fq_class_name = $fq_class_name;
+
             $return_type_candidate = self::getMethodReturnType(
                 $statements_analyzer,
                 $codebase,

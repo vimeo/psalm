@@ -32,6 +32,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -190,6 +191,7 @@ final class MissingMethodCallHandler
                     $stmt,
                     $context,
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
                 );
 
             if ($return_type_candidate) {
@@ -424,7 +426,6 @@ final class MissingMethodCallHandler
         ?Atomic $lhs_type_part,
         ?TNamedObject $mixin_type,
     ): void {
-        $fq_class_name = $method_id->fq_class_name;
         $method_name_lc = $method_id->method_name;
 
         $found_method_and_class_storage = isset($pseudo_method_class_storage->pseudo_methods[$method_name_lc])
@@ -455,6 +456,7 @@ final class MissingMethodCallHandler
             $result->has_valid_method_call_type = true;
             $result->existent_method_ids[$method_id->__toString()] = true;
 
+            $fq_class_name = $method_id->fq_class_name;
             $call_method_id = new MethodIdentifier($fq_class_name, '__call');
             $call_declaring_id = $codebase->methods->getDeclaringMethodId($call_method_id);
 
@@ -602,8 +604,9 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A method the class
-     * declares and the caller can't access isn't the one called: only a params provider gives its parameters.
+     * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A params provider,
+     * or else an instance `@method` of the class, gives their parameters. A method the class declares and the caller
+     * can't access isn't the one called: only a params provider gives its parameters.
      */
     public static function checkMagicCallArgs(
         StatementsAnalyzer $statements_analyzer,
@@ -614,7 +617,9 @@ final class MissingMethodCallHandler
     ): void {
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        if ($codebase->methods->getDeclaringMethodId($method_id) === null) {
+        if ($codebase->methods->getDeclaringMethodId($method_id) === null
+            && $codebase->methods->getDeclaringMethodId($method_id, true) !== null
+        ) {
             CallAnalyzer::checkMethodArgs(
                 $method_id,
                 $stmt->getArgs(),

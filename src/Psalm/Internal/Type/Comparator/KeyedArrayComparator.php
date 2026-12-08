@@ -595,7 +595,7 @@ final class KeyedArrayComparator
                     $codebase,
                     $input_member,
                     $container_type_part,
-                )?->properties ?? [];
+                )->properties ?? [];
             } else {
                 continue;
             }

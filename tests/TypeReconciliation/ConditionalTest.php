@@ -1557,6 +1557,36 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'mixedArgumentTakesTheExpandedNativeParamType' => [
+                'code' => '<?php
+                    class A {
+                        public function takesSelf(self $a): void {}
+                    }
+
+                    class B extends A {
+                        public function takesParent(parent $a): void {}
+                    }
+
+                    function takesNullableInt(?int $i): void {}
+
+                    function getMixed(): mixed {
+                        return null;
+                    }
+
+                    $x = getMixed();
+                    (new A())->takesSelf($x);
+                    $y = getMixed();
+                    (new B())->takesParent($y);
+                    $z = getMixed();
+                    takesNullableInt($z);',
+                'assertions' => [
+                    '$x===' => 'A',
+                    '$y===' => 'A',
+                    '$z===' => 'int|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'ifThatLeavesTheTypeAsItIsKeepsIt' => [
                 'code' => '<?php
                     /** @param array<string, int> $d */

@@ -3071,6 +3071,64 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'offsetWithAVariableKeyOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    function getData(): array {
+                        return [];
+                    }
+
+                    /** @return array{status: int, ...<string, string>} */
+                    function getTypedData(): array {
+                        return ["status" => 1];
+                    }
+
+                    function getField(): string {
+                        return "x";
+                    }
+
+                    $field = getField();
+
+                    $data = getData();
+                    if ($data["status"] !== "spam") {
+                        $data["status"] = 1;
+                    }
+                    if (!isset($data[$field])) {
+                        exit;
+                    }
+                    $afterConditionalWrite = $data[$field];
+
+                    $data = getData();
+                    $data["status"] = 1;
+                    $afterWrite = $data[$field];
+
+                    $typedData = getTypedData();
+                    $typedFallback = $typedData[$field];
+
+                    $listedField = rand(0, 1) ? "x" : "status";
+                    $oneOfTheKeysIsListed = $data[$listedField];',
+                'assertions' => [
+                    '$afterConditionalWrite===' => 'mixed',
+                    '$afterWrite===' => 'mixed',
+                    '$typedFallback===' => 'int|string',
+                    '$oneOfTheKeysIsListed===' => '1|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetWithARangeKeyPartlyOutsideTheKeysOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    /** @return array{0: int, ...<int<0, 5>, mixed>} */
+                    function getData(): array {
+                        return [1];
+                    }
+
+                    $data = getData();
+                    $i = rand(3, 10);
+                    $value = $data[$i];',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyInvalidArrayOffset'],
+            ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $o */
