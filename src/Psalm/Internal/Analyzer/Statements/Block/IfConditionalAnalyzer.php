@@ -15,6 +15,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -138,6 +139,8 @@ final class IfConditionalAnalyzer
 
         $outer_context->inside_conditional = true;
 
+        $first_condition = SideAnalysis::startPass($statements_analyzer);
+
         if (ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $externally_applied_if_cond_expr,
@@ -199,6 +202,9 @@ final class IfConditionalAnalyzer
             $if_conditional_context->inside_conditional = true;
 
             $pre_cond_remove_vars = $if_conditional_context->parent_remove_vars;
+
+            // the analysis of the whole condition counts its first expression again
+            $first_condition->supersede();
 
             if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $if_conditional_context) === false) {
                 throw new ScopeAnalysisException();

@@ -33,21 +33,179 @@ final class TypeCoverageTest extends TestCase
      * Counts don't depend on which of two equivalent ways the code is written in.
      */
     #[DataProvider('providerSameCounts')]
-    public function testSameCounts(string $code, string $equivalent_code): void
+    public function testSameCounts(string $code, string $equivalent_code, string $php_version = '8.1'): void
     {
         $this->assertSame(
-            $this->getMixedCounts($equivalent_code, false),
-            $this->getMixedCounts($code, false),
+            $this->getMixedCounts($equivalent_code, false, $php_version),
+            $this->getMixedCounts($code, false, $php_version),
         );
     }
 
     /**
-     * @return array<string, array{string, string}>
+     * Code with one mixed expression of its own (`$_x = $m`), so that resetting the counts wholesale doesn't pass
+     *
+     * @psalm-pure
+     */
+    private static function snippet(
+        string $params,
+        string $body,
+        string $declarations = '',
+        string $param_docs = '',
+    ): string {
+        return '<?php ' . $declarations . '
+            /**
+             * @psalm-suppress MixedAssignment
+             * @psalm-suppress MixedOperand
+             * @psalm-suppress MixedArgument
+             * @psalm-suppress UndefinedMagicPropertyFetch
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             * @psalm-suppress UndefinedThisPropertyFetch
+             * ' . $param_docs . '
+             * @param mixed $m
+             */
+            function f(' . $params . '$m): void { $_x = $m; ' . $body . ' }';
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2?: string}>
      * @psalm-pure
      */
     public static function providerSameCounts(): array
     {
+        $array_object = '@param ArrayObject<int, int> $a';
+        $invokable = 'final class I { /** @param mixed $v */ public function __invoke($v): int { return 1; } }';
+        $magic_get = 'final class A { public function __get(string $n): int { return 1; } }';
+        $magic_set = 'final class A { public function __set(string $n, int $v): void {} }';
+        $property_set = 'final class A { public int $p = 1; }';
+        $property = 'final class A {
+            public int $p = 1;
+            public function g(string $n): int { return 1; }
+        }';
+
         return [
+            'doWhileFalseAsItsBody' => [
+                self::snippet('', 'do { $_y = $m + 1; } while (false);'),
+                self::snippet('', '$_y = $m + 1;'),
+            ],
+            'byReferenceClosureUseAsByValue' => [
+                self::snippet('', '$c = function () use (&$m): void { $_y = $m + 1; }; $c();'),
+                self::snippet('', '$c = function () use ($m): void { $_y = $m + 1; }; $c();'),
+            ],
+            'arrayObjectFetchAsOffsetGetCall' => [
+                self::snippet('ArrayObject $a, int $o, ', '$_v = $a[$o];', '', $array_object),
+                self::snippet('ArrayObject $a, int $o, ', '$_v = $a->offsetGet($o);', '', $array_object),
+            ],
+            'arrayObjectAssignmentAsOffsetSetCall' => [
+                self::snippet('ArrayObject $a, int $o, ', '$a[$o] = 1;', '', $array_object),
+                self::snippet('ArrayObject $a, int $o, ', '$a->offsetSet($o, 1);', '', $array_object),
+            ],
+            'arrayObjectMixedAssignmentAsOffsetSetCall' => [
+                self::snippet('ArrayObject $a, int $o, ', '$a[$o] = $m;', '', $array_object),
+                self::snippet('ArrayObject $a, int $o, ', '$a->offsetSet($o, $m);', '', $array_object),
+            ],
+            'arrayObjectIssetAsOffsetExistsCall' => [
+                self::snippet('ArrayObject $a, int $o, ', '$_b = isset($a[$o]);', '', $array_object),
+                self::snippet('ArrayObject $a, int $o, ', '$_b = $a->offsetExists($o);', '', $array_object),
+            ],
+            'arrayObjectUnsetAsOffsetUnsetCall' => [
+                self::snippet('ArrayObject $a, int $o, ', 'unset($a[$o]);', '', $array_object),
+                self::snippet('ArrayObject $a, int $o, ', '$a->offsetUnset($o);', '', $array_object),
+            ],
+            'domNodeListFetchAsItemCall' => [
+                self::snippet('DOMNodeList $l, ', '$_n = $l[0];', '', '@param DOMNodeList<DOMNode> $l'),
+                self::snippet('DOMNodeList $l, ', '$_n = $l->item(0);', '', '@param DOMNodeList<DOMNode> $l'),
+            ],
+            'magicGetAsPropertyFetch' => [
+                self::snippet('A $o, ', '$o->p;', $magic_get),
+                self::snippet('A $o, ', '$o->p;', $property),
+            ],
+            'magicSetAsPropertyAssignment' => [
+                self::snippet('A $o, ', '$o->p = 1;', $magic_set),
+                self::snippet('A $o, ', '$o->p = 1;', $property_set),
+            ],
+            'matchAsTernary' => [
+                self::snippet('bool $b, ', '$_v = match ($b) { false => 0, true => 1 };'),
+                self::snippet('bool $b, ', '$_v = $b ? 1 : 0;'),
+            ],
+            'concatAssignmentAsConcatThenAssignment' => [
+                self::snippet('string $s, ', '$s .= $m;'),
+                self::snippet('string $s, ', '$s = $s . $m;'),
+            ],
+            'incrementAsAdditionThenAssignment' => [
+                self::snippet('int $i, ', '$i++;'),
+                self::snippet('int $i, ', '$i = $i + 1;'),
+            ],
+            'additionAssignmentAsAdditionThenAssignment' => [
+                self::snippet('int $i, ', '$i += $m;'),
+                self::snippet('int $i, ', '$i = $i + $m;'),
+            ],
+            'coalesceAssignmentAsCoalesceThenAssignment' => [
+                self::snippet('?int $i, ', '$i ??= $m;'),
+                self::snippet('?int $i, ', '$i = $i ?? $m;'),
+            ],
+            'invokedObjectAsInvokeCall' => [
+                self::snippet('I $o, ', '$_r = $o($m);', $invokable),
+                self::snippet('I $o, ', '$_r = $o->__invoke($m);', $invokable),
+            ],
+            'callUserFuncAsCall' => [
+                self::snippet('Closure $c, ', '$_r = call_user_func($c, $m);'),
+                self::snippet('Closure $c, ', '$_r = $c($m);'),
+            ],
+            'pipeAsCall' => [
+                self::snippet('string $s, ', '$_r = $s |> strtolower(...);'),
+                self::snippet('string $s, ', '$_r = strtolower($s);'),
+                '8.5',
+            ],
+            'switchFallThroughToDefaultAsToCase' => [
+                self::snippet('int $i, ', 'switch ($i) { default: $_y = 1; case 2: $_z = 2; }'),
+                self::snippet('int $i, ', 'switch ($i) { case 3: $_y = 1; case 2: $_z = 2; }'),
+            ],
+            'assignmentInConditionAsAssignmentBefore' => [
+                self::snippet('bool $b, ', 'if (($y = $b) === true) {}'),
+                self::snippet('bool $b, ', '$y = $b; if ($y === true) {}'),
+            ],
+            'assignmentInOrConditionOfLeavingIfAsAssignmentBefore' => [
+                self::snippet('bool $b, bool $c, ', 'if (($y = $b) || $c) { return; }'),
+                self::snippet('bool $b, bool $c, ', '$y = $b; if ($y || $c) { return; }'),
+            ],
+            'assignmentInOrConditionWithElseAsAssignmentBefore' => [
+                self::snippet('bool $b, bool $c, ', 'if (($y = $b) || $c) {} else {}'),
+                self::snippet('bool $b, bool $c, ', '$y = $b; if ($y || $c) {} else {}'),
+            ],
+            'assignmentInOrConditionOfTernaryAsAssignmentBefore' => [
+                self::snippet('bool $b, bool $c, ', '$_v = (($y = $b) || $c) ? 1 : 2;'),
+                self::snippet('bool $b, bool $c, ', '$y = $b; $_v = ($y || $c) ? 1 : 2;'),
+            ],
+            'assignmentInOrOfOrConditionAsAssignmentBefore' => [
+                self::snippet('bool $b, bool $c, bool $d, ', 'if (($y = $b) || $c || $d) { return; }'),
+                self::snippet('bool $b, bool $c, bool $d, ', '$y = $b; if ($y || $c || $d) { return; }'),
+            ],
+            'switchFallThroughChainAsBreaks' => [
+                self::snippet(
+                    'int $i, ',
+                    'switch ($i) { case 1: $_y = 1; case 3: $_w = 1; case 2: $_z = 2; break; }',
+                ),
+                self::snippet(
+                    'int $i, ',
+                    'switch ($i) { case 1: $_y = 1; break; case 3: $_w = 1; break; case 2: $_z = 2; break; }',
+                ),
+            ],
+            'overloadedCallWithCallArgumentAsPlainCall' => [
+                self::snippet(
+                    '',
+                    'o(trim("a"));',
+                    '/**
+                         * @psalm-overload (string $a): int
+                         * @psalm-overload (int $a): string
+                         */
+                        function o(string|int $a): int|string { return $a; }',
+                ),
+                self::snippet('', 'o(trim("a"));', 'function o(string $a): int { return 1; }'),
+            ],
+            'finallyOfPartlyAssignedVariableAsItsBlock' => [
+                self::snippet('bool $b, ', 'try { } finally { if ($b) { $_w = 1; } }'),
+                self::snippet('bool $b, ', 'if ($b) { $_w = 1; }'),
+            ],
             'foreachOverIteratorAsOverList' => [
                 '<?php
                     /**
@@ -167,6 +325,10 @@ final class TypeCoverageTest extends TestCase
 
                     function f(string $s): string { return proxy($s); }',
             ],
+            'stringOffsetAssignmentToProperty' => [
+                self::snippet('A $o, ', '$o->s[0] = "x";', 'final class A { public string $s = ""; }'),
+                1,
+            ],
             'userWrittenMixedIsKept' => [
                 '<?php
                     /** @param mixed $m */
@@ -176,6 +338,39 @@ final class TypeCoverageTest extends TestCase
                         array_map(\strtolower(...), ["A"]);
                     }',
                 1,
+            ],
+            'callableStringCallNegatedArgument' => [
+                '<?php
+                    class C {
+                        public static function take(bool $b): void {}
+                    }
+                    /**
+                     * @param mixed $value
+                     * @psalm-suppress MixedPropertyFetch
+                     * @psalm-suppress MixedArgument
+                     */
+                    function f($value): void {
+                        $cb = "C::take";
+                        $cb(!$value->flag);
+                    }',
+                // `$value->flag`, read once
+                1,
+            ],
+            'closureInsideProbe' => [
+                '<?php
+                    class C {
+                        public static function m(Closure $c): int { return 1; }
+                    }
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     * @psalm-suppress MixedReturnStatement
+                     */
+                    function f($m): int {
+                        $cb = "C::m";
+                        return $cb(function () use ($m): int { return $m + 1; });
+                    }',
+                2,
             ],
             'callableArrayCall' => [
                 '<?php
@@ -203,9 +398,10 @@ final class TypeCoverageTest extends TestCase
     /**
      * @return list{int, int}
      */
-    private function getMixedCounts(string $code, bool $taint_analysis): array
+    private function getMixedCounts(string $code, bool $taint_analysis, string $php_version = '8.1'): array
     {
         $this->setUp();
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
 

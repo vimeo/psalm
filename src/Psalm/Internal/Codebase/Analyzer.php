@@ -122,6 +122,11 @@ final class Analyzer
     private array $mixed_counts = [];
 
     /**
+     * How many side analyses are in progress: nothing they analyse counts, in any file
+     */
+    private int $uncounted_depth = 0;
+
+    /**
      * Used to store member names of mixed property/method access
      *
      * @var array<string, array<string, bool>>
@@ -1191,10 +1196,32 @@ final class Analyzer
     }
 
     /**
+     * @psalm-internal Psalm\Internal\Analyzer\SideAnalysis
+     * @psalm-external-mutation-free
+     */
+    public function startUncounted(): void
+    {
+        ++$this->uncounted_depth;
+    }
+
+    /**
+     * @psalm-internal Psalm\Internal\Analyzer\SideAnalysis
+     * @psalm-external-mutation-free
+     */
+    public function stopUncounted(): void
+    {
+        --$this->uncounted_depth;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function incrementMixedCount(string $file_path): void
     {
+        if ($this->uncounted_depth > 0) {
+            return;
+        }
+
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1207,6 +1234,10 @@ final class Analyzer
      */
     public function decrementMixedCount(string $file_path): void
     {
+        if ($this->uncounted_depth > 0) {
+            return;
+        }
+
         if (!isset($this->mixed_counts[$file_path])) {
             return;
         }
@@ -1223,6 +1254,10 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
+        if ($this->uncounted_depth > 0) {
+            return;
+        }
+
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }

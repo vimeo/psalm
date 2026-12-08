@@ -655,9 +655,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
             $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, $byref_uses);
 
-            $statements_analyzer->analyze(
-                [$virtual_while],
-                $ref_context,
+            // the analysis of the body below counts it
+            SideAnalysis::run(
+                $statements_analyzer,
+                static fn() => $statements_analyzer->analyze([$virtual_while], $ref_context),
+                SideAnalysis::KEEP_ALL,
             );
 
             foreach ($byref_uses as $var_id => $_) {
@@ -685,10 +687,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $enclosing_type;
                 }
 
-                IssueBuffer::startRecording();
-                $statements_analyzer->analyze([$virtual_while], $ref_context);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
+                SideAnalysis::run(
+                    $statements_analyzer,
+                    static fn() => $statements_analyzer->analyze([$virtual_while], $ref_context),
+                    SideAnalysis::KEEP_NODE_DATA,
+                );
             }
 
             // the analysis of the body below records the bounds of these passes again, with the types they found

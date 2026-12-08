@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
@@ -2279,11 +2280,11 @@ final class InstancePropertyAssignmentAnalyzer
             ],
         );
 
-        MethodCallAnalyzer::analyze(
+        // the receiver, the name and the value are counted already
+        SideAnalysis::run(
             $statements_analyzer,
-            $fake_method_call,
-            $context,
-            false,
+            static fn() => MethodCallAnalyzer::analyze($statements_analyzer, $fake_method_call, $context, false),
+            SideAnalysis::KEEP_ALL,
         );
 
         if ($receiver_type !== null) {

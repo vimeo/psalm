@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1491,19 +1492,18 @@ final class ArrayAssignmentAnalyzer
         $code_use_graph->record_edges = false;
 
         $read_expr = clone $expr;
-        $statements_analyzer->node_data->startTrial();
-
-        // the assignment reports what is wrong with the property
-        IssueBuffer::startRecording();
 
         try {
-            ExpressionAnalyzer::analyze($statements_analyzer, $read_expr, clone $context);
+            // the assignment reports what is wrong with the property, and counts it
+            return SideAnalysis::run(
+                $statements_analyzer,
+                static function () use ($statements_analyzer, $read_expr, $context): array {
+                    ExpressionAnalyzer::analyze($statements_analyzer, $read_expr, clone $context);
 
-            return $statements_analyzer->node_data->getType($read_expr)->parent_nodes ?? [];
+                    return $statements_analyzer->node_data->getType($read_expr)->parent_nodes ?? [];
+                },
+            );
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
-            $statements_analyzer->node_data->rollbackTrial();
             $code_use_graph->record_edges = $record_edges;
         }
     }
