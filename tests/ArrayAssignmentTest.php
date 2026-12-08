@@ -3493,6 +3493,53 @@ final class ArrayAssignmentTest extends TestCase
                         return $arr[0];
                     }',
             ],
+            'characterWrittenIntoALiteralStringIsWrittenAtItsOffset' => [
+                'code' => '<?php
+                    /** @return 0|1 */
+                    function offset(): int {
+                        return rand(0, 1);
+                    }
+
+                    $s = "abcd";
+                    $s[2] = "X";
+
+                    $a = ["k" => "abcd"];
+                    $a["k"][2] = "X";
+
+                    $from_the_end = "abcd";
+                    $from_the_end[-1] = "X";
+
+                    $first_character = "abcd";
+                    $first_character[0] = "XYZ";
+
+                    $either = rand(0, 1) ? "ab" : "cd";
+                    $either[1] = "X";
+
+                    $at_an_unknown_offset = "abcd";
+                    $at_an_unknown_offset[offset()] = "X";
+
+                    $of_an_unknown_character = "abcd";
+                    $of_an_unknown_character[1] = (string) rand(0, 9);',
+                'assertions' => [
+                    '$s===' => '\'abXd\'',
+                    '$a===' => 'array{k: \'abXd\'}',
+                    '$from_the_end===' => '\'abcX\'',
+                    '$first_character===' => '\'Xbcd\'',
+                    '$either===' => '\'aX\'|\'cX\'',
+                    '$at_an_unknown_offset===' => 'non-empty-string',
+                    '$of_an_unknown_character===' => 'non-empty-string',
+                ],
+            ],
+            'characterWrittenPastTheEndOfALiteralStringPadsItWithSpaces' => [
+                'code' => '<?php
+                    $s = "ab";
+                    $s[4] = "X";',
+                'assertions' => [
+                    '$s===' => '\'ab  X\'',
+                ],
+                // #15889
+                'ignored_issues' => ['InvalidArrayOffset'],
+            ],
             'arraySpread' => [
                 'code' => '<?php
                     $arrayA = [1, 2, 3];
