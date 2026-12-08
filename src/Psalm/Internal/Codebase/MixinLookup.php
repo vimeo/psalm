@@ -67,6 +67,8 @@ final class MixinLookup
     /**
      * @param Closure(ClassLikeStorage): bool $has_member whether a mixin class has the member
      * @param bool $self_call whether the receiver is `$this`, whose templates stay unbound
+     * @param ?Atomic $unbound_receiver the receiver without the template params a `@mixin T` is looked up through
+     *     when the receiver binds `T` to what doesn't have the member, as `class-string<Host<A|B>>` does
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
      *     the mixin with the member, bound for the receiver, its storage, and the mixin, as declared, of the class
      *     or of its traits or parent classes the member was reached through
@@ -77,11 +79,21 @@ final class MixinLookup
         Atomic $receiver,
         Closure $has_member,
         bool $self_call = false,
+        ?Atomic $unbound_receiver = null,
     ): ?array {
         $visited = [];
         $seen_scopes = [];
 
-        return self::find($codebase, $storage, $receiver, $has_member, $self_call, $visited, $seen_scopes);
+        return self::find(
+            $codebase,
+            $storage,
+            $receiver,
+            $has_member,
+            $self_call,
+            $visited,
+            $seen_scopes,
+            $unbound_receiver,
+        );
     }
 
     /**
@@ -131,6 +143,7 @@ final class MixinLookup
         bool $self_call,
         array &$visited,
         array &$seen_scopes,
+        ?Atomic $unbound_receiver = null,
     ): ?array {
         // the members and mixins of the class and of its parent classes are the receiver's already
         $visited[strtolower($storage->name)] = true;
@@ -164,48 +177,54 @@ final class MixinLookup
                     continue;
                 }
 
-                $bound_mixin = self::bind(
-                    $codebase,
-                    $mixin,
-                    $scope,
-                    $self_storage,
-                    $storage,
-                    $receiver,
-                    $self_call,
-                );
+                $mixin_receivers = $mixin instanceof TTemplateParam && $unbound_receiver !== null
+                    ? [$receiver, $unbound_receiver]
+                    : [$receiver];
 
-                if ($bound_mixin === null) {
-                    continue;
-                }
+                foreach ($mixin_receivers as $mixin_receiver) {
+                    $bound_mixin = self::bind(
+                        $codebase,
+                        $mixin,
+                        $scope,
+                        $self_storage,
+                        $storage,
+                        $mixin_receiver,
+                        $self_call,
+                    );
 
-                $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
+                    if ($bound_mixin === null) {
+                        continue;
+                    }
 
-                if (isset($visited[$mixin_name_lc])) {
-                    continue;
-                }
+                    $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
 
-                try {
-                    $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
+                    if (isset($visited[$mixin_name_lc])) {
+                        continue;
+                    }
 
-                if ($has_member($mixin_storage)) {
-                    return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
-                }
+                    try {
+                        $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
+                    } catch (InvalidArgumentException) {
+                        continue;
+                    }
 
-                $found = self::find(
-                    $codebase,
-                    $mixin_storage,
-                    $bound_mixin,
-                    $has_member,
-                    false,
-                    $visited,
-                    $seen_scopes,
-                );
+                    if ($has_member($mixin_storage)) {
+                        return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
+                    }
 
-                if ($found !== null) {
-                    return ['declared' => $mixin] + $found;
+                    $found = self::find(
+                        $codebase,
+                        $mixin_storage,
+                        $bound_mixin,
+                        $has_member,
+                        false,
+                        $visited,
+                        $seen_scopes,
+                    );
+
+                    if ($found !== null) {
+                        return ['declared' => $mixin] + $found;
+                    }
                 }
             }
         }

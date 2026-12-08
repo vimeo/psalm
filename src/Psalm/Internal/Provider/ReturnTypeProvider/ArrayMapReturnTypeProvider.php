@@ -45,6 +45,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
@@ -212,7 +213,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         if ($function_call_arg && $function_call_type) {
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
-                && ($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
+                && (($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
+                    || $callback instanceof TCallableObject)
                 && !$callback instanceof TClosure
                 && ($invoke = CallableTypeComparator::getCallableFromAtomic(
                     $statements_source->getCodebase(),
@@ -821,6 +823,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $context->inside_call = true;
 
+        // the user's code was counted already
+        $codebase = $statements_analyzer->getCodebase();
+        $analyzer = $codebase->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
         if ($fake_call instanceof PhpParser\Node\Expr\StaticCall) {
             StaticCallAnalyzer::analyze(
                 $statements_analyzer,
@@ -843,7 +851,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             throw new UnexpectedValueException('UnrecognizedCall');
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
         if ($assertions !== null) {
             $anded_assertions = AssertionFinder::scrapeAssertions(

@@ -217,6 +217,21 @@ trait CallableTrait
             return $this->value;
         }
 
+        return $this->toNamespacedSignature($namespace, $aliased_classes, $this_class, true);
+    }
+
+    /**
+     * The templates, parameters and return type, after the keyword and its purity if $with_keyword
+     *
+     * @internal
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    public function toNamespacedSignature(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $with_keyword = false,
+    ): string {
         $header = '';
 
         if ($this->templates !== null) {
@@ -249,9 +264,11 @@ trait CallableTrait
             $header = '<' . implode(', ', $declarations) . '>';
         }
 
-        $prefix = $this->getPurityString(
-            $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-        ) . $header;
+        $prefix = $with_keyword
+            ? $this->getPurityString(
+                $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+            ) . $header
+            : $header;
 
         $param_string = '';
 
