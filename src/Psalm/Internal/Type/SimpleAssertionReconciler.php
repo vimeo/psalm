@@ -1807,7 +1807,8 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                if ($bound->hasObjectType() || $bound->hasMixed()) {
+                // a callable can be an object (`Closure`, an invokable one)
+                if ($bound->hasObjectType() || $bound->hasMixed() || self::hasCallableAtomic($bound)) {
                     /**
                      * @psalm-suppress PossiblyInvalidArgument This looks wrong, psalm assumes that $assertion_type
                      *                                         can contain TNamedObject due to the reconciliation above
