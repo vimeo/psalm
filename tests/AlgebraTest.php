@@ -237,6 +237,15 @@ final class AlgebraTest extends TestCase
         ));
     }
 
+    public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
+    {
+        $first = Algebra::negateFormula([])[0];
+        $second = Algebra::negateFormula([])[0];
+
+        $this->assertLessThan(0, $first->creating_conditional_id);
+        $this->assertNotSame($first->hash, $second->hash);
+    }
+
     public function testCombinatorialExpansion(): void
     {
         $dnf = '<?php ($b0 === true && $b4 === true && $b8 === true)
