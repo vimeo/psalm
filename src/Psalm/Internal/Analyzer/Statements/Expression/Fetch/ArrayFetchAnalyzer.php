@@ -3207,9 +3207,16 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
             }
 
-            // an object only known to be ArrayAccess (what isset() makes of a mixed item) may be of any class, like a
-            // mixed value: what the calls give it goes into no implementation, and what they return not into the item
-            $of_any_class = strtolower($type->value) === 'arrayaccess';
+            // an object only known by builtin interfaces (what isset() makes of a mixed item is ArrayAccess) may be of
+            // any class, like a mixed value: what the calls give it goes into no implementation, and what they return
+            // not into the item
+            $of_any_class = array_all(
+                [$type, ...$type->extra_types],
+                static fn(Atomic $part): bool => $part instanceof TNamedObject
+                    && $codebase->classlike_storage_provider->has($part->value)
+                    && ($storage = $codebase->classlike_storage_provider->get($part->value))->is_interface
+                    && !$storage->user_defined,
+            );
             $non_virtual_args = $of_any_class
                 ? array_filter(
                     [$stmt->dim, $assign_value],
