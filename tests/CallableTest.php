@@ -1991,6 +1991,24 @@ final class CallableTest extends TestCase
                         });
                     }',
             ],
+            'byReferenceVariadicCalleeGivenToAByReferenceCallable' => [
+                'code' => '<?php
+                    /** @param Closure(int &$a, int &$b): int $f */
+                    function take(Closure $f): int {
+                        $a = 1;
+                        $b = 2;
+                        return $f($a, $b);
+                    }
+
+                    function refs(int &...$xs): int {
+                        return count($xs);
+                    }
+
+                    take(refs(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'byReferenceCalleeGivenToAByValueCallableCanBeSuppressed' => [
                 'code' => '<?php
                     /** @param callable(int): void $closure */
@@ -6518,6 +6536,23 @@ final class CallableTest extends TestCase
                     }
                     takesClosure("takesIntByRef");',
                 'error_message' => 'CallableByReferenceMismatch',
+            ],
+            'byReferenceVariadicCalleeGivenToAByValueCallable' => [
+                'code' => '<?php
+                    /** @param Closure(int &$a, int $b): int $f */
+                    function take(Closure $f): int {
+                        $a = 1;
+                        return $f($a, 2);
+                    }
+
+                    function refs(int &...$xs): int {
+                        return count($xs);
+                    }
+
+                    take(refs(...));',
+                'error_message' => 'CallableByReferenceMismatch',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'byReferenceCallableParamRejectsValueCallee' => [
                 'code' => '<?php
