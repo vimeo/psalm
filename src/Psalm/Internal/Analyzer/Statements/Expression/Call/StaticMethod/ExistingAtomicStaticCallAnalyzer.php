@@ -731,6 +731,20 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
             );
 
+            // the constants of the template types are read in the class the call is for, as in a method call
+            if ($template_result->lower_bounds) {
+                $return_type_candidate = TypeExpander::expandUnion(
+                    $codebase,
+                    $return_type_candidate,
+                    $self_fq_class_name,
+                    $static_type,
+                    $class_storage->parent_class,
+                    true,
+                    false,
+                    $final,
+                );
+            }
+
             $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
                 $return_type_candidate,
                 $template_result,

@@ -3045,6 +3045,11 @@ final class TypeParser
         foreach ($parse_tree->children as $child_tree) {
             self::unqualifyTemplateNames($child_tree, $template_names);
         }
+
+        // the offset of `T[K]`
+        if ($parse_tree instanceof GenericTree && $parse_tree->purity !== null) {
+            self::unqualifyTemplateNames($parse_tree->purity, $template_names);
+        }
     }
 
     /**

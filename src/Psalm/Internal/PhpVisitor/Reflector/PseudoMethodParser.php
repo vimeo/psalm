@@ -193,6 +193,7 @@ final class PseudoMethodParser
                 $method_tokens = self::keepTemplatesInParamTypes(
                     $method_tokens,
                     TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
+                    $param_template_map,
                 );
             }
 
@@ -338,28 +339,33 @@ final class PseudoMethodParser
      * those are printed fully qualified into the docblock of a pseudo-method parsed in the class's template scope,
      * where only an unqualified name is read back as the template. The defaults (PHP expressions) and the return
      * type (printed against the namespace and the imports) keep their qualified names, as an unqualified template
-     * there would be read as a same-named import alias.
+     * there would be read as a same-named import alias. The templates in the return type are kept: it is parsed
+     * with them, and a template is printed by its name.
      *
      * @param list<array{0: string, 1: int, 2?: string}> $tokens
      * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
      *                                                                   class's templates in scope
+     * @param array<string, mixed> $template_map the templates of the class
      * @return list<array{0: string, 1: int, 2?: string}>
      * @psalm-pure
      */
-    private static function keepTemplatesInParamTypes(array $tokens, array $template_tokens): array
+    private static function keepTemplatesInParamTypes(array $tokens, array $template_tokens, array $template_map): array
     {
         $depth = 0;
         $in_default = false;
+        $in_return_type = false;
 
+        // in a default, `<` and `>` are operators
         foreach ($tokens as $i => [$token]) {
-            // in a default, `<` and `>` are operators
-            if ($token === '(' || $token === '{' || $token === '[' || ($token === '<' && !$in_default)) {
+            if ($in_return_type) {
+                if (isset($template_map[$template_tokens[$i][0]])) {
+                    $tokens[$i] = $template_tokens[$i];
+                }
+            } elseif ($token === '(' || $token === '{' || $token === '[' || ($token === '<' && !$in_default)) {
                 ++$depth;
             } elseif ($token === ')' || $token === '}' || $token === ']' || ($token === '>' && !$in_default)) {
-                if (--$depth === 0) {
-                    // the end of the parameter list
-                    break;
-                }
+                // the end of the parameter list
+                $in_return_type = --$depth === 0;
             } elseif ($depth === 1 && ($token === '=' || $token === ',')) {
                 $in_default = $token === '=';
             } elseif ($depth > 0 && !$in_default) {

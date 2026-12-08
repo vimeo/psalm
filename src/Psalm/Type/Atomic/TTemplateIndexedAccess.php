@@ -52,28 +52,6 @@ final class TTemplateIndexedAccess extends Atomic
     }
 
     /**
-     * The offset as a docblock type, which reads back as it was written: a template by its name
-     */
-    private function printOffset(bool $exact): string
-    {
-        $parts = [];
-
-        foreach ($this->offset->getAtomicTypes() as $atomic_type) {
-            $template_collector = new TemplateTypeCollector(true);
-            $template_collector->traverse($atomic_type);
-
-            $parts[] = match (true) {
-                $atomic_type instanceof TTemplateParam => $atomic_type->param_name,
-                $template_collector->getTemplateTypes() !== []
-                    => $atomic_type->toNamespacedString(null, [], null, false),
-                default => $atomic_type->getId($exact),
-            };
-        }
-
-        return implode('|', $parts);
-    }
-
-    /**
      * @param array<lowercase-string, string> $aliased_classes
      */
     #[Override]
@@ -83,8 +61,40 @@ final class TTemplateIndexedAccess extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        return $this->array_param_name . '['
-            . $this->offset->toNamespacedString($namespace, $aliased_classes, $this_class, false) . ']';
+        $offset = $this->printOffset(true, $namespace, $aliased_classes, $this_class);
+
+        return $this->array_param_name . '[' . $offset . ']';
+    }
+
+    /**
+     * The offset as a docblock type, which reads back as it was written: a template by its name and a literal string
+     * whole (so that ids differing by a literal differ), one atomic type at a time as a union prints many literals
+     * as their type
+     *
+     * @param array<lowercase-string, string>|null $aliased_classes
+     */
+    private function printOffset(
+        bool $exact,
+        ?string $namespace = null,
+        ?array $aliased_classes = null,
+        ?string $this_class = null,
+    ): string {
+        $parts = [];
+
+        foreach ($this->offset->getAtomicTypes() as $atomic_type) {
+            $template_collector = new TemplateTypeCollector(true);
+            $template_collector->traverse($atomic_type);
+
+            $parts[] = match (true) {
+                $atomic_type instanceof TTemplateParam => $atomic_type->param_name,
+                $template_collector->getTemplateTypes() !== [],
+                $exact && ($aliased_classes !== null || $atomic_type instanceof TLiteralString)
+                    => $atomic_type->toNamespacedString($namespace, $aliased_classes ?? [], $this_class, false),
+                default => $atomic_type->getId($exact),
+            };
+        }
+
+        return implode('|', $parts);
     }
 
     /**

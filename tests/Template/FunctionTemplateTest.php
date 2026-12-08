@@ -12,6 +12,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -2368,6 +2369,129 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type $get = int */
                         /** @psalm-check-type $byConstant = int */
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessesOfAUnionDifferingByLongLiteralOffsets' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["' . str_repeat('a', 90) . '1"]|T["' . str_repeat('a', 90) . '2"]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{' . str_repeat('a', 90) . '1: int, ' . str_repeat('a', 90) . '2: string} $shape */
+                    $shape = [];
+                    $x = get($shape);',
+                'assertions' => [
+                    '$x===' => 'int|string',
+                ],
+            ],
+            'indexedAccessOfATemplateByStaticAndParentConstantsInStaticCalls' => [
+                'code' => '<?php
+                    class P {
+                        public const A = "a";
+                    }
+
+                    class C extends P {
+                        public const B = "b";
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[static::B]
+                         */
+                        public static function viaStatic(array $a) {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[parent::A]
+                         */
+                        public static function viaParent(array $a) {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[self::B]
+                         */
+                        public static function viaSelf(array $a) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @var array{a: int, b: string} $shape */
+                    $shape = [];
+                    $static = C::viaStatic($shape);
+                    $parent = C::viaParent($shape);
+                    $self = C::viaSelf($shape);',
+                'assertions' => [
+                    '$static===' => 'string',
+                    '$parent===' => 'int',
+                    '$self===' => 'string',
+                ],
+            ],
+            'indexedAccessOfAClassTemplateInANamespacedPseudoMethodReturnType' => [
+                'code' => '<?php
+                    namespace Review;
+
+                    final class Column {
+                        public const A = "a";
+                    }
+
+                    /**
+                     * @template T of array
+                     * @method entry(): T[Column::A]
+                     * @method static entry2(): T[Column::A]
+                     */
+                    class Rows {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Rows<array{a: int}> $rows */
+                    function f(Rows $rows): void {
+                        $x = $rows->entry();
+                        /** @psalm-check-type $x = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfAClassTemplateInAPseudoMethodOfAnObjectBuiltFromAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @method void set(T["a"] $v)
+                     */
+                    class Rows {
+                        /** @param T $r */
+                        public function __construct(array $r) {}
+
+                        /** @param T $r */
+                        public function replace(array $r): void {}
+
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    $rows = new Rows(["a" => 1]);
+                    $rows->replace(["a" => 2]);
+                    $rows->set(2);',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -6770,6 +6894,38 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function f(array $a, Closure $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31 - An indexed access cannot use the template of a callable type in docblock for f',
+            ],
+            'indexedAccessOfAClassTemplateInAPseudoMethodKeepsEveryLiteralOfTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @method void accept(T["a"|"b"|"c"|"d"] $v)
+                     */
+                    class Box {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Box<array{a: int, b: string, c: int, d: int, e: float}> $box */
+                    function f(Box $box): void {
+                        $box->accept(1.5);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'indexedAccessOfATemplateCannotUseTheTemplateOfACallableNamedLikeAClass' => [
+                'code' => '<?php
+                    namespace NS;
+
+                    final class K {}
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param \Closure<K of array-key>(K): T[K] $f
+                     */
+                    function f(array $a, \Closure $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:31 - An indexed access cannot use the template of a callable type in docblock for NS\f',
             ],
             'indexedAccessOfAClassTemplateInPseudoMethodArgument' => [
                 'code' => '<?php

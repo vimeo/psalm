@@ -330,6 +330,10 @@ final class TemplateInferredTypeReplacer
             ? $template_result->template_types[$atomic_type->array_param_name][$atomic_type->defining_class] ?? null
             : null;
 
+        if ($array_type !== null) {
+            $array_type = TypeVariableResolver::resolveTopLevel($array_type, $codebase);
+        }
+
         if ($array_type === null) {
             $array_bounds = $template_result->getLowerBounds()[$atomic_type->array_param_name]
                 [$atomic_type->defining_class] ?? null;
