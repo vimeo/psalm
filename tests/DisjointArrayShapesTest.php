@@ -233,6 +233,60 @@ final class DisjointArrayShapesTest extends TestCase
                         take(["a" => 1, "b" => "x"]);
                     }',
             ],
+            'shapesOfAListBesideTheEmptyArrayFitAnArrayOfThemOneByOne' => [
+                'code' => '<?php
+                    /** @return array<int, list{array{a: string, b: string}|array{}}> */
+                    function f(): array {
+                        return [
+                            [[]],
+                            [["a" => "1", "b" => "1"]],
+                            [["a" => "2", "b" => "2"]],
+                            [["a" => "3", "b" => "3"]],
+                            [["a" => "4", "b" => "4"]],
+                            [["a" => "5", "b" => "5"]],
+                            [["a" => "6", "b" => "6"]],
+                            [["a" => "7", "b" => "7"]],
+                            [["a" => "8", "b" => "8"]],
+                            [["a" => "9", "b" => "9"]],
+                        ];
+                    }',
+            ],
+            'shapesBesideTheEmptyArrayFitAnArrayOfThemOneByOne' => [
+                'code' => '<?php
+                    /** @return array<int, array{a: string, b: string}|array{}> */
+                    function f(): array {
+                        return [
+                            [],
+                            ["a" => "1", "b" => "1"],
+                            ["a" => "2", "b" => "2"],
+                            ["a" => "3", "b" => "3"],
+                            ["a" => "4", "b" => "4"],
+                            ["a" => "5", "b" => "5"],
+                            ["a" => "6", "b" => "6"],
+                            ["a" => "7", "b" => "7"],
+                            ["a" => "8", "b" => "8"],
+                            ["a" => "9", "b" => "9"],
+                        ];
+                    }',
+            ],
+            'shapesBeforeTheEmptyArrayFitAnArrayOfThem' => [
+                'code' => '<?php
+                    /** @return array<int, list{array{a: string, b: string}|array{}}> */
+                    function f(): array {
+                        return [
+                            [["a" => "1", "b" => "1"]],
+                            [["a" => "2", "b" => "2"]],
+                            [["a" => "3", "b" => "3"]],
+                            [["a" => "4", "b" => "4"]],
+                            [["a" => "5", "b" => "5"]],
+                            [["a" => "6", "b" => "6"]],
+                            [["a" => "7", "b" => "7"]],
+                            [["a" => "8", "b" => "8"]],
+                            [["a" => "9", "b" => "9"]],
+                            [[]],
+                        ];
+                    }',
+            ],
             'shapeOfOptionalKeysIsSplitAgainstTheEmptyArray' => [
                 'code' => '<?php
                     /** @param array{a: int, b?: string}|array{} $x */
@@ -2252,6 +2306,17 @@ final class DisjointArrayShapesTest extends TestCase
                     '$ary===' => 'non-empty-array<string, array{a: int}|array{b: string}>',
                 ],
             ],
+            'shapesBesideTheEmptyArrayOfAnArrayAreKeptWhenAnotherKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> $ary */
+                    $ary = [];
+                    /** @var string $k */
+                    $k = "x";
+                    $ary[$k] = ["c" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int<0, max>|string, array{a?: int, b?: string}|array{c: true}>',
+                ],
+            ],
             'countIsNotRedundantWhenOneShapeMayHaveFewerItems' => [
                 'code' => '<?php
                     /** @param array{a: int, b: int}|array{c: int, d?: int, e?: int} $x */
@@ -2466,6 +2531,25 @@ final class DisjointArrayShapesTest extends TestCase
 
                     take(["a" => 1]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'partOfAShapeIsNotAcceptedInAnArrayOfShapesBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array<int, array{a: string, b: string}|array{}> */
+                    function f(): array {
+                        return [
+                            [],
+                            ["a" => "1", "b" => "1"],
+                            ["a" => "2", "b" => "2"],
+                            ["a" => "3", "b" => "3"],
+                            ["a" => "4", "b" => "4"],
+                            ["a" => "5", "b" => "5"],
+                            ["a" => "6", "b" => "6"],
+                            ["a" => "7", "b" => "7"],
+                            ["a" => "8", "b" => "8"],
+                            ["a" => "9"],
+                        ];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'partOfATemplatedShapeIsNotAcceptedBesideTheEmptyArray' => [
                 'code' => '<?php
