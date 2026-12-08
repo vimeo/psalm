@@ -18,6 +18,91 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'returnTypeWritesInFullAClassOfTheNamespaceNamedLikeAnImport' => [
+                'input' => '<?php
+                    namespace App\\Entity {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        use App\\Entity\\User;
+
+                        function makeServiceUser() {
+                            return new \\App\\Service\\User();
+                        }
+
+                        function makeEntityUser() {
+                            return new User();
+                        }
+
+                        function serviceUserClass() {
+                            return \\App\\Service\\User::class;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace App\\Entity {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        use App\\Entity\\User;
+
+                        function makeServiceUser(): \\App\\Service\\User {
+                            return new \\App\\Service\\User();
+                        }
+
+                        function makeEntityUser(): User {
+                            return new User();
+                        }
+
+                        /**
+                         * @psalm-return \\App\\Service\\User::class
+                         */
+                        function serviceUserClass(): string {
+                            return \\App\\Service\\User::class;
+                        }
+                    }',
+                'php_version' => '7.3',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeWritesInFullAGlobalClassNamedLikeAnImport' => [
+                'input' => '<?php
+                    namespace Vendor {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\\DateTime;
+
+                        function makeNativeDateTime() {
+                            return new \\DateTime();
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Vendor {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\\DateTime;
+
+                        function makeNativeDateTime(): \\DateTime {
+                            return new \\DateTime();
+                        }
+                    }',
+                'php_version' => '7.3',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'returnTypeOfAGenericCallableWritesInFullAClassNamedLikeItsTemplate' => [
                 'input' => '<?php
                     namespace N;
