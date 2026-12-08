@@ -467,7 +467,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $template_key_or_value_of_bounds = [];
-        $expanded_var_type = $existing_var_type->getBuilder();
+        $expanded_var_type = null;
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $existing_atomic) {
             if (!$existing_atomic instanceof TTemplateKeyOf && !$existing_atomic instanceof TTemplateValueOf) {
@@ -483,6 +483,7 @@ final class AssertionReconciler extends Reconciler
             }
 
             $template_key_or_value_of_bounds[$atomic_key] = [$existing_atomic, $bound];
+            $expanded_var_type ??= $existing_var_type->getBuilder();
             $expanded_var_type->removeType($atomic_key);
 
             foreach ($bound->getAtomicTypes() as $bound_atomic) {
@@ -490,7 +491,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if ($template_key_or_value_of_bounds) {
+        if ($expanded_var_type !== null) {
             $expanded_var_type = $expanded_var_type->freeze();
 
             $reconciled_type = self::reconcile(
