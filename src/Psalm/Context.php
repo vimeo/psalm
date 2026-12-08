@@ -2229,7 +2229,8 @@ final class Context
         foreach ($written_var_ids as $written_var_id) {
             $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
             $this->forgetMemoizedResults(
-                static fn(string $id): bool => ExpressionIdentifier::isFunctionCallId($id)
+                static fn(string $id): bool => str_contains($id, $root_var_id)
+                    && ExpressionIdentifier::isFunctionCallId($id)
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
