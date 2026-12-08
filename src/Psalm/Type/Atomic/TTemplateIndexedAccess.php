@@ -42,7 +42,14 @@ final class TTemplateIndexedAccess extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return $this->array_param_name . '[' . $this->printOffset(true) . ']';
+        $offset_keys = [];
+
+        foreach ($this->offset->getAtomicTypes() as $atomic_type) {
+            $offset_keys[] = $atomic_type->getKey($include_extra);
+        }
+
+        // as for a template, the scope tells templates of the same name apart
+        return $this->array_param_name . ':' . $this->defining_class . '[' . implode('|', $offset_keys) . ']';
     }
 
     #[Override]

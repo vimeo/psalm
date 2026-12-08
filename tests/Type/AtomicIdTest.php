@@ -167,6 +167,21 @@ final class AtomicIdTest extends TestCase
         yield 'void' => [new TVoid(), 'void', 'void'];
     }
 
+    public function testTemplateIndexedAccessKeysTellScopesApart(): void
+    {
+        $offset = static fn(string $scope): Union => new Union([new TTemplateParam('K', Type::getInt(), $scope)]);
+
+        $first = new TTemplateIndexedAccess('T', $offset('fn-a'), 'Foo');
+        $second = new TTemplateIndexedAccess('T', $offset('fn-b'), 'Foo');
+        $other_array = new TTemplateIndexedAccess('T', $offset('fn-a'), 'Bar');
+
+        $this->assertSame('T[K]', $first->getId());
+        $this->assertSame($first->getId(), $second->getId());
+        $this->assertNotSame($first->getKey(), $second->getKey());
+        $this->assertNotSame($first->getKey(), $other_array->getKey());
+        $this->assertCount(3, (new Union([$first, $second, $other_array]))->getAtomicTypes());
+    }
+
     public function testIdMustBeWrittenByADirectSubclass(): void
     {
         $atomic = new /** @psalm-immutable */ class extends Atomic {

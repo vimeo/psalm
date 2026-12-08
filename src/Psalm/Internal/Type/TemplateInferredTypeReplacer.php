@@ -30,17 +30,20 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\CallableTemplateParam;
@@ -421,7 +424,9 @@ final class TemplateInferredTypeReplacer
             foreach ($shape->properties as $key => $property) {
                 $key_atomic = is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key);
 
-                if (AtomicTypeComparator::isContainedBy($codebase, $key_atomic, $offset_atomic)) {
+                if (AtomicTypeComparator::isContainedBy($codebase, $key_atomic, $offset_atomic)
+                    || (is_int($key) && self::mayReadAsAnIntKey($offset_atomic))
+                ) {
                     $types[] = $property->setPossiblyUndefined(false);
                 }
             }
@@ -446,13 +451,28 @@ final class TemplateInferredTypeReplacer
     private static function getArrayOffsetTypes(array $type_params, Atomic $offset_atomic, ?Codebase $codebase): ?array
     {
         return $codebase
-            && UnionTypeComparator::canExpressionTypesBeIdentical(
+            && (UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
                 new Union([$offset_atomic]),
                 $type_params[0],
             )
+                || ($type_params[0]->hasInt() && self::mayReadAsAnIntKey($offset_atomic)))
             ? [$type_params[1]]
             : null;
+    }
+
+    /**
+     * Whether PHP may read the offset as an int key: a string that holds an integer is one
+     *
+     * @psalm-pure
+     */
+    private static function mayReadAsAnIntKey(Atomic $offset_atomic): bool
+    {
+        return $offset_atomic instanceof TString
+            && !$offset_atomic instanceof TLiteralString
+            && !$offset_atomic instanceof TClassString
+            && !$offset_atomic instanceof TNonDecimalIntString
+            && !$offset_atomic instanceof TTraitString;
     }
 
     /**

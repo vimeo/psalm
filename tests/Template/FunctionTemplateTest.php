@@ -2523,6 +2523,46 @@ final class FunctionTemplateTest extends TestCase
                         return $c::make($i);
                     }',
             ],
+            'indexedAccessOfAShapeByStringsPhpReadsAsIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[string]
+                     */
+                    function byString(array $a) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["0"]
+                     */
+                    function byNumericLiteral(array $a) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["a"]
+                     */
+                    function byNameLiteral(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{0: int, a: string} $shape */
+                    $shape = [];
+                    $string = byString($shape);
+                    $numeric = byNumericLiteral($shape);
+                    $name = byNameLiteral($shape);',
+                'assertions' => [
+                    '$string===' => 'int|string',
+                    '$numeric===' => 'int',
+                    '$name===' => 'string',
+                ],
+            ],
             'indexedAccessOfATemplateBoundByAUnionOfShapes' => [
                 'code' => '<?php
                     /**
