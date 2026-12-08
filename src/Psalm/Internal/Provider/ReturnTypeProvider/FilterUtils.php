@@ -429,6 +429,7 @@ final class FilterUtils
      * The types of getFailsNotSetType(), taking the "default" option into account
      *
      * @return array{Union, Union, Union}
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getFailsNotSetTypeWithDefault(
         int $flags_int_used,
