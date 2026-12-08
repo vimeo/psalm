@@ -1350,6 +1350,21 @@ final class TypeTest extends TestCase
                         return 0;
                     }',
             ],
+            'identicalListsOfATemplateIndexedAccessAndStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @param list<T[K]> $a
+                     * @param ?list<string> $b
+                     */
+                    function indexedAccess(array $t, string $k, array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                        }
+                    }',
+            ],
             'identicalShapesWithOptionalKey' => [
                 'code' => '<?php
                     /**
