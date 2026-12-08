@@ -702,12 +702,6 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
-        yield 'RegexIterator rejects a flag it does not have' => [
-            'code' => '<?php
-            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/");
-            $regex->setFlags(4);',
-            'error_message' => 'InvalidArgument',
-        ];
         yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
             'code' => '<?php
             /** @param Iterator<string, int> $iterator */
@@ -717,6 +711,12 @@ final class CoreStubsTest extends TestCase
             function f(MultipleIterator $multiple): void {
                 takesIterator($multiple);
             }',
+            'error_message' => 'InvalidArgument',
+        ];
+        yield 'RegexIterator rejects a flag it does not have' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/");
+            $regex->setFlags(4);',
             'error_message' => 'InvalidArgument',
         ];
         yield 'json_decode invalid depth' => [
