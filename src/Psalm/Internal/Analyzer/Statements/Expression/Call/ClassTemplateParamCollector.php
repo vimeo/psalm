@@ -543,14 +543,14 @@ final class ClassTemplateParamCollector
                     }
                 }
             } else {
-                if ($template_result !== null) {
-                    $type_extends_atomic = $type_extends_atomic->replaceTemplateTypesWithArgTypes(
-                        $template_result,
-                        $codebase,
-                    );
-                }
                 $output_type_extends = Type::combineUnionTypes(
-                    new Union([$type_extends_atomic]),
+                    $template_result !== null
+                        ? TemplateInferredTypeReplacer::replace(
+                            new Union([$type_extends_atomic]),
+                            $template_result,
+                            $codebase,
+                        )
+                        : new Union([$type_extends_atomic]),
                     $output_type_extends,
                 );
             }

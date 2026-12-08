@@ -48,8 +48,10 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_map;
 use function array_merge;
 use function array_shift;
+use function array_unique;
 use function array_values;
 use function count;
 use function str_starts_with;
@@ -117,26 +119,26 @@ final class TemplateInferredTypeReplacer
         $distributed = false;
 
         foreach ($union->getAtomicTypes() as $type) {
-            if (($type instanceof TNamedObject
+            // the key of an iterable or an object shape leaves out what it is intersected with, so a union can't hold
+            // two of them
+            $parts = ($type instanceof TNamedObject
                     || $type instanceof TTemplateParam
-                    || $type instanceof TIterable
-                    || $type instanceof TObjectWithProperties
                     || $type instanceof TCallableObject)
                 && $type->extra_types
-            ) {
-                $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
-                $distributed = $distributed || $parts !== [$type];
-                $types = [...$types, ...$parts];
-            } else {
-                $types[] = $type;
-            }
+                ? self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase)
+                : [$type];
+
+            $distributed = $distributed || count($parts) > 1;
+            $types = [...$types, ...$parts];
         }
 
         return $distributed ? $union->getBuilder()->setTypes($types)->freeze() : $union;
     }
 
     /**
-     * @template TType of TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject
+     * The intersections $type stands for, or $type alone where they can't be told apart in a union
+     *
+     * @template TType of TNamedObject|TTemplateParam|TCallableObject
      * @param TType $type
      * @return non-empty-list<TType>
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -157,9 +159,14 @@ final class TemplateInferredTypeReplacer
                 continue;
             }
 
+            // an intersection with anything else than an object is empty
             $members = array_filter(
                 TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase)->getAtomicTypes(),
-                static fn(Atomic $member): bool => $member instanceof TNamedObject || $member instanceof TTemplateParam,
+                static fn(Atomic $member): bool => $member instanceof TNamedObject
+                    || $member instanceof TTemplateParam
+                    || $member instanceof TIterable
+                    || $member instanceof TObjectWithProperties
+                    || $member instanceof TCallableObject,
             );
 
             if (count($members) < 2) {
@@ -172,6 +179,11 @@ final class TemplateInferredTypeReplacer
                 foreach ($members as $member) {
                     $extra_types = $part->extra_types;
                     unset($extra_types[$key]);
+
+                    if (isset($extra_types[$member->getKey()])) {
+                        return [$type];
+                    }
+
                     $extra_types[$member->getKey()] = $member;
                     $next_parts[] = $part->setIntersectionTypes($extra_types);
                 }
@@ -180,7 +192,9 @@ final class TemplateInferredTypeReplacer
             $parts = $next_parts;
         }
 
-        return $parts;
+        $keys = array_map(static fn(Atomic $part): string => $part->getKey(), $parts);
+
+        return count(array_unique($keys)) === count($parts) ? $parts : [$type];
     }
 
     /**
