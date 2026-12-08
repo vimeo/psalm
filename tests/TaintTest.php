@@ -4855,6 +4855,26 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'itemOfAnArrayAccessObjectIsNotTaintedWhenOffsetGetReturnsAConstant' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Labels implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "Label";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    $labels = new Labels();
+                    echo $labels[(string) $_GET["key"]];',
+            ],
             'keyedStoreOfPhpredisHashSetFromAnArrayKeepsEachField' => [
                 'code' => '<?php
                     function write(Redis $redis): void {
@@ -16690,6 +16710,143 @@ final class TaintTest extends TestCase
                     $values = new ArrayObject($_GET);
                     [$first] = $values;
                     echo (string) $first;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemReadFromAnArrayAccessObjectIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    $request = new Request();
+                    echo $request["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectAssignedToAVariableIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Request $request): void {
+                        $name = $request["name"];
+                        echo $name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectPassedByReferenceIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(mixed &$value): void {
+                        echo (string) $value;
+                    }
+
+                    $request = new Request();
+                    show($request["name"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectReferencedIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Request $request): void {
+                        $name = &$request["name"];
+                        echo $name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayOrArrayAccessObjectReadAgainIsWhatOffsetGetReturned' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array<string, string>|Request $data */
+                    function show(array|Request $data): void {
+                        echo strlen($data["name"]);
+                        echo $data["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectUnderATaintedKeyIsWhatOffsetGetReturnsForIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Labels implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "Label: " . (string) $offset;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    $labels = new Labels();
+                    echo $labels[(string) $_GET["key"]];',
                 'error_message' => 'TaintedHtml',
             ],
             'superglobalIsStillTaintedAfterEval' => [
