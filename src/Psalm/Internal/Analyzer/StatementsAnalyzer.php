@@ -166,7 +166,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private ?string $fake_this_class = null;
 
-    /** the source's class, fixed once the source is built */
+    /**
+     * The source's class when this analyzer is built. An enclosing analyzer's later `setFQCLN()` doesn't reach it,
+     * which is fine: `setFQCLN()` is only called on the analyzer of the statement being analysed.
+     */
     private readonly ?string $source_fqcln;
 
     public ?TaintFlowGraph $taint_flow_graph = null;
