@@ -563,6 +563,11 @@ final class Config
 
     public int $max_shaped_array_size = 100;
 
+    /**
+     * How many array shapes a union keeps apart before combining them into one
+     */
+    public int $max_disjoint_shapes = 8;
+
     public float $long_scan_warning = 10.0;
 
     /**
@@ -1650,6 +1655,11 @@ final class Config
         if (isset($config_xml['maxShapedArraySize'])) {
             $attribute_text = (int)$config_xml['maxShapedArraySize'];
             $config->max_shaped_array_size = $attribute_text;
+        }
+
+        if (isset($config_xml['maxDisjointShapes'])) {
+            $attribute_text = (int)$config_xml['maxDisjointShapes'];
+            $config->max_disjoint_shapes = $attribute_text;
         }
 
         if (isset($config_xml['longScanWarning'])) {

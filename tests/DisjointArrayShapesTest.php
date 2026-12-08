@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -20,6 +22,15 @@ final class DisjointArrayShapesTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    private const TEN_TAGGED_SHAPES = '<?php
+        /** @param array{type: 1, value: int}|array{type: 2, value: string}|array{type: 3, value: int}|array{type: 4, value: string}|array{type: 5, value: int}|array{type: 6, value: string}|array{type: 7, value: int}|array{type: 8, value: string}|array{type: 9, value: int}|array{type: 10, value: string} $x */
+        function f(array $x): int {
+            if ($x["type"] === 1) {
+                return $x["value"];
+            }
+            return 0;
+        }';
 
     /**
      * Shapes nested in shapes share their types: rebuilding them for each shape would be exponential in the depth
@@ -47,6 +58,27 @@ final class DisjointArrayShapesTest extends TestCase
         $this->assertInstanceOf(TKeyedArray::class, $replaced);
         $this->assertSame('string', $replaced->properties['value']->getId());
         $this->assertSame($tree, $replaced->properties['tree']);
+    }
+
+    /**
+     * A union of 10 shapes narrows by its tag only when maxDisjointShapes keeps 10 apart
+     */
+    public function testMaxDisjointShapesKeepsThatManyShapesApart(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 10;
+        $this->addFile('somefile.php', self::TEN_TAGGED_SHAPES);
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testMoreShapesThanMaxDisjointShapesCombine(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 9;
+        $this->addFile('somefile.php', self::TEN_TAGGED_SHAPES);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidReturnStatement');
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     /**
