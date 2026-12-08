@@ -948,6 +948,54 @@ final class TypeCombiner
             }
         }
 
+        // shortcut for the most common types: no check before the scalar ones applies to them
+        if ($type instanceof TString || $type instanceof TInt || $type instanceof TFloat) {
+            if (isset($combination->value_types['scalar'])) {
+                return null;
+            }
+
+            $type_key = $type->getKey();
+
+            if ($type instanceof TString) {
+                self::scrapeStringProperties(
+                    $type_key,
+                    $type,
+                    $combination,
+                    $codebase,
+                    $literal_limit,
+                );
+            } elseif ($type instanceof TInt) {
+                self::scrapeIntProperties(
+                    $type_key,
+                    $type,
+                    $combination,
+                    $literal_limit,
+                );
+            } elseif ($type instanceof TLiteralFloat) {
+                if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
+                    $combination->floats[$type_key] = $type;
+                } else {
+                    if ($combination->floats !== null) {
+                        Perf\Collector::cap('literals.combine.float');
+                    }
+
+                    $combination->floats = null;
+                    $combination->value_types['float'] = new TFloat();
+                }
+            } else {
+                $combination->floats = null;
+                $combination->value_types['float'] = $type;
+            }
+
+            return null;
+        }
+
+        if ($type instanceof TNull) {
+            $combination->value_types['null'] = $type;
+
+            return null;
+        }
+
         // deal with false|bool => bool
         if (($type instanceof TFalse || $type instanceof TTrue) && isset($combination->value_types['bool'])) {
             return null;
@@ -1651,49 +1699,6 @@ final class TypeCombiner
                 $combination->value_types['int'],
             );
             $combination->value_types[$type_key] = $type;
-
-            return null;
-        }
-
-        if ($type instanceof TString) {
-            self::scrapeStringProperties(
-                $type_key,
-                $type,
-                $combination,
-                $codebase,
-                $literal_limit,
-            );
-
-            return null;
-        }
-
-        if ($type instanceof TInt) {
-            self::scrapeIntProperties(
-                $type_key,
-                $type,
-                $combination,
-                $literal_limit,
-            );
-
-            return null;
-        }
-
-        if ($type instanceof TFloat) {
-            if ($type instanceof TLiteralFloat) {
-                if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
-                    $combination->floats[$type_key] = $type;
-                } else {
-                    if ($combination->floats !== null) {
-                        Perf\Collector::cap('literals.combine.float');
-                    }
-
-                    $combination->floats = null;
-                    $combination->value_types['float'] = new TFloat();
-                }
-            } else {
-                $combination->floats = null;
-                $combination->value_types['float'] = $type;
-            }
 
             return null;
         }
