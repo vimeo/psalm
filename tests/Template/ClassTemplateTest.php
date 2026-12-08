@@ -939,6 +939,46 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticClosureOfAMethodKeepsTheTemplateOfTheClassGivenToAnotherObjectOfIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Opt {
+                        /** @param T $v */
+                        public function __construct(private $v) {}
+
+                        /** @return T */
+                        public function get() { return $this->v; }
+
+                        /**
+                         * @template Tr
+                         * @param Closure(T): Tr $f
+                         * @return Opt<Tr>
+                         */
+                        public function map(Closure $f): Opt { return new Opt($f($this->v)); }
+
+                        /**
+                         * @template Tr
+                         * @param Closure(T): Opt<Tr> $f
+                         * @return Opt<Tr>
+                         */
+                        public function andThen(Closure $f): Opt { return $f($this->v); }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zip(Opt $other): Opt
+                        {
+                            $a = $this->get();
+
+                            return $this->andThen(static fn($_): Opt => $other->map(static fn($b): array => [$a, $b]));
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodTemplateBoundedByAClassTemplateTakesTheReceiverBindings' => [
                 'code' => '<?php
                     /**

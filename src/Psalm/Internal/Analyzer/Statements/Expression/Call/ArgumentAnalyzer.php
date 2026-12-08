@@ -369,6 +369,23 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether the code is in scope of the templates of the class it is in, as a static closure of a method is: it
+     * has no `$this`, but what it captures is typed with them
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasTemplatesOfClassInScope(StatementsAnalyzer $statements_analyzer, Context $context): bool
+    {
+        $self = $context->self;
+
+        return $self !== null
+            && array_any(
+                $statements_analyzer->getTemplateTypeMap() ?? [],
+                static fn(array $defining_classes): bool => isset($defining_classes[$self]),
+            );
+    }
+
+    /**
      * Whether the argument gives the parameter its value by position. An unpacked array passes its integer keys by
      * position and its string keys by name; $unpacked_argument_offset is the position of the parameter among those
      * the unpacked array fills
@@ -554,7 +571,7 @@ final class ArgumentAnalyzer
                 $statements_analyzer,
                 $arg_type_param,
                 $argument_offset,
-                !$statements_analyzer->isStatic()
+                (!$statements_analyzer->isStatic() || self::hasTemplatesOfClassInScope($statements_analyzer, $context))
                     && (!$method_id || $method_id->method_name !== '__construct')
                     ? $context->self
                     : null,
