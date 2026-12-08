@@ -2475,6 +2475,84 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'callingAClosureWritingThisForgetsWhatIsKeyedByItsProperties' => [
+                'code' => '<?php
+                    final class Holder {
+                        public int $pos = 0;
+                    }
+
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param array<int, string|null> $items */
+                        public function current(array $items, Holder $holder): void {
+                            if ($items[$this->pos] === null || $items[$holder->pos] === null) {
+                                return;
+                            }
+
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+                            $advance();
+
+                            $item = $items[$this->pos];
+                            /** @psalm-check-type-exact $item = null|string */;
+                            $kept = $items[$holder->pos];
+                            /** @psalm-check-type-exact $kept = string */;
+                        }
+
+                        /** @param array<int, string|null> $items */
+                        public function currentAfterACallback(array $items): void {
+                            if ($items[$this->pos] === null) {
+                                return;
+                            }
+
+                            call_user_func(function (): void {
+                                $this->pos++;
+                            });
+
+                            $item = $items[$this->pos];
+                            /** @psalm-check-type-exact $item = null|string */;
+                        }
+
+                        /** @param array<int, string|null> $items */
+                        public function currentInAClause(array $items, ?string $s): void {
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+
+                            if ($items[$this->pos] !== null || $s !== null) {
+                                $advance();
+
+                                if ($s === null) {
+                                    $item = $items[$this->pos];
+                                    /** @psalm-check-type-exact $item = null|string */;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'callingAClosureWritingThisKeepsAnOffsetWhoseQuotedKeyNamesItsProperty' => [
+                'code' => '<?php
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param ArrayAccess<string, string|null> $items */
+                        public function current(ArrayAccess $items): void {
+                            if (!is_string($items[\'$this->pos\'])) {
+                                return;
+                            }
+
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+                            $advance();
+
+                            $item = $items[\'$this->pos\'];
+                            /** @psalm-check-type-exact $item = string */;
+                        }
+                    }',
+            ],
             'callingAStaticClosureWritingByRefCapturesKeepsThisProperties' => [
                 'code' => '<?php
                     final class Writer {
@@ -4818,6 +4896,25 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callingAClosureWritingThisChangesAnOffsetKeyedByItsProperty' => [
+                'code' => '<?php
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param array<int, string|null> $items */
+                        public function current(array $items): string {
+                            if ($items[$this->pos] !== null) {
+                                $advance = function (): void {
+                                    $this->pos++;
+                                };
+                                $advance();
+                                return $items[$this->pos];
+                            }
+                            return "";
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'iteratingAnIteratorACallReturnedWithoutReturnFreshNeedsWriteProps' => [
                 'code' => '<?php
                     /** @implements Iterator<int, int> */

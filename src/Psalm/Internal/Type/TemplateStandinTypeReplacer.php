@@ -128,6 +128,10 @@ final class TemplateStandinTypeReplacer
         ?string $bound_equality_classlike = null,
         int $depth = 1,
     ): Union {
+        if (LeafTypes::isLeafUnion($union_type)) {
+            return $union_type;
+        }
+
         $atomic_types = [];
 
         $original_atomic_types = $union_type->getAtomicTypes();

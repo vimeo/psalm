@@ -371,10 +371,19 @@ final class ClassLikes
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
-        $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
+            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        }
 
         if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kind)) {
             return false;
+        }
+
+        // addReference() records nothing without a location or a context
+        if ($location === null && $context === null) {
+            return true;
         }
 
         if ($kind !== self::KIND_TRAIT && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
@@ -736,6 +745,10 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
+        if ($this->classlike_aliases_map === []) {
+            return $alias_name;
+        }
+
         $alias_name_lc = strtolower($alias_name);
         if ($this->existing_classlikes_lc[$alias_name_lc] ?? false) {
             return $alias_name;
