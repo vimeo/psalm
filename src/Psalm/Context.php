@@ -56,7 +56,6 @@ use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_quote;
-use function preg_replace;
 use function serialize;
 use function str_contains;
 use function str_ends_with;
@@ -1130,7 +1129,7 @@ final class Context
 
             $new_type = $new_vars_in_scope[$var_id];
 
-            if (!$this_type->equals(
+            if ($this_type !== $new_type && !$this_type->equals(
                 $new_type,
                 true,
                 !($this_type->propagate_parent_nodes || $new_type->propagate_parent_nodes),
@@ -2229,7 +2228,8 @@ final class Context
         foreach ($written_var_ids as $written_var_id) {
             $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
             $this->forgetMemoizedResults(
-                static fn(string $id): bool => ExpressionIdentifier::isFunctionCallId($id)
+                static fn(string $id): bool => str_contains($id, $root_var_id)
+                    && ExpressionIdentifier::isFunctionCallId($id)
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
@@ -2458,9 +2458,7 @@ final class Context
             return false;
         }
 
-        $stripped_var = (string) preg_replace('/(->|\[).*$/', '', $var_name, 1);
-
-        if ($stripped_var !== '$this' || $var_name !== $stripped_var) {
+        if ($var_name !== '$this') {
             $this->cond_referenced_var_ids[$var_name] = true;
         }
 

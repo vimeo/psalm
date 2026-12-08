@@ -987,7 +987,20 @@ final class Algebra
             return [new Clause([], $cond_id, $cond_id, true)];
         }
 
-        $negated = self::simplifyCNF($impossible_clauses);
+        if (count($clauses_with_impossibilities) === 1
+            && count($impossible_clauses) <= self::MAX_FORMULA_CLAUSES
+        ) {
+            // the unit clauses of one negated clause: simplifyCNF() would only drop duplicates
+            $negated = [];
+
+            foreach ($impossible_clauses as $impossible_clause) {
+                $negated[$impossible_clause->hash] = $impossible_clause;
+            }
+
+            $negated = array_values($negated);
+        } else {
+            $negated = self::simplifyCNF($impossible_clauses);
+        }
 
         if (!$negated) {
             $cond_id = self::$synthetic_id--;

@@ -67,6 +67,7 @@ use Psalm\Type\Atomic\TVoid;
 use function array_any;
 use function array_diff;
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_unique;
 use function count;
@@ -332,22 +333,26 @@ trait UnionTrait
             return $this->id;
         }
 
-        $types = [];
-        foreach ($this->types as $type) {
-            $types[] = $type->getId($exact);
-        }
-        $types = array_unique($types);
-        sort($types);
+        if (count($this->types) === 1) {
+            $id = $this->types[array_key_first($this->types)]->getId($exact);
+        } else {
+            $types = [];
+            foreach ($this->types as $type) {
+                $types[] = $type->getId($exact);
+            }
+            $types = array_unique($types);
+            sort($types);
 
-        if (count($types) > 1) {
-            foreach ($types as $i => $type) {
-                if (strpos($type, ' as ') && !str_contains($type, '(')) {
-                    $types[$i] = '(' . $type . ')';
+            if (count($types) > 1) {
+                foreach ($types as $i => $type) {
+                    if (strpos($type, ' as ') && !str_contains($type, '(')) {
+                        $types[$i] = '(' . $type . ')';
+                    }
                 }
             }
-        }
 
-        $id = implode('|', $types);
+            $id = implode('|', $types);
+        }
 
         if ($exact) {
             /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
