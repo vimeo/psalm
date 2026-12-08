@@ -5211,6 +5211,47 @@ final class ArrayFunctionCallTest extends TestCase
                     takes_non_empty_array($flipped);
                 ',
             ],
+            'arrayFlipNeverProducesNonArrayKeyKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param list<float> $l
+                     * @return array<array-key, int>
+                     */
+                    function flipF(array $l): array {
+                        return array_flip($l);
+                    }',
+            ],
+            'arrayFlipStringValuesFlipToStringKeys' => [
+                'code' => '<?php
+                    /** @var list<string> $l */
+                    $x = array_flip($l);',
+                'assertions' => [
+                    '$x===' => 'array<string, int<0, max>>',
+                ],
+            ],
+            'arrayFlipMixedValuesOnlyFlipArrayKeyValues' => [
+                'code' => '<?php
+                    /** @var array<string, int|string|float> $a */
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'array<int|string, string>',
+                ],
+            ],
+            'arrayFlipLiteralValuesProduceExactFlip' => [
+                'code' => '<?php
+                    $x = array_flip(["a" => "x", "b" => 5]);',
+                'assertions' => [
+                    '$x===' => 'array{5: \'b\', x: \'a\'}',
+                ],
+            ],
+            'arrayFlipNonEmptyArrayOfStringsStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @var non-empty-array<string, string> $a */
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<string, string>',
+                ],
+            ],
             'arrayAnyAllReturnBoolWithTypedCallback' => [
                 'code' => '<?php
                     $a = ["one" => 1, "two" => 3];
