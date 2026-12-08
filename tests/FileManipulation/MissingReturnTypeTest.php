@@ -18,6 +18,76 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'returnTypeOfAGenericCallableWritesInFullAClassNamedLikeItsTemplate' => [
+                'input' => '<?php
+                    namespace N;
+
+                    final class T {}
+
+                    /** @return \\Closure<T>(T): \\N\\T */
+                    function make(): \\Closure {
+                        return fn(mixed $x): T => new T();
+                    }
+
+                    function wrap() {
+                        return make();
+                    }',
+                'output' => '<?php
+                    namespace N;
+
+                    final class T {}
+
+                    /** @return \\Closure<T>(T): \\N\\T */
+                    function make(): \\Closure {
+                        return fn(mixed $x): T => new T();
+                    }
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[impure]<T>(T):\\N\\T
+                     */
+                    function wrap(): \\Closure {
+                        return make();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeOfAGenericCallableInAFunctionOfATemplateOfTheSameName' => [
+                'input' => '<?php
+                    /** @return Closure<T>(T): T */
+                    function make(): Closure {
+                        return fn(mixed $x): mixed => $x;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     */
+                    function makeFor(mixed $t) {
+                        return make();
+                    }',
+                'output' => '<?php
+                    /** @return Closure<T>(T): T */
+                    function make(): Closure {
+                        return fn(mixed $x): mixed => $x;
+                    }
+
+                    /**
+                     * @template T
+                     *
+                     * @param T $t
+                     *
+                     * @psalm-return Closure[impure]<T>(T):T
+                     */
+                    function makeFor(mixed $t): Closure {
+                        return make();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'returnTypeOfAGenericConstructedFromValuesDoesNotNameATypeVariable' => [
                 'input' => '<?php
                     /**
@@ -282,10 +352,63 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @return Closure
                      *
-                     * @psalm-return Closure[pure](array...):array
+                     * @psalm-return Closure[pure]<TKey of array-key, TValue>(array<TKey, TValue>...):array<TKey, TValue>
                      */
                     function foo(): \Closure {
                         return \array_merge(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfACallableObjectWithASignature' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    final class A {}
+                    interface I {}
+
+                    /** @param callable(A):A|array $c */
+                    function foo($c) {
+                        if (!is_array($c)) {
+                            return $c;
+                        }
+                        return null;
+                    }
+
+                    /** @param I&callable(A):A $c */
+                    function bar($c) {
+                        return $c;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    final class A {}
+                    interface I {}
+
+                    /**
+                     * @param callable(A):A|array $c
+                     *
+                     * @return callable-object|callable-string|null
+                     *
+                     * @psalm-return callable-object(A):A|callable-string|null
+                     */
+                    function foo($c) {
+                        if (!is_array($c)) {
+                            return $c;
+                        }
+                        return null;
+                    }
+
+                    /**
+                     * @param I&callable(A):A $c
+                     *
+                     * @return I&callable-object
+                     *
+                     * @psalm-return I&(callable-object(A):A)
+                     */
+                    function bar($c) {
+                        return $c;
                     }',
                 'php_version' => '8.1',
                 'issues_to_fix' => ['MissingReturnType'],

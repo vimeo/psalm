@@ -1271,6 +1271,48 @@ final class UnusedCodeTest extends TestCase
         $this->project_analyzer->consolidateAnalyzedData();
     }
 
+    public function testMethodOfAGenericMixinAnExistenceProviderConfirmsIsUsedByAStaticCall(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->existence_provider->registerClosure(
+            'Box',
+            static fn(MethodExistenceProviderEvent $event): ?bool => $event->getMethodNameLowercase() === 'read'
+                ? true
+                : null,
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Box {
+                    public function read(): int {
+                        return 42;
+                    }
+                }
+
+                /** @mixin Box<int> */
+                final class Host {
+                    /** @param list<mixed> $args */
+                    public static function __callStatic(string $name, array $args): mixed {
+                        $callable = [new Box(), $name];
+                        if (is_callable($callable)) {
+                            return call_user_func_array($callable, $args);
+                        }
+                        throw new LogicException();
+                    }
+                }
+
+                Host::__callStatic("read", []);
+                echo Host::read();',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+    }
+
     /**
      * @return array<string, array{code:string, ignored_issues?: list<string>}>
      * @psalm-pure

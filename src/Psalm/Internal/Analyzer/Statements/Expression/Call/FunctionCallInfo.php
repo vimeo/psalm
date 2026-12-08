@@ -79,6 +79,13 @@ final class FunctionCallInfo
     public ?Union $callable_return_type = null;
 
     /**
+     * The defaults of the templates of $callable_template_types that have one
+     *
+     * @var array<string, array<string, Union>>
+     */
+    public array $callable_template_defaults = [];
+
+    /**
      * The variables of the scope the called closure may write, as it captured them by reference
      *
      * @var array<string, true>
