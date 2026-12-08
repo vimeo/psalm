@@ -458,36 +458,34 @@ final class ExpressionResolver
             return $enter_conditional_left === false && $enter_conditional_right === false ? false : null;
         }
 
-        if ($codebase->register_autoload_files) {
-            if ((
-                    $expr instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-                    || $expr instanceof PhpParser\Node\Expr\BinaryOp\Greater
-                    || $expr instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
-                    || $expr instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-                ) && (
-                    (
-                        $expr->left instanceof PhpParser\Node\Expr\ConstFetch
-                        && $expr->left->name->getParts() === ['PHP_VERSION_ID']
-                        && $expr->right instanceof PhpParser\Node\Scalar\Int_
-                    ) || (
-                        $expr->right instanceof PhpParser\Node\Expr\ConstFetch
-                        && $expr->right->name->getParts() === ['PHP_VERSION_ID']
-                        && $expr->left instanceof PhpParser\Node\Scalar\Int_
-                    )
+        if ((
+                $expr instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\Greater
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+            ) && (
+                (
+                    $expr->left instanceof PhpParser\Node\Expr\ConstFetch
+                    && $expr->left->name->getParts() === ['PHP_VERSION_ID']
+                    && $expr->right instanceof PhpParser\Node\Scalar\Int_
+                ) || (
+                    $expr->right instanceof PhpParser\Node\Expr\ConstFetch
+                    && $expr->right->name->getParts() === ['PHP_VERSION_ID']
+                    && $expr->left instanceof PhpParser\Node\Scalar\Int_
                 )
-            ) {
-                $php_version_id = $codebase->analysis_php_version_id;
-                $evaluator = new ConstExprEvaluator(static function (Expr $expr) use ($php_version_id) {
-                    if ($expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION_ID']) {
-                        return $php_version_id;
-                    }
-                    throw new ConstExprEvaluationException('unexpected');
-                });
-                try {
-                    return (bool) $evaluator->evaluateSilently($expr);
-                } catch (ConstExprEvaluationException) {
-                    return null;
+            )
+        ) {
+            $php_version_id = $codebase->analysis_php_version_id;
+            $evaluator = new ConstExprEvaluator(static function (Expr $expr) use ($php_version_id) {
+                if ($expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION_ID']) {
+                    return $php_version_id;
                 }
+                throw new ConstExprEvaluationException('unexpected');
+            });
+            try {
+                return (bool) $evaluator->evaluateSilently($expr);
+            } catch (ConstExprEvaluationException) {
+                return null;
             }
         }
 

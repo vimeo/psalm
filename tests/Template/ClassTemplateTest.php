@@ -911,7 +911,7 @@ final class ClassTemplateTest extends TestCase
 
                         public function test(): void {
                             $this->keys()->map(function ($key) {
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                                 return $key;
                             });
 
@@ -927,11 +927,11 @@ final class ClassTemplateTest extends TestCase
 
                             $this->keys()->withList(1, function ($list, $key): void {
                                 /** @psalm-check-type-exact $list = list<1> */
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                             });
 
                             $this->keys()->chain(1, function ($one, $key): void {
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                             });
                         }
                     }',
@@ -963,7 +963,7 @@ final class ClassTemplateTest extends TestCase
 
                         public function test(): void {
                             $this->keys()->narrow(function ($key): void {
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                             });
                         }
                     }
