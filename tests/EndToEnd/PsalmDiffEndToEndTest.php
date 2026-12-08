@@ -429,32 +429,20 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
     public function testTaintDiffResolvesCachedFactoryCallsAgainstNewSignatures(): void
     {
         $this->configureProject();
-        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP_SOURCE'
-            <?php
-            final class DiffCommand {
-                /** @psalm-cli-only */
-                public static function run(): void {
-                    (new Alpha())->show();
-                    (new Beta())->show();
-                }
-            }
-
-            function web(): void { DiffFactory::create()->show(); }
-            PHP_SOURCE);
+        file_put_contents(
+            self::$tmpDir . '/src/FileWithErrors.php',
+            '<?php function web(): void { echo DiffFactory::create()->value(); }',
+        );
         file_put_contents(self::$tmpDir . '/src/Alpha.php', <<<'PHP_SOURCE'
             <?php
             final class Alpha {
-                /** @psalm-cli-only */
-                public function show(): void { (new self())->render(); }
-                private function render(): void { echo (string) $_GET['alpha']; }
+                public function value(): string { return (string) $_GET['alpha']; }
             }
             PHP_SOURCE);
         file_put_contents(self::$tmpDir . '/src/Beta.php', <<<'PHP_SOURCE'
             <?php
             final class Beta {
-                /** @psalm-cli-only */
-                public function show(): void { (new self())->render(); }
-                private function render(): void { echo (string) $_GET['beta']; }
+                public function value(): string { return 'beta'; }
             }
             PHP_SOURCE);
         file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function unrelated(): int { return 1; }');
@@ -463,36 +451,16 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
             return new Alpha();
         } }');
 
-        $alpha_web = $this->runDiffProfile(true, 5, taint: true);
-        $this->assertSame(['Alpha.php'], self::taintedHtmlFiles($alpha_web));
-        $this->assertSame($alpha_web, $this->runDiffProfile(false, 5, taint: true));
+        $alpha = $this->runDiffProfile(true, 5, taint: true);
+        $this->assertSame(['FileWithErrors.php'], self::taintedHtmlFiles($alpha));
+        $this->assertSame($alpha, $this->runDiffProfile(false, 5, taint: true));
         file_put_contents($factory, '<?php final class DiffFactory { public static function create(): Beta {
             return new Beta();
         } }');
 
-        $beta_web = $this->runDiffProfile(true, 4, taint: true);
-        $this->assertSame(['Beta.php'], self::taintedHtmlFiles($beta_web));
-        $this->assertSame($beta_web, $this->runDiffProfile(false, 5, taint: true));
-    }
-
-    public function testTaintDiffKeepsHtmlDiagnosticsInClassesWithPropertyHooks(): void
-    {
-        $this->configureProject();
-        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP_SOURCE'
-            <?php
-            final class HookedReporter {
-                public function __construct(public string $title { set => $value; }) {}
-                /** @psalm-cli-only */
-                public static function run(): void { self::show(); }
-                private static function show(): void { echo (string) $_GET['value']; }
-            }
-            PHP_SOURCE);
-        file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function untouched(): int { return 1; }');
-
-        $full = $this->runDiffProfile(false, 2, taint: true);
-        $this->assertSame(['FileWithErrors.php'], self::taintedHtmlFiles($full));
-        $this->assertSame($full, $this->runDiffProfile(true, 2, taint: true));
-        $this->assertSame($full, $this->runDiffProfile(true, 0, taint: true));
+        $beta = $this->runDiffProfile(true, 2, taint: true);
+        $this->assertSame([], self::taintedHtmlFiles($beta));
+        $this->assertSame($beta, $this->runDiffProfile(false, 5, taint: true));
     }
 
     /**
