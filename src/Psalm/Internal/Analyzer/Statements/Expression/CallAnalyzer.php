@@ -1349,10 +1349,22 @@ abstract class CallAnalyzer
         $assertions_on_args = [];
 
         foreach ($assertions as $assertion) {
-            if (!is_int($assertion->var_id)) {
+            if (is_int($assertion->var_id)) {
+                if (isset($arg_offsets[$assertion->var_id])) {
+                    $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
+                }
+            } elseif (preg_match('/^(\d+)(->[^(]+)$/', $assertion->var_id, $matches) === 1
+                && isset($matches[1], $matches[2])
+            ) {
+                // `1->name` is a property of the argument passed for the parameter at position 1
+                if (isset($arg_offsets[(int) $matches[1]])) {
+                    $assertions_on_args[] = new Possibilities(
+                        $arg_offsets[(int) $matches[1]] . $matches[2],
+                        $assertion->rule,
+                    );
+                }
+            } else {
                 $assertions_on_args[] = $assertion;
-            } elseif (isset($arg_offsets[$assertion->var_id])) {
-                $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
             }
         }
 
