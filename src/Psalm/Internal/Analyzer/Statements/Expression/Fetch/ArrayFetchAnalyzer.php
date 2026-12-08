@@ -9,7 +9,6 @@ use PhpParser\Node\Expr;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -111,7 +110,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
-use function array_any;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -1813,61 +1811,6 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * `T['a']` for `$arr['a']` with `$arr: T`, `T of array{a: int}` and the keys all listed, in a function-like that
-     * declares such a type of `T` as its return type: that is what the bound gives at the keys, but for the template
-     * standing for a narrower array. Operators and casts read a bound's type, not this one, so other code keeps it.
-     *
-     * @param list<TLiteralInt|TLiteralString> $key_values
-     */
-    private static function getTemplateIndexedAccessAtLiterals(
-        StatementsAnalyzer $statements_analyzer,
-        Atomic $array_type,
-        Atomic $bound,
-        array $key_values,
-    ): ?TTemplateIndexedAccess {
-        $source = $statements_analyzer->getSource();
-
-        if (!$array_type instanceof TTemplateParam
-            || !$bound instanceof TKeyedArray
-            || $key_values === []
-            || !$source instanceof FunctionLikeAnalyzer
-        ) {
-            return null;
-        }
-
-        $return_type = $source->getFunctionLikeStorage($statements_analyzer)->return_type;
-
-        if ($return_type === null || !array_any(
-            $return_type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TTemplateIndexedAccess
-                && $atomic->array_param_name === $array_type->param_name
-                && $atomic->defining_class === $array_type->defining_class,
-        )) {
-            return null;
-        }
-
-        $values = [];
-
-        foreach ($key_values as $key_value) {
-            $property = $bound->properties[$key_value->value] ?? null;
-
-            if ($property === null || $property->possibly_undefined) {
-                return null;
-            }
-
-            $values[] = $property;
-        }
-
-        return new TTemplateIndexedAccess(
-            $array_type->param_name,
-            new Union($key_values),
-            $array_type->defining_class,
-            false,
-            Type::combineUnionTypeArray($values, null),
-        );
-    }
-
-    /**
      * `value-of<T>` for `$arr[$k]` with `$arr: T` and `$k: key-of<T>`: an item of `T`
      *
      * @psalm-pure
@@ -2015,18 +1958,6 @@ final class ArrayFetchAnalyzer
             && ($value_of = self::getValueOfTemplateAtItsKey($original_type, $offset_type)) !== null
         ) {
             $array_access_type = Type::combineUnionTypes($array_access_type, new Union([$value_of]));
-
-            $has_valid_offset = true;
-        } elseif (!$in_assignment
-            && !$context->inside_isset
-            && ($indexed_access = self::getTemplateIndexedAccessAtLiterals(
-                $statements_analyzer,
-                $original_type,
-                $type,
-                $key_values,
-            ))
-        ) {
-            $array_access_type = Type::combineUnionTypes($array_access_type, new Union([$indexed_access]));
 
             $has_valid_offset = true;
         } else {

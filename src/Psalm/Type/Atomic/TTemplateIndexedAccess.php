@@ -26,11 +26,6 @@ final class TTemplateIndexedAccess extends Atomic
         public Union $offset,
         public string $defining_class,
         bool $from_docblock = false,
-        /**
-         * What the bound of the array template gives at the offset, when known: the type is contained by what
-         * contains it
-         */
-        public ?Union $as = null,
     ) {
         parent::__construct($from_docblock);
     }

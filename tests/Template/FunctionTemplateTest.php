@@ -2372,34 +2372,6 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'indexedAccessOfATemplateShapeAtItsListedKey' => [
-                'code' => '<?php
-                    final class Foo {
-                        public const A = "a";
-                    }
-
-                    /**
-                     * @template T of array{a: int, b: string}
-                     * @param T $row
-                     * @return T["a"]
-                     */
-                    function get(array $row) {
-                        takesInt($row["a"]);
-
-                        return $row["a"];
-                    }
-
-                    /**
-                     * @template T of array{a: int, b: string}
-                     * @param T $row
-                     * @return T[Foo::A]
-                     */
-                    function getByConstant(array $row) {
-                        return $row[Foo::A];
-                    }
-
-                    function takesInt(int $i): void {}',
-            ],
             'indexedAccessOfATemplateBoundByAUnionOfShapes' => [
                 'code' => '<?php
                     /**
@@ -6798,18 +6770,6 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function f(array $a, Closure $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31 - An indexed access cannot use the template of a callable type in docblock for f',
-            ],
-            'indexedAccessOfATemplateShapeAtAnotherKeyThanDeclared' => [
-                'code' => '<?php
-                    /**
-                     * @template T of array{a: int, b: string}
-                     * @param T $row
-                     * @return T["b"]
-                     */
-                    function get(array $row) {
-                        return $row["a"];
-                    }',
-                'error_message' => 'InvalidReturnStatement',
             ],
             'indexedAccessOfAClassTemplateInPseudoMethodArgument' => [
                 'code' => '<?php

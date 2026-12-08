@@ -47,7 +47,6 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -711,21 +710,6 @@ final class AtomicTypeComparator
             }
 
             return true;
-        }
-
-        if ($input_type_part instanceof TTemplateIndexedAccess
-            && $input_type_part->as !== null
-            && !$container_type_part instanceof TTemplateIndexedAccess
-        ) {
-            return UnionTypeComparator::isContainedBy(
-                $codebase,
-                $input_type_part->as,
-                new Union([$container_type_part]),
-                false,
-                false,
-                $atomic_comparison_result,
-                $allow_interface_equality,
-            );
         }
 
         if ($container_type_part instanceof TTemplateParam && $input_type_part instanceof TTemplateParam) {
