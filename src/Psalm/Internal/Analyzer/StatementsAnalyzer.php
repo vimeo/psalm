@@ -166,6 +166,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private ?string $fake_this_class = null;
 
+    /** the source's class, fixed once the source is built */
+    private readonly ?string $source_fqcln;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
     public ?VariableUseGraph $variable_use_graph = null;
     public TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null $data_flow_graph = null;
@@ -243,6 +246,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->codebase = $source->getCodebase();
+        $this->source_fqcln = $source->getFQCLN();
 
         $parent_statements_analyzer = $source instanceof FunctionLikeAnalyzer
             ? $source->getSource()
@@ -1717,11 +1721,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     #[Override]
     public function getFQCLN(): ?string
     {
-        if ($this->fake_this_class) {
-            return $this->fake_this_class;
-        }
-
-        return parent::getFQCLN();
+        return $this->fake_this_class ?: $this->source_fqcln;
     }
 
     /**
