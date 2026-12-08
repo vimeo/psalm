@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Type;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -45,6 +46,17 @@ final class TemplateTypeCollector extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
+        if (($type instanceof TTemplateParam
+                || $type instanceof TTemplateParamClass
+                || $type instanceof TConditional
+                || $type instanceof TTemplateKeyOf
+                || $type instanceof TTemplateValueOf)
+            && $type->defining_class === CallableTemplates::OWNER
+        ) {
+            // a template a callable type declares is bound by it
+            return null;
+        }
+
         if ($type instanceof TTemplateParam) {
             $this->template_types[] = $type;
         } elseif ($type instanceof TTemplateParamClass) {

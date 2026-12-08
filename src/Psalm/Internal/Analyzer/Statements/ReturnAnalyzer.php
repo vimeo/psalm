@@ -141,7 +141,6 @@ final class ReturnAnalyzer
     ): void {
         $doc_comment = $stmt->getDocComment();
 
-        $var_comments = [];
         $var_comment_type = null;
 
         $source = $statements_analyzer->getSource();
@@ -152,6 +151,8 @@ final class ReturnAnalyzer
             $file_storage_provider = $codebase->file_storage_provider;
 
             $file_storage = $file_storage_provider->get($statements_analyzer->getFilePath());
+
+            $var_comments = [];
 
             try {
                 $var_comments = $codebase->config->disable_var_parsing
@@ -1009,7 +1010,10 @@ final class ReturnAnalyzer
         /** @var TClosure|TCallable $parent_callable_return_type */
         $parent_callable_return_type = $parent_fn_storage->return_type->getSingleAtomic();
 
-        if ($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null) {
+        // a generic callable takes any type its templates allow: it types no parameter of the closure
+        if (($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null)
+            || $parent_callable_return_type->templates !== null
+        ) {
             return;
         }
 

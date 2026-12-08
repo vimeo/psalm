@@ -298,8 +298,6 @@ final class ElseAnalyzer
                 $outer_context->vars_possibly_in_scope,
             );
 
-            $possibly_assigned_var_ids = $new_possibly_assigned_var_ids;
-
             if ($has_leaving_statements) {
                 if ($else_context->loop_scope) {
                     if (!$has_continue_statement && !$has_break_statement) {
@@ -321,7 +319,7 @@ final class ElseAnalyzer
                 ];
 
                 $if_scope->possibly_assigned_var_ids = array_merge(
-                    $possibly_assigned_var_ids,
+                    $new_possibly_assigned_var_ids,
                     $if_scope->possibly_assigned_var_ids,
                 );
             }

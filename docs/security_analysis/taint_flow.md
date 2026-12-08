@@ -275,8 +275,9 @@ echo Cache::get('title_1');   // no issue
   `Store::$data[*] -> return` for one returning what is stored under any key. `[$keys[*]]` is each key of a list, as
   for `mGet(array $keys)`. In nested stores, like `Store::$data[$namespace][$key]`, only the first key tells the values
   apart.
-+ Keys are told apart by what the analysis knows of them: the exact keys of literal strings and class names, else how
-  the key starts: the start of a concatenation, of an interpolated string, of a `sprintf()` format up to its first
++ Keys are told apart by what the analysis knows of them. Literal strings, integers and class names give exact keys.
+  An integer and its decimal string, like `7` and `'7'`, give the same key. Otherwise the analysis uses what it knows
+  of the key's start: the start of a concatenation, of an interpolated string, of a `sprintf()` format up to its first
   conversion other than `%s`, of an `implode()` of a list with a literal separator, `__CLASS__`, or what the variable
   (also one a closure uses), the property of `$this`, the method of the class or the function giving the key starts
   with (what all the returns of one ending in a `return` start with). A property set only by its default and its

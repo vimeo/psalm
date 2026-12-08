@@ -911,7 +911,7 @@ final class ClassTemplateTest extends TestCase
 
                         public function test(): void {
                             $this->keys()->map(function ($key) {
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                                 return $key;
                             });
 
@@ -927,11 +927,11 @@ final class ClassTemplateTest extends TestCase
 
                             $this->keys()->withList(1, function ($list, $key): void {
                                 /** @psalm-check-type-exact $list = list<1> */
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                             });
 
                             $this->keys()->chain(1, function ($one, $key): void {
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                             });
                         }
                     }',
@@ -963,7 +963,7 @@ final class ClassTemplateTest extends TestCase
 
                         public function test(): void {
                             $this->keys()->narrow(function ($key): void {
-                                /** @psalm-check-type-exact $key = array-key */
+                                /** @psalm-check-type-exact $key = TKey */
                             });
                         }
                     }
@@ -8462,6 +8462,32 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'preventPassingTheClassTemplateOfTheCallerFromAStaticClosureToAnotherInstance' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box
+                    {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $x */
+                        public function set(mixed $x): void {}
+
+                        /** @param Box<int> $other */
+                        public function pass(Box $other): void
+                        {
+                            $v = $this->v;
+                            $f = static function () use ($other, $v): void {
+                                $other->set($v);
+                            };
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:45 - Argument 1 of Box::set expects int, but parent type T:Box as mixed provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'bindRedirectedTemplate' => [
                 'code' => '<?php

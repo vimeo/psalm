@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Type\Atomic;
 
 use Override;
+use Psalm\Internal\Type\CallableTemplates;
 
 /**
  * Denotes a `class-string` corresponding to a template parameter previously specified in a `@template` tag.
@@ -40,6 +41,11 @@ final class TTemplateParamClass extends TClassString
     #[Override]
     public function getId(bool $exact = true): string
     {
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (CallableTemplates::isOwner($this->defining_class)) {
+            return 'class-string<' . $this->param_name . '>';
+        }
+
         return 'class-string<' . $this->param_name . ':' . $this->defining_class
             . ' as ' . ($this->as_type ? $this->as_type->getId($exact) : $this->as) . '>';
     }

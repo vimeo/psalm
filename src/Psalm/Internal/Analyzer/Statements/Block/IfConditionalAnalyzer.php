@@ -68,9 +68,9 @@ final class IfConditionalAnalyzer
         if ($if_scope->negated_clauses) {
             $entry_clauses = [...$outer_context->clauses, ...$if_scope->negated_clauses];
 
-            $changed_var_ids = [];
-
             if ($if_scope->negated_types) {
+                $changed_var_ids = [];
+
                 [$vars_reconciled, $references_reconciled] = Reconciler::reconcileKeyedTypes(
                     $if_scope->negated_types,
                     [],
@@ -382,29 +382,33 @@ final class IfConditionalAnalyzer
         // what the earlier conditions said of a variable the condition assigns is not true of the new value: the
         // body does not get those clauses (the paradox check below drops them per operand by itself). The clauses
         // the condition's own assignments added are about the new value.
-        $cond_added_clauses = self::getClausesAddedByCondition(
-            $cond,
-            $pre_cond_clauses,
-            $entry_clauses,
-        );
-        $body_entry_clauses = [];
+        if ($assigned_in_conditional_var_ids === []) {
+            $body_entry_clauses = $entry_clauses;
+        } else {
+            $cond_added_clauses = self::getClausesAddedByCondition(
+                $cond,
+                $pre_cond_clauses,
+                $entry_clauses,
+            );
+            $body_entry_clauses = [];
 
-        foreach ($entry_clauses as $c) {
-            if (in_array($c, $cond_added_clauses, true)) {
-                $body_entry_clauses[] = $c;
-                continue;
-            }
+            foreach ($entry_clauses as $c) {
+                if (in_array($c, $cond_added_clauses, true)) {
+                    $body_entry_clauses[] = $c;
+                    continue;
+                }
 
-            foreach ($c->possibilities as $key => $_value) {
-                foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                    if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
-                        $c = new Clause([], $cond_object_id, $cond_object_id, true);
-                        break 2;
+                foreach ($c->possibilities as $key => $_value) {
+                    foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
+                        if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
+                            $c = new Clause([], $cond_object_id, $cond_object_id, true);
+                            break 2;
+                        }
                     }
                 }
-            }
 
-            $body_entry_clauses[] = $c;
+                $body_entry_clauses[] = $c;
+            }
         }
 
         // the clauses the condition has already reconciled are not established independently of it

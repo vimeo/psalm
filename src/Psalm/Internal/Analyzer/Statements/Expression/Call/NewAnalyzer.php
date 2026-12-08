@@ -1704,8 +1704,8 @@ final class NewAnalyzer extends CallAnalyzer
                 $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
                 $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
-                $taints = $added_taints & ~$removed_taints;
                 if ($added_taints !== 0) {
+                    $taints = $added_taints & ~$removed_taints;
                     $taint_source = $custom_call_sink->setTaints($taints);
                     $statements_analyzer->taint_flow_graph->addSource($taint_source);
                 }

@@ -227,11 +227,13 @@ final class GlobalAnalyzer
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            $statements_analyzer->getCodebase()->analyzer->addNodeReference(
-                $statements_analyzer->getFilePath(),
-                $var,
-                $var_id,
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $var,
+                    $var_id,
+                );
+            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
@@ -433,6 +435,9 @@ final class GlobalAnalyzer
         }
 
         [$fq_class_name, $method_name] = $parts;
+
+        // a callee named through a class_alias is a method of the aliased class
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return null;

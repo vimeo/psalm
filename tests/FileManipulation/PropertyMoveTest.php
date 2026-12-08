@@ -140,6 +140,39 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
             ],
+            'renameInstancePropertyLeavesAWriteUnderOneOfSeveralNames' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $foo;
+                        /** @var ?int */
+                        public $bar;
+                    }
+
+                    /** @param "foo"|"bar" $n */
+                    function foo(A $a, string $n) {
+                        $a->$n = 10;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $fooBar;
+                        /** @var ?int */
+                        public $bar;
+                    }
+
+                    /** @param "foo"|"bar" $n */
+                    function foo(A $a, string $n) {
+                        $a->$n = 10;
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
             'renameStaticProperty' => [
                 'input' => '<?php
                     namespace Ns;
