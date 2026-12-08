@@ -428,6 +428,45 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayStringOffsetsExistInADestructuringWithAVariableKey(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset');
+
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{known: int, ...<string, int>} $arr */
+                function f(array $arr, string $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEnsureArrayIntOffsetsExistIgnoresADestructuringWithAStringKey(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{known: int, ...<string, int>} $arr */
+                function f(array $arr, string $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNoIssueWhenUsingArrayValuesOnNonEmptyArray(): void
     {
         Config::getInstance()->ensure_array_int_offsets_exist = true;
