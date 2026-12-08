@@ -115,6 +115,15 @@ final class IssueSuppressionTest extends TestCase
         $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
     }
 
+    public function testTheUnusedSuppressionsOfAFileFromEveryWorkerAreKept(): void
+    {
+        // two workers that analysed parts of the same file
+        IssueBuffer::addUnusedSuppressions(['test.php' => [10 => 20]]);
+        IssueBuffer::addUnusedSuppressions(['test.php' => [30 => 40]]);
+
+        $this->assertSame([10 => 20, 30 => 40], IssueBuffer::getUnusedSuppressions()['test.php']);
+    }
+
     public function testMissingThrowsDocblockSuppressed(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;

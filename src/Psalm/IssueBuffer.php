@@ -750,7 +750,13 @@ final class IssueBuffer
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            if (!isset(self::$unused_suppressions[$file])) {
+                self::$unused_suppressions[$file] = $offsets;
+            } else {
+                self::$unused_suppressions[$file] += $offsets;
+            }
+        }
     }
 
     /**
