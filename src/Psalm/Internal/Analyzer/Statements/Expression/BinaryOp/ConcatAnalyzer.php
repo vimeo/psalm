@@ -9,12 +9,14 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -56,6 +58,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_values;
 use function count;
 use function in_array;
 use function preg_match;
@@ -359,6 +362,8 @@ final class ConcatAnalyzer
     public static function concatLiterals(array $prefixes, array $suffixes): ?array
     {
         if (count($prefixes) * count($suffixes) > self::MAX_LITERALS) {
+            Perf\Collector::cap('concat.literal_combinations');
+
             return null;
         }
 
@@ -461,6 +466,10 @@ final class ConcatAnalyzer
                 $left_type_parts = $left_literals->getAtomicTypes();
                 $right_type_parts = $right_literals->getAtomicTypes();
                 $combinations = count($left_type_parts) * count($right_type_parts);
+                if ($combinations >= self::MAX_LITERALS) {
+                    Perf\Collector::cap('concat.literal_combinations');
+                }
+
                 if ($combinations < self::MAX_LITERALS) {
                     $literal_concat = true;
                     $result_type_parts = [];
@@ -471,6 +480,7 @@ final class ConcatAnalyzer
                                 . LiteralCast::toString($right_type_part->value);
                             if (strlen($literal) >= $config->max_string_length) {
                                 // Literal too long, use non-literal type instead
+                                Perf\Collector::cap('literal_string.length');
                                 $literal_concat = false;
                                 break 2;
                             }
@@ -627,6 +637,38 @@ final class ConcatAnalyzer
         return $known_operand->isNonEmptyString() ? Type::getNonEmptyString() : null;
     }
 
+    /**
+     * The types of an operand, where a template that a class bounds is read as its bound and the classes it is
+     * intersected with (`T of Stringable`, `T&Stringable`): such a value concatenates through __toString()
+     *
+     * @param list<Atomic> $atomic_types
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getAtomicTypesOfTemplatesWithABound(array $atomic_types): array
+    {
+        $result = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && !$atomic_type->as->isString()
+                && !$atomic_type->as->hasMixed()
+            ) {
+                foreach (self::getAtomicTypesOfTemplatesWithABound(
+                    CastAnalyzer::getTemplateBoundAtomics($atomic_type),
+                ) as $bound_atomic_type) {
+                    $result[] = $bound_atomic_type;
+                }
+
+                continue;
+            }
+
+            $result[] = $atomic_type;
+        }
+
+        return $result;
+    }
+
     private static function analyzeOperand(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $operand,
@@ -686,7 +728,11 @@ final class ConcatAnalyzer
         $has_valid_operand = false;
         $comparison_result = new TypeComparisonResult();
 
-        foreach ($operand_type->getAtomicTypes() as $operand_type_part) {
+        $operand_atomic_types = self::getAtomicTypesOfTemplatesWithABound(
+            array_values($operand_type->getAtomicTypes()),
+        );
+
+        foreach ($operand_atomic_types as $operand_type_part) {
             if ($operand_type_part instanceof TTypeVariable) {
                 // a type variable concatenates, constrained from above to array-key
                 $statements_analyzer->type_variable_tracker->addBounds(
@@ -746,7 +792,7 @@ final class ConcatAnalyzer
                 );
             }
 
-            foreach ($operand_type->getAtomicTypes() as $atomic_type) {
+            foreach ($operand_atomic_types as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject) {
                     $to_string_method_id = new MethodIdentifier(
                         $atomic_type->value,

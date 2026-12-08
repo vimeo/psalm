@@ -1274,6 +1274,25 @@ final class IncludeTest extends TestCase
                 ],
                 'error_message' => 'EmptyArrayAccess',
             ],
+            'includedFileUnsetsAPropertyTheConstructorAssignedFirst' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        final class A {
+                            private int $p;
+
+                            public function __construct() {
+                                $this->p = 1;
+                                require __DIR__ . "/file2.php";
+                            }
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        unset($this->p);',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php' => '<?php
@@ -2309,6 +2328,23 @@ final class IncludeTest extends TestCase
                 require __DIR__ . "/New.php";
             }',
             'required_files' => ['Old.php' => $base, 'New.php' => $base],
+        ];
+
+        yield 'a bootstrap returning the file it requires per PHP version' => [
+            'require' => 'require __DIR__ . "/bootstrap.php";',
+            'required_files' => [
+                'bootstrap.php' => '<?php
+                    if (\PHP_VERSION_ID >= 80000) {
+                        return require __DIR__ . "/New.php";
+                    }
+
+                    return require __DIR__ . "/Old.php";',
+                'Old.php' => $base,
+                // not required at the analysed PHP version 7.4
+                'New.php' => '<?php
+                    namespace Lib;
+                    class Base {}',
+            ],
         ];
 
         yield 'one file' => [

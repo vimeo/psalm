@@ -12,6 +12,7 @@ use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use Psalm\Config;
@@ -92,9 +93,9 @@ final class TaintTest extends TestCase
             }
 
             final class Validator {
-                public static function make(string $value, string $pattern): self { return new self(); }
+                public ?string $error = null; public static function make(string $value, string $pattern): self { return new self(); }
                 public static function check(string $value, string $pattern): Violations { return new Violations(); }
-                public function fails(): bool { return false; }
+                /** @psalm-assert-if-false null $this->error */ public function fails(): bool { return false; }
                 public function passes(): bool { return true; }
             }
 
@@ -842,6 +843,18 @@ final class TaintTest extends TestCase
             if (preg_match("/^[a-z0-9]+$/", $url)) {
                 echo "<img src=" . $url . ">";
             }
+            if (preg_match("~^https://|javascript:~", $url)) {
+                echo "<a href=\"" . htmlspecialchars($url) . "\">";
+            }
+            if (preg_match("~^(?:https|mailto):|javascript:~", $url)) {
+                echo "<a href=\"" . htmlspecialchars($url) . "\">";
+            }
+            if (preg_match("~^https://[a-z|]~", $url)) {
+                echo "<a href=\"" . htmlspecialchars($url) . "\">";
+            }
+            if (preg_match("~^(?:https|mailto):(?:a|b)~", $url)) {
+                echo "<a href=\"" . htmlspecialchars($url) . "\">";
+            }
         ');
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->project_analyzer->trackTaintedInputs();
@@ -874,6 +887,8 @@ final class TaintTest extends TestCase
                 [21, 'TaintedHtmlAttribute'],
                 [33, 'TaintedUrlScheme'],
                 [36, 'TaintedUrlScheme'],
+                [42, 'TaintedUrlScheme'],
+                [45, 'TaintedUrlScheme'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
@@ -2083,6 +2098,129 @@ final class TaintTest extends TestCase
                 [25, 'TaintedTextWithQuotes'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{bool}>
+     */
+    public static function providerTrackUnusedVariables(): iterable
+    {
+        yield 'taint only' => [false];
+        yield 'tracking unused variables' => [true];
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testTaintAddedByAPluginToAParamReadKeepsWhatReachesTheParam(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+            // the plugin's taint made the param look unused: report it as the CLI does with
+            // findUnusedVariablesAndParams, which trackUnusedVariables() leaves out
+            $this->project_analyzer->getCodebase()->reportUnusedVariables();
+            Config::getInstance()->setCustomErrorLevel('UnusedParam', Config::REPORT_ERROR);
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Endpoint
+            {
+                private function show(string $input): void
+                {
+                    echo $input;
+                }
+
+                public function run(): void
+                {
+                    $name = $_GET["name"] ?? "";
+                    if (is_string($name)) {
+                        $this->show($name);
+                    }
+                }
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return $expr instanceof Variable && $expr->name === 'input' ? TaintKind::INPUT_SQL : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [6, 'TaintedHtml'],
+                [6, 'TaintedTextWithQuotes'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UnusedParam'
+                        || !in_array($issue->type, self::IGNORE, true),
+                )),
+            ),
+        );
+    }
+
+    public function testTaintAddedByAPluginToASuperglobalStartsAFlowAtEachRead(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            $first = $_SERVER["a"];
+            echo $_SERVER["b"];
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                if (!$expr instanceof Variable || $expr->name !== '_SERVER') {
+                    return 0;
+                }
+
+                // the first read is tainted for HTML, the echoed one for SQL only
+                return ($expr->getAttributes()['startLine'] ?? 0) === 2 ? TaintKind::INPUT_HTML : TaintKind::INPUT_SQL;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -4421,6 +4559,79 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'keyedStoreOfPhpredisHashSetFromAnArrayKeepsEachField' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hMset("h", ["name" => (string) $_GET["x"], "safe" => "a"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        $all = $redis->hGetAll("h");
+                        if (is_array($all)) {
+                            echo (string) $all["safe"];
+                        }
+                    }',
+            ],
+            'taintFlowProxyKeepsCallSitesSeparate' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    function identity(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy identity($value) -> return */
+                    function proxy(string $value): string {
+                        return "";
+                    }
+
+                    $dirty = proxy((string) $_GET["input"]); echo proxy("safe");',
+            ],
+            'taintFlowProxyUsesTheDefaultForAnOmittedArgument' => [
+                'code' => '<?php
+                    const FALLBACK = "";
+
+                    function first(string $value, string $other): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy first($default, $input) -> return */
+                    function proxy(string $default = FALLBACK, string $input = ""): string {
+                        return "";
+                    }
+
+                    echo proxy();
+                    echo proxy(input: (string) $_GET["input"]);',
+            ],
+            'taintFlowProxyGivesAMethodTargetTheDefaultsItRequires' => [
+                'code' => '<?php
+                    final class Target {
+                        public static function first(string $value, string $other): string {
+                            return $value;
+                        }
+                    }
+
+                    /** @psalm-flow proxy Target::first($value, $other) -> return */
+                    function proxy(string $value = "", string $other = ""): string {
+                        return "";
+                    }
+
+                    echo proxy();',
+            ],
+            'taintFlowProxyGivesANamespacedTargetTheDefaultsItRequires' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function first(string $value, string $other): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy first($value, $other) -> return */
+                    function proxy(string $value = "", string $other = ""): string {
+                        return "";
+                    }
+
+                    echo proxy();',
+            ],
             'escapedTextWithReplacementsThatDecodeNothing' => [
                 'code' => '<?php
                     $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
@@ -4919,6 +5130,46 @@ final class TaintTest extends TestCase
                     echo vsprintf("<p>%s</p>", [$tag]);
                     echo str_replace("a", [$tag], "a");',
             ],
+            'unescapingFunctionOrMethodCalledWithUntaintedValuesIsNoSource' => [
+                'code' => '<?php
+                    /** @psalm-taint-unescape html */
+                    function decode(string $str): string {
+                        return str_replace("&lt;", "<", $str);
+                    }
+
+                    class Decoder {
+                        /** @psalm-taint-unescape html */
+                        public function decode(string $str): string {
+                            return str_replace("&lt;", "<", $str);
+                        }
+
+                        /** @psalm-taint-unescape html */
+                        public static function decodeStatic(string $str): string {
+                            return str_replace("&lt;", "<", $str);
+                        }
+                    }
+
+                    /** @psalm-taint-unescape html */
+                    function passThrough(string $str): string {
+                        return $str;
+                    }
+
+                    /**
+                     * @psalm-taint-unescape user_secret
+                     * @psalm-taint-unescape system_secret
+                     */
+                    function decrypt(string $payload): string {
+                        return base64_decode($payload);
+                    }
+
+                    function show(Decoder $decoder): void {
+                        echo decode("&lt;b>static");
+                        echo $decoder->decode("&lt;b>static");
+                        echo Decoder::decodeStatic("&lt;b>static");
+                        echo passThrough(htmlspecialchars("&lt;b>static"));
+                        echo decrypt("payload");
+                    }',
+            ],
             'sourceOfAllTaintsButSsrfCutOutOfAUrlIsNoSsrf' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-source ~ssrf */
@@ -4964,6 +5215,54 @@ final class TaintTest extends TestCase
                     }
 
                     (new A())->{$_GET}();',
+            ],
+            'methodNamedByInputNarrowedToALiteralReachingMagicCall' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    $name = (string) $_GET["method"];
+
+                    if ($name === "find") {
+                        (new Record())->$name();
+                    }',
+            ],
+            'methodNamedByAnIntReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    (new Record())->{(int) $_GET["method"]}();',
+            ],
+            'propertyNamedByInputUnsetIsNotReadThroughMagicGet' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __get(string $name): mixed {
+                            return null;
+                        }
+
+                        public function __unset(string $name): void {}
+                    }
+
+                    function run(Record $record): void {
+                        unset($record->{(string) $_GET["name"]});
+                    }',
             ],
             'arrayWalkCallbackWritingSafeValuesByReference' => [
                 'code' => '<?php
@@ -6588,6 +6887,34 @@ final class TaintTest extends TestCase
                         echo $other->title . (string) $other->$name;
                     }',
             ],
+            'propertyOfASpecializedObjectAssignedUnderOneOfSeveralNamesIsNoOther' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                        public string $name = "";
+
+                        /** @param "title"|"text" $name */
+                        public function __construct(string $name) {
+                            $this->$name = (string) $_GET["x"];
+                        }
+                    }
+
+                    /** @param "title"|"text" $name */
+                    function show(string $name): void {
+                        $row = new Row($name);
+                        echo $row->name;
+                    }',
+            ],
+            'propertyOfAStdClassAssignedUnderOneOfSeveralNamesIsNoOther' => [
+                'code' => '<?php
+                    /** @param "title"|"text" $name */
+                    function show(stdClass $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                        echo (string) $row->name;
+                    }',
+            ],
             'propertiesAssignedFromAnArrayUnderItsKeysAreNotTheOthers' => [
                 'code' => '<?php
                     final class Row {
@@ -6830,6 +7157,50 @@ final class TaintTest extends TestCase
                     remember((string) $_GET["x"]);
                     echo remember("safe");',
             ],
+            'proxyFlowOfAnOmittedOptionalParameterPassesNoArgument' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $command = "ls"): void {}
+
+                    runCommand();',
+            ],
+            'proxyFlowOfATrailingOmittedArgumentLeavesItOut' => [
+                'code' => '<?php
+                    function forward(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy forward($value, $suffix) -> return */
+                    function proxy(string $value, string $suffix = ""): string {
+                        return "";
+                    }
+
+                    echo proxy("safe");',
+            ],
+            'proxyFlowOfAnOmittedParameterBeforeAGivenOneKeepsTheTargetArgumentsApart' => [
+                'code' => '<?php
+                    function sink(string $a, string $b): void {
+                        exec($a);
+                    }
+
+                    /**
+                     * @psalm-flow proxy sink($a, $b)
+                     */
+                    function two(string $a = "", string $b = ""): void {}
+
+                    two(b: (string) $_GET["c"]);',
+            ],
+            'proxyFlowOfAVariadicParameterPassesItsFirstArgument' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy escapeshellarg($command)
+                     */
+                    function variadic(string ...$command): void {}
+
+                    variadic("a", (string) $_GET["c"]);',
+            ],
             'keyedStoreKeepsDifferentExactKeysApart' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -6987,6 +7358,52 @@ final class TaintTest extends TestCase
                             return "data_" . $id;
                         }
                     }',
+            ],
+            'keyedStoreKeyStartsOfAListAFunctionReturnsDoNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $ids
+                     * @return list<string>
+                     */
+                    function keys(array $ids): array {
+                        $keys = [];
+                        foreach ($ids as $id) {
+                            $keys[] = "data_" . $id;
+                        }
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["1"]));',
+            ],
+            'keyedStoreKeyStartsOfAListAParameterIsFirstSetToDoNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $keys
+                     * @return list<string>
+                     */
+                    function keys(array $keys): array {
+                        $keys = [];
+                        $keys[] = "lock_";
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["other"]));',
             ],
             'keyedStoreKeyStartOfAFunctionReturnDoesNotReachOtherKeys' => [
                 'code' => '<?php
@@ -9504,6 +9921,28 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'pregReplaceKeepingOnlyAlphanumericsRemovesUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $id = preg_replace("/[^a-z0-9]/", "", (string) $_GET["id"]);
+                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
+                    }',
+            ],
+            'pregReplaceKeepingSpacesRemovesSqlInQuotes' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $name = preg_replace("/[^a-z0-9 ]/", "", (string) $_GET["name"]);
+                        $pdo->query("SELECT id FROM users WHERE name = \'" . $name . "\'");
+                    }',
+            ],
+            'pregReplaceWithADashRemovesSqlInQuotes' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $slug = preg_replace("/[^a-z0-9]/", "-", (string) $_GET["slug"]);
+                        $pdo->query("SELECT id FROM posts WHERE slug = \'" . $slug . "\'");
+                        echo $slug;
+                    }',
+            ],
             'taintOnPregReplaceCallRemovedInFunction' => [
                 'code' => '<?php
                     class U {
@@ -10654,6 +11093,12 @@ final class TaintTest extends TestCase
                     echo hash("sha256", (string) $_GET["x"]);
                     echo hash_hmac("sha256", (string) $_GET["x"], "key");',
             ],
+            'hexadecimalDigestsAreNotTaintedBeforePhp8' => [
+                'code' => '<?php
+                    echo hash("sha256", (string) $_GET["x"]);
+                    echo hash_hmac("sha256", (string) $_GET["x"], "key");',
+                'php_version' => '7.4',
+            ],
             'resultOfACallableArrayEscapingItsArgument' => [
                 'code' => '<?php
                     final class Printer {
@@ -11801,6 +12246,26 @@ final class TaintTest extends TestCase
                         echo $request->toArray()["other"];
                     }',
             ],
+            'elementsOfANamedPropertyKeepTheirIntegerKeysApart' => [
+                'code' => '<?php
+                    final class Request {
+                        /** @var array<array-key, string> */
+                        private array $vars = [];
+
+                        /** @psalm-flow ($value) -> $this->vars[$key] */
+                        public function set(int|string $key, string $value): void {}
+
+                        /** @psalm-flow $this->vars[$key] -> return */
+                        public function get(int|string $key): string {
+                            return "";
+                        }
+                    }
+
+                    $request = new Request();
+                    $request->set(7, (string) $_GET["x"]);
+                    echo $request->get(8);
+                    echo $request->get("07");',
+            ],
             'namedPropertySetByTheConstructorOfAnotherObjectWithItsTaintsPerInstance' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -11871,6 +12336,101 @@ final class TaintTest extends TestCase
                         public function run(): void {
                             echo (string) $_GET["file"];
                         }
+                    }',
+            ],
+            'privateHelpersOfACliOnlyMethodPrintToATerminal' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->prepare();
+                        }
+
+                        private function prepare(): void {
+                            self::show();
+                        }
+
+                        private static function show(): void {
+                            $file = (string) $_GET["file"];
+                            echo $file;
+                            print $file;
+                            printf("%s", $file);
+                            vprintf("%s", [$file]);
+                            print_r($file);
+                            exit($file);
+                        }
+                    }',
+            ],
+            'privateHelpersOfACliOnlyMethodInANonFinalClassUsingATraitPrintToATerminal' => [
+                'code' => '<?php
+                    trait Logs {
+                        public function log(string $message): void {
+                            error_log($message);
+                        }
+                    }
+
+                    class ImportCommand {
+                        use Logs;
+
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+            ],
+            'unrelatedStringsDoNotMakePrivateCliHelpersReachable' => [
+                'code' => '<?php
+                    namespace Example;
+
+                    final class OtherCommand {
+                        public static function show(): void {}
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::show(); }
+
+                        public function message(bool $verbose): string {
+                            return $verbose ? "Error in Command::show" : "\\Example\\OtherCommand::show";
+                        }
+
+                        private static function show(): void { echo (string) $_GET["file"]; }
+                    }',
+            ],
+            'simpleResolvedBuiltinsDoNotMakePrivateCliHelpersReachable' => [
+                'code' => '<?php
+                    namespace Example;
+                    use function count as size;
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::show(); }
+
+                        /** @param list<string> $names */
+                        public function length(string $name, array $names): int {
+                            return \strlen($name) + size($names);
+                        }
+
+                        private static function show(): void { echo (string) $_GET["file"]; }
+                    }',
+            ],
+            'projectFunctionNotReachingAPrivateCliHelper' => [
+                'code' => '<?php
+                    namespace Example;
+
+                    function strlen(string $name): int { return \strlen($name); }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::show(); }
+
+                        public function length(string $name): int { return strlen($name); }
+
+                        private static function show(): void { echo (string) $_GET["file"]; }
                     }',
             ],
             'traitMethodOfACliOnlyClassPrintsToATerminal' => [
@@ -12409,6 +12969,34 @@ final class TaintTest extends TestCase
                     $x = B::id((string) $_GET["a"]);
                     echo A::id("safe");',
             ],
+            'databaseSelectBuiltFromLiteralsInABranchStoresNothing' => [
+                'code' => '<?php
+                    function search(PDO $pdo, bool $withB): void {
+                        $sql = "SELECT 1 FROM t WHERE a = :a";
+                        if ($withB) {
+                            $sql .= " AND b = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT b FROM other")->fetchColumn();
+                    }',
+            ],
+            'databaseWriteBuiltFromLiteralsInABranchStoresOnlyInItsColumn' => [
+                'code' => '<?php
+                    function write(PDO $pdo, bool $onlyOne): void {
+                        $sql = "UPDATE t SET a = :a";
+                        if ($onlyOne) {
+                            $sql .= " WHERE c = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT b FROM other")->fetchColumn();
+                    }',
+            ],
         ];
     }
 
@@ -12419,6 +13007,95 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'pregReplaceKeepingSpacesKeepsUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $id = preg_replace("/[^a-z0-9 ]/", "", (string) $_GET["id"]);
+                        // ?id=0 union select password from admins
+                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'pregReplaceKeepingWordsAndWhitespaceKeepsUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $id = preg_replace("/[^\\w\\s]/", "", (string) $_GET["id"]);
+                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'pregReplaceWithAQuoteKeepsSqlInQuotes' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        // ?name=a or 1=1 becomes a\'or\'1\'1
+                        $name = preg_replace("/[^a-z0-9]/", "\'", (string) $_GET["name"]);
+                        $pdo->query("SELECT id FROM users WHERE name = \'" . $name . "\'");
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'pregReplaceWithASpaceKeepsUnquotedSql' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $id = preg_replace("/[^a-z0-9]/", " ", (string) $_GET["id"]);
+                        $pdo->query("SELECT name FROM users WHERE id = " . $id);
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'pregReplaceWithAMatchReferenceKeepsHtml' => [
+                'code' => '<?php
+                    echo (string) preg_replace("/[^a-z]/", "\\$0", (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unescapingFunctionAddsTheKindBackToATaintedValue' => [
+                'code' => '<?php
+                    /** @psalm-taint-unescape html */
+                    function decode(string $str): string {
+                        return str_replace("&lt;", "<", $str);
+                    }
+
+                    echo decode(htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unescapingFunctionAddsASecretBackToAnEscapedSecret' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-unescape user_secret
+                     * @psalm-taint-unescape system_secret
+                     */
+                    function decrypt(string $payload): string {
+                        return base64_decode($payload);
+                    }
+
+                    /**
+                     * @psalm-taint-escape user_secret
+                     * @psalm-taint-escape system_secret
+                     */
+                    function encrypt(string $value): string {
+                        return base64_encode($value);
+                    }
+
+                    /** @psalm-taint-source user_secret */
+                    function password(): string {
+                        return "";
+                    }
+
+                    echo decrypt(encrypt(password()));',
+                'error_message' => 'TaintedUserSecret',
+            ],
+            'unescapingMethodAddsTheKindBackToATaintedValue' => [
+                'code' => '<?php
+                    class Decoder {
+                        /** @psalm-taint-unescape html */
+                        public function decode(string $str): string {
+                            return str_replace("&lt;", "<", $str);
+                        }
+                    }
+
+                    function show(Decoder $decoder): void {
+                        echo $decoder->decode(htmlspecialchars((string) $_GET["x"]));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedValueSetByAnInheritedMethodOfAClassDeclaredInAnIfOfANamespace' => [
                 'code' => '<?php
                     namespace Foo;
@@ -12700,7 +13377,7 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $document = new DOMDocument();
                     $document->loadXML((string) $_GET["x"]);
-                    echo $document->documentElement?->textContent ?? "";',
+                    echo $document->documentElement?->textContent;',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedDomAttribute' => [
@@ -13198,6 +13875,12 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo hash("sha256", (string) $_GET["x"], true);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintedRawHmacBeforePhp8' => [
+                'code' => '<?php
+                    echo (string) hash_hmac("sha256", (string) $_GET["x"], "key", true);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '7.4',
             ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
@@ -14845,6 +15528,21 @@ final class TaintTest extends TestCase
 
                     $f = (new Loader((string) $_GET["x"]))->find(...);
                     echo $f();',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughTheThisOfAFirstClassCallablePassedToArrayFilter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Checker {
+                        public function __construct(private string $label) {}
+                        public function accepts(string $value): bool {
+                            echo $this->label;
+                            return $value !== "";
+                        }
+                    }
+
+                    array_filter(["item"], (new Checker((string) $_GET["label"]))->accepts(...));',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
@@ -21988,6 +22686,26 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'elementOfANamedPropertyGotThroughAnEquivalentDecimalStringKey' => [
+                'code' => '<?php
+                    final class Request {
+                        /** @var array<array-key, string> */
+                        private array $vars = [];
+
+                        /** @psalm-flow ($value) -> $this->vars[$key] */
+                        public function set(int|string $key, string $value): void {}
+
+                        /** @psalm-flow $this->vars[$key] -> return */
+                        public function get(int|string $key): string {
+                            return "";
+                        }
+                    }
+
+                    $request = new Request();
+                    $request->set(7, (string) $_GET["x"]);
+                    echo $request->get("7");',
+                'error_message' => 'TaintedHtml',
+            ],
             'propertySetByOneOfSeveralNamesOnAnObjectTrackedPerInstance' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -22252,6 +22970,130 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'creatingAFirstClassCallableDoesNotProveCliOnlyInvocation' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function makeCallback(): Closure {
+                            return self::show(...);
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAnEscapingArrowFunction' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function makeCallback(): Closure {
+                            return static fn () => self::show();
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledAfterMakingAFirstClassCallableOfIt' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function makeCallback(): Closure {
+                            $callback = self::show(...);
+                            self::show();
+                            return $callback;
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'projectFunctionReachingAPrivateCliHelperThroughABoundClosure' => [
+                'code' => '<?php
+                    namespace Example;
+
+                    /**
+                     * @psalm-suppress InaccessibleMethod
+                     */
+                    function strlen(string $name): int {
+                        $show = \Closure::bind(static function (): void { Command::show(); }, null, Command::class);
+                        if ($show !== null) {
+                            $show();
+                        }
+                        return \strlen($name);
+                    }
+
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::show(); }
+
+                        public function length(string $name): int { return strlen($name); }
+
+                        private static function show(): void { echo (string) $_GET["file"]; }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughACallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public function run(): void { $this->compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort([$this, "compare"]);
+                        }
+
+                        private function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughACallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort("Command::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughAConcatenatedCallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $method = "::compare";
+                            $items->uasort(self::class . $method);
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'cliOnlyCodeDyingWithASecretLeaksIt' => [
                 'code' => '<?php
                     /** @psalm-taint-source system_secret */
@@ -22444,6 +23286,138 @@ final class TaintTest extends TestCase
                         echo systemSecret();
                     }',
                 'error_message' => 'TaintedSystemSecret',
+            ],
+            'privateHelperSharedWithAWebMethodPrintsToAResponse' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        public function web(): void {
+                            $this->show();
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateHelperReachableThroughADynamicWebCallPrintsToAResponse' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        public function web(string $name): void {
+                            $this->$name();
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughACallableStringOfTheStaticClass' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort(static::class . "::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperNamedByACallableStringWithARuntimeClassName' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        public function handler(string $class): string {
+                            return $class . "::" . "compare";
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperReturnedAsACallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public function run(): callable {
+                            $this->show();
+                            return [$this, "show"];
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperReturnedAsACallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): string {
+                            self::show();
+                            return "Command::show";
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperStillPrintsSecrets' => [
+                'code' => '<?php
+                    /** @psalm-taint-source system_secret */
+                    function systemSecret(): string { return ""; }
+
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        private function show(): void {
+                            echo systemSecret();
+                        }
+                    }',
+                'error_message' => 'TaintedSystemSecret',
+            ],
+            'privateCliHelperStillReportsTaintedHeaders' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->sendHeader();
+                        }
+
+                        private function sendHeader(): void {
+                            header((string) $_GET["header"] . ": /");
+                        }
+                    }',
+                'error_message' => 'TaintedHeader',
             ],
             'cliOnlyCodeKeepsTheTaintsOfItsValuesForTheOtherSinks' => [
                 'code' => '<?php
@@ -23019,6 +23993,79 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'keyedStoreKeyStartsOfAListAParameterIsConditionallySetToAreUnknown' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $keys
+                     * @return list<string>
+                     */
+                    function keys(array $keys): array {
+                        if (rand(0, 1)) {
+                            $keys = [];
+                        }
+                        $keys[] = "lock_";
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["other"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartsOfAListAFunctionReturnsFromAParameterAreUnknown' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    /**
+                     * @param list<string> $keys
+                     * @return list<string>
+                     */
+                    function keys(array $keys): array {
+                        $keys[] = "lock_";
+                        return $keys;
+                    }
+
+                    echo store_get_many(keys(["other"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartsOfAListAMethodReturnsFromAParameterAreUnknown' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$keys[*]] -> return */
+                    function store_get_many(array $keys): string {}
+
+                    store_set("other", (string) $_GET["x"]);
+
+                    final class Keys {
+                        /**
+                         * @param list<string> $keys
+                         * @return list<string>
+                         */
+                        private function keys(array $keys): array {
+                            $keys[] = "lock_";
+                            return $keys;
+                        }
+
+                        public function read(): void {
+                            echo store_get_many($this->keys(["other"]));
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'keyedStoreKeyStartsOfAListAnOverridableMethodReturnsAreUnknown' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -23268,6 +24315,62 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'keyedStoreOfPhpredisHashFields' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hSet("h", "safe", "a", "name", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->hGet("h", "name");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisHashFieldsSetFromAnArray' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hMset("h", ["name" => (string) $_GET["x"]]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->hGet("h", "name");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisHashSetNx' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hSetNx("h", "name", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->hGet("h", "name");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisListPops' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->lPush("jobs", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->rpoplpush("jobs", "done");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisBlockingPop' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->lPush("jobs", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        $popped = $redis->blPop("jobs", 1);
+                        echo (string) ($popped[1] ?? "");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'keyedStoreOfACallableResult' => [
                 'code' => '<?php
                     interface Cache {
@@ -23463,6 +24566,47 @@ final class TaintTest extends TestCase
                         /** @var Generator $target */
                         $target = rand() ? $sent : $own;
                         $target->send(rand() ? receiver() : (string) $_GET["value"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatIsSentToAGeneratorAnEarlierSendSentToAnother' => [
+                'code' => '<?php // --taint-analysis
+                    function receiver(): Generator {
+                        $received = yield 1;
+                        echo $received;
+                    }
+
+                    function relay(): Generator {
+                        /** @var Generator $sent */
+                        $sent = yield 1;
+                        $own = relay();
+                        $target = rand() ? $sent : $own;
+                        // the search from this send goes through `$sent` before it links `receiver()` to it
+                        $target->send(rand() ? receiver() : "");
+                        // the search from this one finds `receiver()` through that link
+                        $sent->send((string) $_GET["value"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatIsSentToAGeneratorAnEarlierSendSentToASpecializedOne' => [
+                'code' => '<?php // --taint-analysis
+                    function receiver(): Generator {
+                        $received = yield 1;
+                        echo $received;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function relay(string $value): Generator {
+                        /** @var Generator $sent */
+                        $sent = yield 1;
+                        $own = relay("");
+                        $target = rand() ? $sent : $own;
+                        // the search from this send goes through what the generator of `relay()` here is sent
+                        $target->send($value);
+                        // this one is linked to it after that
+                        $own->send(receiver());
+                        // the search from this one finds `receiver()` through that link
+                        $sent->send((string) $_GET["value"]);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -27482,6 +28626,19 @@ final class TaintTest extends TestCase
                     echo $s;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputCarriedByAnInnerLoopThroughTwoIterations' => [
+                'code' => '<?php
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            if (isset($b)) {
+                                echo $b;
+                            }
+                            $b = $a ?? "";
+                            $a = (string) $_GET["a"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputThroughRecursivePropertyCycle' => [
                 'code' => '<?php
                     final class Node {
@@ -30355,6 +31512,210 @@ final class TaintTest extends TestCase
                     (new A())->dispatch((string) $_GET["method"]);',
                 'error_message' => 'TaintedCallable',
             ],
+            'taintNameOfAMethodCallReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    (new Record())->{input()}();',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAMethodCallReachingTheBodyOfMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    (new Record())->{input()}();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNameOfAMethodCallReachingMagicCallOfASubclass' => [
+                'code' => '<?php
+                    abstract class Record {}
+
+                    final class Model extends Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    function run(Record $record): void {
+                        $record->{input()}();
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAStaticCallReachingMagicCallStatic' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    Record::{input()}();',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAStaticCallFromAnObjectReachingMagicCall' => [
+                'code' => '<?php
+                    class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+
+                        public function run(string $name): void {
+                            self::$name();
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    (new Record())->run(input());',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAnIssetReachingMagicIsset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __isset(string $name): bool {
+                            return true;
+                        }
+                    }
+
+                    function run(Record $record): bool {
+                        return isset($record->{(string) $_GET["name"]});
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfANullCoalescingReachingMagicIsset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __isset(string $name): bool {
+                            return true;
+                        }
+                    }
+
+                    function run(Record $record): mixed {
+                        return $record->{(string) $_GET["name"]} ?? null;
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAnUnsetReachingMagicUnset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __unset(string $name): void {}
+                    }
+
+                    function run(Record $record): void {
+                        unset($record->{(string) $_GET["name"]});
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAnEmptyReachingMagicIsset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __isset(string $name): bool {
+                            return true;
+                        }
+                    }
+
+                    function run(Record $record): bool {
+                        return empty($record->{(string) $_GET["name"]});
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintArgumentOfAMethodCallNamedByAValueReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            echo (string) $arguments[0];
+                            return null;
+                        }
+                    }
+
+                    function run(Record $record, string $name): void {
+                        $record->$name((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArgumentOfAStaticCallNamedByAValueReachingMagicCallStatic' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            echo (string) $arguments[0];
+                            return null;
+                        }
+                    }
+
+                    function run(string $name): void {
+                        Record::$name((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnOfMagicCallThroughAMethodNamedByAValue' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $_GET["y"];
+                        }
+                    }
+
+                    function run(Record $record, string $name): void {
+                        echo $record->$name();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintCallingAnOffsetOverwrittenThroughAnUnknownKey' => [
                 'code' => '<?php
                     /** @param array<string, string> $a */
@@ -31439,6 +32800,51 @@ final class TaintTest extends TestCase
                     some_stub($r);',
                 'error_message' => 'TaintedCallable',
             ],
+            'taintFlowProxyOfANamedArgumentGivenOutOfOrder' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix, string $command): void {}
+
+                    runCommand(command: (string) $_GET["c"], prefix: "");',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintFlowProxyOfAParameterAfterAnOmittedOptionalOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix = "", string $command = ""): void {}
+
+                    runCommand(command: (string) $_GET["c"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintFlowProxyOfANamedArgumentAfterAnUnpackedOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-flow proxy exec($command)
+                     */
+                    function runCommand(string $prefix, string $command): void {}
+
+                    runCommand(...["safe"], command: (string) $_GET["c"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'taintFlowProxyOfTwoParametersGivenByName' => [
+                'code' => '<?php
+                    function sink(string $a, string $b): void {
+                        exec($b);
+                    }
+
+                    /**
+                     * @psalm-flow proxy sink($a, $b)
+                     */
+                    function two(string $a = "", string $b = ""): void {}
+
+                    two(b: (string) $_GET["c"], a: "");',
+                'error_message' => 'TaintedShell',
+            ],
             'taintFlowProxyAndReturn' => [
                 'code' => '<?php
                     function dummy_taintable(string $in): string {
@@ -31454,6 +32860,48 @@ final class TaintTest extends TestCase
 
                     echo some_stub($r);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowProxyBindsNamedArgumentsByParameter' => [
+                'code' => '<?php
+                    function first(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy first($input) -> return */
+                    function proxy(string $input, string $other): string {
+                        return "";
+                    }
+
+                    echo proxy(other: "", input: (string) $_GET["input"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowProxyForwardsTheArgumentAfterAnOmittedDefault' => [
+                'code' => '<?php
+                    const FALLBACK = "";
+
+                    function second(string $default, string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy second($default, $input) -> return */
+                    function proxy(string $default = FALLBACK, string $input = ""): string {
+                        return "";
+                    }
+
+                    echo proxy(input: (string) $_GET["input"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowInputOnlyProxyGivesTheTargetTheTrailingDefaultsItRequires' => [
+                'code' => '<?php
+                    function run(string $command, string $flags): void {
+                        exec($command);
+                    }
+
+                    /** @psalm-flow proxy run($command, $flags) */
+                    function proxy(string $command, string $flags = ""): void {}
+
+                    proxy((string) $_GET["command"]);',
+                'error_message' => 'TaintedShell',
             ],
             'taintFlowMethodProxyAndReturn' => [
                 'code' => '<?php
@@ -31471,6 +32919,37 @@ final class TaintTest extends TestCase
                     $r = $_GET["untrusted"];
 
                     echo some_stub($r);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowProxyKeepsReturnFlowWithoutArguments' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function provided(): string {
+                        return "";
+                    }
+
+                    /** @psalm-flow proxy provided() -> return */
+                    function proxy(): string {
+                        return "";
+                    }
+
+                    echo proxy();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowStaticMethodProxyAndReturn' => [
+                'code' => '<?php
+                    final class Formatter {
+                        public static function format(string $text): string {
+                            return $text;
+                        }
+                    }
+
+                    /** @psalm-flow proxy Formatter::format($value) -> return */
+                    function proxy(string $value): string {
+                        return "";
+                    }
+
+                    echo proxy((string) $_GET["input"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintPopen' => [
@@ -33380,6 +34859,21 @@ final class TaintTest extends TestCase
                     final class B extends A {}
 
                     echo B::src();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'databaseWriteBuiltFromLiteralsInABranchIsReadFromItsColumn' => [
+                'code' => '<?php
+                    function write(PDO $pdo, bool $onlyOne): void {
+                        $sql = "UPDATE t SET a = :a";
+                        if ($onlyOne) {
+                            $sql .= " WHERE c = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT a FROM t")->fetchColumn();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
         ];

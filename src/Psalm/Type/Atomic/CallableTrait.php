@@ -13,10 +13,12 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
 use function implode;
+use function strtolower;
 
 /**
  * @psalm-immutable
@@ -39,6 +41,27 @@ trait CallableTrait
      */
     public Union $purity;
 
+    /**
+     * The templates the callable declares, as `T` in `Closure<T>(T): T`, which each call infers anew: see
+     * {@see \Psalm\Internal\Type\CallableTemplates} for how the signature refers to them
+     *
+     * @var non-empty-list<CallableTemplateParam>|null
+     */
+    public ?array $templates = null;
+
+    /**
+     * @param non-empty-list<CallableTemplateParam>|null $templates
+     * @return static
+     */
+    public function setTemplates(?array $templates): self
+    {
+        if ($this->templates === $templates) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->templates = $templates;
+        return $cloned;
+    }
 
     /**
      * @param list<FunctionLikeParameter>|null $params
@@ -124,58 +147,60 @@ trait CallableTrait
     }
 
     /**
-     * By-reference parameters print as `int &$_` (`int &...$_` for a variadic one) so that the id parses back
+     * A by-reference parameter prints as `int &$_` (`int &...$_` for a variadic one) so that it parses back.
+     * A variadic parameter is optional already and `int...=` doesn't parse, so it gets no `=`.
+     *
+     * @psalm-capabilities read-props
      */
-    private static function getParamId(FunctionLikeParameter $param): string
+    private static function formatParam(FunctionLikeParameter $param, string $type_string): string
     {
-        if (!$param->by_ref) {
-            return $param->getId();
+        if ($param->is_variadic) {
+            return $type_string . ($param->by_ref ? ' &...$_' : '...');
         }
 
-        return ($param->type ? $param->type->getId() : 'mixed')
-            . ($param->is_variadic ? ' &...$_' : ' &$_' . ($param->is_optional ? '=' : ''));
+        return $type_string . ($param->by_ref ? ' &$_' : '') . ($param->is_optional ? '=' : '');
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function formatReturnType(string $type_string): string
+    {
+        if ($this->return_type === null) {
+            return '';
+        }
+
+        $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
+            || $this->return_type->hasDisjointShapes();
+
+        return ':' . ($return_type_multiple ? '(' . $type_string . ')' : $type_string);
     }
 
     public function getParamString(): string
     {
-        $param_string = '';
-        if ($this->params !== null) {
-            $param_string .= '(';
-            foreach ($this->params as $i => $param) {
-                if ($i) {
-                    $param_string .= ', ';
-                }
-
-                $param_string .= self::getParamId($param);
-            }
-
-            $param_string .= ')';
+        if ($this->params === null) {
+            return '';
         }
 
-        return $param_string;
+        $params_array = [];
+
+        foreach ($this->params as $param) {
+            $params_array[] = self::formatParam($param, $param->type ? $param->type->getId() : 'mixed');
+        }
+
+        return '(' . implode(', ', $params_array) . ')';
     }
 
     public function getReturnTypeString(): string
     {
-        $return_type_string = '';
-
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
-                || $this->return_type->hasDisjointShapes();
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '')
-                . $this->return_type->getId() . ($return_type_multiple ? ')' : '');
-        }
-
-        return $return_type_string;
+        return $this->formatReturnType($this->return_type ? $this->return_type->getId() : '');
     }
 
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $param_string = $this->getParamString();
-        $return_type_string = $this->getReturnTypeString();
-
-        return $this->getPurityString() . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getTemplatesId() . $this->getParamString()
+            . $this->getReturnTypeString();
     }
 
     /**
@@ -192,45 +217,81 @@ trait CallableTrait
             return $this->value;
         }
 
-        $prefix = $this->getPurityString(
-            $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-        );
+        return $this->toNamespacedSignature($namespace, $aliased_classes, $this_class, true);
+    }
+
+    /**
+     * The templates, parameters and return type, after the keyword and its purity if $with_keyword
+     *
+     * @internal
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    public function toNamespacedSignature(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $with_keyword = false,
+    ): string {
+        $header = '';
+
+        if ($this->templates !== null) {
+            $declarations = [];
+
+            // a class of the name of a template is written in full
+            foreach ($this->templates as $template) {
+                $name = strtolower($template->name);
+
+                foreach ($aliased_classes as $fq_class_name => $alias) {
+                    if (strtolower($alias) === $name) {
+                        unset($aliased_classes[$fq_class_name]);
+                    }
+                }
+
+                $aliased_classes[$name] = '\\' . $template->name;
+            }
+
+            foreach ($this->templates as $template) {
+                $declarations[] = $template->name
+                    . ($template->as->isMixed()
+                        ? ''
+                        : ' of ' . $template->as->toNamespacedString($namespace, $aliased_classes, $this_class, false))
+                    . ($template->default
+                        ? ' = '
+                            . $template->default->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                        : '');
+            }
+
+            $header = '<' . implode(', ', $declarations) . '>';
+        }
+
+        $prefix = $with_keyword
+            ? $this->getPurityString(
+                $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+            ) . $header
+            : $header;
 
         $param_string = '';
-        $return_type_string = '';
 
         if ($this->params !== null) {
             $params_array = [];
 
             foreach ($this->params as $param) {
-                if (!$param->type) {
-                    $type_string = 'mixed';
-                } else {
-                    $type_string = $param->type->toNamespacedString($namespace, $aliased_classes, $this_class, false);
-                }
-
-                $params_array[] = ($param->by_ref && $param->is_variadic ? '' : ($param->is_variadic ? '...' : ''))
-                    . $type_string
-                    . ($param->by_ref ? ($param->is_variadic ? ' &...$_' : ' &$_') : '')
-                    . ($param->is_optional ? '=' : '');
+                $params_array[] = self::formatParam(
+                    $param,
+                    $param->type
+                        ? $param->type->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                        : 'mixed',
+                );
             }
 
             $param_string = '(' . implode(', ', $params_array) . ')';
         }
 
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
-                || $this->return_type->hasDisjointShapes();
-
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '') . $this->return_type->toNamespacedString(
-                $namespace,
-                $aliased_classes,
-                $this_class,
-                false,
-            ) . ($return_type_multiple ? ')' : '');
-        }
-
-        return $prefix . $param_string . $return_type_string;
+        return $prefix . $param_string . $this->formatReturnType(
+            $this->return_type
+                ? $this->return_type->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                : '',
+        );
     }
 
     /**
@@ -250,33 +311,31 @@ trait CallableTrait
         return $this->value;
     }
 
+    /**
+     * The templates the callable declares, as written after its purity: `<T of int = 5, U>`
+     */
+    public function getTemplatesId(bool $exact = true): string
+    {
+        if ($this->templates === null) {
+            return '';
+        }
+
+        $declarations = [];
+
+        foreach ($this->templates as $template) {
+            $declarations[] = $template->name
+                . ($template->as->isMixed() ? '' : ' of ' . $template->as->getId($exact))
+                . ($template->default ? ' = ' . $template->default->getId($exact) : '');
+        }
+
+        return '<' . implode(', ', $declarations) . '>';
+    }
+
     #[Override]
     public function getId(bool $exact = true): string
     {
-        $param_string = '';
-        $return_type_string = '';
-
-        if ($this->params !== null) {
-            $param_string .= '(';
-            foreach ($this->params as $i => $param) {
-                if ($i) {
-                    $param_string .= ', ';
-                }
-
-                $param_string .= self::getParamId($param);
-            }
-
-            $param_string .= ')';
-        }
-
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
-                || $this->return_type->hasDisjointShapes();
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '')
-                . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
-        }
-
-        return $this->getPurityString() . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getTemplatesId($exact) . $this->getParamString()
+            . $this->formatReturnType($this->return_type ? $this->return_type->getId($exact) : '');
     }
 
     /**
@@ -428,6 +487,6 @@ trait CallableTrait
      */
     protected function getCallableChildNodeKeys(): array
     {
-        return ['params', 'return_type', 'purity'];
+        return ['params', 'return_type', 'purity', 'templates'];
     }
 }

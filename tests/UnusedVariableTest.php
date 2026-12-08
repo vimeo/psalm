@@ -11,7 +11,11 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
+use function implode;
+use function range;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -44,6 +48,36 @@ final class UnusedVariableTest extends TestCase
         );
     }
 
+    public function testMixedAssignmentWithAnOriginPastTheWalkHasNoOriginHint(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function takesArrays(array $near, array $far) : void {
+                    $v0 = $far;
+                    ' . implode("\n                    ", array_map(
+                static fn(int $i): string => '$v' . $i . ' = $v' . ($i - 1) . ';',
+                range(1, 250),
+            )) . '
+                    $d = rand(0, 1) ? $near : $v250;
+                    foreach ($d as $a) {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $mixed_assignments = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment' && $issue->line_from === 255,
+        ));
+
+        self::assertCount(1, $mixed_assignments);
+        self::assertNull($mixed_assignments[0]->other_references);
+    }
+
     #[Override]
     public function setUp(): void
     {
@@ -58,6 +92,15 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'operandsOfAXorOfNonBoolsAreUsed' => [
+                'code' => '<?php
+                    function exactlyOne(?string $email, ?string $phone): bool {
+                        $one = ($email xor $phone);
+                        return $one;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -817,6 +860,17 @@ final class UnusedVariableTest extends TestCase
                     'InvalidStringClass',
                 ],
             ],
+            'assignmentChainLongerThan200NodesIsUsed' => [
+                'code' => '<?php
+                    function f(): int {
+                        $v0 = rand(0, 1);
+                        ' . implode("\n                        ", array_map(
+                    static fn(int $i): string => '$v' . $i . ' = $v' . ($i - 1) . ' + 1;',
+                    range(1, 250),
+                )) . '
+                        return $v250;
+                    }',
+            ],
             'varDefinedInIfWithReference' => [
                 'code' => '<?php
                     $a = 5;
@@ -872,6 +926,14 @@ final class UnusedVariableTest extends TestCase
                         if (rand(0, 1)) {
                             echo $a;
                         }
+                    }',
+            ],
+            'paramUsedInAnArrayUnionOfItsItem' => [
+                'code' => '<?php
+                    /** @param array{db: array{host: string}} $config */
+                    function port(array $config): int {
+                        $db = $config["db"] + ["port" => 3306];
+                        return $db["port"];
                     }',
             ],
             'dummyByRefVar' => [
@@ -1414,6 +1476,17 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;
                     echo $b;',
+            ],
+            'variableKeyOfADestructuringIsUsed' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $arr */
+                    function f(array $arr): int {
+                        $ak = "a";
+                        $bk = "b";
+                        [$ak => $a, $bk => $b] = $arr;
+
+                        return $a + $b;
+                    }',
             ],
             'arrayVarAssignmentInFunctionAndReturned' => [
                 'code' => '<?php
@@ -2479,6 +2552,35 @@ final class UnusedVariableTest extends TestCase
                         }
 
                         if ($new_b) {}
+                    }',
+            ],
+            'issetOfAPropertyAndAnOffsetByItKeepsThePropertyTypeOutsideIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $p = null;
+                        public static ?string $s = null;
+                    }
+
+                    /** @param array<string, int> $map */
+                    function f(A $a, array $map): void {
+                        if (isset($a->p, $map[$a->p])) {
+                            echo $map[$a->p];
+                        } elseif ($a->p === null) {
+                            echo "unset";
+                        }
+                    }
+
+                    /** @param array<string, int> $map */
+                    function g(array $map): void {
+                        if (isset(A::$s, $map[A::$s])) {
+                            echo $map[A::$s];
+                        }
+                    }
+
+                    /** @param array<string, int> $map */
+                    function h(A $a, array $map): bool {
+                        $found = isset($a->p, $map[$a->p]);
+                        return $found || $a->p === null;
                     }',
             ],
             'arrayAssignOpAdditionInsideLoop' => [
@@ -4734,6 +4836,16 @@ final class UnusedVariableTest extends TestCase
                         foreach ($arr as $a) {}
                     }',
                 'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:42 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
+            ],
+            'warnAboutOriginalBadArrayReachedThroughTwoVariables' => [
+                'code' => '<?php
+                    function takesArray(array $arr) : void {
+                        $b = $arr;
+                        $c = $arr;
+                        $d = rand(0, 1) ? $b : $c;
+                        foreach ($d as $a) {}
+                    }',
+                'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
             ],
             'warnAboutOriginalBadFunctionCall' => [
                 'code' => '<?php

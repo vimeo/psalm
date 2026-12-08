@@ -172,7 +172,7 @@ final class UnionReceiverAssertions
         $asserted_types = [];
 
         foreach ($this->receiver_asserted_var_ids as $var_id => $_) {
-            $asserted_types[$var_id] = $this->receiver_context?->vars_in_scope[$var_id] ?? null;
+            $asserted_types[$var_id] = $this->receiver_context->vars_in_scope[$var_id] ?? null;
         }
 
         $this->asserted_types[] = $asserted_types;

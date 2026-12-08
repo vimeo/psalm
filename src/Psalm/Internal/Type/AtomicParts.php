@@ -70,7 +70,15 @@ final class AtomicParts
             if ($other instanceof TNamedObject) {
                 // a Closure of the signature of the callable
                 return $other->value === 'Closure'
-                    ? [new TClosure($type->params, $type->return_type, $type->purity, [], [], $from_docblock)]
+                    ? [new TClosure(
+                        $type->params,
+                        $type->return_type,
+                        $type->purity,
+                        [],
+                        [],
+                        $from_docblock,
+                        templates: $type->templates,
+                    )]
                     : null;
             }
 
@@ -221,7 +229,7 @@ final class AtomicParts
      *
      * @return non-empty-list<Atomic>
      */
-    private static function splitIterable(TIterable $type, Codebase $codebase): array
+    public static function splitIterable(TIterable $type, Codebase $codebase): array
     {
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);
