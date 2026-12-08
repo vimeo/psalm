@@ -301,7 +301,12 @@ final class ElseIfAnalyzer
                                 $var_id,
                             )
                         ) {
-                            $elseif_context->removePossibleReference($var_id);
+                            Reconciler::updateDependentVarOfBranch(
+                                $statements_analyzer->getCodebase(),
+                                $elseif_context,
+                                $var_id,
+                                $changed_var_id,
+                            );
                         }
                     }
                 }

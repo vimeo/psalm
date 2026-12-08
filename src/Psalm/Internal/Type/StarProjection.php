@@ -20,7 +20,8 @@ use function reset;
  * The `*` type argument of a generic object (`Pair<int, *>`), see TypeArgumentProjection::Star.
  *
  * The type a `*` slot holds is the bound of its template with the other type arguments applied. The parser has no
- * class storage to compute it with and holds `mixed`, which resolve() replaces.
+ * class storage to compute it with and holds `mixed`, which resolve() replaces. A bound mixin's `*` may hold a
+ * refinement of that bound, what its slot reads from the receiver (MixinLookup::holdReadTypes()).
  *
  * @internal
  */
@@ -192,14 +193,37 @@ final class StarProjection
         $template_types = $storage->template_types ?? [];
         $template_names = array_keys($template_types);
         $bindings = [];
+        $star_templates = [];
+        $input_bounds = [];
 
         foreach ($type_params as $offset => $type_param) {
-            if (isset($template_names[$offset])
-                && $type->getProjection($offset) !== TypeArgumentProjection::Contravariant
-            ) {
-                $bindings[$template_names[$offset]][$storage->name] = $type_param;
+            if (!isset($template_names[$offset])) {
+                continue;
+            }
+
+            $template_name = $template_names[$offset];
+            $projection = $type->getProjection($offset);
+
+            // where it is read, a `contravariant X` or `*` sibling holds an unknown type within the bound of its
+            // template; where it is written (a parameter of a callable of the bound), it is what every such type
+            // accepts: `X` for a `contravariant X`, `never` for the others
+            $bindings[$template_name][$storage->name] = $projection === TypeArgumentProjection::Contravariant
+                || $projection === TypeArgumentProjection::Star
+                ? reset($template_types[$template_name])
+                : $type_param;
+
+            if ($projection?->isUnknown()) {
+                $star_templates[$template_name][$storage->name]
+                    = $projection === TypeArgumentProjection::Covariant ? $projection : true;
+
+                if ($projection === TypeArgumentProjection::Contravariant) {
+                    $input_bounds[$template_name][$storage->name] = $type_param;
+                }
             }
         }
+
+        $template_result = new TemplateResult([], $bindings);
+        $template_result->markStarBindings($star_templates, $input_bounds);
 
         $read_type_params = [];
 
@@ -208,7 +232,7 @@ final class StarProjection
                 && $type->getProjection($offset) === TypeArgumentProjection::Contravariant
                 ? TemplateInferredTypeReplacer::replace(
                     reset($template_types[$template_names[$offset]]),
-                    new TemplateResult([], $bindings),
+                    $template_result,
                     $codebase,
                 )
                 : $type_param;

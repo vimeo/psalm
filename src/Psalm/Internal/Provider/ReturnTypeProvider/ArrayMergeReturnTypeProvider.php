@@ -271,8 +271,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 }
                                 $generic_properties[$key] = $type;
                             } else {
-                                $was_possibly_undefined = $generic_properties[$key]->possibly_undefined
-                                    || $unpacking_possibly_empty;
+                                $was_possibly_undefined = $generic_properties[$key]->possibly_undefined;
 
                                 $generic_properties[$key] = Type::combineUnionTypes(
                                     $generic_properties[$key],
@@ -288,6 +287,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
                         if (!$unpacked_type_part->is_list) {
                             $all_nonempty_lists = false;
+
+                            // array_replace() keeps the keys, so a shape that is not a list stays unlisted
+                            if ($is_replace) {
+                                $all_int_offsets = false;
+                            }
                         }
 
                         if ($added_inner_values) {
@@ -340,7 +344,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                         $arg_has_unknown_length = $arg_has_unknown_length
                             || self::canHoldAnInt($unpacked_type_part->type_params[0]);
 
-                        if (!$unpacked_type_part->type_params[0]->isInt()) {
+                        // array_replace() keeps the keys, so only array_merge() renumbers int keys into a list
+                        if ($is_replace || !$unpacked_type_part->type_params[0]->isInt()) {
                             $all_int_offsets = false;
                         }
 

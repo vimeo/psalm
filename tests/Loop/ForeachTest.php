@@ -435,6 +435,49 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $metas */
+                    function f(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            return;
+                        }
+                    }
+
+                    function g(): void {
+                        $x = 0;
+                        while (rand(0, 1)) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param list<string> $metas */
+                    function h(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                            } else {
+                                $x = "s";
+                                return;
+                            }
+                        }
+                    }',
+            ],
             'breakTwoDoesNotRedefineAfterTheInnerLoop' => [
                 'code' => '<?php
                     /** @return list<int> */
@@ -2838,6 +2881,77 @@ final class ForeachTest extends TestCase
                         echo $item->prop;
                     }',
             ],
+            'traversableExtendedWithATemplateInsideAnotherTypeGetsTheTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends Traversable<int, T|null>
+                     */
+                    interface Stream extends Traversable {}
+
+                    /**
+                     * @template T
+                     * @extends Traversable<int, list<T>>
+                     */
+                    interface Batches extends Traversable {}
+
+                    /**
+                     * @template U
+                     * @extends Stream<list<U>>
+                     */
+                    interface Chained extends Stream {}
+
+                    /**
+                     * @template T
+                     * @extends ArrayAccess<int, T|null>
+                     */
+                    interface Row extends ArrayAccess {}
+
+                    /** @param Stream<int> $x */
+                    function sum(Stream $x): int {
+                        $total = 0;
+                        foreach ($x as $v) {
+                            if ($v !== null) {
+                                $total += $v;
+                            }
+                        }
+                        return $total;
+                    }
+
+                    /** @return Stream<string> */
+                    function strings(): Stream {
+                        throw new Exception();
+                    }
+
+                    /** @return Batches<string> */
+                    function batches(): Batches {
+                        throw new Exception();
+                    }
+
+                    /** @return Chained<string> */
+                    function chained(): Chained {
+                        throw new Exception();
+                    }
+
+                    /** @return Row<string> */
+                    function row(): Row {
+                        throw new Exception();
+                    }
+
+                    $string = null;
+                    foreach (strings() as $string) {}
+                    $batch = [];
+                    foreach (batches() as $batch) {}
+                    $chained = null;
+                    foreach (chained() as $chained) {}
+                    [$cell] = row();',
+                'assertions' => [
+                    '$string===' => 'null|string',
+                    '$batch===' => 'list<string>',
+                    '$chained===' => 'list<string>|null',
+                    '$cell===' => 'null|string',
+                ],
+            ],
             'foreachIntersectionTraversable' => [
                 'code' => '<?php
                     /** @var Countable&Traversable<int> */
@@ -5074,6 +5188,7 @@ final class ForeachTest extends TestCase
                         $moo = $foo;
                     }',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => ['ContinueTargetingSwitch'],
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php

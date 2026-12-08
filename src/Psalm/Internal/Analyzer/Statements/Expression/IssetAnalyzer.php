@@ -180,8 +180,9 @@ final class IssetAnalyzer
         array &$types_before_narrowing,
     ): void {
         foreach ($types_before_narrowing as $var_id => $_) {
-            if (!isset($narrowed_types[$var_id])
-                || ($context->vars_in_scope[$var_id] ?? null) !== $narrowed_types[$var_id]
+            // reading a property again stores it with the data-flow nodes of the read, which is not an assignment
+            if (!isset($narrowed_types[$var_id], $context->vars_in_scope[$var_id])
+                || !$context->vars_in_scope[$var_id]->equals($narrowed_types[$var_id], false, false)
             ) {
                 unset($types_before_narrowing[$var_id], $narrowed_types[$var_id]);
             }
@@ -193,6 +194,8 @@ final class IssetAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
     ): void {
+        NullsafeAnalyzer::markIssetChain($stmt);
+
         $context->inside_isset = true;
         $context->isset_root_id = spl_object_id($stmt);
 

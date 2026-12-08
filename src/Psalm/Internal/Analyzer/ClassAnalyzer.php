@@ -31,6 +31,7 @@ use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -124,9 +125,11 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function preg_replace;
 use function reset;
 use function str_replace;
+use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -160,7 +163,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         foreach ([...$storage->parent_classes, ...$storage->class_implements] as $ancestor) {
-            $inherited = $codebase->classlikes->getStorageFor($ancestor)?->properties[$property_name] ?? null;
+            $inherited = $codebase->classlikes->getStorageFor($ancestor)->properties[$property_name] ?? null;
 
             if ($inherited !== null && $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
                 return true;
@@ -232,6 +235,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $class_context = null,
         ?Context $global_context = null,
     ): void {
+        $class_context ??= $this->createClassLikeContext($global_context);
+
         // an anonymous class using a trait whose method creates it again is analysed while it already is
         if (!$this->class instanceof PhpParser\Node\Stmt\Class_ || $this->class->name !== null) {
             $this->analyzeClass($class_context, $global_context);
@@ -286,7 +291,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     private function analyzeClass(
-        ?Context $class_context,
+        Context $class_context,
         ?Context $global_context,
     ): void {
         $class = $this->class;
@@ -295,7 +300,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             throw new LogicException('Something went badly wrong');
         }
 
-        $fq_class_name = $class_context && $class_context->self ? $class_context->self : $this->fq_class_name;
+        $fq_class_name = $class_context->self ?? $this->fq_class_name;
 
         $storage = $this->storage;
 
@@ -332,11 +337,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $bounds = $storage->namespace_name_location->getSelectionBounds();
 
                         $file_manipulations = [
-                            new FileManipulation(
-                                $bounds[0],
-                                $bounds[1],
-                                $destination_ns,
-                            ),
+                            $this->getNamespaceMoveManipulation($bounds, $destination_ns),
                         ];
 
                         FileManipulationBuffer::add(
@@ -379,11 +380,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         self::reportDocblockIssues($this, $storage, $storage->suppressed_issues + $this->getSuppressedIssues());
 
         $parent_fq_class_name = $this->parent_fq_class_name;
-
-        if (!$class_context) {
-            $class_context = new Context($this->fq_class_name);
-            $class_context->parent = $parent_fq_class_name;
-        }
 
         if ($class instanceof PhpParser\Node\Stmt\Class_ && $class->extends && $parent_fq_class_name) {
             $this->checkParentClass(
@@ -698,6 +694,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $fq_trait_name,
                         $trait_aliases,
                         $this->parent_fq_class_name,
+                        $this->fq_class_name,
                     );
 
                     $fq_trait_name_lc = strtolower($fq_trait_name);
@@ -1089,6 +1086,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         // therefore invariance is not a problem, if the parent type contains the child type
                     } elseif ($property_storage->location
                         && !$property_type->equals($guide_property_type, false)
+                        // callables differing only in the names of their templates are the same
+                        && !CallableTemplates::areAlphaEquivalent($codebase, $property_type, $guide_property_type)
                         && $guide_class_storage->user_defined
                     ) {
                         IssueBuffer::maybeAdd(
@@ -1224,6 +1223,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
 
                 if (!$property_storage->inherited_type) {
+                    // expanding the type below replaces the class constants of an intersection; a property of a
+                    // parent class is checked there, with its own constants. One of a trait is not checked: its
+                    // intersection is stored once for every class using the trait
+                    if ($property_class_storage === $storage) {
+                        TypeChecker::checkDeferredIntersections(
+                            $property_type,
+                            $statements_source,
+                            $property_type_location,
+                            $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                        );
+                    }
+
                     (new TypeChecker(
                         $statements_source,
                         $property_type_location,
@@ -1331,6 +1342,46 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }
+    }
+
+    /**
+     * @param array{0: int, 1: int} $bounds
+     */
+    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
+    {
+        if ($destination_ns === '') {
+            $file_path = $this->getFilePath();
+            $codebase = $this->getCodebase();
+
+            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
+                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                    || !$stmt->name
+                    || $stmt->name->getStartFilePos() !== $bounds[0]
+                ) {
+                    continue;
+                }
+
+                // the global namespace has no "namespace X;" statement
+                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
+                    && preg_match(
+                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
+                        $codebase->getFileContents($file_path),
+                        $semicolon,
+                        0,
+                        $bounds[1],
+                    ) === 1
+                    && isset($semicolon[0])
+                ) {
+                    return new FileManipulation(
+                        $stmt->getStartFilePos(),
+                        $bounds[1] + strlen($semicolon[0]),
+                        '',
+                    );
+                }
+            }
+        }
+
+        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
     }
 
     /**
@@ -2135,6 +2186,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $fq_trait_name_resolved,
                 $trait_aliases,
                 $this->parent_fq_class_name,
+                $this->fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -2914,17 +2966,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $fq_interface_name_lc = strtolower($fq_interface_name);
 
-            $codebase->analyzer->addNodeReference(
-                $this->getFilePath(),
-                $interface_name,
-                $codebase->classlikes->interfaceExists($fq_interface_name, null, $class_context)
-                    ? $fq_interface_name
-                    : '*'
-                        . ($interface_name instanceof PhpParser\Node\Name\FullyQualified
-                            ? '\\'
-                            : $this->getNamespace() . '-')
-                        . $interface_name->toString(),
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $this->getFilePath(),
+                    $interface_name,
+                    $codebase->classlikes->interfaceExists($fq_interface_name, null, $class_context)
+                        ? $fq_interface_name
+                        : '*'
+                            . ($interface_name instanceof PhpParser\Node\Name\FullyQualified
+                                ? '\\'
+                                : $this->getNamespace() . '-')
+                            . $interface_name->toString(),
+                );
+            }
 
             $interface_location = new CodeLocation($this, $interface_name);
 

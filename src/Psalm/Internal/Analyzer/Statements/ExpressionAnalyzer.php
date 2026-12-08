@@ -51,6 +51,8 @@ use Psalm\Internal\Analyzer\Statements\Expression\YieldFromAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\RiskyTruthyFalsyComparison;
@@ -68,12 +70,18 @@ use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 
 use function count;
 use function in_array;
+use function ltrim;
+use function preg_match;
 use function str_contains;
+use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -152,6 +160,14 @@ final class ExpressionAnalyzer
 
         GlobalStateAnalyzer::propagate($statements_analyzer, $stmt, $context);
 
+        if (($stmt instanceof PhpParser\Node\Expr\Array_
+                || $stmt instanceof PhpParser\Node\Scalar\String_
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
+            && $codebase->code_use_graph->record_edges
+        ) {
+            self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
+        }
+
         if (!$context->inside_conditional
             && ($stmt instanceof PhpParser\Node\Expr\BinaryOp
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
@@ -188,6 +204,70 @@ final class ExpressionAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Records that the code uses the method a callable array or string names: wherever the value ends up, it may be
+     * called (see CodeUseGraph::EDGE_ESCAPE)
+     */
+    private static function addCallableLiteralUse(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+    ): void {
+        $type = $statements_analyzer->node_data->getType($stmt);
+        $atomic = $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+        $codebase = $statements_analyzer->getCodebase();
+
+        $method_id = null;
+        $separator = $atomic instanceof TLiteralString ? strpos($atomic->value, '::') : false;
+        if ($atomic instanceof TKeyedArray) {
+            $method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray($atomic, $codebase);
+        } elseif ($atomic instanceof TLiteralString && $separator !== false && $separator > 0) {
+            $method_id = new MethodIdentifier(
+                $codebase->classlikes->getUnAliasedName(ltrim(substr($atomic->value, 0, $separator), '\\')),
+                strtolower(substr($atomic->value, $separator + 2)),
+            );
+        } elseif ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $context->self !== null) {
+            // a class name only known at runtime, as in static::class . '::method', may name the class the code is in
+            $suffix = '';
+            for ($part = $stmt; $part instanceof PhpParser\Node\Expr\BinaryOp\Concat; $part = $part->left) {
+                $right_type = $statements_analyzer->node_data->getType($part->right);
+                if ($right_type === null || !$right_type->isSingleStringLiteral()) {
+                    break;
+                }
+
+                $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
+            }
+
+            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1
+                && isset($matches[1])
+            ) {
+                $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
+            }
+        }
+
+        if (!$method_id instanceof MethodIdentifier
+            || !$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            || $codebase->methods->getDeclaringMethodId($method_id) === null
+        ) {
+            return;
+        }
+
+        $codebase->code_use_graph->enterEscapingCode();
+        try {
+            $codebase->methodExists(
+                $method_id,
+                $context->calling_method_id,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+                true,
+                false,
+            );
+        } finally {
+            $codebase->code_use_graph->leaveEscapingCode();
+        }
     }
 
     public static function checkRiskyTruthyFalsyComparison(
@@ -330,16 +410,32 @@ final class ExpressionAnalyzer
             return $short_circuited;
         }
 
+        if ((($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\StaticCall)
+                && $stmt->isFirstClassCallable())
+            || $stmt instanceof PartialApplication
+        ) {
+            // the method runs when the closure made of it is called
+            $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+            $code_use_graph->enterEscapingCode();
+            try {
+                return match (true) {
+                    $stmt instanceof PhpParser\Node\Expr\MethodCall
+                        => MethodCallAnalyzer::analyze($statements_analyzer, $stmt, $context, true, $template_result),
+                    $stmt instanceof PhpParser\Node\Expr\StaticCall
+                        => StaticCallAnalyzer::analyze($statements_analyzer, $stmt, $context, $template_result),
+                    default => PartialApplicationAnalyzer::analyze($statements_analyzer, $stmt, $context),
+                };
+            } finally {
+                $code_use_graph->leaveEscapingCode();
+            }
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\MethodCall) {
             return MethodCallAnalyzer::analyze($statements_analyzer, $stmt, $context, true, $template_result);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticCall) {
             return StaticCallAnalyzer::analyze($statements_analyzer, $stmt, $context, $template_result);
-        }
-
-        if ($stmt instanceof PartialApplication) {
-            return PartialApplicationAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -720,7 +816,7 @@ final class ExpressionAnalyzer
             null,
             $context,
             $stmt->getDocComment() ?? $from_stmt?->getDocComment(),
-            [],
+            null,
             !$from_stmt ? $stmt : null,
         );
 

@@ -10,15 +10,18 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -246,6 +249,20 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame([], $result['caps']);
     }
 
+    public function testClassStringKeyOfADocblockShapeCombinedWithAnArrayIsAnIndefiniteDocblockClassString(): void
+    {
+        $shape = TKeyedArray::make(['Exception' => Type::getInt()], ['Exception' => true], null, false, true);
+        $array = new TArray([Type::getInt(), Type::getInt()], true);
+
+        $combined = TypeCombiner::combine([$shape, $array])->getSingleAtomic();
+
+        $this->assertInstanceOf(TArray::class, $combined);
+        $key = $combined->type_params[0]->getAtomicTypes()['class-string(Exception)'];
+        $this->assertInstanceOf(TLiteralClassString::class, $key);
+        $this->assertFalse($key->definite_class);
+        $this->assertTrue($key->from_docblock);
+    }
+
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
     {
         $static = new TNamedObject('Exception', true);
@@ -436,6 +453,18 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame(
             'callable-object&Countable|callable-object&Traversable',
             TypeCombiner::combine([$countable, $traversable])->getId(),
+        );
+    }
+
+    public function testCallableObjectsOfADifferentPurityAreKeptApart(): void
+    {
+        $return_type = Type::getString();
+        $pure = new TCallableObject(false, new TCallable([], $return_type, Capabilities::NONE));
+        $impure = new TCallableObject(false, new TCallable([], $return_type));
+
+        $this->assertSame(
+            'callable-object():string|callable-object[pure]():string',
+            TypeCombiner::combine([$pure, $impure])->getId(),
         );
     }
 
@@ -681,6 +710,38 @@ final class TypeCombinationTest extends TestCase
             'allBuiltinScalarTypesCollapseToScalar' => [
                 'scalar',
                 ['int', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithNumericStringKeepTheRefinement' => [
+                'bool|float|int|numeric-string',
+                ['int', 'float', 'bool', 'numeric-string'],
+            ],
+            'builtinScalarTypesWithNonEmptyStringKeepTheRefinement' => [
+                'bool|float|int|non-empty-string',
+                ['int', 'float', 'bool', 'non-empty-string'],
+            ],
+            'builtinScalarTypesWithLiteralStringKeepTheRefinement' => [
+                'bool|float|int|literal-string',
+                ['int', 'float', 'bool', 'literal-string'],
+            ],
+            'builtinScalarTypesWithIntRangeKeepTheRefinement' => [
+                'bool|float|int<0, max>|string',
+                ['int<0, max>', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithComplementaryIntRangesCollapseToScalar' => [
+                'scalar',
+                ['int<min, 0>', 'int<1, max>', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithLiteralIntKeepTheRefinement' => [
+                'bool|float|literal-int|string',
+                ['literal-int', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesInAnotherOrderCollapseToScalar' => [
+                'scalar',
+                ['string', 'bool', 'float', 'int'],
+            ],
+            'refinedStringWidenedByStringCollapsesToScalar' => [
+                'scalar',
+                ['int', 'float', 'bool', 'numeric-string', 'string'],
             ],
             'literalIntIsAbsorbedByInt' => [
                 'int|string',
@@ -1440,6 +1501,27 @@ final class TypeCombinationTest extends TestCase
                 [
                     'Traversable<mixed, mixed>&Iterator',
                     'Traversable<mixed, mixed>&Iterator',
+                ],
+            ],
+            'traversableIntersectionsWithDifferentTypesAreKept' => [
+                'Traversable&ArrayAccess|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable&ArrayAccess',
+                ],
+            ],
+            'traversableIntersectionAndPlainTraversableAreKept' => [
+                'Traversable|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable',
+                ],
+            ],
+            'generatorIntersectionAndPlainGeneratorAreKept' => [
+                'Generator|Generator&Countable',
+                [
+                    'Generator&Countable',
+                    'Generator',
                 ],
             ],
             'iterableIsNotIntersectedWithWhatOnlyAnotherIterableIs' => [

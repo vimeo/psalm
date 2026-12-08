@@ -355,6 +355,7 @@ final class ArrayAssignmentAnalyzer
                 && !$root_type->possibly_undefined_from_try
                     ? $root_type->setPossiblyUndefined(false)
                     : $root_type;
+            $context->forgetFunctionCallsDependingOn($root_var_id);
             $context->writeToReferencesPossiblyBound($root_var_id, $root_type, $codebase);
 
             if ($context->references_possibly_bound_to) {
@@ -2383,6 +2384,11 @@ final class ArrayAssignmentAnalyzer
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
+
+        // the array the item is written to, also when an offset isn't a variable (`$a[array_key_last($a)] = 1`)
+        if ($root_var_id !== null) {
+            $parent_var_id = $root_var_id . implode('', array_slice($var_id_additions, 0, -1));
+        }
 
         if ($root_var_id
             && $full_var_id

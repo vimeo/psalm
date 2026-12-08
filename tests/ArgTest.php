@@ -73,6 +73,44 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
+                'code' => '<?php
+                    function collect(int ...$named): int {
+                        return count($named);
+                    }
+
+                    final class Collector {
+                        public function collect(int ...$named): int {
+                            return count($named);
+                        }
+                    }
+
+                    function f(array $a, array $b): array {
+                        echo collect(foo: 1, bar: 2) + (new Collector())->collect(x: 1);
+                        echo count(array_map(callback: static fn(int $i): int => $i, array: [1]));
+
+                        return array_intersect($a, $b);
+                    }
+
+                    final class Named {
+                        public function __construct(public int $value = 0) {}
+
+                        public function collect(int ...$named): int {
+                            return count($named);
+                        }
+                    }
+
+                    function native(): void {
+                        echo (new ReflectionClass(Named::class))->newInstance(value: 1)->value;
+                        echo (int) (new ReflectionMethod(Named::class, "collect"))->invoke(new Named(), x: 1);
+                        echo (int) (new ReflectionFunction(static fn(int ...$named): int => count($named)))->invoke(x: 1);
+                        $fiber = new Fiber(static function (int ...$named): void {});
+                        $fiber->start(x: 1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unsealedShapeWhoseFallbackFitsASealedShapeParam' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */
@@ -155,6 +193,14 @@ final class ArgTest extends TestCase
                     $iterator->seek(offset: 1);
                     $iterator->uasort(callback: fn(int $a, int $b): int => $a <=> $b);
                     $iterator->unserialize(data: "");',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
+            ],
+            'namedArgumentOfSplObjectStorageUnserializeUsesThePhp8Name' => [
+                'code' => '<?php
+                    $storage = new SplObjectStorage();
+                    $storage->unserialize(data: "");',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '8.0',
@@ -882,6 +928,17 @@ final class ArgTest extends TestCase
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'MixedArgumentTypeCoercion',
             ],
+            'splObjectStorageSubclassKeepingTheLegacyUnserializeParameterNameIsAMismatch' => [
+                'code' => '<?php
+                    /** @extends SplObjectStorage<object, mixed> */
+                    class Storage extends SplObjectStorage
+                    {
+                        public function unserialize($serialized): void {}
+                    }',
+                'error_message' => 'ParamNameMismatch',
+                'error_levels' => ['ImmutableDependency'],
+                'php_version' => '8.0',
+            ],
             'unsealedShapeWithAStringKeyedFallbackPassedToASealedShapeParamIsACoercion' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */
@@ -1185,6 +1242,42 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'namedArgumentNamingTheVariadicParamOfANativeFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect(array: $a, arrays: $b);
+                    }',
+                'error_message' => 'Parameter $arrays does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unknownNamedArgumentAfterAPositionalOneOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect($a, hello: $b);
+                    }',
+                'error_message' => 'Parameter $hello does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedUnknownStringKeyOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect($a, ...["hello" => $b]);
+                    }',
+                'error_message' => 'Parameter $hello does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedStringKeyOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_merge($a, ...["key" => $b]);
+                    }',
+                'error_message' => 'NamedArgumentNotAllowed - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:44',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'namedArgumentUnknownToEveryCallmapOverload' => [
                 'code' => '<?php
                     setcookie("name", "value", nonexistent: "/");',
@@ -1410,6 +1503,14 @@ final class ArgTest extends TestCase
                     f(eval(\'return "42";\'));',
                 'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of'
                     . ' f cannot be mixed, expecting numeric-string',
+            ],
+            'nonNumericStringInListOfScalarsWithNumericString' => [
+                'code' => '<?php
+                    /** @param list<int|float|bool|numeric-string> $a */
+                    function d(array $a): void {}
+                    d(["a42"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of d'
+                    . ' expects list<bool|float|int|numeric-string>, but list{\'a42\'} provided',
             ],
             'mixedArgumentFromUntypedExpressionShowsBoundOfGeneratedTemplate' => [
                 'code' => '<?php

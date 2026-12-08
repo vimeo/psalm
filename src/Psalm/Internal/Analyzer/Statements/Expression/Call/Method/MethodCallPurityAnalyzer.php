@@ -395,7 +395,22 @@ final class MethodCallPurityAnalyzer
     ): bool {
         $return_type = $storage->return_type;
 
-        if ($return_type === null) {
+        if ($return_type === null || $storage->template_types === null) {
+            return false;
+        }
+
+        // only an argument that is `$this` can give `$this` back: check that before resolving a conditional return type
+        $has_this_arg = false;
+
+        foreach ($args as $arg) {
+            if (self::isReceiverThis($arg->value)) {
+                $has_this_arg = true;
+
+                break;
+            }
+        }
+
+        if (!$has_this_arg) {
             return false;
         }
 
@@ -896,7 +911,7 @@ final class MethodCallPurityAnalyzer
             $context->resetMutatedStaticProperties(
                 $method_storage->static_property_mutations,
                 $method_id->fq_class_name,
-                $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name ?? $method_id->fq_class_name,
+                $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
             );
         }

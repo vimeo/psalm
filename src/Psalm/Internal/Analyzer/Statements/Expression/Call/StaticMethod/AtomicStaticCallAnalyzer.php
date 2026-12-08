@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MagicCallTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
@@ -59,6 +60,7 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function count;
@@ -402,6 +404,20 @@ final class AtomicStaticCallAnalyzer
             && isset($class_storage->declaring_method_ids['__callstatic'])
             && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true;
 
+        // the class a `class-string<Host<int>>` names, with its template params; a `class-string<T>` holds only the
+        // first class of the bound of `T` (`T of A<int>|B`), and the method of an intersection can be found on another
+        // of its classes
+        $receiver = $lhs_type_part instanceof TClassString
+            && !$lhs_type_part instanceof TTemplateParamClass
+            && $lhs_type_part->as_type !== null
+            && strtolower($lhs_type_part->as_type->value) === strtolower($fq_class_name)
+                ? $lhs_type_part->as_type->setIntersectionTypes([])
+                : $lhs_type_part;
+        $type_params = $receiver instanceof TGenericObject
+            && strtolower($receiver->value) === strtolower($fq_class_name)
+                ? $receiver->type_params
+                : null;
+
         // what a return type provider of the class gives the call through __callStatic(), asked once
         $return_type_provider_asked = $hidden_by_magic_call
             && !$stmt->isFirstClassCallable()
@@ -414,7 +430,7 @@ final class AtomicStaticCallAnalyzer
                 $stmt,
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt_name),
-                null,
+                $type_params,
                 null,
                 $method_name_lc,
             )
@@ -427,38 +443,48 @@ final class AtomicStaticCallAnalyzer
                 === null
             && $provided_return_type === null
         ) {
+            $has_member = static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
+                new MethodIdentifier($mixin_storage->name, $method_name_lc),
+                $context->calling_method_id,
+                $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer, $stmt_name)
+                    : null,
+                !$context->collect_initializations
+                    ? $statements_analyzer
+                    : null,
+                $statements_analyzer->getFilePath(),
+                true,
+                $context->insideUse(),
+            );
+
+            // a `@mixin T` the class-string binds to what lacks the method (`Host<A|B>`) is looked up through `T`'s
+            // bound, as without template params, at its place among the mixins
             $mixin = MixinLookup::findMember(
                 $codebase,
                 $class_storage,
-                $lhs_type_part,
-                static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
-                    new MethodIdentifier($mixin_storage->name, $method_name_lc),
-                    $context->calling_method_id,
-                    $codebase->collect_locations
-                        ? new CodeLocation($statements_analyzer, $stmt_name)
-                        : null,
-                    !$context->collect_initializations
-                        ? $statements_analyzer
-                        : null,
-                    $statements_analyzer->getFilePath(),
-                    true,
-                    $context->insideUse(),
-                ),
+                $receiver,
+                $has_member,
+                false,
+                $receiver !== $lhs_type_part ? $lhs_type_part : null,
             );
 
-            // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
-            // which binds the mixin's type arguments (`Builder<static>`) for the class
-            if ($mixin !== null) {
-                $receiver = $mixin['type'];
+            // as is a template the class-string binds further down (`@mixin Wrapper<T>`)
+            if ($mixin === null && $receiver !== $lhs_type_part) {
+                $mixin = MixinLookup::findMember($codebase, $class_storage, $lhs_type_part, $has_member);
 
-                if ($mixin['declared'] instanceof TGenericObject) {
-                    $receiver = $lhs_type_part instanceof TNamedObject
-                        ? $lhs_type_part
-                        : new TNamedObject($fq_class_name);
+                if ($mixin !== null) {
+                    $receiver = $lhs_type_part;
                 }
+            }
 
+            // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
+            // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
+            // class and of the mixin, through the mixin found here
+            if ($mixin !== null && $mixin['declared'] instanceof TGenericObject) {
                 $mixin_context = clone $context;
-                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$receiver]);
+                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
+                    $receiver instanceof TNamedObject ? $receiver : new TNamedObject($fq_class_name),
+                ]);
 
                 return self::forwardCallToInstanceMethod(
                     $statements_analyzer,
@@ -467,6 +493,29 @@ final class AtomicStaticCallAnalyzer
                     $mixin_context,
                     '__tmp_mixin_var__',
                     true,
+                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => ['class' => $fq_class_name, 'mixin' => $mixin]],
+                );
+            }
+
+            if ($mixin !== null) {
+                $mixin_context = clone $context;
+                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$mixin['type']]);
+
+                return self::forwardCallToInstanceMethod(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_name,
+                    $mixin_context,
+                    '__tmp_mixin_var__',
+                    true,
+                    // as for an instance call, a provider of the class types the call before the mixin does
+                    !$return_type_provider_asked && $codebase->methods->return_type_provider->has($fq_class_name)
+                        ? [
+                            CallAnalyzer::STATIC_MIXIN_HOST_ATTRIBUTE => $type_params !== null
+                                ? new TGenericObject($fq_class_name, $type_params)
+                                : new TNamedObject($fq_class_name),
+                        ]
+                        : [],
                 );
             }
         }
@@ -484,6 +533,25 @@ final class AtomicStaticCallAnalyzer
         self::recordCallStaticReference($statements_analyzer, $stmt, $context, $method_id, $method_visible);
 
         if ($stmt->isFirstClassCallable()) {
+            // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
+            // takes the call instead
+            if (!$hidden_by_magic_call) {
+                MethodCallProhibitionAnalyzer::analyze(
+                    $statements_analyzer,
+                    $context,
+                    $method_id,
+                    $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                MethodCallProhibitionAnalyzer::checkDeprecatedStaticCall(
+                    $statements_analyzer,
+                    $method_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                );
+            }
+
             $self_fq_class_name = $stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']
                 ? (string) $statements_analyzer->getFQCLN()
                 : $fq_class_name;
@@ -695,7 +763,7 @@ final class AtomicStaticCallAnalyzer
                             $stmt,
                             $context,
                             new CodeLocation($statements_analyzer->getSource(), $stmt_name),
-                            null,
+                            $type_params,
                             null,
                             strtolower($stmt_name->name),
                         );
@@ -1460,6 +1528,7 @@ final class AtomicStaticCallAnalyzer
      *
      * @param string $virtual_var_name Temporary var name to use for create the fake MethodCall statement.
      * @param bool $always_set_node_type If true, when the method has no declared typed, mixed will be set on node.
+     * @param array<string, mixed> $attributes more attributes of the fake MethodCall statement
      * @return bool Result of analysis. False if the call is invalid.
      * @see MethodCallAnalyzer::analyze()
      */
@@ -1470,12 +1539,13 @@ final class AtomicStaticCallAnalyzer
         Context $context,
         string $virtual_var_name = 'this',
         bool $always_set_node_type = false,
+        array $attributes = [],
     ): bool {
         $fake_method_call_expr = new VirtualMethodCall(
             new VirtualVariable($virtual_var_name, $stmt->class->getAttributes()),
             $stmt_name,
             $stmt->args,
-            [...$stmt->getAttributes(), CallAnalyzer::FORWARDED_STATIC_CALL_ATTRIBUTE => $stmt],
+            [...$stmt->getAttributes(), CallAnalyzer::FORWARDED_STATIC_CALL_ATTRIBUTE => $stmt, ...$attributes],
         );
 
         if (MethodCallAnalyzer::analyze(

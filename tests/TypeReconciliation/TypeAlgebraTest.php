@@ -137,8 +137,8 @@ final class TypeAlgebraTest extends TestCase
 
         self::assertSame(
             [
-                "RedundantConditionGivenDocblockType 4:59 Docblock-defined type 3 for \$i is never 2",
-                "RedundantConditionGivenDocblockType 4:77 Docblock-defined type 4 for \$i is never 2",
+                "RedundantConditionGivenDocblockType 4:59 Docblock-defined type 3|4|5 for \$i is never 2",
+                "RedundantConditionGivenDocblockType 4:77 Docblock-defined type 4|5 for \$i is never 2",
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
@@ -6432,7 +6432,7 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'elseOfAnIfTrueIfFalseArrayAssertionKeepsTheNonArrays' => [
+            'elseOfAnIfTrueIfFalseArrayAssertionIsTheIfFalseType' => [
                 'code' => '<?php
                     /**
                      * @psalm-assert-if-true list<string> $arg
@@ -6445,7 +6445,7 @@ final class TypeAlgebraTest extends TestCase
                     /** @param array<string, string>|list<string>|null $foo */
                     function f($foo): void {
                         if (!is_list_or_map($foo)) {
-                            /** @psalm-check-type-exact $foo = array<string, string>|null */;
+                            /** @psalm-check-type-exact $foo = array<string, string> */;
                         }
                     }',
                 'assertions' => [],

@@ -8306,6 +8306,7 @@ return array (
     'swoole\\table::count' => 
     array (
       0 => 'int',
+      'mode=' => 'int',
     ),
     'swoole\\table::create' => 
     array (
