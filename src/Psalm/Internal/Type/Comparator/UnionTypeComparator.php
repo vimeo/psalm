@@ -225,9 +225,9 @@ final class UnionTypeComparator
             $unconditional_match = false;
             $part_by_reference_mismatch = null;
 
-            $container_parts_to_compare = $input_type_part instanceof TLiteralInt
-                || $input_type_part instanceof TLiteralString
-                || $input_type_part instanceof TEnumCase
+            $container_parts_to_compare = $input_type_part::class === TLiteralInt::class
+                || $input_type_part::class === TLiteralString::class
+                || $input_type_part::class === TEnumCase::class
                 ? self::getPartsThatCanContain(
                     $input_type_part,
                     $container_type_parts,
