@@ -1995,17 +1995,7 @@ final class TemplateStandinTypeReplacer
                         true,
                     );
                 } elseif ($input_atomic_type instanceof TTemplateParamClass) {
-                    $valid_input_atomic_types[] = new TTemplateParam(
-                        $input_atomic_type->param_name,
-                        $input_atomic_type->as_type
-                            ? new Union([$input_atomic_type->as_type])
-                            : ($input_atomic_type->as === 'object'
-                                ? Type::getObject()
-                                : Type::getMixed()),
-                        $input_atomic_type->defining_class,
-                        [],
-                        true,
-                    );
+                    $valid_input_atomic_types[] = self::getObjectOfTemplateClassString($input_atomic_type);
                 } elseif ($input_atomic_type instanceof TClassString) {
                     if ($input_atomic_type->as_type) {
                         $valid_input_atomic_types[] = $input_atomic_type->as_type->setFromDocblock(true);
@@ -2193,6 +2183,27 @@ final class TemplateStandinTypeReplacer
             $add_lower_bound,
             $bound_equality_classlike,
             $depth + 1,
+        );
+    }
+
+    /**
+     * The type of an object of the class a class-string of a template holds
+     *
+     * @psalm-pure
+     */
+    private static function getObjectOfTemplateClassString(TTemplateParamClass $class_string): TTemplateParam
+    {
+        return new TTemplateParam(
+            $class_string->param_name,
+            match (true) {
+                $class_string->template_bound !== null => new Union([$class_string->template_bound]),
+                $class_string->as_type !== null => new Union([$class_string->as_type]),
+                $class_string->as === 'object' => Type::getObject(),
+                default => Type::getMixed(),
+            },
+            $class_string->defining_class,
+            [],
+            true,
         );
     }
 
