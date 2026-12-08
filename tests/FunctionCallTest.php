@@ -1705,6 +1705,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureParamDefaultFitsTheDeclaredTypeNotTheInferredOne' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
+
+                    /** @param callable(string): void $c */
+                    function takes(callable $c): void {}
+
+                    takes(function (?string $s = null): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inferTypeFromAnonymousObjectWithTemplatedPropertyFromTemplatedAncestor' => [
                 'code' => '<?php
                     /** @template T */
@@ -7049,6 +7061,16 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     function f(int $p = false) {}',
                 'error_message' => 'InvalidParamDefault',
+            ],
+            'invalidClosureParamDefaultForTheDeclaredTypeOfAClosurePassedToACallable' => [
+                'code' => '<?php
+                    /** @param callable(string|int): void $c */
+                    function takes(callable $c): void {}
+
+                    takes(function (string|int $s = 1.5): void {});',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37 - Default value type float(1.5) for argument 1 of method  does not match the given type int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidParamDefaultNewObjectNotImplementingInterface' => [
                 'code' => '<?php

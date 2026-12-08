@@ -2738,13 +2738,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 $default_type = $statements_analyzer->node_data->getType($parser_param->default);
 
+                // a type inferred from the callable a closure is passed to holds for the arguments it passes, not for
+                // the default, which fits the type the closure declares
+                $declared_type = $function_param->type_inferred ? $signature_type : $param_type;
+
                 if ($default_type
+                    && $declared_type
                     && !$default_type->hasMixed()
-                    && !($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+                    && !($default_type->isNull() && self::hasTemplateWithoutBound($declared_type))
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
                         $default_type,
-                        $param_type,
+                        $declared_type,
                         false,
                         false,
                         null,
@@ -2755,7 +2760,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         new InvalidParamDefault(
                             'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
                                 . ' of method ' . $cased_method_id
-                                . ' does not match the given type ' . $param_type->getId(),
+                                . ' does not match the given type ' . $declared_type->getId(),
                             $function_param->type_location,
                         ),
                         $storage->suppressed_issues,
@@ -2763,13 +2768,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
 
                 if ($default_type
+                    && $declared_type
                     && !$default_type->isNull()
-                    && $param_type->isSingleAndMaybeNullable()
-                    && $param_type->getCallableTypes()
+                    && $declared_type->isSingleAndMaybeNullable()
+                    && $declared_type->getCallableTypes()
                 ) {
                     IssueBuffer::maybeAdd(
                         new InvalidParamDefault(
-                            'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
+                            'Default value type for ' . $declared_type->getId() . ' argument ' . ($offset + 1)
                                 . ' of method ' . $cased_method_id
                                 . ' can only be null, ' . $default_type->getId() . ' specified',
                             $function_param->type_location,
