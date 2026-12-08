@@ -2047,6 +2047,210 @@ final class FunctionTemplateTest extends TestCase
                     '$c' => 'int',
                 ],
             ],
+            'indexedAccessOfATemplateByALiteralKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["a"]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{a: int, b: string} $shape */
+                    $shape = [];
+                    $x = get($shape);',
+                'assertions' => [
+                    '$x===' => 'int',
+                ],
+            ],
+            'indexedAccessOfATemplateByAnIntOnAList' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[int]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var list<string> $list */
+                    $list = [];
+                    $x = get($list);',
+                'assertions' => [
+                    '$x===' => 'string',
+                ],
+            ],
+            'indexedAccessOfATemplateByAStringOnAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[string]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array<string, int> $map */
+                    $map = [];
+                    $x = get($map);',
+                'assertions' => [
+                    '$x===' => 'int',
+                ],
+            ],
+            'indexedAccessOfATemplateByAClassConstant' => [
+                'code' => '<?php
+                    final class Foo {
+                        public const A = "a";
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[Foo::A]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{a: int, b: string} $shape */
+                    $shape = [];
+                    $x = get($shape);',
+                'assertions' => [
+                    '$x===' => 'int',
+                ],
+            ],
+            'indexedAccessOfATemplateByAUnionOfTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of key-of<T>
+                     * @template L of key-of<T>
+                     * @param T $a
+                     * @param K $k
+                     * @param L $l
+                     * @return T[K|L]
+                     */
+                    function get(array $a, $k, $l) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{a: int, b: string, c: float} $shape */
+                    $shape = [];
+                    $x = get($shape, "a", "b");',
+                'assertions' => [
+                    '$x===' => 'int|string',
+                ],
+            ],
+            'indexedAccessOfATemplateByANullableTemplateReadsNullAsTheEmptyKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of string|null
+                     * @param T $a
+                     * @param K $k
+                     * @return T[?K]
+                     */
+                    function get(array $a, $k) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{"": int, a: string} $shape */
+                    $shape = [];
+                    $x = get($shape, null);
+                    $y = get($shape, "a");',
+                'assertions' => [
+                    '$x===' => 'int',
+                    '$y===' => 'int|string',
+                ],
+            ],
+            'indexedAccessOfAClassTemplateByAMethodTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     */
+                    final class Box {
+                        /** @var T */
+                        private array $v;
+
+                        /** @param T $v */
+                        public function __construct(array $v) {
+                            $this->v = $v;
+                        }
+
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $k
+                         * @return T[K]
+                         */
+                        public function get($k) {
+                            return $this->v[$k];
+                        }
+
+                        /**
+                         * @template K of string
+                         * @param K $k
+                         * @return T[K]
+                         */
+                        public function at(string $k) {
+                            throw new Exception();
+                        }
+
+                        /** @return T["b"] */
+                        public function b() {
+                            throw new Exception();
+                        }
+                    }
+
+                    $box = new Box(["a" => 1, "b" => "x"]);
+                    $x = $box->get("b");
+                    $y = $box->at("a");
+                    $z = $box->b();',
+                'assertions' => [
+                    '$x===' => '\'x\'',
+                    '$y===' => '1',
+                    '$z===' => '\'x\'',
+                ],
+            ],
+            'indexedAccessOfATemplateBoundByAUnionOfShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["a"]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{a: int}|array{a: string, b: float} $shape */
+                    $shape = [];
+                    $x = get($shape);',
+                'assertions' => [
+                    '$x===' => 'int|string',
+                ],
+            ],
+            'indexedAccessOfATemplateByANonLiteralOffsetOnAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[string]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{a: int, b: string} $shape */
+                    $shape = [];
+                    $x = get($shape);',
+                'assertions' => [
+                    '$x===' => 'int|string',
+                ],
+            ],
             'dontGeneraliseBoundParamWithWiderCallable' => [
                 'code' => '<?php
                     class C {
@@ -6385,6 +6589,20 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default of template K uses template U, which is not declared before it, in docblock for f',
+            ],
+            'indexedAccessOfATemplateTakesOneOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of key-of<T>
+                     * @template L of key-of<T>
+                     * @param T $a
+                     * @return T[K, L]
+                     */
+                    function f(array $a) {
+                        throw new Exception();
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - A template takes one offset in brackets, as T[K] in docblock for f',
             ],
             'templateDefaultNamingAnUndefinedClass' => [
                 'code' => '<?php

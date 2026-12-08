@@ -14,11 +14,14 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
@@ -29,9 +32,11 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -50,6 +55,8 @@ use function array_filter;
 use function array_merge;
 use function array_shift;
 use function array_values;
+use function is_int;
+use function is_string;
 use function str_starts_with;
 use function strtolower;
 
@@ -154,29 +161,8 @@ final class TemplateInferredTypeReplacer
             } elseif ($atomic_type instanceof TTemplateIndexedAccess) {
                 $should_set = false;
 
-                $template_type = null;
-
-                if (isset($inferred_lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class])
-                    && !empty($inferred_lower_bounds[$atomic_type->offset_param_name])
-                ) {
-                    $array_template_type
-                        = TemplateStandinTypeReplacer::getReadTypeFromBounds(
-                            $inferred_lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class],
-                            $codebase,
-                        );
-
-                    $offset_template_type
-                        = TemplateStandinTypeReplacer::getReadTypeFromBounds(
-                            array_values($inferred_lower_bounds[$atomic_type->offset_param_name])[0],
-                            $codebase,
-                        );
-
-                    $template_type = self::getIndexedAccessType(
-                        $array_template_type,
-                        $offset_template_type,
-                        $codebase,
-                    );
-                }
+                /** @psalm-suppress ImpureMethodCall reads codebase storage */
+                $template_type = self::resolveIndexedAccess($atomic_type, $template_result, $codebase);
 
                 if ($template_type) {
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
@@ -334,31 +320,130 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * The type that a shape gives at the literal keys of `$offset_type`, or null if one of them isn't a known offset
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * What `T[offset]` is once the templates stand for their bounds, or null while one of them is unknown or the
+     * array has nothing at the offset
+     */
+    public static function resolveIndexedAccess(
+        TTemplateIndexedAccess $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): ?Union {
+        $array_bounds = $template_result->getLowerBounds()[$atomic_type->array_param_name]
+            [$atomic_type->defining_class] ?? null;
+
+        if ($array_bounds === null) {
+            return null;
+        }
+
+        $offset = self::replace($atomic_type->offset, $template_result, $codebase);
+
+        if ($codebase) {
+            $offset = TypeExpander::expandUnion($codebase, $offset, null, null, null);
+        }
+
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($offset);
+
+        if ($template_collector->getTemplateTypes()) {
+            return null;
+        }
+
+        return self::getIndexedAccessType(
+            TemplateStandinTypeReplacer::getReadTypeFromBounds($array_bounds, $codebase),
+            $offset,
+            $codebase,
+        );
+    }
+
+    /**
+     * The type that each array of `$array_type` gives at each offset of `$offset_type`, or null if one of them gives
+     * none: `$a[$k]`, but for a shape the keys that fit a type that is not a literal are read together
      */
     public static function getIndexedAccessType(Union $array_type, Union $offset_type, ?Codebase $codebase): ?Union
     {
-        $array_atomic = $array_type->isSingleAtomic() ? $array_type->getSingleAtomic() : null;
-
-        if (!$array_atomic instanceof TKeyedArray || $offset_type->isUnionEmpty()) {
+        if ($offset_type->isUnionEmpty()) {
             return null;
         }
 
         $types = [];
 
-        foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-            if ((!$offset_atomic instanceof TLiteralString && !$offset_atomic instanceof TLiteralInt)
-                || !isset($array_atomic->properties[$offset_atomic->value])
-            ) {
-                return null;
-            }
+        foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
+                // PHP reads null as the empty key
+                if ($offset_atomic instanceof TNull) {
+                    $offset_atomic = Type::getAtomicStringFromLiteral('');
+                }
 
-            $types[] = $array_atomic->properties[$offset_atomic->value];
+                $read_types = $array_atomic instanceof TKeyedArray
+                    ? self::getShapeOffsetTypes($array_atomic, $offset_atomic, $codebase)
+                    : ($array_atomic instanceof TArray
+                        ? self::getArrayOffsetTypes($array_atomic->type_params, $offset_atomic, $codebase)
+                        : null);
+
+                if ($read_types === null) {
+                    return null;
+                }
+
+                $types = [...$types, ...$read_types];
+            }
         }
 
         return Type::combineUnionTypeArray($types, $codebase);
+    }
+
+    /**
+     * @return non-empty-list<Union>|null
+     */
+    private static function getShapeOffsetTypes(
+        TKeyedArray $shape,
+        Atomic $offset_atomic,
+        ?Codebase $codebase,
+    ): ?array {
+        if ($offset_atomic instanceof TLiteralString || $offset_atomic instanceof TLiteralInt) {
+            if (isset($shape->properties[$offset_atomic->value])) {
+                return [$shape->properties[$offset_atomic->value]->setPossiblyUndefined(false)];
+            }
+
+            return $shape->fallback_params
+                ? self::getArrayOffsetTypes($shape->fallback_params, $offset_atomic, $codebase)
+                : null;
+        }
+
+        $types = [];
+
+        foreach ($shape->properties as $key => $property) {
+            $fits = match (true) {
+                $offset_atomic instanceof TIntRange => is_int($key) && $offset_atomic->contains($key),
+                $offset_atomic instanceof TInt => is_int($key),
+                $offset_atomic instanceof TString => is_string($key),
+                $offset_atomic instanceof TArrayKey => true,
+                default => false,
+            };
+
+            if ($fits) {
+                $types[] = $property->setPossiblyUndefined(false);
+            }
+        }
+
+        if ($shape->fallback_params) {
+            $types = [
+                ...$types,
+                ...self::getArrayOffsetTypes($shape->fallback_params, $offset_atomic, $codebase) ?? [],
+            ];
+        }
+
+        return $types ?: null;
+    }
+
+    /**
+     * @param array{Union, Union} $type_params
+     * @return list{Union}|null
+     */
+    private static function getArrayOffsetTypes(array $type_params, Atomic $offset_atomic, ?Codebase $codebase): ?array
+    {
+        return $codebase && UnionTypeComparator::isContainedBy($codebase, new Union([$offset_atomic]), $type_params[0])
+            ? [$type_params[1]]
+            : null;
     }
 
     /**
@@ -501,11 +586,7 @@ final class TemplateInferredTypeReplacer
                     $atomic_type->array_param_name,
                     $atomic_type->defining_class,
                     $template_result,
-                ) || self::isNeverTemplateAsInput(
-                    $atomic_type->offset_param_name,
-                    $atomic_type->defining_class,
-                    $template_result,
-                ),
+                ) || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
             // unlike the types above, these do not grow with the template: what they give for the `X` of a
             // `contravariant X` may not be what they give for the unknown type around it
             $atomic_type instanceof TTemplatePropertiesOf,
@@ -513,6 +594,24 @@ final class TemplateInferredTypeReplacer
                 => $template_result->isStarInput($atomic_type->param_name, $atomic_type->defining_class),
             default => false,
         };
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isNeverOffsetAsInput(Union $offset, TemplateResult $template_result): bool
+    {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($offset);
+
+        return array_any(
+            $template_collector->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool => self::isNeverTemplateAsInput(
+                $template->param_name,
+                $template->defining_class,
+                $template_result,
+            ),
+        );
     }
 
     /**

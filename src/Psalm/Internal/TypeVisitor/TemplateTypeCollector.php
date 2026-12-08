@@ -29,8 +29,8 @@ final class TemplateTypeCollector extends TypeVisitor
     private array $template_types = [];
 
     /**
-     * @param bool $with_derived whether the templates of `key-of<T>`, `value-of<T>`, `properties-of<T>` and `T[K]`
-     *     count too
+     * @param bool $with_derived whether the templates of `key-of<T>`, `value-of<T>`, `properties-of<T>` and
+     *     the `T` of `T[K]` count too
      * @param bool $with_bounds whether the templates in the bound (`as`) of a template count too
      * @psalm-mutation-free
      */
@@ -82,11 +82,6 @@ final class TemplateTypeCollector extends TypeVisitor
         } elseif ($this->with_derived && $type instanceof TTemplateIndexedAccess) {
             $this->template_types[] = new TTemplateParam(
                 $type->array_param_name,
-                Type::getMixed(),
-                $type->defining_class,
-            );
-            $this->template_types[] = new TTemplateParam(
-                $type->offset_param_name,
                 Type::getMixed(),
                 $type->defining_class,
             );

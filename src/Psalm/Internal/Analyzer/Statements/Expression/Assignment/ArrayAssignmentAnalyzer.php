@@ -1932,7 +1932,9 @@ final class ArrayAssignmentAnalyzer
                             && $key_type_as_type->param_name === $root_atomic_type->param_name
                             && $key_type_as_type->defining_class === $root_atomic_type->defining_class
                             && $value_atomic_type->array_param_name === $root_atomic_type->param_name
-                            && $value_atomic_type->offset_param_name === $key_type_type->param_name
+                            && $value_atomic_type->offset->isSingleAtomic()
+                            && $value_atomic_type->offset->getSingleAtomic() instanceof TTemplateParam
+                            && $value_atomic_type->offset->getSingleAtomic()->param_name === $key_type_type->param_name
                             && $value_atomic_type->defining_class === $root_atomic_type->defining_class
                         ) {
                             $templated_assignment = true;

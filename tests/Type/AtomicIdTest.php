@@ -27,6 +27,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyOf;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -136,7 +137,16 @@ final class AtomicIdTest extends TestCase
         yield 'resource' => [new TResource(), 'resource', 'resource'];
         yield 'scalar' => [new TScalar(), 'scalar', 'scalar'];
         yield 'string' => [new TString(), 'string', 'string'];
-        yield 'templateIndexedAccess' => [new TTemplateIndexedAccess('T', 'K', 'Foo'), 'T[K]', 'T[K]'];
+        yield 'templateIndexedAccess' => [
+            new TTemplateIndexedAccess('T', new Union([new TTemplateParam('K', Type::getInt(), 'Foo')]), 'Foo'),
+            'T[K]',
+            'T[K]',
+        ];
+        yield 'templateIndexedAccessByALiteral' => [
+            new TTemplateIndexedAccess('T', new Union([new TLiteralInt(0)]), 'Foo'),
+            'T[0]',
+            'T[int]',
+        ];
         yield 'templatePropertiesOf' => [
             new TTemplatePropertiesOf('T', 'Foo', $template, null),
             'properties-of<T:Foo as object>',
