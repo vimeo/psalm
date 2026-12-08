@@ -282,6 +282,11 @@ final class ArrayFetchAnalyzer
                 $stmt_type,
             );
 
+            // counted as the fetch of an offset of an array, as when the item is not in scope
+            if (!$stmt->getAttribute('incDecReadAgain')) {
+                $statements_analyzer->countMixed($context, $used_key_type->hasMixed());
+            }
+
             return true;
         }
 

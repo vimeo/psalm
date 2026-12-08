@@ -37,6 +37,7 @@ final class TypeCoverageTest extends TestCase
      * Counts don't depend on which of two equivalent ways the code is written in.
      */
     #[DataProvider('providerSameCounts')]
+    #[DataProvider('providerOneVerdictPerExpression')]
     public function testSameCounts(string $code, string $equivalent_code, string $php_version = '8.1'): void
     {
         $this->assertSame(
@@ -282,6 +283,75 @@ final class TypeCoverageTest extends TestCase
                     function show($format, Price $price): string {
                         return $format->__invoke($price->cents());
                     }',
+            ],
+        ];
+    }
+
+    /**
+     * An expression counts once, whatever types its receiver may have: as mixed if one of them is
+     *
+     * @return array<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerOneVerdictPerExpression(): array
+    {
+        $two_classes = 'final class A { public function f(): int { return 1; } }
+            final class B { public function f(): int { return 1; } }
+            final class P { public int $p = 1; }';
+        $two_interfaces = 'interface I { public function f(): int; } interface J { public function g(): int; }';
+        $invokable = 'final class Inv { public function __invoke(int $x): int { return $x; } }';
+
+        return [
+            'mixedPropertyFetchAsMixedMethodCall' => [
+                self::snippet('', '$m->p;', '', '@psalm-suppress MixedPropertyFetch'),
+                self::snippet('', '$m->p();', '', '@psalm-suppress MixedMethodCall'),
+            ],
+            'rememberedPropertyOfMixedReceiverAsMixed' => [
+                self::snippet('', '$m->p; $m->p;', '', '@psalm-suppress MixedPropertyFetch'),
+                self::snippet('', '$m->p; $m->q;', '', '@psalm-suppress MixedPropertyFetch'),
+            ],
+            'scopedArrayFetchAsFetch' => [
+                self::snippet('array $a, ', '$_p = $a[0]->p; $_y = $a[0];', $two_classes, '@param list<P> $a'),
+                self::snippet('array $a, ', '$_p = $a[1]->p; $_y = $a[0];', $two_classes, '@param list<P> $a'),
+            ],
+            'unionReceiverAsSingleReceiver' => [
+                self::snippet('A|B $o, ', '$o->f();', $two_classes),
+                self::snippet('A $o, ', '$o->f();', $two_classes),
+            ],
+            'intersectionReceiverAsSingleReceiver' => [
+                self::snippet('I&J $o, ', '$o->f();', $two_interfaces),
+                self::snippet('I $o, ', '$o->f();', $two_interfaces),
+            ],
+            'partlyMixedReceiverAsMixedReceiver' => [
+                self::snippet('$o, ', '$o->f();', $two_classes, '@template T
+             * @param T|A $o
+             * @psalm-suppress MixedMethodCall'),
+                self::snippet('A $o, ', '$m->f();', $two_classes, '@psalm-suppress MixedMethodCall'),
+            ],
+            'partlyMixedInvokedObjectAsItsInvokeMethod' => [
+                self::snippet('$f, ', '$f(1);', $invokable, '@template T
+             * @param T|Inv $f
+             * @psalm-suppress MixedFunctionCall'),
+                self::snippet('$f, ', '$f->__invoke(1);', $invokable, '@template T
+             * @param T|Inv $f
+             * @psalm-suppress MixedMethodCall'),
+            ],
+            'methodCheckedReceiverAsMixedReceiver' => [
+                self::snippet('J $o, ', 'if (method_exists($o, "run")) { $o->run(); }', $two_interfaces),
+                self::snippet(
+                    'J $o, ',
+                    'if (method_exists($o, "run")) { $m->run(); }',
+                    $two_interfaces,
+                    '@psalm-suppress MixedMethodCall',
+                ),
+            ],
+            'incrementOfAnItemAsAdditionThenAssignment' => [
+                self::snippet('array $a, ', '$a[0]++;', '', '@param array{0: int} $a'),
+                self::snippet('array $a, ', '$a[0] = $a[0] + 1;', '', '@param array{0: int} $a'),
+            ],
+            'incrementOfANestedItemAsAdditionThenAssignment' => [
+                self::snippet('array $a, ', '$a[0][0]++;', '', '@param array{0: array{0: int}} $a'),
+                self::snippet('array $a, ', '$a[0][0] = $a[0][0] + 1;', '', '@param array{0: array{0: int}} $a'),
             ],
         ];
     }

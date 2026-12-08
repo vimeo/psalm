@@ -2139,6 +2139,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         $function_call_info->addCallable(Capabilities::ALL);
+        $function_call_info->calls_mixed = true;
 
         $statements_analyzer->signalMutation(
             Capabilities::ALL,
@@ -2564,6 +2565,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $function_name,
                         $context,
                         $var_type_part,
+                        $function_call_info,
                     );
                 } elseif ($var_type_part instanceof TCallableString
                     || ($var_type_part instanceof TNamedObject && $var_type_part->value === 'Closure')
@@ -2671,8 +2673,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $function_name,
                         $context,
                         $var_type_part,
+                        $function_call_info,
                     );
                 }
+            }
+
+            if ($function_call_info->invoke_counted_as_mixed !== null) {
+                $statements_analyzer->countMixed(
+                    $context,
+                    $function_call_info->invoke_counted_as_mixed || $function_call_info->calls_mixed,
+                );
             }
 
             if ($invalid_function_call_types) {
@@ -2761,6 +2771,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $function_name,
         Context $context,
         Atomic $atomic_type,
+        FunctionCallInfo $function_call_info,
     ): void {
         // a first-class callable of a method is looked up in the first member of an intersection only
         if ($stmt->isFirstClassCallable() && $atomic_type instanceof TNamedObject) {
@@ -2790,6 +2801,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
             false,
         );
+
+        if ($fake_method_call->hasAttribute(MethodCallAnalyzer::COUNTED_AS_MIXED)) {
+            $function_call_info->invoke_counted_as_mixed = $function_call_info->invoke_counted_as_mixed === true
+                || $fake_method_call->getAttribute(MethodCallAnalyzer::COUNTED_AS_MIXED) === true;
+        }
 
         if ($function_name_type !== null) {
             $statements_analyzer->node_data->setType($function_name, $function_name_type);

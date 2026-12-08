@@ -31,6 +31,12 @@ final class AtomicMethodCallAnalysisResult
     public bool $arguments_analysis_failed = false;
 
     /**
+     * What the type coverage counts the call as, once for all the types of the receiver: mixed if one of them is.
+     * Null if it doesn't count the call.
+     */
+    public ?bool $counted_as_mixed = null;
+
+    /**
      * @var array<string>
      */
     public array $invalid_method_call_types = [];
