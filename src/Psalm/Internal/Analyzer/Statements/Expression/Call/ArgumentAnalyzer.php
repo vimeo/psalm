@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -554,7 +555,7 @@ final class ArgumentAnalyzer
                 $statements_analyzer,
                 $arg_type_param,
                 $argument_offset,
-                !$statements_analyzer->isStatic()
+                !self::isInStaticScope($statements_analyzer)
                     && (!$method_id || $method_id->method_name !== '__construct')
                     ? $context->self
                     : null,
@@ -3734,6 +3735,24 @@ final class ArgumentAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Whether the code has no object whose class templates it reads: a static closure has those of the code defining it
+     */
+    private static function isInStaticScope(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof ClosureAnalyzer && $source->isStatic()) {
+            $source = $source->getSource();
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        return $source->isStatic();
     }
 
     /**
