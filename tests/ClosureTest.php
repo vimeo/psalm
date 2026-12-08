@@ -129,6 +129,17 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
+
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {});',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -3782,6 +3793,42 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureReturnType'],
                 'php_version' => '8.1',
             ],
+            'templateAnnotationOnClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return T
+                         */
+                        function ($x) {
+                            return $x;
+                        };
+                    $a = $f(1);
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):T',
+                    '$a===' => '1',
+                ],
+            ],
+            'templateAnnotationOnShortClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        fn($x): array => [$x];
+                    $a = $f("a");
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):list<T>',
+                    '$a===' => 'list<\'a\'>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
         ];
     }
 
@@ -3792,6 +3839,16 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = 5): void {
+                        echo $s ?? "";
+                    });',
+                'error_message' => 'InvalidParamDefault',
+            ],
             'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -4606,22 +4663,6 @@ final class ClosureTest extends TestCase
                     fn(): string => (string) $a;
                 ',
                 'error_message' => 'UndefinedVariable',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
-            'forbidTemplateAnnotationOnClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    function (): void {};
-                ',
-                'error_message' => 'InvalidDocblock',
-            ],
-            'forbidTemplateAnnotationOnShortClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    fn(): bool => false;
-                ',
-                'error_message' => 'InvalidDocblock',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
