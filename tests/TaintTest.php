@@ -4878,6 +4878,74 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'valueWrittenIntoAnArrayNarrowedByIssetDoesNotGoIntoAnArrayAccessClass' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Buffer implements ArrayAccess {
+                        /** @var array<string, string> */
+                        private array $values = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->values[(string) $offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return $this->values[(string) $offset] ?? "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            $this->values[(string) $offset] = (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function configure(array $options): void {
+                        if (isset($options["groups"]["name"])) {
+                            $options["groups"]["name"] = (string) $_GET["name"];
+                        }
+                    }
+
+                    $buffer = new Buffer();
+                    $buffer["a"] = "safe";
+                    echo $buffer["a"];',
+            ],
+            'offsetOfAnObjectOnlyKnownToBeArrayAccessDoesNotGoIntoAnArrayAccessClass' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Buffer implements ArrayAccess {
+                        /** @var array<string, string> */
+                        private array $values = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->values[(string) $offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            $this->values[(string) $offset] ??= (string) $offset;
+
+                            return $this->values[(string) $offset];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            $this->values[(string) $offset] = (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function find(mixed $options): mixed {
+                        if ($options instanceof ArrayAccess) {
+                            return $options[(string) $_GET["key"]];
+                        }
+
+                        return null;
+                    }
+
+                    $buffer = new Buffer();
+                    $buffer["a"] = "safe";
+                    echo $buffer["a"];',
+            ],
             'itemOfAnArrayAccessObjectIsNotTaintedWhenOffsetGetReturnsAConstant' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -16733,6 +16801,32 @@ final class TaintTest extends TestCase
                     $values = new ArrayObject($_GET);
                     [$first] = $values;
                     echo (string) $first;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoAnObjectOfAnInterfaceExtendingArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class EchoStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function save(Store $store): void {
+                        $store["name"] = (string) $_GET["name"];
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'itemReadFromAnArrayAccessObjectIsWhatOffsetGetReturns' => [
