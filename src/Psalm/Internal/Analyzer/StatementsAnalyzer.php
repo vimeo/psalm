@@ -755,14 +755,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        if (self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer) === false) {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($codebase->config->eventDispatcher->before_statement_checks !== []
+            && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        ) {
             return false;
         }
 
         $ignore_variable_property = false;
         $ignore_variable_method = false;
-
-        $codebase = $statements_analyzer->getCodebase();
 
         if ($statements_analyzer->getProjectAnalyzer()->debug_lines) {
             fwrite(STDERR, $statements_analyzer->getFilePath() . ':' . $stmt->getLine() . "\n");
@@ -1004,7 +1006,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer) === false) {
+        if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {
             return false;
         }
 
@@ -1056,20 +1058,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
         StaticAnalyzer::taintBoundStaticVariables($statements_analyzer, $context);
         GlobalAnalyzer::taintBoundGlobals($statements_analyzer, $context);
 
-        return self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer);
+        if ($codebase->config->eventDispatcher->after_statement_checks === []) {
+            return null;
+        }
+
+        return self::dispatchAfterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase);
     }
 
     private static function dispatchAfterStatementAnalysis(
         PhpParser\Node\Stmt $stmt,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new AfterStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1093,9 +1099,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new BeforeStatementAnalysisEvent(
             $stmt,
             $context,
@@ -1120,8 +1125,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
     ): void {
-        $codebase = $this->getCodebase();
-
         try {
             $this->parsed_docblock = DocComment::parsePreservingLength($docblock);
         } catch (DocblockParseException $e) {
@@ -1151,7 +1154,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $trimmed = trim(reset($comments->tags['psalm-scope-this']));
             $scope_fqcn = Type::getFQCLNFromString($trimmed, $this->getAliases());
 
-            if (!$codebase->classExists($scope_fqcn, null, $context)) {
+            if (!$this->getCodebase()->classExists($scope_fqcn, null, $context)) {
                 IssueBuffer::maybeAdd(
                     new UndefinedDocblockClass(
                         'Scope class ' . $scope_fqcn . ' does not exist',
@@ -1388,8 +1391,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function registerVariableAssignment(string $var_id, CodeLocation $location): void
     {
-        $this->unused_var_locations[$location->getHash()] = [$var_id, $location];
-        $this->unused_var_suppressions[$location->getHash()] = $this->getSuppressedIssues();
+        if (!$this->tracksVariableAssignments()) {
+            return;
+        }
+
+        $hash = $location->getHash();
+        $this->unused_var_locations[$hash] = [$var_id, $location];
+        $this->unused_var_suppressions[$hash] = $this->getSuppressedIssues();
+    }
+
+    /**
+     * Whether the assignments registerVariableAssignment() records are read: by the unused variable checks, or to
+     * link the assignments of a possibly undefined variable in the data flow graph
+     *
+     * @psalm-mutation-free
+     */
+    public function tracksVariableAssignments(): bool
+    {
+        return $this->data_flow_graph !== null || $this->codebase->find_unused_variables;
     }
 
     /**

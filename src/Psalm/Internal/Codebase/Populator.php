@@ -1141,9 +1141,9 @@ final class Populator
 
         foreach ($method_storages as $method_name => $method_storage) {
             $is_own_method = isset($storage->methods[$method_name]);
-            $inherited_return_type = $is_own_method ? $method_storage->inherited_return_type : false;
 
             if (isset($storage->overridden_method_ids[$method_name])) {
+                $inherited_return_type = $is_own_method ? $method_storage->inherited_return_type : false;
                 $overridden_method_ids = $storage->overridden_method_ids[$method_name];
 
                 $candidate_overridden_ids = null;

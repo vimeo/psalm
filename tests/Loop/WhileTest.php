@@ -285,6 +285,25 @@ final class WhileTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'breakOfAnInfiniteLoopBeforeANestedLoopLeavesIt' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function collect(int $limit): array {
+                        $all = [];
+                        while (true) {
+                            if (count($all) >= $limit) {
+                                break;
+                            }
+                            foreach ([1, 2] as $i) {
+                                $all[] = $i;
+                            }
+                        }
+                        return $all;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'variableAssignedBeforeEveryBreakOfAnEnteredWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {

@@ -2622,9 +2622,9 @@ final class AssignmentAnalyzer
             if (!$context->hasVariable($var_id)) {
                 $context->vars_possibly_in_scope[$var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
                 if (!$statements_analyzer->hasVariable($var_id)) {
+                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
                     if ($constrain_type
                         && $prevent_null
                         && !$by_ref_type->isMixed()
@@ -3428,18 +3428,16 @@ final class AssignmentAnalyzer
             return;
         }
 
-        $location = new CodeLocation($statements_analyzer, $var);
-
         if (!$statements_analyzer->hasVariable($list_var_id)) {
             $statements_analyzer->registerVariable(
                 $list_var_id,
-                $location,
+                new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-        } else {
+        } elseif ($statements_analyzer->tracksVariableAssignments()) {
             $statements_analyzer->registerVariableAssignment(
                 $list_var_id,
-                $location,
+                new CodeLocation($statements_analyzer, $var),
             );
         }
     }
@@ -3927,18 +3925,16 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                $location = new CodeLocation($statements_analyzer, $assign_var);
-
                 if (!$statements_analyzer->hasVariable($var_id)) {
                     $statements_analyzer->registerVariable(
                         $var_id,
-                        $location,
+                        new CodeLocation($statements_analyzer, $assign_var),
                         $context->branch_point,
                     );
-                } elseif (!$context->inside_isset) {
+                } elseif (!$context->inside_isset && $statements_analyzer->tracksVariableAssignments()) {
                     $statements_analyzer->registerVariableAssignment(
                         $var_id,
-                        $location,
+                        new CodeLocation($statements_analyzer, $assign_var),
                     );
                 }
 

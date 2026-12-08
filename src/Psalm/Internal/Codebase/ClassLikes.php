@@ -371,10 +371,19 @@ final class ClassLikes
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
-        $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
+            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        }
 
         if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kind)) {
             return false;
+        }
+
+        // addReference() records nothing without a location or a context
+        if ($location === null && $context === null) {
+            return true;
         }
 
         if ($kind !== self::KIND_TRAIT && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
@@ -736,6 +745,10 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
+        if ($this->classlike_aliases_map === []) {
+            return $alias_name;
+        }
+
         $alias_name_lc = strtolower($alias_name);
         if ($this->existing_classlikes_lc[$alias_name_lc] ?? false) {
             return $alias_name;
@@ -2373,8 +2386,6 @@ final class ClassLikes
             if (!$method_referenced
                 && $method_storage->location
             ) {
-                $method_location = $method_storage->location;
-
                 $method_id = $classlike_storage->name . '::' . $method_storage->cased_name;
 
                 if ($method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -2459,6 +2470,8 @@ final class ClassLikes
                 ) {
                     // a private constructor that does nothing is there to forbid `new`: removing it changes the class
                 } elseif (!isset($classlike_storage->declaring_method_ids['__call'])) {
+                    $method_location = $method_storage->location;
+
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName(
                         strtolower($classlike_storage->name . '::'),
                     ) || $codebase->analyzer->hasMixedMemberName($method_name);
@@ -2660,8 +2673,6 @@ final class ClassLikes
                                 continue;
                             }
 
-                            $param_name = $method_storage->params[$offset]->name;
-
                             if ($possible_type->hasMixed() || $possible_type->isNull()) {
                                 continue;
                             }
@@ -2705,6 +2716,8 @@ final class ClassLikes
                                 }
 
                                 if ($function_analyzer) {
+                                    $param_name = $method_storage->params[$offset]->name;
+
                                     $function_analyzer->addOrUpdateParamType(
                                         $project_analyzer,
                                         $param_name,

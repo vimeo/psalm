@@ -755,8 +755,6 @@ final class TypeExpander
             $potential_ints = [];
 
             foreach ($return_type->values as $value_type) {
-                $is_global_constant = $value_type instanceof TGlobalConstant;
-
                 $new_value_type = self::expandAtomic(
                     $codebase,
                     $value_type,
@@ -776,7 +774,9 @@ final class TypeExpander
                 if (!$new_value_type instanceof TLiteralInt) {
                     // a global constant that is not defined or not an int stays in the type, for the checker to
                     // report it
-                    return $is_global_constant && !$new_value_type instanceof TInt ? [$return_type] : [new TInt()];
+                    return $value_type instanceof TGlobalConstant && !$new_value_type instanceof TInt
+                        ? [$return_type]
+                        : [new TInt()];
                 }
 
                 $potential_ints[] = $new_value_type->value;

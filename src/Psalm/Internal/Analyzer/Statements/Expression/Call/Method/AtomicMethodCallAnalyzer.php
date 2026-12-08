@@ -510,9 +510,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $intersection_method_id = $intersection_types
-            ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
-            : null;
         $cased_method_id = $fq_class_name . '::' . $stmt->name->name;
 
         // in the body of an inherited method analyzed for a class inheriting it, `$this` is an object of that class
@@ -547,6 +544,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             || ($codebase->config->use_phpdoc_method_without_magic_or_parent
                 && isset($class_storage->pseudo_methods[$method_name_lc]))
         ) {
+            $intersection_method_id = $intersection_types
+                ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
+                : null;
+
             MissingMethodCallHandler::handleMissingOrMagicMethod(
                 $statements_analyzer,
                 $codebase,

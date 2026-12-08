@@ -647,9 +647,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
-        $config = Config::getInstance();
-
         if ($class instanceof PhpParser\Node\Stmt\Class_) {
+            $config = Config::getInstance();
+
             $this->checkPropertyInitialization(
                 $codebase,
                 $config,
@@ -2503,7 +2503,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $actual_method_id = $method_analyzer->getMethodId();
 
-        $project_analyzer = $source->getProjectAnalyzer();
         $codebase = $source->getCodebase();
 
         $analyzed_method_id = $actual_method_id;
@@ -2575,6 +2574,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && $method_already_analyzed
             && !$class_context->collect_initializations
         ) {
+            $project_analyzer = $source->getProjectAnalyzer();
+
             $project_analyzer->progress->debug(
                 'Skipping analysis of pre-analyzed method ' . $analyzed_method_id . "\n",
             );
@@ -3287,8 +3288,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         Codebase $codebase,
         ?Context $class_context,
     ): void {
-        $classlike_storage_provider = $codebase->classlike_storage_provider;
-
         if (!$parent_fq_class_name) {
             throw new UnexpectedValueException('Parent class should be filled in for ' . $fq_class_name);
         }
@@ -3317,7 +3316,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         try {
-            $parent_class_storage = $classlike_storage_provider->get($parent_fq_class_name);
+            $parent_class_storage = $codebase->classlike_storage_provider->get($parent_fq_class_name);
 
             $code_location = new CodeLocation(
                 $this,
