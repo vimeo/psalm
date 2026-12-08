@@ -6048,6 +6048,22 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamsWithoutATypeNamedLikeFunctionParams' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($name, &$names, ...$rest): void
+                     */
+                    function makeGreeter(string $name, array $names, int $rest): Closure {
+                        return function (mixed $name, mixed &$names, mixed ...$rest): void {};
+                    }
+
+                    $greet = makeGreeter("Ann", [], 1);',
+                'assertions' => [
+                    '$greet===' => 'Closure[impure](mixed, mixed &$_, mixed...):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6203,6 +6219,22 @@ final class CallableTest extends TestCase
                         return function (int $count = 0): void {};
                     }',
                 'error_message' => 'MissingParamType',
+            ],
+            'byReferenceCallableParamWithoutANameTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(int&): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'byReferenceCallableParamWithoutATypeTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(&$count): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
             ],
             'callableObjectWithUndefinedParamClass' => [
                 'code' => '<?php
