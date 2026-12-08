@@ -1130,7 +1130,7 @@ final class Context
 
             $new_type = $new_vars_in_scope[$var_id];
 
-            if (!$this_type->equals(
+            if ($this_type !== $new_type && !$this_type->equals(
                 $new_type,
                 true,
                 !($this_type->propagate_parent_nodes || $new_type->propagate_parent_nodes),

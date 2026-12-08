@@ -213,10 +213,12 @@ final class IfElseAnalyzer
 
         // we calculate the vars redefined in a hypothetical else statement to determine
         // which vars of the if we can safely change
-        $pre_assignment_else_redefined_vars = array_intersect_key(
-            $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
-            $changed_var_ids,
-        );
+        $pre_assignment_else_redefined_vars = $changed_var_ids
+            ? array_intersect_key(
+                $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
+                $changed_var_ids,
+            )
+            : [];
 
         // check the if
         if (IfAnalyzer::analyze(
