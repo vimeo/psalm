@@ -27,6 +27,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -1198,6 +1199,18 @@ final class MethodCallPurityAnalyzer
                     // the template types of the parent class are not those of the receiver
                     return $declared_type?->hasTemplate() ? null : $declared_type;
                 }
+            }
+
+            if (isset($class_storage->pseudo_property_get_types['$' . $name])) {
+                // a property of `@property` or `@property-read`, written through `__set`: a read gives the type
+                // the docblock declares
+                $declared_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->pseudo_property_get_types['$' . $name],
+                    $class_storage->name,
+                    $class_storage->name,
+                    $class_storage->parent_class,
+                );
             }
         }
 
