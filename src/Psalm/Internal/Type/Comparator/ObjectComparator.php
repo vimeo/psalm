@@ -44,7 +44,6 @@ final class ObjectComparator
         if ($container_type_part instanceof TTemplateParam
             && $input_type_part instanceof TTemplateParam
             && !$container_type_part->extra_types
-            && !$input_type_part->extra_types
             && $container_type_part->param_name === $input_type_part->param_name
             && $container_type_part->defining_class === $input_type_part->defining_class
         ) {

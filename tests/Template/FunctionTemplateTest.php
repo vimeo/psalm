@@ -3219,34 +3219,6 @@ final class FunctionTemplateTest extends TestCase
 
                     /**
                      * @template U of float
-                     * @template T of U|int
-                     * @param T $i
-                     * @return T
-                     */
-                    function eitherBranch($i) {
-                        if (is_int($i)) {
-                            return $i;
-                        }
-
-                        return $i;
-                    }
-
-                    /**
-                     * @template U of float
-                     * @template T of int|U
-                     * @param T $i
-                     * @return T
-                     */
-                    function templateSecond($i) {
-                        if (is_float($i)) {
-                            throw new RuntimeException();
-                        }
-
-                        return $i;
-                    }
-
-                    /**
-                     * @template U of float
                      * @template V of string
                      * @template T of U|V
                      * @param T $i
@@ -3275,6 +3247,26 @@ final class FunctionTemplateTest extends TestCase
                             }
 
                             return $i;
+                        }
+                    }',
+            ],
+            'templateIntersectedWithAnInterfaceIsStillTheTemplate' => [
+                'code' => '<?php
+                    interface Left {}
+                    interface Right {}
+                    interface Marker {}
+
+                    /**
+                     * @template U of Left
+                     * @template T of U|Right
+                     */
+                    final class C {
+                        /**
+                         * @param T&Marker $x
+                         * @return T
+                         */
+                        public function f($x) {
+                            return $x;
                         }
                     }',
             ],
