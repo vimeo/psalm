@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_shift;
 use function count;
 use function implode;
@@ -33,7 +34,6 @@ use function str_contains;
 use function str_replace;
 use function strlen;
 use function strpos;
-use function strtolower;
 use function substr;
 use function substr_count;
 use function trim;
@@ -183,10 +183,9 @@ final class PseudoMethodParser
             );
 
             if ($param_template_map !== $purity_template_map) {
-                $method_tokens = self::keepTemplatesInTypes(
+                $method_tokens = self::keepTemplatesInParamTypes(
                     $method_tokens,
                     TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
-                    $aliases->namespace,
                 );
             }
 
@@ -230,8 +229,14 @@ final class PseudoMethodParser
                     );
                 }
 
-                // fully qualified, as the @param types below, so an import can't change the class it names
-                $docblock_lines[] = '@return ' . $return_type->toNamespacedString('\\', [], null, false);
+                // an import named like a template of the class stays the imported class here
+                $aliased_classes = array_filter(
+                    $aliases->uses_flipped,
+                    static fn(string $alias): bool => !isset($param_template_map[$alias]),
+                );
+
+                $docblock_lines[] = '@return '
+                    . $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
             }
 
             $method_tree = $method_tree->children[0];
@@ -330,8 +335,9 @@ final class PseudoMethodParser
     /**
      * The tokens of a `@method` entry, with the templates of the class left unqualified in its parameter types:
      * those are printed fully qualified into the docblock of a pseudo-method parsed in the class's template scope,
-     * where only an unqualified name is read back as the template. The defaults (PHP expressions) keep their
-     * qualified names.
+     * where only an unqualified name is read back as the template. The defaults (PHP expressions) and the return
+     * type (printed against the namespace and the imports) keep their qualified names, as an unqualified template
+     * there would be read as a same-named import alias.
      *
      * @param list<array{0: string, 1: int, 2?: string}> $tokens
      * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
@@ -339,11 +345,10 @@ final class PseudoMethodParser
      * @return list<array{0: string, 1: int, 2?: string}>
      * @psalm-pure
      */
-    private static function keepTemplatesInTypes(array $tokens, array $template_tokens, ?string $namespace): array
+    private static function keepTemplatesInParamTypes(array $tokens, array $template_tokens): array
     {
         $depth = 0;
         $in_default = false;
-        $return_type_start = count($tokens);
 
         foreach ($tokens as $i => [$token]) {
             // in a default, `<` and `>` are operators
@@ -352,22 +357,12 @@ final class PseudoMethodParser
             } elseif ($token === ')' || $token === '}' || $token === ']' || ($token === '>' && !$in_default)) {
                 if (--$depth === 0) {
                     // the end of the parameter list
-                    $return_type_start = $i + 1;
                     break;
                 }
             } elseif ($depth === 1 && ($token === '=' || $token === ',')) {
                 $in_default = $token === '=';
             } elseif ($depth > 0 && !$in_default) {
                 $tokens[$i] = $template_tokens[$i];
-            }
-        }
-
-        // the return type keeps a template the namespace qualified, and a class an import names
-        if ($namespace !== null && $namespace !== '') {
-            for ($i = $return_type_start, $count = count($tokens); $i < $count; ++$i) {
-                if (strtolower($tokens[$i][0]) === strtolower($namespace . '\\' . $template_tokens[$i][0])) {
-                    $tokens[$i] = $template_tokens[$i];
-                }
             }
         }
 

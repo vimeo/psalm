@@ -81,6 +81,7 @@ use function ksort;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
+use function strcasecmp;
 use function stripos;
 use function strlen;
 use function strpos;
@@ -179,10 +180,12 @@ abstract class Type
 
             $candidate_parts = explode('\\', $candidate);
 
-            if (!isset($aliased_classes[strtolower($candidate_parts[0])])) {
+            if (!isset($aliased_classes[strtolower($candidate_parts[0])])
+                && !self::isAnAlias($candidate_parts[0], $aliased_classes)
+            ) {
                 return $candidate;
             }
-        } elseif (!$namespace && !str_contains($value, '\\')) {
+        } elseif (!$namespace && !str_contains($value, '\\') && !self::isAnAlias($value, $aliased_classes)) {
             return $value;
         }
 
@@ -203,6 +206,23 @@ abstract class Type
         }
 
         return '\\' . $value;
+    }
+
+    /**
+     * Whether an import gives $name to a class
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
+     */
+    private static function isAnAlias(string $name, array $aliased_classes): bool
+    {
+        foreach ($aliased_classes as $alias) {
+            if (strcasecmp($alias, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
