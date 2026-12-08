@@ -3215,6 +3215,21 @@ final class ArrayFunctionCallTest extends TestCase
                         )
                     );',
             ],
+            'arrayMapWithAUnionOfClosuresHasTheReturnTypesOfEach' => [
+                'code' => '<?php
+                    function map(bool $flag): void {
+                        $cb = $flag ? (static fn(int $x): string => "a" . $x) : (static fn(int $x): int => $x);
+                        $r = array_map($cb, [1]);
+                        /** @psalm-check-type-exact $r = list{int|non-empty-lowercase-string} */;
+
+                        $v = $flag ? (static function (int $_x): void {}) : (static fn(int $x): int => $x);
+                        $s = array_map($v, ["k" => 1]);
+                        /** @psalm-check-type-exact $s = array{k: int|null} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayMapUntypedCallable' => [
                 'code' => '<?php
                     /**

@@ -230,20 +230,28 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             if ($function_call_type->hasCallableType()) {
                 $closure_types = $function_call_type->getClosureTypes() ?: $function_call_type->getCallableTypes();
-                $closure_atomic_type = reset($closure_types);
-                assert($closure_atomic_type !== false);
+                $closure_return_type = null;
 
-                $closure_atomic_type = CallableTemplates::atBounds(
-                    $statements_source->getCodebase(),
-                    $closure_atomic_type,
-                );
-                $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
+                // a union of callbacks maps the elements with any of them
+                foreach ($closure_types as $closure_atomic_type) {
+                    $closure_atomic_type = CallableTemplates::atBounds(
+                        $statements_source->getCodebase(),
+                        $closure_atomic_type,
+                    );
+                    $callback_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
 
-                if ($closure_return_type->isVoid()) {
-                    $closure_return_type = Type::getNull();
+                    if ($callback_return_type->isVoid()) {
+                        $callback_return_type = Type::getNull();
+                    }
+
+                    $closure_return_type = Type::combineUnionTypes(
+                        $closure_return_type,
+                        $callback_return_type,
+                        $statements_source->getCodebase(),
+                    );
                 }
 
-                $mapping_return_type = $closure_return_type->addParentNodes(
+                $mapping_return_type = ($closure_return_type ?? Type::getMixed())->addParentNodes(
                     self::getCallableReturnNodes($statements_source, $event, $function_call_type),
                 );
             } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
