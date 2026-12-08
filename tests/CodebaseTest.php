@@ -186,6 +186,111 @@ final class CodebaseTest extends TestCase
     }
 
     #[Test]
+    public function dependentClasslikesOnlyIncludeDirectDependentsWithoutTaintAnalysis(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+
+        self::assertSame([$ns . 'b'], array_keys($provider->get($ns . 'a')->dependent_classlikes));
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsWhenTaintsAreTrackedWithoutTheConfig(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context, true, true);
+
+        $ns = 'psalm\\currenttest\\';
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c'],
+            array_keys($this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsForAServerThatMayTrackTaintsLater(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+        $this->codebase->record_string_starts = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $ns = 'psalm\\currenttest\\';
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c'],
+            array_keys($this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function stubOfAPopulatedClassIsInheritedByItsIndirectDescendantsWithoutTaintAnalysis(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+        $this->addStubFile(
+            'stub.phpstub',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {
+                    public function fromStub(): string {}
+                }
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        self::assertTrue(
+            $this->codebase->methodExists('Psalm\CurrentTest\C::fromStub'),
+        );
+    }
+
+    #[Test]
     public function customMetadataIsPersisted(): void
     {
         $this->addFile(

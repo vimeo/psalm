@@ -3782,6 +3782,42 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureReturnType'],
                 'php_version' => '8.1',
             ],
+            'templateAnnotationOnClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return T
+                         */
+                        function ($x) {
+                            return $x;
+                        };
+                    $a = $f(1);
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):T',
+                    '$a===' => '1',
+                ],
+            ],
+            'templateAnnotationOnShortClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        fn($x): array => [$x];
+                    $a = $f("a");
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):list<T>',
+                    '$a===' => 'list<\'a\'>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
         ];
     }
 
@@ -4606,22 +4642,6 @@ final class ClosureTest extends TestCase
                     fn(): string => (string) $a;
                 ',
                 'error_message' => 'UndefinedVariable',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
-            'forbidTemplateAnnotationOnClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    function (): void {};
-                ',
-                'error_message' => 'InvalidDocblock',
-            ],
-            'forbidTemplateAnnotationOnShortClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    fn(): bool => false;
-                ',
-                'error_message' => 'InvalidDocblock',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
