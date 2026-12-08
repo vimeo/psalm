@@ -2200,7 +2200,7 @@ final class ClassLikeNodeScanner
                     $comment,
                     $this->file_scanner,
                     $this->aliases,
-                    !$stmt->isStatic() ? $this->class_template_types : [],
+                    $this->class_template_types,
                     $this->type_aliases,
                 );
 

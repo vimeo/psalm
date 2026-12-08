@@ -103,7 +103,6 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         $found_generic_params = self::collectClassTemplateParams(
-            $statements_analyzer,
             $codebase,
             $stmt,
             $context,
@@ -117,6 +116,26 @@ final class ExistingAtomicStaticCallAnalyzer
 
         if ($inferred_template_result) {
             $template_result->lower_bounds += $inferred_template_result->lower_bounds;
+        }
+
+        // a static call naming a generic class from outside it binds no template of the class: the arguments do,
+        // as those of its constructor
+        $omitted_class_template_bounds = [];
+
+        if ($stmt->class instanceof PhpParser\Node\Name
+            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && $fq_class_name !== $context->self
+            && $lhs_type_part::class === TNamedObject::class
+            && !$stmt->isFirstClassCallable()
+        ) {
+            foreach ($class_storage->template_types ?? [] as $template_name => $type_map) {
+                if (isset($type_map[$fq_class_name], $template_result->lower_bounds[$template_name][$fq_class_name])) {
+                    $omitted_class_template_bounds[$template_name]
+                        = $template_result->lower_bounds[$template_name][$fq_class_name];
+                    unset($template_result->lower_bounds[$template_name][$fq_class_name]);
+                    $template_result->template_types[$template_name][$fq_class_name] = $type_map[$fq_class_name];
+                }
+            }
         }
 
         // the closures among the arguments take the templates of the method the earlier arguments bind, as for an
@@ -250,6 +269,10 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context->include_location = $old_context_include_location;
                 $context->self = $old_self;
             }
+        }
+
+        foreach ($omitted_class_template_bounds as $template_name => $bounds) {
+            $template_result->lower_bounds[$template_name][$fq_class_name] ??= $bounds;
         }
 
         if (!$args_checked) {
@@ -836,7 +859,6 @@ final class ExistingAtomicStaticCallAnalyzer
      * @return array<string, non-empty-array<string, Union>>|null
      */
     public static function collectClassTemplateParams(
-        StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         StaticCall $stmt,
         Context $context,
@@ -851,8 +873,21 @@ final class ExistingAtomicStaticCallAnalyzer
             $class_storage,
             $method_id->method_name,
             $lhs_type_part,
-            !$statements_analyzer->isStatic() && $method_id->fq_class_name === $context->self,
+            $method_id->fq_class_name === $context->self,
         );
+
+        // inside the class its templates are bound to themselves, whatever the class the call names
+        if ($method_id->fq_class_name === $context->self) {
+            foreach ($class_storage->template_types ?? [] as $template_name => $type_map) {
+                $found_generic_params ??= [];
+
+                foreach ($type_map as $defining_class => $as_type) {
+                    $found_generic_params[$template_name][$defining_class] ??= new Union([
+                        new TTemplateParam($template_name, $as_type, $defining_class),
+                    ]);
+                }
+            }
+        }
 
         if ($found_generic_params
             && $stmt->class instanceof PhpParser\Node\Name

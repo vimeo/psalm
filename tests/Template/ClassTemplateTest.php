@@ -3483,6 +3483,188 @@ final class ClassTemplateTest extends TestCase
                         return iterableToArray($t);
                     }',
             ],
+            'classTemplateInParamOfStaticMethodIsBoundByTheImplementingClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection
+                    {
+                        /**
+                         * @param list<T> $items
+                         * @return static
+                         */
+                        public static function from(array $items): static;
+                    }
+
+                    /** @implements Collection<int> */
+                    final class Ints implements Collection
+                    {
+                        public static function from(array $items): static { return new self(); }
+                    }
+
+                    Ints::from([1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classTemplateInParamOfStaticMethodIsWhatTheChildExtendsItWith' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @param T $value */
+                        abstract public static function plain($value): void;
+                    }
+
+                    /** @extends Base<int> */
+                    final class Ints extends Base
+                    {
+                        /** @param int $value */
+                        public static function plain($value): void {}
+                    }
+
+                    /** @template T */
+                    trait Holder
+                    {
+                        /** @param T $value */
+                        abstract public static function hold($value): void;
+                    }
+
+                    final class IntHolder
+                    {
+                        /** @use Holder<int> */
+                        use Holder;
+
+                        /** @param int $value */
+                        public static function hold($value): void {}
+                    }
+
+                    Ints::plain(1);
+                    IntHolder::hold(1);',
+            ],
+            'classTemplateOfStaticMethodStaysTheTemplateInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @var T */
+                        public $value;
+
+                        /**
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function id($value) { return $value; }
+
+                        /** @return T */
+                        abstract public static function make();
+
+                        /** @return T */
+                        public function fromInstance() { return self::id($this->value); }
+
+                        /** @return T */
+                        public static function fromSelf() { return self::id(self::make()); }
+
+                        /** @return T */
+                        public static function fromStatic() { return static::id(static::make()); }
+
+                        /** @return T */
+                        public static function fromName() { return Box::make(); }
+                    }',
+            ],
+            'classTemplateOfStaticMethodIsInferredFromTheArgumentsOfACallNamingTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box
+                    {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+
+                        /**
+                         * @param T $value
+                         * @return self<T>
+                         */
+                        public static function of($value): self { return new self($value); }
+
+                        /** @return T */
+                        public static function none() { throw new Exception(); }
+                    }
+
+                    $a = Box::of(5);
+                    $b = Box::none();',
+                'assertions' => [
+                    '$a===' => 'Box<5>',
+                    '$b===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'classTemplateInAssertionOfStaticMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Checker
+                    {
+                        /** @psalm-assert T $value */
+                        public static function check(mixed $value): void {}
+                    }
+
+                    /** @extends Checker<int> */
+                    final class IntChecker extends Checker {}
+
+                    /** @var mixed $m */
+                    $m = $GLOBALS["m"];
+                    IntChecker::check($m);',
+                'assertions' => [
+                    '$m===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'classTemplateInStaticPropertyIsWhatTheChildExtendsItWith' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Registry
+                    {
+                        /** @var T|null */
+                        public static $last = null;
+
+                        /** @param T $item */
+                        public static function add($item): void
+                        {
+                            static::$last = $item;
+                            self::$last = $item;
+                        }
+                    }
+
+                    /** @extends Registry<int> */
+                    final class IntRegistry extends Registry
+                    {
+                        public static function last(): int
+                        {
+                            return self::$last ?? 0;
+                        }
+                    }
+
+                    /** @template T */
+                    trait Holds
+                    {
+                        /** @var T|null */
+                        public static $held = null;
+                    }
+
+                    final class HoldsInt
+                    {
+                        /** @use Holds<int> */
+                        use Holds;
+                    }
+
+                    $a = IntRegistry::$last;
+                    IntRegistry::$last = 1;
+                    $b = HoldsInt::$held;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                    '$b===' => 'int|null',
+                ],
+            ],
             'templateStaticWithParam' => [
                 'code' => '<?php
                     /**
@@ -8358,18 +8540,90 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
-            'noClassTemplatesInStaticMethods' => [
+            'classTemplateInParamOfStaticMethodRejectsWhatTheImplementingClassDoesNotBindItTo' => [
                 'code' => '<?php
-                    /**
-                     * @template T
-                     */
-                    class C {
+                    /** @template T */
+                    interface Collection
+                    {
                         /**
-                         * @param T $t
+                         * @param list<T> $items
+                         * @return static
                          */
-                        public static function foo($t) : void {}
+                        public static function from(array $items): static;
+                    }
+
+                    /** @implements Collection<int> */
+                    final class Ints implements Collection
+                    {
+                        public static function from(array $items): static { return new self(); }
+                    }
+
+                    Ints::from(["a"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32 - Argument 1 of Ints::from expects list<int>, but list',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classTemplateInParamOfStaticMethodIsCheckedAgainstTheOverride' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @param T $value */
+                        abstract public static function plain($value): void;
+                    }
+
+                    /** @extends Base<int> */
+                    final class Strings extends Base
+                    {
+                        /** @param string $value */
+                        public static function plain($value): void {}
                     }',
-                'error_message' => 'UndefinedDocblockClass',
+                'error_message' => "ImplementedParamTypeMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:13:54 - Argument 1 of Strings::plain has wrong type 'string', expecting 'int' as defined",
+            ],
+            'classTemplateOfStaticMethodIsNotAnyValueInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @param T $value */
+                        public static function take($value): void {}
+
+                        public static function fill(): void
+                        {
+                            self::take(5);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40 - Argument 1 of Box::take expects T:Box as mixed, but 5 provided',
+            ],
+            'classTemplateInStaticPropertyRejectsWhatTheChildDoesNotBindItTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Registry
+                    {
+                        /** @var T|null */
+                        public static $last = null;
+                    }
+
+                    /** @extends Registry<int> */
+                    final class IntRegistry extends Registry {}
+
+                    IntRegistry::$last = "a";',
+                'error_message' => "InvalidPropertyAssignmentValue - src" . DIRECTORY_SEPARATOR . "somefile.php:12:42 - IntRegistry::\$last with declared type 'int|null' cannot be assigned type",
+            ],
+            'classTemplateInStaticPropertyIsNotAnyValueInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Registry
+                    {
+                        /** @var T|null */
+                        public static $last = null;
+
+                        public static function fill(): void
+                        {
+                            self::$last = 5;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'newGenericBecomesPropertyTypeInvalidArg' => [
                 'code' => '<?php

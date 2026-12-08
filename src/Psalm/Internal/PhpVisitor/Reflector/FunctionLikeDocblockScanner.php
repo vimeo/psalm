@@ -1022,10 +1022,6 @@ final class FunctionLikeDocblockScanner
             $assertion_type = substr($assertion_type, 1);
         }
 
-        $class_template_types = !$stmt instanceof PhpParser\Node\Stmt\ClassMethod || !$stmt->isStatic()
-            ? $class_template_types
-            : [];
-
         if ($assertion_type === 'array-key-exists') {
             return [$is_negation ? new ArrayKeyDoesNotExist() : new ArrayKeyExists()];
         }
@@ -1147,10 +1143,6 @@ final class FunctionLikeDocblockScanner
         $cased_method_id = $base . $storage->cased_name;
 
         $unused_docblock_params = [];
-
-        $class_template_types = !$function instanceof PhpParser\Node\Stmt\ClassMethod || !$function->isStatic()
-            ? $class_template_types
-            : [];
 
         foreach ($docblock_params as $docblock_param) {
             $param_name = $docblock_param['name'];

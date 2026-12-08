@@ -234,6 +234,14 @@ final class StaticPropertyAssignmentAnalyzer
                 )->final,
             );
 
+            $class_property_type = StaticPropertyFetchAnalyzer::localizePropertyType(
+                $codebase,
+                $class_property_type,
+                $class_storage,
+                $fq_class_name,
+                $context,
+            );
+
             $assignment_location = new CodeLocation(
                 $statements_analyzer->getSource(),
                 $assignment_value ?? $stmt,
