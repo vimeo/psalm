@@ -101,6 +101,15 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
             ],
+            'operandsOfAXorOfNonBoolsAreUsed' => [
+                'code' => '<?php
+                    function exactlyOne(?string $email, ?string $phone): bool {
+                        $one = ($email xor $phone);
+                        return $one;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -926,6 +935,14 @@ final class UnusedVariableTest extends TestCase
                         if (rand(0, 1)) {
                             echo $a;
                         }
+                    }',
+            ],
+            'paramUsedInAnArrayUnionOfItsItem' => [
+                'code' => '<?php
+                    /** @param array{db: array{host: string}} $config */
+                    function port(array $config): int {
+                        $db = $config["db"] + ["port" => 3306];
+                        return $db["port"];
                     }',
             ],
             'dummyByRefVar' => [

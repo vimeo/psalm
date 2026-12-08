@@ -2908,6 +2908,9 @@ final class ArgumentAnalyzer
                 ? $removed_taints | TaintKind::INPUT_CALLABLE
                 : $removed_taints;
 
+        /** @var mixed $printed_in_method */
+        $printed_in_method = $expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE);
+
         foreach ($input_type->parent_nodes as $parent_node) {
             $graph->addNode($method_node);
             $graph->addPath(
@@ -2917,6 +2920,10 @@ final class ArgumentAnalyzer
                 $added_taints,
                 $argument_removed_taints,
             );
+
+            if ($taint_flow_graph && is_string($printed_in_method)) {
+                $taint_flow_graph->addCliOutputPath($parent_node->id, $argument_value_node->id, $printed_in_method);
+            }
         }
 
         $taints = $added_taints & ~$removed_taints;
