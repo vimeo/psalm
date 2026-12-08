@@ -176,13 +176,6 @@ final class PseudoMethodParser
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }
 
-        // the templates of the class are read as such in the types below, for `T['a']` to be an indexed access
-        $type_template_map = $purity_template_map;
-
-        foreach ($param_template_map as $template_name => $_) {
-            $type_template_map[$template_name] ??= ['' => Type::getMixed()];
-        }
-
         try {
             $method_tokens = TypeTokenizer::getFullyQualifiedTokens(
                 $tokenized_entry,
@@ -197,6 +190,16 @@ final class PseudoMethodParser
                     $param_template_map,
                     $aliases->uses,
                 );
+            }
+
+            // a template with an offset (`T['a']`) is read as the template in the types below, for the offset to be
+            // one; any other name stays what it was, as `T` of `class-string-map<T, T>` declares its own template
+            $type_template_map = $purity_template_map;
+
+            foreach ($method_tokens as $i => [$token]) {
+                if (isset($param_template_map[$token]) && ($method_tokens[$i + 1][0] ?? '') === '[') {
+                    $type_template_map[$token] ??= ['' => Type::getMixed()];
+                }
             }
 
             $parse_tree_creator = new ParseTreeCreator($method_tokens);
