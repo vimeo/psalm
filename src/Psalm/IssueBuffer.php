@@ -746,7 +746,7 @@ final class IssueBuffer
 
     /**
      * @param array<string, array<int, int>> $unused_suppressions
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
