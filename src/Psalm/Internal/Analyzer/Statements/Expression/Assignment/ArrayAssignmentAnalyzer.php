@@ -1107,6 +1107,13 @@ final class ArrayAssignmentAnalyzer
             }
         }
 
+        // keys such as 0 and "0" are one array key: a write under it is certain
+        $distinct_keys = [];
+        foreach ($key_values as $key_value) {
+            $distinct_keys[$key_value->value] = true;
+        }
+        $has_several_keys = count($distinct_keys) > 1;
+
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
 
@@ -1137,7 +1144,7 @@ final class ArrayAssignmentAnalyzer
                 foreach ($type->disjoint_shapes as $shape) {
                     $properties = $shape->properties;
                     foreach ($key_values as $key_value) {
-                        if (count($key_values) > 1
+                        if ($has_several_keys
                             && isset($properties[$key_value->value])
                             && !$properties[$key_value->value]->possibly_undefined
                         ) {
@@ -1169,7 +1176,7 @@ final class ArrayAssignmentAnalyzer
                         $has_matching_objectlike_property = true;
 
                         // with several keys, another one may be the one written: an item that is there may stay
-                        $properties[$key_value->value] = count($key_values) > 1
+                        $properties[$key_value->value] = $has_several_keys
                             && !$properties[$key_value->value]->possibly_undefined
                                 ? Type::combineUnionTypes($properties[$key_value->value], $current_type, $codebase)
                                 : $current_type;
