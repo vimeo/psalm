@@ -1393,8 +1393,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function registerVariableAssignment(string $var_id, CodeLocation $location): void
     {
-        $this->unused_var_locations[$location->getHash()] = [$var_id, $location];
-        $this->unused_var_suppressions[$location->getHash()] = $this->getSuppressedIssues();
+        if (!$this->tracksVariableAssignments()) {
+            return;
+        }
+
+        $hash = $location->getHash();
+        $this->unused_var_locations[$hash] = [$var_id, $location];
+        $this->unused_var_suppressions[$hash] = $this->getSuppressedIssues();
+    }
+
+    /**
+     * Whether the assignments registerVariableAssignment() records are read: by the unused variable checks, or to
+     * link the assignments of a possibly undefined variable in the data flow graph
+     *
+     * @psalm-mutation-free
+     */
+    public function tracksVariableAssignments(): bool
+    {
+        return $this->data_flow_graph !== null || $this->codebase->find_unused_variables;
     }
 
     /**
