@@ -164,11 +164,23 @@ final class ClosureTest extends TestCase
                     function takeMixed(callable $c): void {}
 
                     takeMixed(static function ($s = null): void {
+                        /** @psalm-check-type-exact $s = mixed */
                         echo $s->foo();
                         echo strlen($s);
                     });',
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall', 'MixedArgument'],
+            ],
+            'closureParamDefaultingToNullStaysMixedInAnArrayMapOverMixed' => [
+                'code' => '<?php
+                    /** @param list<mixed> $arrayOfMixed */
+                    function names(array $arrayOfMixed): void {
+                        array_map(static function ($x = null): string {
+                            return $x->name;
+                        }, $arrayOfMixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedReturnStatement'],
             ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
