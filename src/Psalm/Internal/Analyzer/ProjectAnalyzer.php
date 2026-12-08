@@ -62,6 +62,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use ReflectionProperty;
 use RuntimeException;
+use Symfony\Component\Filesystem\Path;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -98,6 +99,7 @@ use function microtime;
 use function mkdir;
 use function number_format;
 use function preg_match;
+use function realpath;
 use function rename;
 use function serialize;
 use function str_contains;
@@ -668,7 +670,7 @@ final class ProjectAnalyzer
 
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated($event);
         foreach ($event->getFileAnalysisFingerprints() as $provider => $fingerprints) {
-            $this->file_analysis_fingerprints[$provider] = array_intersect_key($fingerprints, $project_files);
+            $this->file_analysis_fingerprints[$provider] = self::keyByProjectFile($fingerprints, $project_files);
         }
 
         if ($this->codebase->diff_run) {
@@ -1256,6 +1258,42 @@ final class ProjectAnalyzer
         }
 
         $this->codebase->addFilesToAnalyze($files_to_scan);
+    }
+
+    /**
+     * A plugin can name a project file by another path than the scan's, as `__DIR__ . '/File.php'` does on Windows
+     *
+     * @param array<string, string> $fingerprints
+     * @param array<string, string> $project_files
+     * @return array<string, string>
+     */
+    private static function keyByProjectFile(array $fingerprints, array $project_files): array
+    {
+        $keyed = array_intersect_key($fingerprints, $project_files);
+        if (count($keyed) === count($fingerprints)) {
+            return $keyed;
+        }
+
+        $project_files_by_path = [];
+        foreach ($project_files as $file) {
+            $project_files_by_path[self::canonicalizePath($file)] = $file;
+        }
+
+        foreach (array_diff_key($fingerprints, $keyed) as $path => $fingerprint) {
+            $file = $project_files_by_path[self::canonicalizePath($path)] ?? null;
+            if ($file !== null) {
+                $keyed[$file] = $fingerprint;
+            }
+        }
+
+        return $keyed;
+    }
+
+    private static function canonicalizePath(string $path): string
+    {
+        $real_path = realpath($path);
+
+        return Path::canonicalize($real_path === false ? $path : $real_path);
     }
 
     /** @param array<string, string> $files */

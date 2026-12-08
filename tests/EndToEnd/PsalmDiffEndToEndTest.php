@@ -142,7 +142,8 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
 
                 public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
                 {
-                    $file = __DIR__ . '/FileWithErrors.php';
+                    // another path than the scan's, as `__DIR__ . '/FileWithErrors.php'` is on Windows
+                    $file = __DIR__ . '/../src/FileWithErrors.php';
                     $value = getenv('PSALM_PARITY_TEST_STATE');
                     $event->registerFileAnalysisFingerprints(self::class, $value === false ? [] : [$file => $value]);
                     $event->registerFileAnalysisFingerprints(self::class . ':constant', [$file => 'fixed']);
