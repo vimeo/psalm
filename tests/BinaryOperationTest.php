@@ -2978,6 +2978,28 @@ final class BinaryOperationTest extends TestCase
                     '$nested===' => 'array{x: array{y: float|int}}',
                 ],
             ],
+            'incrementOfAnArrayItemEvaluatesItsKeyOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = ["1", "2", "3"];
+                    $a[$i++]++;
+
+                    $j = 0;
+                    $b = [1, 2, 3];
+                    $b[$j++]++;
+
+                    $k = 0;
+                    $c = ["1", "2", "3"];
+                    --$c[$k++];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => "list{float|int, '2', '3'}",
+                    '$j===' => '1',
+                    '$b===' => 'list{2, 2, 3}',
+                    '$k===' => '1',
+                    '$c===' => "list{int, '2', '3'}",
+                ],
+            ],
             'incrementInLoop' => [
                 'code' => '<?php
                     for ($i = 0; $i < 10; $i++) {

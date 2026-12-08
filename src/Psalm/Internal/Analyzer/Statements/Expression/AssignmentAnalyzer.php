@@ -383,7 +383,7 @@ final class AssignmentAnalyzer
      *
      * @return list<PhpParser\Node\Expr>
      */
-    private static function getKeysEvaluatedFirst(PhpParser\Node\Expr\ArrayDimFetch $assign_var): array
+    public static function getKeysEvaluatedFirst(PhpParser\Node\Expr\ArrayDimFetch $assign_var): array
     {
         $keys = array_values(array_filter(
             ArrayAssignmentAnalyzer::getOperands($assign_var),

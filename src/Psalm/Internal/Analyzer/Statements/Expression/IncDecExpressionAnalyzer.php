@@ -52,6 +52,28 @@ final class IncDecExpressionAnalyzer
 
         $context->inside_assignment = $was_inside_assignment;
 
+        // the keys of an array item are evaluated once, here, and not again when the new value is written back
+        $keys = $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+            ? AssignmentAnalyzer::getKeysEvaluatedFirst($stmt->var)
+            : [];
+
+        $statements_analyzer->node_data->markEvaluated($keys);
+
+        try {
+            return self::analyzeAfterTheVar($statements_analyzer, $stmt, $context);
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($keys);
+        }
+    }
+
+    /**
+     * @param PostInc|PostDec|PreInc|PreDec $stmt
+     */
+    private static function analyzeAfterTheVar(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+    ): bool {
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
