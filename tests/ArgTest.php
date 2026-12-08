@@ -971,6 +971,25 @@ final class ArgTest extends TestCase
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'InvalidArgument',
             ],
+            'numericPassedToAnArrayKeyParamIsInvalid' => [
+                'code' => '<?php
+                    /** @param array-key $k */
+                    function takesKey($k): void {}
+                    /** @param numeric $n */
+                    function a($n): void { takesKey($n); }',
+                'error_message' => 'Argument 1 of takesKey expects array-key, but numeric provided',
+            ],
+            'numericReturnedAsAnArrayKeyIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric $n
+                     * @return array-key
+                     */
+                    function toKey($n) {
+                        return $n;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'undefinedVariableStaysUndefinedAfterACall' => [
                 'code' => '<?php
                     function takesInt(int $_i): void {}
