@@ -450,6 +450,98 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        /**
+                         * @method native(): \DateTime
+                         * @method nativeList(): list<\DateTime>
+                         * @method imported(): DateTime
+                         */
+                        final class Clock {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->native();
+                        $native_list = $clock->nativeList();
+                        $imported = $clock->imported();
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$native_list===' => 'list<DateTime>',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsIsATemplateOfTheClass' => [
+                'code' => '<?php
+                    namespace App {
+                        /**
+                         * @template T
+                         * @method get(): T
+                         * @method all(): list<T>
+                         * @method make(): \Closure(int): T
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @var Box<int> $box */
+                        $box = new Box();
+                        $get = $box->get();
+                        $all = $box->all();
+                        $make = $box->make();
+                    }',
+                'assertions' => [
+                    '$get===' => 'int',
+                    '$all===' => 'list<int>',
+                    '$make===' => 'Closure[impure](int):int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadowsOutsideANamespace' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\I18n\DateTime;
+
+                        /**
+                         * @method native(): \DateTime
+                         * @method imported(): DateTime
+                         */
+                        final class Clock {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->native();
+                        $imported = $clock->imported();
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
