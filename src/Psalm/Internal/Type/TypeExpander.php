@@ -208,7 +208,8 @@ final class TypeExpander
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
         if (!$changed) {
-            // the usual case, where the type already has these values, without the dynamic reads of setProperties()
+            // the usual case, where the type already has the values set below, without the dynamic reads of
+            // setProperties(): keep both lists in sync
             if (!$return_type->from_calculation
                 && $return_type->initialized_class === null
                 && !$return_type->failed_reconciliation
