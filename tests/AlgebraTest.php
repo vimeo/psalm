@@ -34,6 +34,7 @@ use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -870,6 +871,72 @@ final class AlgebraTest extends TestCase
                 ['$e' => [new IsNotIdentical(new TLiteralInt(2))]],
             ],
             ['($a) || ($b)', '$c', '(!$a) || ($d)', '$e is not int(1)', '$e is not int(2)'],
+        ];
+
+        yield 'resolvent of clauses that clash on one variable is redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$c' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$a) || ($c)'],
+        ];
+
+        yield 'resolvent of clauses that clash on two variables is no tautology to remove' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$b' => [new Falsy()]],
+                ['$c' => [new Truthy()], '$d' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$a) || (!$b)', '($c) || ($d)'],
+        ];
+
+        yield 'resolution needs a single assertion on the clashing variable' => [
+            [
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$c' => [new Truthy()]],
+            ],
+            [
+                '(($a is int) || ($a is string)) || ($b)',
+                '($a is not int) || ($c)',
+                '($b) || ($c)',
+            ],
+        ];
+
+        yield 'clauses on the same variables that clash on one of them drop it' => [
+            [
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Falsy()]],
+            ],
+            ['($a is int) || ($a is string)'],
+        ];
+
+        yield 'clauses on the same variables with other assertions on one of them are kept' => [
+            [
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TFloat())], '$b' => [new Falsy()]],
+            ],
+            [
+                '(($a is int) || ($a is string)) || ($b)',
+                '(($a is int) || ($a is float)) || (!$b)',
+            ],
+        ];
+
+        yield 'clauses on the same variables with more assertions on one of them are kept' => [
+            [
+                ['$a' => [new IsType(new TInt())], '$b' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Falsy()]],
+            ],
+            ['($a is int) || ($b)', '(($a is int) || ($a is string)) || (!$b)'],
+        ];
+
+        yield 'clauses clashing on their first variable only are kept' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$a) || ($c)'],
         ];
 
         yield 'chain of values a variable is not' => [
