@@ -1497,6 +1497,27 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
+            'receiverBindingAClassTemplateToAListOfItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @param Box<list<T>> $b */
+                        public function wrapInto(Box $b): void {
+                            $b->set([$this->v]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'validTemplatedInstanceMethodType' => [
                 'code' => '<?php
                     namespace FooFoo;
@@ -5768,6 +5789,55 @@ final class FunctionTemplateTest extends TestCase
 
                     bar(A::foo(4));',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'callableOfARecursiveCallTakesTheTemplateBoundOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e], function (int $_x): void {});
+                        }
+                    }',
+                'error_message' => 'Argument 2 of Vec::each expects callable',
+            ],
+            'callableOfARecursiveCallTakesAMixedTemplateBound' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e, 1], function (string $_x): void {});
+                        }
+                    }',
+                'error_message' => 'Argument 2 of Vec::each expects callable',
+            ],
+            'receiverBindingAClassTemplateToAListOfItselfChecksTheArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @param Box<list<T>> $b */
+                        public function putInto(Box $b): void {
+                            $b->set($this->v);
+                        }
+                    }',
+                'error_message' => 'Argument 1 of Box::set expects list',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidTemplatedInstanceMethodType' => [
                 'code' => '<?php

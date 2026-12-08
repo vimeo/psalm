@@ -1749,8 +1749,7 @@ final class ArgumentsAnalyzer
         // what replaces the templates in the types of the parameters: a template of the function itself that an
         // argument outside its bound gave is not replaced, as the bound is compared with the argument then. Nor is
         // one that a type variable gave: the variable fits the bound only by taking it as an upper bound, which
-        // checking the argument records. Nor one whose bound names the template itself (the argument of a recursive
-        // call, or one holding a leaked template): that name in the bound is not the template it binds
+        // checking the argument records
         $param_class_generic_params = [];
 
         foreach ($template_result->lower_bounds as $template_name => $type_map) {
@@ -1762,11 +1761,20 @@ final class ArgumentsAnalyzer
                 $lower_bound_type = reset($lower_bounds)->type;
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
 
-                if (self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)) {
-                    continue;
+                $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
+
+                // a bound of a template of the function that names that template comes from an argument holding the
+                // caller's template (a recursive call) or a leaked one: the parameters read that name as its bound
+                if (str_starts_with($class, 'fn-')
+                    && self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)
+                ) {
+                    $lower_bound_type = TemplateInferredTypeReplacer::replace(
+                        $lower_bound_type,
+                        new TemplateResult([], [$template_name => [$class => $template_bound ?? Type::getMixed()]]),
+                        $codebase,
+                    );
                 }
 
-                $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
