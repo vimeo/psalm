@@ -113,18 +113,10 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
         if ($array instanceof TKeyedArray) {
             $value_type = $array->getGenericValueType();
             $key_type = $array->getGenericKeyType();
-            // non-empty input requires a sealed shape (unsealed shapes accept
-            // empty arrays, e.g. list<string> matches []) with at least one
-            // required entry — the empty sealed shape already returned above
-            $non_empty_input = false;
-            if ($array->fallback_params === null) {
-                foreach ($array->properties as $property_type) {
-                    if (!$property_type->possibly_undefined) {
-                        $non_empty_input = true;
-                        break;
-                    }
-                }
-            }
+            // isNonEmpty() covers sealed shapes with a required entry as well
+            // as non-empty unsealed shapes like non-empty-list<string>; plain
+            // unsealed shapes (list<string>) can still be empty at runtime
+            $non_empty_input = $array->isNonEmpty();
         } else {
             $value_type = $array->type_params[1];
             $key_type = $array->type_params[0];

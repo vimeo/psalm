@@ -5244,6 +5244,14 @@ final class ArrayFunctionCallTest extends TestCase
                     '$x===' => 'array{5: \'b\', x: \'a\'}',
                 ],
             ],
+            'arrayFlipNonEmptyListStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @var non-empty-list<string> $l */
+                    $x = array_flip($l);',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<string, int<0, max>>',
+                ],
+            ],
             'arrayFlipNonEmptyArrayOfStringsStaysNonEmpty' => [
                 'code' => '<?php
                     /** @var non-empty-array<string, string> $a */
