@@ -13,10 +13,12 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -1388,6 +1390,61 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function callableObjectProvider(): iterable
+    {
+        yield 'signature' => ['callable-object(int):void', 'callable-object(int):void', 'callable-object(int):void'];
+        yield 'classes' => [
+            'callable-object(NS\Foo, int...): NS\Bar',
+            'callable-object(NS\Foo, int...):NS\Bar',
+            'callable-object(Foo, int...):Bar',
+        ];
+        yield 'in a union' => [
+            'callable-object(int):void|callable-string',
+            'callable-object(int):void|callable-string',
+            'callable-object(int):void|callable-string',
+        ];
+        yield 'templates' => ['callable-object<T>(T):T', 'callable-object<T>(T):T', 'callable-object<T>(T):T'];
+        yield 'purity' => [
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](Foo):int',
+        ];
+        yield 'impure' => ['callable-object[impure](int):int', 'callable-object(int):int', 'callable-object(int):int'];
+        yield 'purity without a signature' => ['callable-object[pure]', 'callable-object[pure]', 'callable-object[pure]'];
+        yield 'pure intersection without a signature' => [
+            'NS\Baz&pure-callable',
+            'NS\Baz&callable-object[pure]',
+            'Baz&callable-object[pure]',
+        ];
+        yield 'intersection' => ['callable-object&NS\Baz', 'NS\Baz&callable-object', 'Baz&callable-object'];
+        yield 'intersection with a signature' => [
+            '(callable-object(NS\Foo):void)&NS\Baz',
+            'NS\Baz&(callable-object(NS\Foo):void)',
+            'Baz&(callable-object(Foo):void)',
+        ];
+        yield 'intersection with a signature returning a class' => [
+            '(callable-object():NS\A)&NS\B',
+            'NS\B&(callable-object():NS\A)',
+            'B&(callable-object():A)',
+        ];
+    }
+
+    #[DataProvider('callableObjectProvider')]
+    public function testCallableObjectRoundTrip(string $string, string $expected_id, string $namespaced_in_ns): void
+    {
+        $type = Type::parseString($string);
+        self::assertSame($expected_id, $type->getId());
+        self::assertTrue($type->equals(Type::parseString($type->getId())), 'getId() round trip');
+
+        $namespaced = $type->toNamespacedString(null, [], null, false);
+        self::assertTrue($type->equals(Type::parseString($namespaced)), 'toNamespacedString() round trip: ' . $namespaced);
+        self::assertSame($namespaced_in_ns, $type->toNamespacedString('NS', [], null, false));
+    }
+
     public function testCallableReturningIntersection(): void
     {
         $this->assertSame(
@@ -2612,6 +2669,35 @@ final class TypeParseTest extends TestCase
     {
         $type = Type::parseString('interface-string');
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
+    }
+
+    public function testCallableObjectParsesBackFromItsNamespacedString(): void
+    {
+        foreach ([
+            'object&pure-callable' => 'callable-object[pure]',
+            'object&callable(int):string' => 'callable-object(int):string',
+            'object&pure-callable(int):string' => 'callable-object[pure](int):string',
+            'Ns\Foo&pure-callable(int):string' => '\Ns\Foo&(callable-object[pure](int):string)',
+        ] as $docblock => $expected) {
+            $type = Type::parseString($docblock);
+            $namespaced = $type->toNamespacedString(null, [], null, false);
+            self::assertSame($expected, $namespaced);
+            self::assertSame($type->getId(), Type::parseString($namespaced)->getId());
+        }
+
+        $type = new Union([(new TCallableObject(false, new TCallable([], Type::getString(), Capabilities::NONE)))
+            ->setIntersectionTypes(['ns\foo' => new TNamedObject('Ns\Foo')])]);
+        self::assertSame(
+            '(callable-object[pure]():string)&\Ns\Foo',
+            $type->toNamespacedString(null, [], null, false),
+        );
+
+        // the PHPDoc format has no signatures, so it parses back to the unsigned callable object
+        foreach (['object&callable(int):string', 'object&pure-callable(int):string'] as $docblock) {
+            $phpdoc = Type::parseString($docblock)->toNamespacedString(null, [], null, true);
+            self::assertSame('callable-object', $phpdoc);
+            self::assertSame('callable-object', Type::parseString($phpdoc)->getId());
+        }
     }
 
     /**

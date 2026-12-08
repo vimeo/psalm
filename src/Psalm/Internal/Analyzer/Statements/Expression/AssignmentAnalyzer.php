@@ -756,8 +756,14 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($extended_var_id !== null) {
-            // the keys taken from a list are no keys of what is assigned to it
+        if ($extended_var_id !== null
+            && ($assign_value === null || ExpressionIdentifier::getExtendedVarId(
+                $assign_value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) !== $extended_var_id)
+        ) {
+            // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
         }
 
