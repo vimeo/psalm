@@ -265,6 +265,74 @@ $a = a(['test' => 123], 'test');
 /** @psalm-trace $a */; // 123
 ```
 
+The offset can be any type, not only a template: a literal, a class constant, `int`, `string`, or a union of these and of templates. Psalm reads the template's type at each offset a value of the offset type may have, as `$arr[$offset]` does, and gives `mixed` when the type has nothing there:
+
+```php
+<?php
+
+final class Columns {
+    public const ID = 'id';
+}
+
+interface Table {
+    /**
+     * @template T of array
+     * @param T $row
+     * @return T['id']
+     */
+    public function id(array $row): mixed;
+
+    /**
+     * @template T of array
+     * @param T $row
+     * @return T[Columns::ID]
+     */
+    public function idColumn(array $row): mixed;
+
+    /**
+     * @template T of array
+     * @param T $row
+     * @return T[int]
+     */
+    public function first(array $row): mixed;
+
+    /**
+     * @template T of array
+     * @template K of key-of<T>
+     * @template L of key-of<T>
+     * @param T $row
+     * @param K $k
+     * @param L $l
+     * @return T[K|L]
+     */
+    public function either(array $row, string $k, string $l): mixed;
+}
+
+function f(Table $table): void {
+    $id = $table->id(['id' => 123, 'name' => 'Ann']);
+    /** @psalm-trace $id */; // 123
+
+    $idColumn = $table->idColumn(['id' => 123, 'name' => 'Ann']);
+    /** @psalm-trace $idColumn */; // 123
+
+    $first = $table->first(['x', 'y']);
+    /** @psalm-trace $first */; // 'x'|'y'
+
+    /** @var list<string> $list */
+    $list = [];
+    $first = $table->first($list);
+    /** @psalm-trace $first */; // string
+
+    $either = $table->either(['id' => 123, 'name' => 'Ann', 'age' => 1.5], 'id', 'name');
+    /** @psalm-trace $either */; // 'Ann'|123
+
+    $missing = $table->id(['name' => 'Ann']);
+    /** @psalm-trace $missing */; // mixed
+}
+```
+
+`T[?K]` reads `null` as the `''` key, as PHP does. Only a template can be on the left of the brackets.
+
 ## Type aliases
 
 Psalm allows defining type aliases for complex types (like array shapes) which must be reused often:
