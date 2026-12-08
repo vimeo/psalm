@@ -2773,7 +2773,7 @@ final class ArrayFetchAnalyzer
                     || $in_assignment)
                 && !$union_comparison_results->to_string_cast
             ) {
-                $offset_value_type = self::getValueTypeForOffset($type, $offset_type->freeze());
+                $int_offset_value_type = self::getValueTypeForIntOffset($type, $offset_type->freeze());
 
                 if ($replacement_type) {
                     $generic_params = Type::combineUnionTypes(
@@ -2856,12 +2856,14 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        Type::combineUnionTypes($offset_value_type, $replacement_type),
+                        $int_offset_value_type
+                            ? Type::combineUnionTypes($int_offset_value_type, $replacement_type)
+                            : $generic_params,
                     );
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $offset_value_type,
+                        $int_offset_value_type ?? $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2880,7 +2882,7 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();
@@ -2890,15 +2892,17 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * The values of the shape an offset that is not a literal may read: an int offset never reads a string key, which
-     * PHP would have made an int key if it were numeric
+     * The values of the shape an int offset that is not a literal may read, or null where they are all of them: an int
+     * offset never reads a string key, which PHP would have made an int key if it were numeric
      *
      * @psalm-external-mutation-free
      */
-    private static function getValueTypeForOffset(TKeyedArray $type, Union $offset_type): Union
+    private static function getValueTypeForIntOffset(TKeyedArray $type, Union $offset_type): ?Union
     {
-        if (!$offset_type->isInt()) {
-            return $type->getGenericValueType();
+        if (!$offset_type->isInt(true)
+            || ($type->fallback_params !== null && $type->fallback_params[1]->isVanillaMixed())
+        ) {
+            return null;
         }
 
         $value_type = null;
@@ -2910,17 +2914,14 @@ final class ArrayFetchAnalyzer
         }
 
         if ($value_type === null && $type->fallback_params === null) {
-            return $type->getGenericValueType();
+            return null;
         }
 
         return Type::combineUnionTypes(
             $type->fallback_params[1] ?? null,
             $value_type,
-            null,
-            false,
-            true,
-            500,
-            false,
+            literal_limit: TypeCombiner::LITERAL_LIMIT,
+            possibly_undefined: false,
         );
     }
 

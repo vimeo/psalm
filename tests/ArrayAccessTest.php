@@ -407,6 +407,27 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayIntOffsetsExistInADestructuringWithAVariableKey(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset');
+
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{known: int, ...<int, int>} $arr */
+                function f(array $arr, int $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNoIssueWhenUsingArrayValuesOnNonEmptyArray(): void
     {
         Config::getInstance()->ensure_array_int_offsets_exist = true;
@@ -1768,13 +1789,47 @@ final class ArrayAccessTest extends TestCase
                         /** @psalm-check-type-exact $v = float|int */;
                     }
 
+                    /**
+                     * @template T of int
+                     * @param array{data: string, 0: int, ...<int, float>} $p
+                     * @param T $i
+                     */
+                    function templateOffset(array $p, $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /** @param array{data: string, 0: int, ...<int, mixed>} $p */
+                    function mixedFallback(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = mixed */;
+                    }
+
                     /** @param array{data: string, 0: int, ...<array-key, float>} $p */
                     function stringOffset(array $p, string $s): void {
                         $v = $p[$s];
                         /** @psalm-check-type-exact $v = float|int|string */;
                     }
 
-                    function nestedWriteInALoop(array $p, int $n): void {
+                    /** @param array<array-key, array<string, int>> $p */
+                    function nestedWriteInALoop(array $p, int $n): array {
+                        $p["data"] = "x";
+                        $i = 0;
+                        while ($n-- > 0) {
+                            $p[$i]["a"] = 1;
+                            $i++;
+                        }
+                        return $p;
+                    }
+
+                    /** @param array<int, array<string, int>> $p */
+                    function nestedWrite(array $p, int $i): array {
+                        $p["data"] = "x";
+                        $p[$i]["a"] = 1;
+                        return $p;
+                    }
+
+                    function untypedNestedWriteInALoop(array $p, int $n): void {
                         $p["data"] = "x";
                         $i = 0;
                         while ($n-- > 0) {
@@ -1783,7 +1838,7 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArrayAssignment'],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment'],
             ],
             'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
@@ -3074,6 +3129,64 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
+            ],
+            'offsetWithAVariableKeyOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    function getData(): array {
+                        return [];
+                    }
+
+                    /** @return array{status: int, ...<string, string>} */
+                    function getTypedData(): array {
+                        return ["status" => 1];
+                    }
+
+                    function getField(): string {
+                        return "x";
+                    }
+
+                    $field = getField();
+
+                    $data = getData();
+                    if ($data["status"] !== "spam") {
+                        $data["status"] = 1;
+                    }
+                    if (!isset($data[$field])) {
+                        exit;
+                    }
+                    $afterConditionalWrite = $data[$field];
+
+                    $data = getData();
+                    $data["status"] = 1;
+                    $afterWrite = $data[$field];
+
+                    $typedData = getTypedData();
+                    $typedFallback = $typedData[$field];
+
+                    $listedField = rand(0, 1) ? "x" : "status";
+                    $oneOfTheKeysIsListed = $data[$listedField];',
+                'assertions' => [
+                    '$afterConditionalWrite===' => 'mixed',
+                    '$afterWrite===' => 'mixed',
+                    '$typedFallback===' => 'int|string',
+                    '$oneOfTheKeysIsListed===' => '1|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetWithARangeKeyPartlyOutsideTheKeysOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    /** @return array{0: int, ...<int<0, 5>, mixed>} */
+                    function getData(): array {
+                        return [1];
+                    }
+
+                    $data = getData();
+                    $i = rand(3, 10);
+                    $value = $data[$i];',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyInvalidArrayOffset'],
             ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
