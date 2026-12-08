@@ -442,7 +442,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                 try {
                     $function_analyzer = new FunctionAnalyzer($stmt, $this->source);
-                    $this->function_analyzers[$fq_function_name] = $function_analyzer;
+
+                    if ($function_analyzer->isStorageDeclaration()) {
+                        $this->function_analyzers[$fq_function_name] = $function_analyzer;
+                    }
                 } catch (UnexpectedValueException) {
                     // do nothing
                 }
@@ -686,7 +689,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         try {
             if ($stmt instanceof PhpParser\Node\Stmt\Interface_ && $fq_class_name !== null) {
-                (new InterfaceAnalyzer($stmt, $statements_analyzer->source, $fq_class_name))->analyze();
+                (new InterfaceAnalyzer($stmt, $statements_analyzer->source, $fq_class_name))->analyze($global_context);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
                 $class_analyzer = new ClassAnalyzer(
                     $stmt,
@@ -1708,6 +1711,30 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function setFQCLN(string $fake_this_class): void
     {
         $this->fake_this_class = $fake_this_class;
+    }
+
+    /**
+     * The templates the analysed code can name, and also, in a trait method, those of the class using the trait
+     *
+     * @psalm-mutation-free
+     * @return array<string, array<string, Union>>
+     */
+    public function getTemplateTypeMapInScope(): array
+    {
+        $template_types = $this->getTemplateTypeMap() ?? [];
+
+        $source = $this->source;
+        while ($source instanceof FunctionLikeAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        if ($source instanceof TraitAnalyzer) {
+            foreach ($source->getUsingClassTemplateTypes() as $param_name => $type_map) {
+                $template_types[$param_name] = ($template_types[$param_name] ?? []) + $type_map;
+            }
+        }
+
+        return $template_types;
     }
 
     /**

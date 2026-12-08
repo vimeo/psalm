@@ -2160,7 +2160,7 @@ final class ClassLikes
         }
 
         // a constant that may be a float from an overflow stays one where it is fetched
-        return new Union($types, ['from_calculation' => $constant_types?->from_calculation ?? false]);
+        return new Union($types, ['from_calculation' => $constant_types->from_calculation ?? false]);
     }
 
     /**
@@ -2172,7 +2172,7 @@ final class ClassLikes
      * @return array<string, array<string, array<string, true>>>
      * @psalm-capabilities read-props
      */
-    private function getPotentialDynamicMethodCalls(array $mixed_member_names): array
+    public function getPotentialDynamicMethodCalls(array $mixed_member_names): array
     {
         if ($mixed_member_names === []) {
             return [];

@@ -66,7 +66,7 @@ final class ExtDomStubTest extends TestCase
                     }
                     PHP,
                 'assertions' => ['$children===' => 'list<Dom\Node>'],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.4',
             ],
             'getElementsByTagName iterates Dom\Element' => [

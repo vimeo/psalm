@@ -243,6 +243,63 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'keyOfAListTakenInABranchStaysAKeyOfTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function write(array $a): array {
+                        if (rand(0, 1)) {
+                            $k = array_key_last($a);
+                        } else {
+                            return [];
+                        }
+
+                        $a[$k] = 5;
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'keyOfAListStaysAKeyOfTheListAssignedToItself' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function write(array $a): array {
+                        $k = array_key_last($a);
+                        $a = $a;
+                        $a[$k] = 5;
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'keyOfAListTakenInABranchStaysAKeyOfTheListAssignedToItself' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function write(array $a): array {
+                        if (rand(0, 1)) {
+                            $k = array_key_last($a);
+                        } else {
+                            return [];
+                        }
+                        $a = $a;
+                        $a[$k] = 5;
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'writeUnderTheFirstOrLastKeyOfAListGivenInlineKeepsAList' => [
                 'code' => '<?php
                     /**
@@ -363,6 +420,34 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c===' => 'array{0: int, 1?: string, 2?: bool}',
                     '$d===' => 'list{0: int, 1?: string}',
                     '$e===' => 'list{0: int, 1?: string}',
+                ],
+            ],
+            'arrayDiffKeyLeavingOutAKeyOfTheRestOfAListMakesAGap' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function cells(): array {
+                        return ["a", "b", "c"];
+                    }
+
+                    /** @return non-empty-list<int> */
+                    function numbers(): array {
+                        return [1, 2, 3, 4];
+                    }
+
+                    /** @return array{3?: true} */
+                    function maybeThree(): array {
+                        return [];
+                    }
+
+                    $a = array_diff_key(cells(), [1 => true]);
+                    $b = array_diff_key(numbers(), [2 => true]);
+                    $c = array_diff_key(cells(), maybeThree());
+                    $d = array_diff_key(cells(), [-1 => true, "x" => true]);',
+                'assertions' => [
+                    '$a===' => 'array{0?: string, ...<int<0, max>, string>}',
+                    '$b===' => 'array{0: int, ...<int<0, max>, int>}',
+                    '$c===' => 'array{0?: string, ...<int<0, max>, string>}',
+                    '$d===' => 'list<string>',
                 ],
             ],
             'arrayDiffKeyKeepsTheClassStringKeysOfTheShape' => [
@@ -1514,6 +1599,35 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterFirstClassCallableKeepsTheReceiverTemplate' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @template T of object */
+                    final class Checker {
+                        /** @var class-string<T> */
+                        private string $class;
+
+                        /** @param class-string<T> $class */
+                        public function __construct(string $class) {
+                            $this->class = $class;
+                        }
+
+                        /** @psalm-assert-if-true T $value */
+                        public function accepts(mixed $value): bool {
+                            return $value instanceof $this->class;
+                        }
+                    }
+
+                    /** @var list<Item|stdClass|int> $items */
+                    $items = [];
+                    $filtered = array_filter($items, (new Checker(Item::class))->accepts(...));',
+                'assertions' => [
+                    '$filtered===' => 'array<int<0, max>, Item>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayFilterFirstClassCallableMethodOfTheSameClass' => [
                 'code' => '<?php
                     class Base {}
@@ -1901,6 +2015,39 @@ final class ArrayFunctionCallTest extends TestCase
                     '$r===' => "array{a: 1, b: 'x'}",
                 ],
             ],
+            'arrayReplaceKeepsIntKeysOfGenericArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $a
+                     * @param array<int, string> $b
+                     */
+                    function f(array $a, array $b): void {
+                        $r = array_replace($a, $b);
+                        /** @psalm-check-type-exact $r = array<int, string> */
+                    }
+
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     */
+                    function g(array $a, array $b): void {
+                        $r = array_replace($a, $b);
+                        /** @psalm-check-type-exact $r = list<string> */
+                    }',
+            ],
+            'arrayReplaceKeepsKeysOfNonListShapes' => [
+                'code' => '<?php
+                    $a = array_replace([1 => "a"], [0 => "b"]);
+                    /** @psalm-check-type-exact $a = array{0: \'b\', 1: \'a\'} */
+
+                    /**
+                     * @param array{0: string, ...<int, string>} $s
+                     */
+                    function f(array $s): void {
+                        $r = array_replace($s, ["y"]);
+                        /** @psalm-check-type-exact $r = array{0: \'y\', ...<int, string>} */
+                    }',
+            ],
             'arrayReplaceRecursiveMergesNestedArrays' => [
                 'code' => '<?php
                     $r = array_replace_recursive(["x" => ["a" => 1]], ["x" => ["b" => "y"]]);',
@@ -2027,16 +2174,6 @@ final class ArrayFunctionCallTest extends TestCase
                      */
                     function b(array $opts): array {
                         return array_replace(["host" => 5], $opts);
-                    }',
-            ],
-            'arrayReplaceListResultWithArray' => [
-                'code' => '<?php
-                    /**
-                     * @param array<int, string> $list
-                     * @return list<string>
-                     */
-                    function bar(array $list) : array {
-                        return array_replace($list, ["test"]);
                     }',
             ],
             'arrayReplaceListResultWithList' => [
@@ -4411,6 +4548,38 @@ final class ArrayFunctionCallTest extends TestCase
                     '$result' => 'list<non-empty-list<string>>',
                 ],
             ],
+            'arrayChunkPreserveKeysBool' => [
+                'code' => '<?php
+                    /** @var array<string, float> $arr */
+                    $result = array_chunk($arr, 2, (bool) rand(0, 1));
+                    /** @var list<string> $list */
+                    $listResult = array_chunk($list, 2, (bool) rand(0, 1));',
+                'assertions' => [
+                    '$result' => 'list<non-empty-array<int<0, max>|string, float>>',
+                    '$listResult' => 'list<non-empty-array<int<0, max>, string>>',
+                ],
+            ],
+            'arrayChunkPreserveKeysAlwaysTrueTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKeep of true
+                     * @param array<string, int> $arr
+                     * @param TKeep $keep
+                     */
+                    function chunker(array $arr, bool $keep): array {
+                        return array_chunk($arr, 2, $keep);
+                    }
+
+                    /**
+                     * @template TKeep of true
+                     * @param array<string, int> $arr
+                     * @param TKeep $keep
+                     */
+                    function chunkerResult(array $arr, bool $keep): void {
+                        $result = array_chunk($arr, 2, $keep);
+                        /** @psalm-check-type-exact $result = list<non-empty-array<string, int>> */
+                    }',
+            ],
             'arrayChunkMixed' => [
                 'code' => '<?php
                     /** @var array{a: mixed, b: mixed, c: mixed} $arr */
@@ -6314,6 +6483,72 @@ final class ArrayFunctionCallTest extends TestCase
                         $b[$k] = 1;
 
                         return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'keyOfAListTakenInABranchIsNoKeyAnyMoreOnceTheListIsReassigned' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function reassign(array $a): array {
+                        if (rand(0, 1)) {
+                            $k = array_key_first($a);
+                        } else {
+                            return [];
+                        }
+
+                        $a = [1];
+                        $a[$k] = 5;
+
+                        return $a;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'keyOfAListTakenInABranchIsNoKeyAnyMoreOnceTheListStoppedBeingAListBeforeItIsReassigned' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function reassign(array $a): array {
+                        if (rand(0, 1)) {
+                            $j = array_key_last($a);
+                        } else {
+                            return [];
+                        }
+
+                        $a["x"] = 1;
+                        $a = [1];
+                        $a[$j] = 5;
+
+                        return $a;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'keyOfAListTakenInALoopThatBreaksIsNoKeyAnyMoreOnceTheListIsReassigned' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function reassign(array $a): array {
+                        while (true) {
+                            $k = array_key_last($a);
+                            break;
+                        }
+
+                        $a = [1];
+                        $a[$k] = 5;
+
+                        return $a;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],
