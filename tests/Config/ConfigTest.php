@@ -2993,8 +2993,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
         $codebase->config->initializePlugins($this->project_analyzer);
 
-        $cwd = (string) getcwd();
-        $this->addFile($cwd . '/src/Base.php', '<?php
+        // the separator the project directories use, so the paths match them on Windows too
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $tests = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+        $this->addFile($src . 'Base.php', '<?php
             class Base {
                 public string $name = "";
 
@@ -3005,14 +3007,14 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 }
             }
         ');
-        $this->addFile($cwd . '/tests/ChildInATest.php', '<?php
+        $this->addFile($tests . 'ChildInATest.php', '<?php
             class ChildInATest extends Base {
                 public function rename(string $name): string {
                     return $this->setName($name);
                 }
             }
         ');
-        $this->addFile($cwd . '/src/ChildInTheProject.php', '<?php
+        $this->addFile($src . 'ChildInTheProject.php', '<?php
             class ChildInTheProject extends Base {
                 public function rename(string $name): string {
                     return $this->setName($name);
@@ -3020,10 +3022,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             }
         ');
 
-        $this->analyzeFile($cwd . '/tests/ChildInATest.php', new Context());
+        $this->analyzeFile($tests . 'ChildInATest.php', new Context());
         self::assertSame(0, $handler::$analyses_of_the_body);
 
-        $this->analyzeFile($cwd . '/src/ChildInTheProject.php', new Context());
+        $this->analyzeFile($src . 'ChildInTheProject.php', new Context());
         self::assertSame(1, $handler::$analyses_of_the_body);
     }
 
