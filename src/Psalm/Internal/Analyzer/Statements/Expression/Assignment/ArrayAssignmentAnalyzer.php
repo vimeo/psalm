@@ -355,6 +355,7 @@ final class ArrayAssignmentAnalyzer
                 && !$root_type->possibly_undefined_from_try
                     ? $root_type->setPossiblyUndefined(false)
                     : $root_type;
+            $context->forgetFunctionCallsDependingOn($root_var_id);
             $context->writeToReferencesPossiblyBound($root_var_id, $root_type, $codebase);
 
             if ($context->references_possibly_bound_to) {
@@ -1107,6 +1108,13 @@ final class ArrayAssignmentAnalyzer
             }
         }
 
+        // keys such as 0 and "0" are one array key: a write under it is certain
+        $distinct_keys = [];
+        foreach ($key_values as $key_value) {
+            $distinct_keys[$key_value->value] = true;
+        }
+        $has_several_keys = count($distinct_keys) > 1;
+
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
 
@@ -1137,10 +1145,22 @@ final class ArrayAssignmentAnalyzer
                 foreach ($type->disjoint_shapes as $shape) {
                     $properties = $shape->properties;
                     foreach ($key_values as $key_value) {
-                        $properties[$key_value->value] = isset($properties[$key_value->value])
-                            || count($key_values) === 1
-                                ? $current_type
-                                : $current_type->setPossiblyUndefined(true);
+                        if ($has_several_keys
+                            && isset($properties[$key_value->value])
+                            && !$properties[$key_value->value]->possibly_undefined
+                        ) {
+                            // another of the keys may be the one written: the item there may stay
+                            $properties[$key_value->value] = Type::combineUnionTypes(
+                                $properties[$key_value->value],
+                                $current_type,
+                                $codebase,
+                            );
+                        } else {
+                            $properties[$key_value->value] = isset($properties[$key_value->value])
+                                || count($key_values) === 1
+                                    ? $current_type
+                                    : $current_type->setPossiblyUndefined(true);
+                        }
                     }
                     $written_shapes[] = $shape->setProperties($properties);
                 }
@@ -1156,7 +1176,11 @@ final class ArrayAssignmentAnalyzer
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
 
-                        $properties[$key_value->value] = $current_type;
+                        // with several keys, another one may be the one written: an item that is there may stay
+                        $properties[$key_value->value] = $has_several_keys
+                            && !$properties[$key_value->value]->possibly_undefined
+                                ? Type::combineUnionTypes($properties[$key_value->value], $current_type, $codebase)
+                                : $current_type;
                     }
                 }
 
@@ -2622,7 +2646,7 @@ final class ArrayAssignmentAnalyzer
      * Forgets what is known about the offsets of an array that the write may overwrite. A known offset at some
      * depth may be overwritten when, at every depth down to it, its key and the written one may be the same: they
      * are equal, or their types may hold the same key. What is under the written offset is overwritten with it. An
-     * appended offset is a new one, so no known offset is under it.
+     * appended offset is a new one, so no known offset is under it, but a known offset it may be appended to grows.
      *
      * @param list<array{string, Union}|null> $written_offsets each written key with the keys it may write to (see
      *     getArrayKeysOfOffsetType()), with the offsets of a string it may write to when what it is written to may
@@ -2647,7 +2671,11 @@ final class ArrayAssignmentAnalyzer
 
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
-                    continue 2;
+                    if ($is_written_path || $position < strlen($var_id)) {
+                        continue 2;
+                    }
+
+                    break;
                 }
 
                 [$written_key, $written_key_type] = $written_offset;
@@ -2983,6 +3011,20 @@ final class ArrayAssignmentAnalyzer
             $var_id_addition = '[' . $offset_type->value . ']';
 
             return [$offset_type, $var_id_addition, true];
+        }
+
+        if (($child_stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus)
+            && ($arithmetic_key = ExpressionIdentifier::getArithmeticOffsetKey($child_stmt->dim)) !== null
+        ) {
+            if ($child_stmt_dim_type->isSingleIntLiteral()) {
+                $offset_type = $child_stmt_dim_type->getSingleIntLiteral();
+
+                return [$offset_type, '[' . $offset_type->value . ']', true];
+            }
+
+            return [null, '[' . $arithmetic_key . ']', true];
         }
 
         if ($child_stmt->dim instanceof PhpParser\Node\Expr\Variable

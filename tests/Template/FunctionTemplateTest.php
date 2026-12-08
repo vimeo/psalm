@@ -1034,6 +1034,84 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templateOfACallableObjectSignatureIsInferred' => [
+                'code' => '<?php
+                    final class MakesInt {
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param object&callable(): T $c
+                     * @return T
+                     */
+                    function callObject(object $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function callIt(callable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Countable&callable(): T $c
+                     * @return T
+                     */
+                    function callCountable(Countable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return object&callable(): T
+                     */
+                    function constantOf(mixed $x): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param object&callable(list<int>): T $c
+                     * @return T
+                     */
+                    function callList(object $c): mixed {
+                        return $c([1]);
+                    }
+
+                    /**
+                     * @param object&callable(): string $s
+                     * @param object&callable(list<int>): string $ls
+                     * @param Countable&callable(): string $cs
+                     */
+                    function check(object $s, Countable $cs, object $ls): void {
+                        $a = callObject(new MakesInt());
+                        $b = callObject($s);
+                        $c = callIt($s);
+                        $d = callCountable($cs);
+                        $e = constantOf(1)();
+                        $f = callList($ls);
+
+                        /** @psalm-check-type-exact $a = int */
+                        /** @psalm-check-type-exact $b = string */
+                        /** @psalm-check-type-exact $c = string */
+                        /** @psalm-check-type-exact $d = string */
+                        /** @psalm-check-type-exact $e = 1 */
+                        /** @psalm-check-type-exact $f = string */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'defaultNullOfATemplateOrNullParamDoesNotBoundTheTemplate' => [
                 'code' => '<?php
                     /**
@@ -1525,6 +1603,100 @@ final class FunctionTemplateTest extends TestCase
                     function bar(string $a): void { }
 
                     bar(A::foo("string"));',
+            ],
+            'staticCallOnTheMethodsOwnTemplateBindsItOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @return list<T>
+                         */
+                        public static function first(array $e): array {
+                            $x = self::first([$e]);
+                            /** @psalm-check-type-exact $x = list<list<T>> */
+                            return $x[0] ?? $e;
+                        }
+                    }',
+            ],
+            'instanceCallOnTheMethodsOwnTemplateBindsItOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @return list<T>
+                         */
+                        public function first(array $e): array {
+                            $x = $this->first([$e]);
+                            /** @psalm-check-type-exact $x = list<list<T>> */
+                            return $x[0] ?? $e;
+                        }
+                    }',
+            ],
+            'closureOfARecursiveCallTakesTheTemplateBound' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e], function (array $_x): void {});
+                            self::each([$e, 1], function (int|array $_x): void {});
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invariantArgumentOfARecursiveCallHoldingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Inv {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+
+                    final class Wrap {
+                        /**
+                         * @template T
+                         * @param Inv<T> $b
+                         * @return Inv<T>
+                         */
+                        public static function wrap(Inv $b): Inv {
+                            /** @var Inv<list<T>> $c */
+                            $c = new Inv([$b->v]);
+                            $x = self::wrap($c);
+                            /** @psalm-check-type-exact $x = Inv<list<T>> */
+                            return $b;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverBindingAClassTemplateToAListOfItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @param Box<list<T>> $b */
+                        public function wrapInto(Box $b): void {
+                            $b->set([$this->v]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'validTemplatedInstanceMethodType' => [
                 'code' => '<?php
@@ -3255,6 +3427,28 @@ final class FunctionTemplateTest extends TestCase
 
                     map(iter(), "mapper");',
             ],
+            'keysOfAnIterableOfATemplateNarrowedToAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk of array-key
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return list<Tk>
+                     */
+                    function keys(iterable $iterable): array
+                    {
+                        if (is_array($iterable)) {
+                            return array_keys($iterable);
+                        }
+
+                        $result = [];
+                        foreach ($iterable as $k => $_v) {
+                            $result[] = $k;
+                        }
+
+                        return $result;
+                    }',
+            ],
             'dontScreamForArithmeticsOnIntTemplates' => [
                 'code' => '<?php
 
@@ -3429,9 +3623,9 @@ final class FunctionTemplateTest extends TestCase
 
                     $test = $list->sortByArr(
                         /**
-                         * @return list{0: mixed, 1: mixed}
+                         * @return list{0: int, 1: int}
                          */
-                        static fn ($item): array => [$item, $item],
+                        static fn ($item): array => [spl_object_id($item), spl_object_id($item)],
                         1,
                     );',
             ],
@@ -3681,7 +3875,7 @@ final class FunctionTemplateTest extends TestCase
 
                     $callable = emptyListWithDefault(...);',
                 'assertions' => [
-                    '$callable===' => 'Closure[impure]():list<mixed>',
+                    '$callable===' => 'Closure[impure]<T = int>():list<T>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -5493,6 +5687,23 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
             ],
+            'arrayKeyInAListOfAFunctionTemplateBoundedByArrayKey' => [
+                'code' => '<?php
+                    /** @return array-key */
+                    function getArrayKey() {
+                        return 1;
+                    }
+
+                    /**
+                     * @template Tk of array-key
+                     * @param iterable<Tk, mixed> $_iterable
+                     * @return list<Tk>
+                     */
+                    function keys(iterable $_iterable): array {
+                        return [getArrayKey()];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+            ],
             'returnedClosureYieldingNullForGeneratorOfAClassTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -5786,6 +5997,55 @@ final class FunctionTemplateTest extends TestCase
 
                     bar(A::foo(4));',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'callableOfARecursiveCallTakesTheTemplateBoundOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e], function (int $_x): void {});
+                        }
+                    }',
+                'error_message' => 'Argument 2 of Vec::each expects callable',
+            ],
+            'callableOfARecursiveCallTakesAMixedTemplateBound' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e, 1], function (string $_x): void {});
+                        }
+                    }',
+                'error_message' => 'Argument 2 of Vec::each expects callable',
+            ],
+            'receiverBindingAClassTemplateToAListOfItselfChecksTheArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @param Box<list<T>> $b */
+                        public function putInto(Box $b): void {
+                            $b->set($this->v);
+                        }
+                    }',
+                'error_message' => 'Argument 1 of Box::set expects list',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidTemplatedInstanceMethodType' => [
                 'code' => '<?php
@@ -6089,6 +6349,39 @@ final class FunctionTemplateTest extends TestCase
                         return new \DateTime();
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'preventReturningArrayKeyForATemplateBoundedByArrayKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param T $_x
+                     * @param array-key $y
+                     * @return T
+                     */
+                    function foo($_x, $y)
+                    {
+                        return $y;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'preventPassingArrayKeyToAClassTemplateBoundedByArrayKey' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    final class Keys {
+                        /** @var list<TKey> */
+                        private array $keys = [];
+
+                        /** @param TKey $key */
+                        public function add($key): void {
+                            $this->keys[] = $key;
+                        }
+
+                        /** @param array-key $key */
+                        public function addAny($key): void {
+                            $this->add($key);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:40',
             ],
             'preventReturningString' => [
                 'code' => '<?php
@@ -6668,6 +6961,65 @@ final class FunctionTemplateTest extends TestCase
 
                     (new Garage)->find(Countable::class);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'methodTemplateRejectsAnArgumentWiderThanItsBound' => [
+                'code' => '<?php
+                    final class Ints {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         * @return T
+                         */
+                        public function get($x) {
+                            return $x;
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): void {
+                        (new Ints)->get($key);
+                    }',
+                'error_message' => 'Argument 1 of Ints::get expects int, but parent type array-key provided',
+            ],
+            'methodTemplateRejectsACallerTemplateWiderThanItsBound' => [
+                'code' => '<?php
+                    final class Ints {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         * @return T
+                         */
+                        public function get($x) {
+                            return $x;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function f($u): void {
+                        (new Ints)->get($u);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'methodClassStringTemplateRejectsAClassStringWiderThanItsBound' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class Factory {
+                        /**
+                         * @template T of I
+                         * @param class-string<T> $class
+                         */
+                        public function make(string $class): void {}
+                    }
+
+                    function f(object $o): void {
+                        (new Factory)->make(get_class($o));
+                    }',
+                'error_message' => 'Argument 1 of Factory::make expects class-string<I>, but parent type'
+                    . ' class-string provided',
             ],
             'methodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
                 'code' => '<?php

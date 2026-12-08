@@ -6,7 +6,7 @@
  * @param mixed $filter_value
  * @param bool  $strict
  *
- * @return (TArray is non-empty-array ? non-empty-list<key-of<TArray>> : list<key-of<TArray>>)
+ * @return (TArray is non-empty-array ? (func_num_args() is 1 ? non-empty-list<key-of<TArray>> : list<key-of<TArray>>) : list<key-of<TArray>>)
  * @psalm-pure
  * @psalm-flow ($array) -(arraykey-fetch)-> return
  */
@@ -950,10 +950,10 @@ function explode(string $separator, string $string, int $limit = 922337203685477
 function preg_split(string $pattern, string $subject, int $limit = -1, int $flags = 0) {}
 
 /**
- * @param array $array
+ * @param array<array-key, int|float|bool|null|numeric-string|object> $array
  *
  * @return (
- *     $array is array<int>
+ *     $array is array<int|bool|null>
  *     ? int
  *     : ($array is array<float>
  *         ? float
@@ -964,7 +964,7 @@ function preg_split(string $pattern, string $subject, int $limit = -1, int $flag
 function array_sum(array $array) {}
 
 /**
- * @param array $array
+ * @param array<array-key, int|float|bool|null|numeric-string|object> $array
  *
  * The product of booleans is whether they are all true, as 1 or 0
  *
@@ -973,7 +973,7 @@ function array_sum(array $array) {}
  *     ? 1
  *     : ($array is array<bool>
  *         ? 0|1
- *         : ($array is array<int>
+ *         : ($array is array<int|bool|null>
  *             ? int
  *             : ($array is array<float>
  *                 ? float
