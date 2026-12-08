@@ -2622,9 +2622,9 @@ final class AssignmentAnalyzer
             if (!$context->hasVariable($var_id)) {
                 $context->vars_possibly_in_scope[$var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
                 if (!$statements_analyzer->hasVariable($var_id)) {
+                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
                     if ($constrain_type
                         && $prevent_null
                         && !$by_ref_type->isMixed()

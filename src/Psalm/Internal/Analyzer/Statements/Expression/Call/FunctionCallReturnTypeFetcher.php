@@ -124,7 +124,6 @@ final class FunctionCallReturnTypeFetcher
         Context $context,
     ): Union {
         $stmt_type = null;
-        $config = $codebase->config;
 
         if ($stmt->isFirstClassCallable()) {
             $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
@@ -253,6 +252,7 @@ final class FunctionCallReturnTypeFetcher
                         $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
 
                         $return_type_location = $function_storage->return_type_location;
+                        $config = $codebase->config;
 
                         if ($config->eventDispatcher->after_function_checks !== []) {
                             $event = new AfterFunctionCallAnalysisEvent(

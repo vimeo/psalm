@@ -885,9 +885,9 @@ final class AtomicTypeComparator
                         continue;
                     }
 
-                    $array_comparison_result = new TypeComparisonResult();
-
                     if (!$input_param->isNever()) {
+                        $array_comparison_result = new TypeComparisonResult();
+
                         if (!UnionTypeComparator::isContainedBy(
                             $codebase,
                             $input_param,
@@ -1706,10 +1706,10 @@ final class AtomicTypeComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        $container_is_generic = $container_type_part instanceof TGenericObject
-            || $container_type_part instanceof TIterable;
-
         if (!$container_type_part->extra_types) {
+            $container_is_generic = $container_type_part instanceof TGenericObject
+                || $container_type_part instanceof TIterable;
+
             if (!$container_is_generic) {
                 return true;
             }

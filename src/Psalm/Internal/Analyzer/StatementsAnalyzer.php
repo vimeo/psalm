@@ -1125,8 +1125,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
     ): void {
-        $codebase = $this->getCodebase();
-
         try {
             $this->parsed_docblock = DocComment::parsePreservingLength($docblock);
         } catch (DocblockParseException $e) {
@@ -1156,7 +1154,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $trimmed = trim(reset($comments->tags['psalm-scope-this']));
             $scope_fqcn = Type::getFQCLNFromString($trimmed, $this->getAliases());
 
-            if (!$codebase->classExists($scope_fqcn, null, $context)) {
+            if (!$this->getCodebase()->classExists($scope_fqcn, null, $context)) {
                 IssueBuffer::maybeAdd(
                     new UndefinedDocblockClass(
                         'Scope class ' . $scope_fqcn . ' does not exist',

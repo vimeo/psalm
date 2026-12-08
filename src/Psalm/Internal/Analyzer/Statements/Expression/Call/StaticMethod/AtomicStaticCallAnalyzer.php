@@ -1347,7 +1347,6 @@ final class AtomicStaticCallAnalyzer
         bool $ignore_nullable_issues,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $config = $codebase->config;
 
         if ($lhs_type_part instanceof TMixed
             || $lhs_type_part instanceof TTemplateParam
@@ -1373,7 +1372,7 @@ final class AtomicStaticCallAnalyzer
         }
 
         if ($lhs_type_part instanceof TString) {
-            if ($config->allow_string_standin_for_class
+            if ($codebase->config->allow_string_standin_for_class
                 && !$lhs_type_part instanceof TNumericString
             ) {
                 return;

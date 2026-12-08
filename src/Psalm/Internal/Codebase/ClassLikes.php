@@ -2382,8 +2382,6 @@ final class ClassLikes
             if (!$method_referenced
                 && $method_storage->location
             ) {
-                $method_location = $method_storage->location;
-
                 $method_id = $classlike_storage->name . '::' . $method_storage->cased_name;
 
                 if ($method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -2468,6 +2466,8 @@ final class ClassLikes
                 ) {
                     // a private constructor that does nothing is there to forbid `new`: removing it changes the class
                 } elseif (!isset($classlike_storage->declaring_method_ids['__call'])) {
+                    $method_location = $method_storage->location;
+
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName(
                         strtolower($classlike_storage->name . '::'),
                     ) || $codebase->analyzer->hasMixedMemberName($method_name);
@@ -2669,8 +2669,6 @@ final class ClassLikes
                                 continue;
                             }
 
-                            $param_name = $method_storage->params[$offset]->name;
-
                             if ($possible_type->hasMixed() || $possible_type->isNull()) {
                                 continue;
                             }
@@ -2714,6 +2712,8 @@ final class ClassLikes
                                 }
 
                                 if ($function_analyzer) {
+                                    $param_name = $method_storage->params[$offset]->name;
+
                                     $function_analyzer->addOrUpdateParamType(
                                         $project_analyzer,
                                         $param_name,

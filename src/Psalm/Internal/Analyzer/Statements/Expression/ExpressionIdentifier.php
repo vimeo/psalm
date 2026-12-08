@@ -226,9 +226,9 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $root_var_id = self::getExtendedVarId($stmt->var, $this_class_name, $source);
 
-            $offset = null;
-
             if ($root_var_id) {
+                $offset = null;
+
                 if ($stmt->dim instanceof PhpParser\Node\Scalar\String_
                     || $stmt->dim instanceof PhpParser\Node\Scalar\Int_
                 ) {

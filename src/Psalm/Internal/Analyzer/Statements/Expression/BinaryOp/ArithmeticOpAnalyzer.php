@@ -99,7 +99,6 @@ final class ArithmeticOpAnalyzer
 
         $left_type = $nodes->getType($left);
         $right_type = $nodes->getType($right);
-        $config = Config::getInstance();
 
         if ($codebase) {
             $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
@@ -164,6 +163,7 @@ final class ArithmeticOpAnalyzer
                 $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
             }
 
+            $config = Config::getInstance();
             $literal_results = [];
 
             foreach ($left_type_parts as $left_type_part) {
@@ -690,11 +690,6 @@ final class ArithmeticOpAnalyzer
                 if ($left_type_part instanceof TKeyedArray
                     && $right_type_part instanceof TKeyedArray
                 ) {
-                    $definitely_existing_mixed_right_properties = array_diff_key(
-                        $right_type_part->properties,
-                        $left_type_part->properties,
-                    );
-
                     $properties = $left_type_part->properties;
 
                     foreach ($right_type_part->properties as $key => $type) {
@@ -715,6 +710,11 @@ final class ArithmeticOpAnalyzer
 
                     // a key only the right shape has may also be one the rest of the left shape holds
                     if ($left_type_part->fallback_params !== null) {
+                        $definitely_existing_mixed_right_properties = array_diff_key(
+                            $right_type_part->properties,
+                            $left_type_part->properties,
+                        );
+
                         foreach ($definitely_existing_mixed_right_properties as $key => $type) {
                             $properties[$key] = self::mayHaveKey(
                                 $codebase,

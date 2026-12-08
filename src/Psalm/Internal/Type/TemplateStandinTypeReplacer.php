@@ -2118,10 +2118,8 @@ final class TemplateStandinTypeReplacer
             );
         }
 
-        $class_string = new TClassString($atomic_type->as, $as_type);
-
         if (!$atomic_types) {
-            $atomic_types[] = $class_string;
+            $atomic_types[] = new TClassString($atomic_type->as, $as_type);
         }
 
         return $atomic_types;

@@ -1355,14 +1355,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $is_predefined = true;
 
-        $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
-
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
         if (!$function_call_info->in_call_map) {
             $predefined_functions = $codebase->config->getPredefinedFunctions();
             $is_predefined = isset($predefined_functions[strtolower($original_function_id)])
                 || isset($predefined_functions[strtolower($function_call_info->function_id)]);
+
+            $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
 
             $function_is_missing = $context->check_functions
                 ? self::checkFunctionExists(

@@ -1452,19 +1452,19 @@ final class IssueBuffer
         $messageWithPadding = str_repeat(' ', $leftPadding) . $message
             . str_repeat(' ', $blockSize - strlen($message) - $leftPadding);
 
-        // top and bottom sides of the color block
-        $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
-
-        // background color, 42 = green
-        $background = "42";
-
-        // foreground/text color, 30 = black
-        $foreground = "30";
-
-        // text style, 1 = bold
-        $style = "2";
-
         if ($use_color) {
+            // top and bottom sides of the color block
+            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+
+            // background color, 42 = green
+            $background = "42";
+
+            // foreground/text color, 30 = black
+            $foreground = "30";
+
+            // text style, 1 = bold
+            $style = "2";
+
             echo "\e[{$background};{$style}m{$paddingTop}\e[0m" . "\n";
             echo "\e[{$background};{$foreground};{$style}m{$messageWithPadding}\e[0m" . "\n";
             echo "\e[{$background};{$style}m{$paddingBottom}\e[0m" . "\n";
