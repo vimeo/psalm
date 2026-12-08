@@ -1918,6 +1918,58 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
+            'templateOfAUnionBoundNotBoundByAClassStringTakesTheWholeBound' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    final class AA implements A {}
+
+                    /** @template T of A|B */
+                    final class Box {
+                        /** @param class-string<T>|null $class */
+                        public function __construct(?string $class) {}
+
+                        /**
+                         * @template U of A|B
+                         * @param class-string<U>|string $id
+                         * @return list<U>
+                         */
+                        public function all(string $id): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template U of A|B
+                         * @param class-string<U>|string $id
+                         * @return list<U>
+                         */
+                        public static function allStatic(string $id): array {
+                            return [];
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function all(string $id): array {
+                        return [];
+                    }
+
+                    $from_a_string = all("foo");
+                    $box = new Box(null);
+                    $from_a_method = $box->all("foo");
+                    $from_a_static_method = Box::allStatic("foo");
+                    $from_a_class = all(AA::class);',
+                'assertions' => [
+                    '$from_a_string===' => 'list<A|B>',
+                    '$box===' => 'Box<A|B>',
+                    '$from_a_method===' => 'list<A|B>',
+                    '$from_a_static_method===' => 'list<A|B>',
+                    '$from_a_class===' => 'list<AA>',
+                ],
+            ],
             'classStringOfUnionTypeParameterAcceptsEveryClassOfTheBound' => [
                 'code' => '<?php
                     final class A {}

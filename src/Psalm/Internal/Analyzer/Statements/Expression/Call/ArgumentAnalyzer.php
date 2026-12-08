@@ -1040,7 +1040,7 @@ final class ArgumentAnalyzer
                 $is_param_itself
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
-                        ?? $template_type->as,
+                        ?? self::getBound($template_result, $template_type),
             );
             $fallback_bound->from_constraint_fallback = true;
             $fallback_bound->from_template_free_argument
@@ -1050,6 +1050,32 @@ final class ArgumentAnalyzer
                 $fallback_bound,
             ];
         }
+    }
+
+    /**
+     * The bound of a template: a class-string<T> keeps only the first class of a bound like `T of A|B`, so take the
+     * declared one
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getBound(TemplateResult $template_result, TTemplateParam $template_type): Union
+    {
+        $declared_bound = $template_result->template_types[$template_type->param_name][$template_type->defining_class]
+            ?? null;
+
+        if ($declared_bound !== null
+            && $template_type->as->isSingleAtomic()
+            && $template_type->as->getSingleAtomic() instanceof TNamedObject
+            && count($declared_bound->getAtomicTypes()) > 1
+            && array_all(
+                $declared_bound->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject,
+            )
+        ) {
+            return $declared_bound;
+        }
+
+        return $template_type->as;
     }
 
     /**
