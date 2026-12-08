@@ -3367,7 +3367,11 @@ final class ArrayFetchAnalyzer
                         $call_array_access_type = $call_array_access_type->setParentNodes([]);
                     }
 
-                    $offset_call_nodes += $call_array_access_type->parent_nodes;
+                    // an object only known to be ArrayAccess (what isset() makes of a mixed item) may be of any class,
+                    // like a mixed value: what each implementation returns doesn't flow into the item
+                    if (strtolower($type->value) !== 'arrayaccess') {
+                        $offset_call_nodes += $call_array_access_type->parent_nodes;
+                    }
                 }
             } else {
                 $call_array_access_type = Type::getVoid();
