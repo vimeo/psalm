@@ -45,11 +45,12 @@ final class ReturnTypeCollector
         array $stmts,
         array &$yield_types,
         bool $collapse_types = false,
+        bool $collect_yields = true,
     ): array {
         $return_types = [];
 
         foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt) {
+            if ($collect_yields && $stmt instanceof PhpParser\Node\Stmt) {
                 $yield_types = array_merge($yield_types, self::getYieldTypes($stmt, $nodes));
             }
 
@@ -111,6 +112,8 @@ final class ReturnTypeCollector
                             $nodes,
                             [$stmt->expr->expr],
                             $yield_types,
+                            false,
+                            $collect_yields,
                         ),
                     ];
                 }
@@ -122,11 +125,16 @@ final class ReturnTypeCollector
                         $nodes,
                         $stmt->stmts,
                         $yield_types,
+                        false,
+                        $collect_yields,
                     ),
                 ];
 
                 foreach ($stmt->elseifs as $elseif) {
-                    $yield_types = array_merge($yield_types, self::getYieldTypes($elseif, $nodes));
+                    if ($collect_yields) {
+                        $yield_types = array_merge($yield_types, self::getYieldTypes($elseif, $nodes));
+                    }
+
                     $return_types = [
                         ...$return_types,
                         ...self::getReturnTypes(
@@ -134,6 +142,8 @@ final class ReturnTypeCollector
                             $nodes,
                             $elseif->stmts,
                             $yield_types,
+                            false,
+                            $collect_yields,
                         ),
                     ];
                 }
@@ -146,6 +156,8 @@ final class ReturnTypeCollector
                             $nodes,
                             $stmt->else->stmts,
                             $yield_types,
+                            false,
+                            $collect_yields,
                         ),
                     ];
                 }
@@ -157,6 +169,8 @@ final class ReturnTypeCollector
                         $nodes,
                         $stmt->stmts,
                         $yield_types,
+                        false,
+                        $collect_yields,
                     ),
                 ];
 
@@ -168,6 +182,8 @@ final class ReturnTypeCollector
                             $nodes,
                             $catch->stmts,
                             $yield_types,
+                            false,
+                            $collect_yields,
                         ),
                     ];
                 }
@@ -180,6 +196,8 @@ final class ReturnTypeCollector
                             $nodes,
                             $stmt->finally->stmts,
                             $yield_types,
+                            false,
+                            $collect_yields,
                         ),
                     ];
                 }
@@ -191,6 +209,8 @@ final class ReturnTypeCollector
                         $nodes,
                         $stmt->stmts,
                         $yield_types,
+                        false,
+                        $collect_yields,
                     ),
                 ];
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
@@ -201,6 +221,8 @@ final class ReturnTypeCollector
                         $nodes,
                         $stmt->stmts,
                         $yield_types,
+                        false,
+                        $collect_yields,
                     ),
                 ];
             } elseif ($stmt instanceof PhpParser\Node\Stmt\While_) {
@@ -211,6 +233,8 @@ final class ReturnTypeCollector
                         $nodes,
                         $stmt->stmts,
                         $yield_types,
+                        false,
+                        $collect_yields,
                     ),
                 ];
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_
@@ -223,11 +247,16 @@ final class ReturnTypeCollector
                         $nodes,
                         $stmt->stmts,
                         $yield_types,
+                        false,
+                        $collect_yields,
                     ),
                 ];
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
                 foreach ($stmt->cases as $case) {
-                    $yield_types = array_merge($yield_types, self::getYieldTypes($case, $nodes));
+                    if ($collect_yields) {
+                        $yield_types = array_merge($yield_types, self::getYieldTypes($case, $nodes));
+                    }
+
                     $return_types = [
                         ...$return_types,
                         ...self::getReturnTypes(
@@ -235,6 +264,8 @@ final class ReturnTypeCollector
                             $nodes,
                             $case->stmts,
                             $yield_types,
+                            false,
+                            $collect_yields,
                         ),
                     ];
                 }

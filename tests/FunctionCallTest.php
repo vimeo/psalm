@@ -53,6 +53,37 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayIsListOfAPossiblyEmptyArrayOfStringKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @return list<T>
+                     */
+                    function g(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+                        return [];
+                    }
+
+                    /** @param array{a?: int, ...<string, int>} $a */
+                    function shape(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'strtolowerAndStrtoupperOfLiterals' => [
                 'code' => '<?php
                     $lower = strtolower("Hello");
@@ -106,6 +137,74 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $maybeEmptyRawDecoded = string */
                         $maybeEmptyRawDecoded = rawurldecode($any);
                     }',
+            ],
+            'filterVarPossiblyUndefinedOptionsKeys' => [
+                'code' => '<?php
+                    $value = (string) rand();
+
+                    $flagsOptions = [];
+                    if (rand(0, 1)) {
+                        $flagsOptions["flags"] = FILTER_NULL_ON_FAILURE;
+                    }
+                    $withFlags = filter_var($value, FILTER_VALIDATE_INT, $flagsOptions);
+
+                    $defaultOptions = [];
+                    if (rand(0, 1)) {
+                        $defaultOptions["default"] = 0;
+                    }
+                    $withDefault = filter_var($value, FILTER_VALIDATE_INT, ["options" => $defaultOptions]);
+
+                    $rangeOptions = ["max_range" => 100];
+                    if (rand(0, 1)) {
+                        $rangeOptions["min_range"] = 10;
+                    }
+                    $ranged = filter_var($value, FILTER_VALIDATE_INT, ["options" => $rangeOptions]);',
+                'assertions' => [
+                    '$withFlags===' => 'mixed',
+                    '$withDefault===' => 'false|int',
+                    '$ranged===' => 'false|int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'filterInputPossiblyUndefinedDefault' => [
+                'code' => '<?php
+                    /** @param array{default?: 0} $options */
+                    function f(array $options): void {
+                        $res = filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, ["options" => $options]);
+                        $nullOnFailure = filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, [
+                            "options" => $options,
+                            "flags" => FILTER_NULL_ON_FAILURE,
+                        ]);
+
+                        /** @psalm-check-type-exact $res = false|int|null */
+                        /** @psalm-check-type-exact $nullOnFailure = false|int|null */
+                    }',
+            ],
+            'filterVarPossiblyUndefinedBoundWithLiteralInput' => [
+                'code' => '<?php
+                    /**
+                     * @param array{max_range: 100, min_range?: 10} $min
+                     * @param array{min_range: 1, max_range?: 3} $max
+                     */
+                    function f(array $min, array $max): void {
+                        $optionalMin = filter_var("5", FILTER_VALIDATE_INT, ["options" => $min]);
+                        $optionalMax = filter_var(5, FILTER_VALIDATE_INT, ["options" => $max]);
+                        $float = filter_var(5.0, FILTER_VALIDATE_FLOAT, ["options" => $min]);
+
+                        /** @psalm-check-type-exact $optionalMin = false|int */
+                        /** @psalm-check-type-exact $optionalMax = false|int */
+                        /** @psalm-check-type-exact $float = false|float */
+                    }',
+            ],
+            'filterVarPossiblyUndefinedOuterOptionsKey' => [
+                'code' => '<?php
+                    $options = [];
+                    if (rand(0, 1)) {
+                        $options["options"] = ["default" => 0];
+                    }
+                    $res = filter_var((string) rand(), FILTER_VALIDATE_INT, $options);',
+                'assertions' => ['$res===' => 'mixed'],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'filterVarThrowOnFailureHasNoFailureValue' => [
                 'code' => '<?php
@@ -5072,6 +5171,32 @@ final class FunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'builtinCalledWithVariablesInTheConditionOfAnEarlyReturnIsCheckedOnceByAnAssert' => [
+                'code' => '<?php
+                    function identical(string $text): void {
+                        if (stristr($text, "<x") === false) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function negated(string $text): void {
+                        if (!(stristr($text, "<x") !== false)) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function rememberedAfterAnOr(string $text, bool $skip): string {
+                        if (stristr($text, "<x") === false || $skip) {
+                            return "";
+                        }
+
+                        return stristr($text, "<x");
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -5752,6 +5877,22 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'filterVarPossiblyUndefinedOptionsKeyOfWrongType' => [
+                'code' => '<?php
+                    /** @param array{options?: string} $options */
+                    function f(string $value, array $options): void {
+                        filter_var($value, FILTER_VALIDATE_INT, $options);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'filterVarPossiblyUndefinedFlagsKeyOfWrongType' => [
+                'code' => '<?php
+                    /** @param array{flags?: string} $options */
+                    function f(string $value, array $options): void {
+                        filter_var($value, FILTER_VALIDATE_INT, $options);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'possiblyFalseArgumentMessageNamesTheFalseValue' => [
                 'code' => '<?php
                     function takesString(string $s): void {}
@@ -6264,6 +6405,17 @@ final class FunctionCallTest extends TestCase
                         }
 
                         $haystack = strrev($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheConditionOfAnEarlyReturn' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle)) || ($haystack = strrev($haystack)) === "") {
+                            return 0;
+                        }
 
                         return strpos($haystack, $needle) - 1;
                     }',

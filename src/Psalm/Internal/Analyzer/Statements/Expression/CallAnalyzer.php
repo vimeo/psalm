@@ -104,7 +104,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function mt_rand;
 use function preg_match;
 use function preg_replace;
 use function spl_object_id;
@@ -1349,10 +1348,22 @@ abstract class CallAnalyzer
         $assertions_on_args = [];
 
         foreach ($assertions as $assertion) {
-            if (!is_int($assertion->var_id)) {
+            if (is_int($assertion->var_id)) {
+                if (isset($arg_offsets[$assertion->var_id])) {
+                    $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
+                }
+            } elseif (preg_match('/^(\d+)(->[^(]+)$/', $assertion->var_id, $matches) === 1
+                && isset($matches[1], $matches[2])
+            ) {
+                // `1->name` is a property of the argument passed for the parameter at position 1
+                if (isset($arg_offsets[(int) $matches[1]])) {
+                    $assertions_on_args[] = new Possibilities(
+                        $arg_offsets[(int) $matches[1]] . $matches[2],
+                        $assertion->rule,
+                    );
+                }
+            } else {
                 $assertions_on_args[] = $assertion;
-            } elseif (isset($arg_offsets[$assertion->var_id])) {
-                $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
             }
         }
 
@@ -2050,8 +2061,8 @@ abstract class CallAnalyzer
                     );
 
                     $assert_clauses = FormulaGenerator::getFormula(
-                        mt_rand(0, 1_000_000),
-                        mt_rand(0, 1_000_000),
+                        spl_object_id($arg_value),
+                        spl_object_id($arg_value),
                         $conditional,
                         $context->self,
                         $statements_analyzer,
