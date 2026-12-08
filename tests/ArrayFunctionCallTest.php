@@ -2309,6 +2309,30 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'uArrayKeyCallbackTakingTheKeyTypeOfTheArrays' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of int
+                     * @param array<TKey, mixed> $a
+                     * @param callable(TKey, TKey): int $kcmp
+                     */
+                    function templated(array $a, callable $kcmp): void {
+                        array_diff_ukey($a, $a, $kcmp);
+                        array_intersect_uassoc($a, $a, $kcmp);
+                    }
+
+                    /**
+                     * @param array<positive-int, mixed> $a
+                     * @param callable(positive-int, positive-int): int $kcmp
+                     */
+                    function positive(array $a, callable $kcmp): void {
+                        array_diff_ukey($a, $a, $kcmp);
+                        array_udiff_uassoc($a, $a, fn(mixed $_x, mixed $_y): int => 0, $kcmp);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayPopMixed' => [
                 'code' => '<?php
                     /** @var mixed */
@@ -6373,6 +6397,18 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<positive-int, mixed> $a
+                     * @param array<string, mixed> $b
+                     * @param callable(positive-int, positive-int): int $kcmp
+                     */
+                    function f(array $a, array $b, callable $kcmp): void {
+                        array_diff_ukey($a, $b, $kcmp);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
             'usortCallbackOfASubtypeOfAMemberOfTheValueUnionIsPossiblyInvalid' => [
                 'code' => '<?php
                     class Base {}
