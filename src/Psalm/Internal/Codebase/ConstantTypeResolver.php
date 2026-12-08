@@ -33,6 +33,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -74,7 +75,7 @@ final class ConstantTypeResolver
         ClassLikes $classlikes,
         Constant $c,
         array $visited_constant_ids,
-    ): Atomic {
+    ): Union {
         $names = [ltrim($c->name, '\\')];
 
         if (!$c->is_fully_qualified && $c->namespace !== '') {
@@ -85,7 +86,7 @@ final class ConstantTypeResolver
         foreach ($names as $name) {
             foreach (FileStorageProvider::getAll() as $file_storage) {
                 if (isset($file_storage->unresolved_constants[$name])) {
-                    return self::resolve(
+                    return self::resolveUnion(
                         $classlikes,
                         $file_storage->unresolved_constants[$name],
                         null,
@@ -94,12 +95,12 @@ final class ConstantTypeResolver
                 }
 
                 if (isset($file_storage->constants[$name])) {
-                    return $file_storage->constants[$name]->getSingleAtomic();
+                    return $file_storage->constants[$name];
                 }
             }
         }
 
-        return new TMixed;
+        return Type::getMixed();
     }
 
     private static function resolveShift(UnresolvedShift $c, Atomic $left, Atomic $right): Atomic
@@ -118,13 +119,27 @@ final class ConstantTypeResolver
         return new TInt();
     }
 
+    /**
+     * The type of a constant expression where one atomic type is needed: a key, an operand or the value of an enum
+     * case. A constant whose type is a union, as `float|int` of a division, is mixed here.
+     */
     public static function resolve(
         ClassLikes $classlikes,
         UnresolvedConstantComponent $c,
         ?StatementsAnalyzer $statements_analyzer = null,
         array $visited_constant_ids = [],
-        bool &$from_calculation = false,
     ): Atomic {
+        $type = self::resolveUnion($classlikes, $c, $statements_analyzer, $visited_constant_ids);
+
+        return $type->isSingleAtomic() ? $type->getSingleAtomic() : new TMixed();
+    }
+
+    public static function resolveUnion(
+        ClassLikes $classlikes,
+        UnresolvedConstantComponent $c,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        array $visited_constant_ids = [],
+    ): Union {
         $c_id = spl_object_id($c);
 
         if (isset($visited_constant_ids[$c_id])) {
@@ -134,94 +149,37 @@ final class ConstantTypeResolver
         $visited_constant_ids[$c_id] = true;
 
         if ($c instanceof ScalarValue) {
-            return self::getLiteralTypeFromScalarValue($c->value);
+            return new Union([self::getLiteralTypeFromScalarValue($c->value)]);
         }
 
         if ($c instanceof UnresolvedBinaryOp) {
-            $left = self::resolve(
+            $left_type = self::resolveUnion(
                 $classlikes,
                 $c->left,
                 $statements_analyzer,
                 $visited_constant_ids,
             );
-            $right = self::resolve(
+            $right_type = self::resolveUnion(
                 $classlikes,
                 $c->right,
                 $statements_analyzer,
                 $visited_constant_ids,
             );
 
-            if ($left instanceof TMixed || $right instanceof TMixed) {
-                return new TMixed;
+            if ($left_type->hasMixed() || $right_type->hasMixed()) {
+                return Type::getMixed();
             }
 
-            if ($c instanceof UnresolvedConcatOp) {
-                if (($left instanceof TLiteralString
-                        || $left instanceof TLiteralFloat
-                        || $left instanceof TLiteralInt)
-                    && ($right instanceof TLiteralString
-                        || $right instanceof TLiteralFloat
-                        || $right instanceof TLiteralInt)
-                ) {
-                    return Type::getAtomicStringFromLiteral(
-                        LiteralCast::toString($left->value) . LiteralCast::toString($right->value),
-                    );
+            // an operand of a union type, as `float|int` of a division, gives the result of each of its types
+            $result_types = [];
+
+            foreach ($left_type->getAtomicTypes() as $left) {
+                foreach ($right_type->getAtomicTypes() as $right) {
+                    $result_types[] = self::resolveBinaryOp($c, $left, $right);
                 }
-
-                return new TString();
             }
 
-            if ($c instanceof UnresolvedBitwiseOr
-                || $c instanceof UnresolvedBitwiseXor
-                || $c instanceof UnresolvedBitwiseAnd
-            ) {
-                return self::resolveBitwiseOp($c, $left, $right);
-            }
-
-            if ($c instanceof UnresolvedShift) {
-                return self::resolveShift($c, $left, $right);
-            }
-
-            if ($c instanceof UnresolvedAdditionOp
-                || $c instanceof UnresolvedSubtractionOp
-                || $c instanceof UnresolvedDivisionOp
-                || $c instanceof UnresolvedMultiplicationOp
-            ) {
-                if (($left instanceof TLiteralFloat || $left instanceof TLiteralInt)
-                    && ($right instanceof TLiteralFloat || $right instanceof TLiteralInt)
-                ) {
-                    if ($c instanceof UnresolvedAdditionOp) {
-                        return self::getLiteralTypeFromScalarValue($left->value + $right->value);
-                    }
-
-                    if ($c instanceof UnresolvedSubtractionOp) {
-                        return self::getLiteralTypeFromScalarValue($left->value - $right->value);
-                    }
-
-                    if ($c instanceof UnresolvedDivisionOp) {
-                        // a division by zero throws, so the constant has no value
-                        if ($right->value == 0) {
-                            return new TNever();
-                        }
-
-                        return self::getLiteralTypeFromScalarValue($left->value / $right->value);
-                    }
-
-                    return self::getLiteralTypeFromScalarValue($left->value * $right->value);
-                }
-
-                if ($left instanceof TKeyedArray && $right instanceof TKeyedArray) {
-                    $type = TKeyedArray::make(
-                        $left->properties + $right->properties,
-                        null,
-                    );
-                    return $type;
-                }
-
-                return new TMixed;
-            }
-
-            return new TMixed;
+            return TypeCombiner::combine($result_types);
         }
 
         if ($c instanceof UnresolvedTernary) {
@@ -231,13 +189,13 @@ final class ConstantTypeResolver
                 $statements_analyzer,
                 $visited_constant_ids,
             );
-            $if = $c->if ? self::resolve(
+            $if = $c->if ? self::resolveUnion(
                 $classlikes,
                 $c->if,
                 $statements_analyzer,
                 $visited_constant_ids,
             ) : null;
-            $else = self::resolve(
+            $else = self::resolveUnion(
                 $classlikes,
                 $c->else,
                 $statements_analyzer,
@@ -249,12 +207,12 @@ final class ConstantTypeResolver
                 || $cond instanceof TLiteralString
             ) {
                 if ($cond->value) {
-                    return $if ?? $cond;
+                    return $if ?? new Union([$cond]);
                 }
             } elseif ($cond instanceof TFalse || $cond instanceof TNull) {
                 return $else;
             } elseif ($cond instanceof TTrue) {
-                return $if ?? $cond;
+                return $if ?? new Union([$cond]);
             }
         }
 
@@ -263,7 +221,7 @@ final class ConstantTypeResolver
             $auto_key = 0;
 
             if (!$c->entries) {
-                return new TArray([Type::getNever(), Type::getNever()]);
+                return new Union([new TArray([Type::getNever(), Type::getNever()])]);
             }
 
             $is_list = true;
@@ -282,7 +240,7 @@ final class ConstantTypeResolver
                     }
 
                     if (!$spread_array instanceof TKeyedArray) {
-                        return Type::getArrayAtomic();
+                        return Type::getArray();
                     }
 
                     foreach ($spread_array->properties as $k => $spread_array_type) {
@@ -320,23 +278,23 @@ final class ConstantTypeResolver
                         $auto_key = $int_key + 1;
                     }
                 } else {
-                    return Type::getArrayAtomic();
+                    return Type::getArray();
                 }
 
-                $value_type = new Union([self::resolve(
+                $value_type = self::resolveUnion(
                     $classlikes,
                     $entry->value,
                     $statements_analyzer,
                     $visited_constant_ids,
-                )]);
+                );
 
                 $properties[$key_value] = $value_type;
             }
 
             if (empty($properties)) {
-                $resolved_type = Type::getEmptyArrayAtomic();
+                $resolved_type = Type::getEmptyArray();
             } else {
-                $resolved_type = TKeyedArray::make($properties, null, null, $is_list);
+                $resolved_type = new Union([TKeyedArray::make($properties, null, null, $is_list)]);
             }
 
             return $resolved_type;
@@ -344,7 +302,7 @@ final class ConstantTypeResolver
 
         if ($c instanceof ClassConstant) {
             if ($c->name === 'class') {
-                return new TLiteralClassString($c->fqcln);
+                return new Union([new TLiteralClassString($c->fqcln)]);
             }
 
             $found_type = $classlikes->getClassConstantType(
@@ -356,10 +314,7 @@ final class ConstantTypeResolver
             );
 
             if ($found_type) {
-                // the atomic loses the flag of a constant that may be a float from an overflow
-                $from_calculation = $found_type->from_calculation;
-
-                return $found_type->getSingleAtomic();
+                return $found_type;
             }
         }
 
@@ -384,8 +339,8 @@ final class ConstantTypeResolver
             ) {
                 $union = $var_type->properties[$offset_type->value] ?? null;
 
-                if ($union && $union->isSingleAtomic()) {
-                    return $union->getSingleAtomic();
+                if ($union) {
+                    return $union;
                 }
             }
         }
@@ -400,7 +355,7 @@ final class ConstantTypeResolver
                 );
 
                 if ($found_type) {
-                    return $found_type->getSingleAtomic();
+                    return $found_type;
                 }
             } else {
                 return self::resolveScannedConstant($classlikes, $c, $visited_constant_ids);
@@ -416,21 +371,92 @@ final class ConstantTypeResolver
 
                         if ($value !== null) {
                             if ($value instanceof UnresolvedConstantComponent) {
-                                return self::resolve(
+                                return self::resolveUnion(
                                     $classlikes,
                                     $value,
                                     $statements_analyzer,
                                     $visited_constant_ids,
                                 );
                             } else {
-                                return $value;
+                                return new Union([$value]);
                             }
                         }
                     } elseif ($c instanceof EnumNameFetch) {
-                        return Type::getString($c->case)->getSingleAtomic();
+                        return Type::getString($c->case);
                     }
                 }
             }
+        }
+
+        return Type::getMixed();
+    }
+
+    private static function resolveBinaryOp(UnresolvedBinaryOp $c, Atomic $left, Atomic $right): Atomic
+    {
+        if ($c instanceof UnresolvedConcatOp) {
+            if (($left instanceof TLiteralString
+                    || $left instanceof TLiteralFloat
+                    || $left instanceof TLiteralInt)
+                && ($right instanceof TLiteralString
+                    || $right instanceof TLiteralFloat
+                    || $right instanceof TLiteralInt)
+            ) {
+                return Type::getAtomicStringFromLiteral(
+                    LiteralCast::toString($left->value) . LiteralCast::toString($right->value),
+                );
+            }
+
+            return new TString();
+        }
+
+        if ($c instanceof UnresolvedBitwiseOr
+            || $c instanceof UnresolvedBitwiseXor
+            || $c instanceof UnresolvedBitwiseAnd
+        ) {
+            return self::resolveBitwiseOp($c, $left, $right);
+        }
+
+        if ($c instanceof UnresolvedShift) {
+            return self::resolveShift($c, $left, $right);
+        }
+
+        if ($c instanceof UnresolvedAdditionOp
+            || $c instanceof UnresolvedSubtractionOp
+            || $c instanceof UnresolvedDivisionOp
+            || $c instanceof UnresolvedMultiplicationOp
+        ) {
+            if (($left instanceof TLiteralFloat || $left instanceof TLiteralInt)
+                && ($right instanceof TLiteralFloat || $right instanceof TLiteralInt)
+            ) {
+                if ($c instanceof UnresolvedAdditionOp) {
+                    return self::getLiteralTypeFromScalarValue($left->value + $right->value);
+                }
+
+                if ($c instanceof UnresolvedSubtractionOp) {
+                    return self::getLiteralTypeFromScalarValue($left->value - $right->value);
+                }
+
+                if ($c instanceof UnresolvedDivisionOp) {
+                    // a division by zero throws, so the constant has no value
+                    if ($right->value == 0) {
+                        return new TNever();
+                    }
+
+                    return self::getLiteralTypeFromScalarValue($left->value / $right->value);
+                }
+
+                return self::getLiteralTypeFromScalarValue($left->value * $right->value);
+            }
+
+            if ($left instanceof TKeyedArray && $right instanceof TKeyedArray) {
+                $type = TKeyedArray::make(
+                    $left->properties + $right->properties,
+                    null,
+                );
+                return $type;
+            }
+
+            return new TMixed;
         }
 
         return new TMixed;

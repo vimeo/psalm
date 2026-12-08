@@ -652,10 +652,10 @@ final class ConstFetchAnalyzer
             foreach ($file_storage->constants as $const_name => $const_type) {
                 if (preg_match($regex, $const_name) === 1) {
                     $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
-                        ? new Union([ConstantTypeResolver::resolve(
+                        ? ConstantTypeResolver::resolveUnion(
                             $codebase->classlikes,
                             $file_storage->unresolved_constants[$const_name],
-                        )])
+                        )
                         : $const_type;
                 }
             }
@@ -666,7 +666,7 @@ final class ConstFetchAnalyzer
                 $unresolved = $codebase->getUnresolvedGlobalConstant($const_name);
 
                 $types[$const_name] = $unresolved !== null
-                    ? new Union([ConstantTypeResolver::resolve($codebase->classlikes, $unresolved)])
+                    ? ConstantTypeResolver::resolveUnion($codebase->classlikes, $unresolved)
                     : $const_type;
             }
         }
@@ -897,11 +897,11 @@ final class ConstFetchAnalyzer
         StatementsAnalyzer $statements_analyzer,
         UnresolvedConstantComponent $value,
     ): Union {
-        return new Union([ConstantTypeResolver::resolve(
+        return ConstantTypeResolver::resolveUnion(
             $statements_analyzer->getCodebase()->classlikes,
             $value,
             $statements_analyzer,
-        )]);
+        );
     }
 
     public static function setConstType(

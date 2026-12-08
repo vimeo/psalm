@@ -1556,13 +1556,11 @@ final class FunctionCallReturnTypeFetcher
     ): VirtualArg {
         $type = $param->default_type;
         if ($type !== null && !$type instanceof Union) {
-            $type = new Union([
-                ConstantTypeResolver::resolve(
-                    $statements_analyzer->getCodebase()->classlikes,
-                    $type,
-                    $statements_analyzer,
-                ),
-            ]);
+            $type = ConstantTypeResolver::resolveUnion(
+                $statements_analyzer->getCodebase()->classlikes,
+                $type,
+                $statements_analyzer,
+            );
         }
 
         return new VirtualArg(

@@ -1811,13 +1811,11 @@ final class ArgumentsAnalyzer
                     if ($function_params[$i]->default_type instanceof Union) {
                         $default_type = $function_params[$i]->default_type;
                     } else {
-                        $default_type_atomic = ConstantTypeResolver::resolve(
+                        $default_type = ConstantTypeResolver::resolveUnion(
                             $codebase->classlikes,
                             $function_params[$i]->default_type,
                             $statements_analyzer,
                         );
-
-                        $default_type = new Union([$default_type_atomic]);
                     }
 
                     if ($default_type->hasLiteralValue()) {
@@ -3769,13 +3767,11 @@ final class ArgumentsAnalyzer
                     if ($param->default_type instanceof Union) {
                         $default_type = $param->default_type;
                     } else {
-                        $default_type_atomic = ConstantTypeResolver::resolve(
+                        $default_type = ConstantTypeResolver::resolveUnion(
                             $codebase->classlikes,
                             $param->default_type,
                             $statements_analyzer,
                         );
-
-                        $default_type = new Union([$default_type_atomic]);
                     }
 
                     // a default that is one of the own atomic types of the parameter (`null` for `T|null`) says
