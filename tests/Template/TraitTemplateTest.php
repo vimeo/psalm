@@ -1791,6 +1791,24 @@ final class TraitTemplateTest extends TestCase
                     }',
                 'error_message' => 'UndefinedDocblockClass',
             ],
+            'traitBodyCannotNameATemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    trait NoTemplates {
+                        public function a(mixed $x): void {
+                            /** @var TKey $k */
+                            $k = $x;
+                            echo $k;
+                        }
+                    }
+
+                    /** @template TKey of array-key */
+                    final class GenA {
+                        use NoTemplates;
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'badTemplateUseBadFormat' => [
                 'code' => '<?php
                     /**

@@ -95,6 +95,32 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'MultipleIterator iterates over the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @return MultipleIterator<string, int> */
+            function multiple(): MultipleIterator {
+                $multiple = new MultipleIterator();
+                $multiple->attachIterator(new ArrayIterator(["a" => 1]));
+                return $multiple;
+            }
+
+            $keys = multiple()->key();
+            $values = multiple()->current();
+            $wrapped = new IteratorIterator(multiple());
+            $wrappedKeys = $wrapped->key();',
+            'assertions' => [
+                '$keys===' => 'array<array-key, null|string>',
+                '$values===' => 'array<array-key, int|null>',
+                '$wrappedKeys===' => 'array<array-key, null|string>|null',
+            ],
+        ];
+        yield 'RecursiveRegexIterator accepts each of its modes' => [
+            'code' => '<?php
+            $iterator = new RecursiveArrayIterator(["a"]);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::GET_MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::REPLACE);',
+        ];
         yield 'proc_open() named arguments' => [
             'code' => '<?php
 
@@ -661,6 +687,17 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @param Iterator<string, int> $iterator */
+            function takesIterator(Iterator $iterator): void {}
+
+            /** @param MultipleIterator<string, int> $multiple */
+            function f(MultipleIterator $multiple): void {
+                takesIterator($multiple);
+            }',
+            'error_message' => 'InvalidArgument',
+        ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
                 json_decode("true", depth: -1);

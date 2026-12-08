@@ -145,6 +145,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [PossiblyNullOperand](issues/PossiblyNullOperand.md)
  - [RedundantFlag](issues/RedundantFlag.md)
  - [RedundantIdentityWithTrue](issues/RedundantIdentityWithTrue.md)
+ - [RedundantNullsafeOperator](issues/RedundantNullsafeOperator.md)
  - [Trace](issues/Trace.md)
 
 ## Errors at level 2 and below
@@ -165,6 +166,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [InvalidDocblockParamName](issues/InvalidDocblockParamName.md)
  - [InvalidFalsableReturnType](issues/InvalidFalsableReturnType.md)
  - [InvalidStringClass](issues/InvalidStringClass.md)
+ - [LegacySyntax](issues/LegacySyntax.md)
  - [MismatchingDocblockPropertyType](issues/MismatchingDocblockPropertyType.md)
  - [MissingClassConstType](issues/MissingClassConstType.md)
  - [MissingClosureParamType](issues/MissingClosureParamType.md)
