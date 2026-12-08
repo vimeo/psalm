@@ -310,6 +310,28 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'truthinessOfAScalarWithAFalsyOrTruthyDefaultIsNotRedundant' => [
+                'code' => '<?php
+                    function f(int|string|float|bool $s): string {
+                        $t = $s ?: 0;
+                        if ($t) {
+                            return "truthy";
+                        }
+                        return "falsy";
+                    }
+
+                    /** @param scalar $s */
+                    function g($s): string {
+                        $t = $s ? "yes" : $s;
+                        if ($t) {
+                            return "truthy";
+                        }
+                        return "falsy";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'gettypeAndGetDebugTypeOfAnExpressionThatMayHoldAreNotReported' => [
                 'code' => '<?php
                     function f(mixed $m, int|string $u): void {

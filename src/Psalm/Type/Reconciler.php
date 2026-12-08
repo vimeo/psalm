@@ -728,10 +728,6 @@ class Reconciler
                 }
             }
 
-            $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
-            $input_taints_to_remove = $taints_to_remove & $input_taints;
-            $can_carry_taints = $input_taints_to_remove !== $input_taints;
-
             if ($graph = $statements_analyzer->data_flow_graph) {
                 $parent_nodes = null;
 
@@ -741,36 +737,41 @@ class Reconciler
                     $parent_nodes = $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($key);
                 }
 
-                // A type that cannot carry taints keeps its data flow, but gets nodes standing for its
-                // parent nodes, that no taint goes through. One that can't carry some taints the type it is
-                // narrowed from could (e.g. a scalar, nosql) gets nodes those don't go through.
-                $narrowed_taints = $can_carry_taints
-                    ? ($taints_to_remove
-                        | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment) & $input_taints))
-                        & ~($before_adjustment?->getTaintsToRemove($input_taints) ?? 0)
-                    : TaintKind::ALL;
-
                 if ($parent_nodes !== null
                     && $parent_nodes !== []
-                    && $narrowed_taints !== 0
                     && $statements_analyzer->taint_flow_graph
                 ) {
-                    $narrowed_parent_nodes = [];
+                    $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
+                    $input_taints_to_remove = $taints_to_remove & $input_taints;
+                    $can_carry_taints = $input_taints_to_remove !== $input_taints;
 
-                    foreach ($parent_nodes as $parent_node) {
-                        $narrowed_node = $can_carry_taints
-                            ? DataFlowNode::getForNarrowingAway($parent_node, $narrowed_taints)
-                            : DataFlowNode::getForNarrowingToScalar($parent_node);
+                    // A type that cannot carry taints keeps its data flow, but gets nodes standing for its
+                    // parent nodes, that no taint goes through. One that can't carry some taints the type it is
+                    // narrowed from could (e.g. a scalar, nosql) gets nodes those don't go through.
+                    $narrowed_taints = $can_carry_taints
+                        ? ($taints_to_remove
+                            | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment) & $input_taints))
+                            & ~($before_adjustment?->getTaintsToRemove($input_taints) ?? 0)
+                        : TaintKind::ALL;
 
-                        if ($narrowed_node->id !== $parent_node->id) {
-                            $graph->addNode($narrowed_node);
-                            $graph->addPath($parent_node, $narrowed_node, '=', 0, $narrowed_taints);
+                    if ($narrowed_taints !== 0) {
+                        $narrowed_parent_nodes = [];
+
+                        foreach ($parent_nodes as $parent_node) {
+                            $narrowed_node = $can_carry_taints
+                                ? DataFlowNode::getForNarrowingAway($parent_node, $narrowed_taints)
+                                : DataFlowNode::getForNarrowingToScalar($parent_node);
+
+                            if ($narrowed_node->id !== $parent_node->id) {
+                                $graph->addNode($narrowed_node);
+                                $graph->addPath($parent_node, $narrowed_node, '=', 0, $narrowed_taints);
+                            }
+
+                            $narrowed_parent_nodes[$narrowed_node->id] = $narrowed_node;
                         }
 
-                        $narrowed_parent_nodes[$narrowed_node->id] = $narrowed_node;
+                        $parent_nodes = $narrowed_parent_nodes;
                     }
-
-                    $parent_nodes = $narrowed_parent_nodes;
                 }
 
                 if ($parent_nodes !== null) {
@@ -857,18 +858,19 @@ class Reconciler
                         $changed_var_ids,
                         $array_value_type,
                     );
-                } elseif ($key !== '$this') {
+                } elseif ($key !== '$this' && $is_real) {
                     foreach ($existing_types as $new_key => $_) {
-                        if ($new_key === $key
-                            || self::narrowingKeepsProperty($codebase, $before_adjustment, $result_type, $key, $new_key)
-                        ) {
-                            continue;
-                        }
-
-                        // the cheap checks come first: the call below copies the whole scope
-                        if ($is_real
+                        // the cheap checks come first: the calls below copy the whole scope or look up storage
+                        if ($new_key !== $key
                             && str_contains($new_key, $key)
                             && (!isset($new_types[$new_key]) || str_contains($new_key, '[' . $key . ']'))
+                            && !self::narrowingKeepsProperty(
+                                $codebase,
+                                $before_adjustment,
+                                $result_type,
+                                $key,
+                                $new_key,
+                            )
                             && self::dependsOnNarrowedVar(
                                 $codebase,
                                 $new_key,
