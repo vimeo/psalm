@@ -357,9 +357,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $functionlike_types = [];
 
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $functionlike_types += $functionlike_storage->template_types ?? [];
+            // a closure sees the templates of the code around it, but a named function declared in a function is an
+            // ordinary function, which doesn't
+            if (!$node instanceof PhpParser\Node\Stmt\Function_) {
+                foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
+                    $functionlike_storage = $functionlike_node_scanner->storage;
+                    $functionlike_types += $functionlike_storage->template_types ?? [];
+                }
             }
 
             $functionlike_node_scanner = new FunctionLikeNodeScanner(

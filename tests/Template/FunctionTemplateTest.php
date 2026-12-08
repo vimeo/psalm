@@ -5217,6 +5217,18 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'namedFunctionDeclaredInAFunctionDoesNotSeeItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function outer($x): void {
+                        /** @param T $v */
+                        function inner($v): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
                 'code' => '<?php
                     /**
