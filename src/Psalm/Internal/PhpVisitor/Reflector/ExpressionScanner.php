@@ -57,7 +57,7 @@ final class ExpressionScanner
         Aliases $aliases,
         PhpParser\Node\Expr $node,
         ?FunctionLikeStorage $functionlike_storage,
-        ?int $skip_if_descendants,
+        bool $skip_if_descendants,
     ): void {
         if ($functionlike_storage) {
             self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
@@ -428,7 +428,7 @@ final class ExpressionScanner
         string $function_id,
         PhpParser\Node\Expr\FuncCall $node,
         ?FunctionLikeStorage $functionlike_storage,
-        ?int $skip_if_descendants,
+        bool $skip_if_descendants,
     ): void {
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 

@@ -9,7 +9,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -835,19 +834,6 @@ final class ArithmeticOpAnalyzer
                 }
 
                 $result_type = Type::combineUnionTypes($result_type_member, $result_type, $codebase);
-
-                if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
-                    && $context
-                    && $statements_source instanceof StatementsAnalyzer
-                ) {
-                    ArrayAssignmentAnalyzer::updateArrayType(
-                        $statements_source,
-                        $left,
-                        $right,
-                        $result_type,
-                        $context,
-                    );
-                }
 
                 return null;
             }

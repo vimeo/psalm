@@ -76,12 +76,14 @@ trait CanAlias
                     break;
 
                 case PhpParser\Node\Stmt\Use_::TYPE_NORMAL:
-                    $codebase->analyzer->addOffsetReference(
-                        $this->getFilePath(),
-                        (int) $use->getAttribute('startFilePos'),
-                        (int) $use->getAttribute('endFilePos'),
-                        $use_path,
-                    );
+                    if ($codebase->store_node_types) {
+                        $codebase->analyzer->addOffsetReference(
+                            $this->getFilePath(),
+                            (int) $use->getAttribute('startFilePos'),
+                            (int) $use->getAttribute('endFilePos'),
+                            $use_path,
+                        );
+                    }
                     if ($codebase->collect_locations) {
                         // register the path
                         $location = new CodeLocation($this, $use);

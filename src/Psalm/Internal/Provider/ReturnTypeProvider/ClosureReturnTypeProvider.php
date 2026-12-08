@@ -87,6 +87,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
                             callable_id: $candidate_callable->callable_id,
+                            templates: $candidate_callable->templates,
                         );
                     } else {
                         return Type::getClosure();
