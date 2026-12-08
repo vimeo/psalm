@@ -177,6 +177,40 @@ final class ErrorFixTest extends TestCase
         $this->assertSame([], IssueBuffer::clear());
     }
 
+    public function testAMethodOfARequiredFileWhoseAnalysisIsKeptKeepsItsParameterUses(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->reportUnusedCode();
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->file_provider->registerFile($src . 'A.php', '<?php
+            /** @api */
+            class A {
+                public function show(int $count): void {
+                    echo $count;
+                }
+            }');
+        $main = '<?php
+            require __DIR__ . "/A.php";
+
+            (new A())->show(1);';
+        $this->file_provider->registerFile($src . 'main.php', $main);
+
+        $codebase->addFilesToAnalyze([$src . 'main.php' => $src . 'main.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'main.php', $main . ' // changed');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'main.php']);
+        $codebase->addFilesToAnalyze([$src . 'main.php' => $src . 'main.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
     /**
      * @return array<string,array{files: array<int, array<string,string>>,error_counts:array<int,int>,ignored_issues?:array<string,string>}>
      */

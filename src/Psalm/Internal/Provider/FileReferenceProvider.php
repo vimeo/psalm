@@ -86,7 +86,7 @@ final class FileReferenceProvider
     private static array $mixed_counts = [];
 
     /**
-     * The methods using each parameter of a method, with the file analysing each of them
+     * The methods using each parameter of a method, with the file of each of them
      *
      * @var array<string, array<int, array<string, string>>>
      */
