@@ -92,7 +92,22 @@ final class IncDecExpressionAnalyzer
 
             $codebase = $statements_analyzer->getCodebase();
 
-            if ($var_id && isset($context->vars_in_scope[$var_id])) {
+            if (!$stmt->var instanceof PhpParser\Node\Expr\Variable) {
+                // an array item or a property is written like by `+= 1`: the array holding it changes, and the
+                // property checks its new type
+                $assigned = AssignmentAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt->var,
+                    null,
+                    $result_type,
+                    $context,
+                    null,
+                );
+
+                if ($assigned === null) {
+                    return false;
+                }
+            } elseif ($var_id && isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = $result_type;
                 if ($context->references_in_scope) {
                     ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
