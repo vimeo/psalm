@@ -1024,7 +1024,8 @@ final class CallableTypeComparator
             return new TClosure();
         } elseif ($input_type_part instanceof TNamedObject
             && ($invokable = self::getInvokeMember($codebase, $input_type_part)) !== null
-            && ($codebase->classExists($invokable->value, null, $context)
+            // an interface declaring __invoke() gives its signature too
+            && ($codebase->classOrInterfaceExists($invokable->value, null, $context)
                 || $codebase->classlikes->enumExists($invokable->value))
         ) {
             $invoke_id = new MethodIdentifier(
