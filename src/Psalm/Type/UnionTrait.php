@@ -67,6 +67,7 @@ use Psalm\Type\Atomic\TVoid;
 use function array_any;
 use function array_diff;
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_unique;
 use function count;
@@ -333,7 +334,7 @@ trait UnionTrait
         }
 
         if (count($this->types) === 1) {
-            $id = reset($this->types)->getId($exact);
+            $id = $this->types[array_key_first($this->types)]->getId($exact);
         } else {
             $types = [];
             foreach ($this->types as $type) {
