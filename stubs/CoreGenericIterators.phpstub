@@ -1125,7 +1125,7 @@ class NoRewindIterator extends IteratorIterator {
  * @template-covariant TValue
  * @psalm-purity-template TPurity(impure)
  *
- * @template-implements Iterator[TPurity]<TKey, TValue>
+ * @template-implements Iterator[TPurity]<array<array-key, TKey|null>, array<array-key, TValue|null>>
  */
 class MultipleIterator implements Iterator {
     const MIT_NEED_ANY = 0 ;
@@ -1191,9 +1191,12 @@ class MultipleIterator implements Iterator {
     public function getFlags() {}
 
     /**
+     * nullable keys are returned when MIT_NEED_ANY is set
+     * and one of the iterators is already drained.
+     *
      * @psalm-pure
      * @psalm-purity-from-template TPurity
-     * @return array<array-key, TValue|null>
+     * @return array<array-key, TKey|null>
      */
     public function key() {}
 

@@ -20,12 +20,14 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\CliOnlyCall;
 use Psalm\Issue\CliOnlyInstancesUnguarded;
@@ -62,7 +64,13 @@ final class CliOutput
     /** The taints that aren't reported for what such code prints */
     public const HTML_TAINTS = TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES;
 
-    /** The attribute of the arguments of a call printing them from code only running from the command line */
+    /** The taints that are sinks of what echo, print and exit print */
+    private const PRINTED_TAINTS = self::HTML_TAINTS | TaintKind::USER_SECRET | TaintKind::SYSTEM_SECRET;
+
+    /**
+     * The attribute of the arguments of a call printing them: true in code only running from the command line, the id
+     * of the method the call is in if only the whole code base tells (see addPrintSink()), else false
+     */
     public const PRINTED_ATTRIBUTE = 'cliOutputPrinted';
 
     /**
@@ -127,13 +135,137 @@ final class CliOutput
             return true;
         }
 
-        // the class using it, for a trait method
-        $class = $source instanceof MethodAnalyzer ? $context->self : null;
+        if (!$source instanceof MethodAnalyzer) {
+            return false;
+        }
 
+        $class = $context->self; // For a trait method, this is the class that uses the trait.
         return $class !== null
             && $codebase->classlike_storage_provider->has($class)
             && ($codebase->classlike_storage_provider->get($class)->cli_only
                 || self::runsOnCliOnlyInstance($codebase, $storage, $class));
+    }
+
+    /**
+     * Adds the sink of what echo, print or exit prints. In the code of a method that isn't known to only run from the
+     * command line, it is only known once the whole code base is analyzed whether its HTML taints are sinks: the
+     * private methods only the code doing so calls only run from it too (see getCliOnlyMethods()).
+     */
+    public static function addPrintSink(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        TaintFlowGraph $graph,
+        string $printer,
+        int $offset,
+        CodeLocation $location,
+    ): void {
+        $cli_only = self::isInCliOnlyCode($statements_analyzer, $context);
+        $sink = DataFlowNode::getForCallableArg(
+            'builtin',
+            $printer,
+            $offset,
+            $location,
+            self::PRINTED_TAINTS & ~($cli_only ? self::HTML_TAINTS : 0),
+        );
+        $graph->addSink($sink);
+
+        if (!$cli_only
+            && $context->calling_method_id !== null
+            && $statements_analyzer->getCodebase()->code_use_graph->record_edges
+        ) {
+            $graph->addCliOutputSink($sink->id, $context->calling_method_id);
+        }
+    }
+
+    /**
+     * Whether a method of the analyzed code is known to only run from the command line, by an annotation of its own or
+     * of its class
+     */
+    public static function declaresCliOnlyMethods(Codebase $codebase): bool
+    {
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if (!$class_storage->user_defined) {
+                continue;
+            }
+
+            if ($class_storage->cli_only || $class_storage->cli_only_instances) {
+                return true;
+            }
+
+            foreach ($class_storage->methods as $method_storage) {
+                if ($method_storage->cli_only) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The private methods that only run from the command line: those the code use graph only reaches through the
+     * methods known to only run from it. Any other code, a call with a dynamic name in it included, can't reach them.
+     *
+     * @return array<lowercase-string, true> the method ids
+     */
+    public static function getCliOnlyMethods(Codebase $codebase): array
+    {
+        $cli_only = [];
+        $private = [];
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            if (!$class_storage->user_defined) {
+                continue;
+            }
+
+            foreach ($class_storage->appearing_method_ids as $method_name => $appearing_method_id) {
+                $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+                if ($declaring_method_id === null
+                    || strtolower($appearing_method_id->fq_class_name) !== strtolower($class_storage->name)
+                    || !$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)
+                ) {
+                    continue;
+                }
+
+                $method_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+                    ->methods[$declaring_method_id->method_name] ?? null;
+                if ($method_storage === null) {
+                    continue;
+                }
+
+                $method_id = strtolower($class_storage->name . '::' . $method_name);
+                if ($class_storage->cli_only
+                    || $method_storage->cli_only
+                    || self::requiresCliOnlyInstance($codebase, $method_storage)
+                    || self::runsOnCliOnlyInstance($codebase, $method_storage, $class_storage->name)
+                ) {
+                    $cli_only[CodeUseGraph::functionLikeNode($method_id)] = true;
+                } elseif (($class_storage->trait_visibility_map[$method_name] ?? $method_storage->visibility)
+                    === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                ) {
+                    $private[CodeUseGraph::functionLikeNode($method_id)] = $method_id;
+                    // using the return value calls the method: only the method itself tells if it runs elsewhere
+                    $private[CodeUseGraph::functionLikeReturnNode($method_id)] = null;
+                }
+            }
+        }
+
+        if ($cli_only === [] || $private === []) {
+            return [];
+        }
+
+        $methods = [];
+        $reached = $codebase->code_use_graph->getOnlyReachableThrough(
+            $cli_only,
+            static fn(string $node_id): bool => !array_key_exists($node_id, $private),
+            $codebase->classlikes->getPotentialDynamicMethodCalls($codebase->analyzer->getMixedMemberNames()),
+        );
+        foreach ($reached as $node_id => $_) {
+            if (isset($private[$node_id])) {
+                $methods[$private[$node_id]] = true;
+            }
+        }
+
+        return $methods;
     }
 
     /**
@@ -239,9 +371,9 @@ final class CliOutput
     }
 
     /**
-     * Marks the arguments of a call of a builtin function printing them, in code only running from the command line.
-     * The mark is written on every analysis of the call: the nodes of a trait method are analyzed once for each class
-     * using it, and only some of them may be command-line code.
+     * Marks the arguments of a call of a builtin function printing them (see PRINTED_ATTRIBUTE). The mark is written
+     * on every analysis of the call: the nodes of a trait method are analyzed once for each class using it, and only
+     * some of them may be command-line code.
      *
      * @param array<array-key, Arg> $args
      */
@@ -273,7 +405,11 @@ final class CliOutput
             }
         }
 
-        $printed = $printed && self::isInCliOnlyCode($statements_analyzer, $context);
+        if ($printed && !self::isInCliOnlyCode($statements_analyzer, $context)) {
+            $printed = $statements_analyzer->getCodebase()->code_use_graph->record_edges
+                ? $context->calling_method_id ?? false
+                : false;
+        }
 
         // an unpacked array holds arguments it prints: else, it holds the one making it return them
         foreach ($args as $offset => $arg) {

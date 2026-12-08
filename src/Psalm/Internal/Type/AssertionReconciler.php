@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -1767,7 +1768,8 @@ final class AssertionReconciler extends Reconciler
         $child_storage = $codebase->classlike_storage_provider->get($child->value);
         $parent_storage = $codebase->classlike_storage_provider->get($parent->value);
 
-        $extended_params = $child_storage->template_extended_params[$parent_storage->name] ?? null;
+        $all_extended_params = $child_storage->template_extended_params ?? [];
+        $extended_params = $all_extended_params[$parent_storage->name] ?? null;
 
         if ($child_storage->template_types === null
             || $child_storage->template_types === []
@@ -1794,6 +1796,19 @@ final class AssertionReconciler extends Reconciler
 
                 $extended_atomic = $extended_type->getSingleAtomic();
 
+                // a grandparent's arguments are those of the class in between (`Arrayable<TKey, TValue>` of an
+                // `Enumerable` the child implements): follow them down to the child's templates
+                if ($extended_atomic instanceof TTemplateParam) {
+                    $child_atomics = Methods::getExtendedTemplatedTypes(
+                        $extended_atomic,
+                        $all_extended_params,
+                    );
+
+                    if (count($child_atomics) === 1) {
+                        $extended_atomic = $child_atomics[0];
+                    }
+                }
+
                 if ($extended_atomic instanceof TTemplateParam
                     && $extended_atomic->param_name === $template_name
                     && $extended_atomic->defining_class === $child_storage->name
@@ -1804,6 +1819,9 @@ final class AssertionReconciler extends Reconciler
 
                     if ($projection?->isUnknown()) {
                         $projections[count($type_params)] = $projection;
+                    } elseif (!UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))) {
+                        // an argument outside the child's bound: no such child has it
+                        return $child;
                     }
 
                     break;
@@ -2293,6 +2311,15 @@ final class AssertionReconciler extends Reconciler
                     $new_type_part,
                     $existing_var_type_part,
                 );
+
+                // the subclass with the parent's type arguments already is that parent
+                if ($intersected_type_part instanceof TGenericObject
+                    && $existing_var_type_part->extra_types === []
+                    && $new_type_part->extra_types === []
+                    && AtomicTypeComparator::isContainedBy($codebase, $intersected_type_part, $existing_var_type_part)
+                ) {
+                    return [$intersected_type_part];
+                }
             }
 
             $existing_var_type_part = $existing_var_type_part->addIntersectionType($intersected_type_part);
@@ -2824,16 +2851,43 @@ final class AssertionReconciler extends Reconciler
         Codebase $codebase,
         bool $type_coerced,
     ): ?Atomic {
-        if ($type_2_atomic::class === TNamedObject::class
-            && $type_1_atomic instanceof TGenericObject
-            && $type_1_atomic->hasUnknownArgument()
-        ) {
+        if ($type_2_atomic::class === TNamedObject::class && $type_1_atomic instanceof TGenericObject) {
+            // `Pair<int, T>` narrowed to `Pair` is still a `Pair<int, T>` (with the intersection asserted next to it)
+            if (strtolower($type_2_atomic->value) === strtolower($type_1_atomic->value)) {
+                $extra_types = [...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types];
+                $shape_1 = $type_1_atomic->extra_types['object'] ?? null;
+                $shape_2 = $type_2_atomic->extra_types['object'] ?? null;
+
+                // both shapes hold: `Box&object{a: int}` narrowed to `Box&object{b: string}` has both properties
+                if ($shape_1 instanceof TObjectWithProperties && $shape_2 instanceof TObjectWithProperties) {
+                    $shape = Type::intersectUnionTypes(new Union([$shape_1]), new Union([$shape_2]), $codebase);
+
+                    if ($shape === null
+                        || !$shape->isSingleAtomic()
+                        || !($merged_shape = $shape->getSingleAtomic()) instanceof TObjectWithProperties
+                    ) {
+                        return null;
+                    }
+
+                    $extra_types['object'] = $merged_shape;
+                }
+
+                return $type_1_atomic->setIntersectionTypes($extra_types)->setIsStatic($type_2_atomic->is_static);
+            }
+
             // what a `*`, `covariant` or `contravariant` argument leaves unknown stays unknown: `Pair<int, *>` narrowed
-            // to `Pair` is still a `Pair<int, *>` (with the intersection asserted next to it). Narrowed to a `Child`
-            // that `@extends Pair<int, T>`, a `*` makes a `Child<*>`, not one of the template's bound
-            return strtolower($type_2_atomic->value) === strtolower($type_1_atomic->value)
-                ? $type_1_atomic->setIntersectionTypes([...$type_1_atomic->extra_types, ...$type_2_atomic->extra_types])
-                : self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic, true);
+            // to a `Child` that `@extends Pair<int, T>` is a `Child<*>`, not one of the template's bound
+            if ($type_1_atomic->hasUnknownArgument()) {
+                return self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic, true);
+            }
+
+            // a `Child` that `@extends Pair<K, V>` is contained by a `Pair<K, V>` of the templates of a class it is
+            // narrowed in, and keeps them
+            $inferred = self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic);
+
+            if ($inferred instanceof TGenericObject) {
+                return $inferred;
+            }
         }
 
         if ($type_coerced

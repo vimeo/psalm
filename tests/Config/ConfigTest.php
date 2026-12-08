@@ -103,7 +103,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 {
     protected ProjectAnalyzer $project_analyzer;
 
-    /** @var callable(int, string, string=, int=, array=):bool|null */
+    /** @var callable|null */
     protected $original_error_handler = null;
 
     /** @var callable(Throwable):void|null */

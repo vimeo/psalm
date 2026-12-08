@@ -876,6 +876,55 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Unexpected token . in docblock for f', $result['STDOUT']);
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testABaselineEntryForOneOfTwoIssuesAtALocationCoversTheSameOneWithThreads(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The method of T is analysed in A and in B, by different workers. A is slower, so B is merged first.
+        file_put_contents(self::$tmpDir . '/src/T.php', "<?php\ntrait T\n{\n    public function f(): void\n    {\n        \$this->missing();\n    }\n}\n");
+        $slow = '';
+        for ($i = 0; $i < 500; $i++) {
+            $slow .= "        \$x .= strlen(\$x) . '$i';\n";
+        }
+        file_put_contents(
+            self::$tmpDir . '/src/A.php',
+            "<?php\nfinal class A\n{\n    use T;\n\n    public function slow(string \$x): string\n    {\n$slow        return \$x;\n    }\n}\n",
+        );
+        file_put_contents(self::$tmpDir . '/src/B.php', "<?php\nfinal class B\n{\n    use T;\n}\n");
+        for ($i = 0; $i < 6; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+        file_put_contents(
+            self::$tmpDir . '/baseline.xml',
+            '<?xml version="1.0"?><files><file src="src/T.php"><UndefinedMethod>'
+                . '<code>missing</code></UndefinedMethod></file></files>',
+        );
+
+        foreach (['--threads=1', '--threads=2'] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', $threads, '--use-baseline=baseline.xml', '--output-format=json'],
+            );
+
+            /** @var list<array{type: string, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'UndefinedMethod') {
+                    $messages[] = $issue['message'];
+                }
+            }
+            $this->assertSame(['Method B::missing does not exist'], $messages, $threads);
+        }
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);
