@@ -27,18 +27,15 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\CallerStaticResolver;
-use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
-use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -48,7 +45,6 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 use RuntimeException;
 use Throwable;
@@ -56,9 +52,7 @@ use UnexpectedValueException;
 
 use function array_values;
 use function count;
-use function str_starts_with;
 use function strtolower;
-use function substr;
 
 /**
  * @internal
@@ -1444,7 +1438,6 @@ final class MethodCallReturnTypeFetcher
      * The closure of a first-class callable of a method, typed as a call of the method on the same receiver: with its
      * template bounds (those of the class, from the receiver) and `static`. The method's own templates left unbound
      * stand for their bounds, as a function's do in its closure, unless the call it is an argument of may bind them.
-     * The closure of a method whose templates have lower bounds is generic and keeps them (see getGenericClosure()).
      *
      * @param array<string, non-empty-array<string, Union>> $method_template_types
      */
@@ -1463,8 +1456,6 @@ final class MethodCallReturnTypeFetcher
     ): Union {
         $keep_method_templates = $keep_method_templates
             || $stmt?->getAttribute(self::CALL_ARGUMENT_ATTRIBUTE) === true;
-        [$closure, $method_template_types] = self::getGenericClosure($codebase, $closure, $method_template_types)
-            ?? [$closure, $method_template_types];
         $bounds_result = new TemplateResult([], []);
         $bounds_result->lower_bounds = $template_result->lower_bounds;
         $bounds_result->markStarBindings($template_result->star_bindings, $template_result->star_input_bounds);
@@ -1480,8 +1471,10 @@ final class MethodCallReturnTypeFetcher
                     $bound = TemplateInferredTypeReplacer::replace($bound, $bounds_result, $codebase);
                 }
 
+                // array_map() binds a template it keeps without its lower bound: one that has one stands for its bound
                 $bounds_result->lower_bounds[$template_name][$defining_class] = [new TemplateBound(
                     $keep_method_templates
+                        && $codebase->type_template_lower_bounds->get($defining_class, $template_name) === null
                         ? new Union([new TTemplateParam($template_name, $bound, $defining_class)])
                         : $bound,
                 )];
@@ -1520,81 +1513,6 @@ final class MethodCallReturnTypeFetcher
             $final,
             $expand_generic,
         );
-    }
-
-    /**
-     * The closure of a method whose templates have lower bounds as a generic closure, as a function's is
-     * ({@see CallableTemplates::bind()}): it keeps the lower bounds, which the class templates and `static` they name
-     * are then replaced in as in the rest of the closure. Null for a method without lower bounds, or whose signature
-     * can't keep its templates: its closure has their bounds.
-     *
-     * @param array<string, non-empty-array<string, Union>> $method_template_types
-     * @return array{TClosure, array<string, non-empty-array<string, Union>>}|null the closure and the method templates
-     *     it doesn't keep: those of its purity
-     */
-    private static function getGenericClosure(
-        Codebase $codebase,
-        TClosure $closure,
-        array $method_template_types,
-    ): ?array {
-        $owner = null;
-        $templates = [];
-        $purity_template_types = [];
-        $has_lower_bound = false;
-
-        foreach ($method_template_types as $template_name => $bounds) {
-            foreach ($bounds as $defining_id => $bound) {
-                if (Capabilities::isPurityType($bound)) {
-                    $purity_template_types[$template_name][$defining_id] = $bound;
-
-                    continue;
-                }
-
-                // the templates a call gives a value of its own
-                if (str_starts_with($template_name, 'TGeneratedFromParam')
-                    || !str_starts_with($defining_id, 'fn-')
-                    || !MethodIdentifier::isValidMethodIdReference($defining_id)
-                ) {
-                    return null;
-                }
-
-                $lower_bound = $codebase->type_template_lower_bounds->get($defining_id, $template_name);
-                $has_lower_bound = $has_lower_bound || $lower_bound !== null;
-                $method_id = MethodIdentifier::wrap(substr($defining_id, 3));
-                $owner = $defining_id;
-                $templates[] = new CallableTemplateParam(
-                    $template_name,
-                    $bound,
-                    $codebase->methods->hasStorage($method_id)
-                        ? $codebase->methods->getStorage($method_id)->template_defaults[$template_name] ?? null
-                        : null,
-                    $lower_bound,
-                );
-            }
-        }
-
-        if (!$has_lower_bound || $owner === null || $templates === []) {
-            return null;
-        }
-
-        // a type computed from the templates, as a conditional one, keeps the bounds
-        $template_expression_visitor = new ContainsTemplateExpressionVisitor();
-        $template_expression_visitor->traverse($closure);
-
-        if ($template_expression_visitor->matches()) {
-            return null;
-        }
-
-        return [
-            CallableTemplates::rename(
-                $codebase,
-                $closure->setTemplates($templates),
-                [],
-                CallableTemplates::OWNER,
-                $owner,
-            )[0],
-            $purity_template_types,
-        ];
     }
 
     /**

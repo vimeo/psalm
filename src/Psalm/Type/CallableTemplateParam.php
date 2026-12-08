@@ -8,8 +8,7 @@ use Override;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 /**
- * A template a callable type declares for itself, as `T of int = int` in `Closure<T of int = int>(T): T`. The
- * closure of a function-like whose template has a lower bound (`@template T super Cat`) keeps it.
+ * A template a callable type declares for itself, as `T of int = int` in `Closure<T of int = int>(T): T`.
  *
  * Its occurrences in the signature are template params of its name, as written, and of an owner no function has
  * (see {@see \Psalm\Internal\Type\CallableTemplates}).
@@ -23,13 +22,11 @@ final class CallableTemplateParam implements TypeNode
     /**
      * @param Union $as the upper bound
      * @param ?Union $default the type the template stands for when a call doesn't infer it
-     * @param ?Union $lower_bound the type a call joins with what it infers for the template
      */
     public function __construct(
         public string $name,
         public Union $as,
         public ?Union $default = null,
-        public ?Union $lower_bound = null,
     ) {
     }
 
@@ -37,13 +34,13 @@ final class CallableTemplateParam implements TypeNode
      * @return static
      * @psalm-capabilities read-props
      */
-    public function replace(Union $as, ?Union $default, ?Union $lower_bound = null): self
+    public function replace(Union $as, ?Union $default): self
     {
-        if ($as === $this->as && $default === $this->default && $lower_bound === $this->lower_bound) {
+        if ($as === $this->as && $default === $this->default) {
             return $this;
         }
 
-        return new self($this->name, $as, $default, $lower_bound);
+        return new self($this->name, $as, $default);
     }
 
     #[Override]
@@ -53,11 +50,7 @@ final class CallableTemplateParam implements TypeNode
             return false;
         }
 
-        if ($this->default && !$visitor->traverse($this->default)) {
-            return false;
-        }
-
-        return !$this->lower_bound || $visitor->traverse($this->lower_bound);
+        return !$this->default || $visitor->traverse($this->default);
     }
 
     /**
@@ -74,13 +67,7 @@ final class CallableTemplateParam implements TypeNode
             $result = $visitor->traverse($default);
         }
 
-        $lower_bound = $node->lower_bound;
-
-        if ($result && $lower_bound) {
-            $result = $visitor->traverse($lower_bound);
-        }
-
-        $node = $node->replace($as, $default, $lower_bound);
+        $node = $node->replace($as, $default);
 
         return $result;
     }

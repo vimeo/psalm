@@ -1100,11 +1100,7 @@ final class TypeExpander
                 $templates = [];
 
                 foreach ($return_type->templates as $template) {
-                    $expanded = [
-                        'as' => $template->as,
-                        'default' => $template->default,
-                        'lower_bound' => $template->lower_bound,
-                    ];
+                    $expanded = ['as' => $template->as, 'default' => $template->default];
 
                     foreach ($expanded as $key => $type) {
                         $expanded[$key] = $type === null ? null : self::expandUnion(
@@ -1122,11 +1118,7 @@ final class TypeExpander
                         );
                     }
 
-                    $templates[] = $template->replace(
-                        $expanded['as'] ?? $template->as,
-                        $expanded['default'],
-                        $expanded['lower_bound'],
-                    );
+                    $templates[] = $template->replace($expanded['as'] ?? $template->as, $expanded['default']);
                 }
 
                 $return_type = $return_type->setTemplates($templates);

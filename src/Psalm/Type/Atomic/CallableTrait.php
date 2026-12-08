@@ -235,7 +235,6 @@ trait CallableTrait
                 $aliased_classes[$name] = '\\' . $template->name;
             }
 
-            // a docblock reads `super` in a callable type as `of`, so the lower bound is left out
             foreach ($this->templates as $template) {
                 $declarations[] = $template->name
                     . ($template->as->isMixed()
@@ -296,7 +295,7 @@ trait CallableTrait
     }
 
     /**
-     * The templates the callable declares, as written after its purity: `<T of int super 1 = 5, U>`
+     * The templates the callable declares, as written after its purity: `<T of int = 5, U>`
      */
     public function getTemplatesId(bool $exact = true): string
     {
@@ -309,7 +308,6 @@ trait CallableTrait
         foreach ($this->templates as $template) {
             $declarations[] = $template->name
                 . ($template->as->isMixed() ? '' : ' of ' . $template->as->getId($exact))
-                . ($template->lower_bound ? ' super ' . $template->lower_bound->getId($exact) : '')
                 . ($template->default ? ' = ' . $template->default->getId($exact) : '');
         }
 

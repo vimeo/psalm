@@ -2460,18 +2460,13 @@ abstract class CallAnalyzer
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($codebase->type_template_lower_bounds->isEmpty() && $template_result->type_lower_bounds === []) {
+        if ($codebase->type_template_lower_bounds->isEmpty()) {
             return;
         }
 
         foreach ($template_result->template_types as $template_name => $type_map) {
             foreach ($type_map as $defining_id => $_) {
-                $lower_bound = TypeTemplateLowerBounds::getLowerBound(
-                    $codebase,
-                    $template_result,
-                    $defining_id,
-                    $template_name,
-                );
+                $lower_bound = TypeTemplateLowerBounds::getLowerBound($codebase, $defining_id, $template_name);
 
                 if ($lower_bound === null) {
                     continue;

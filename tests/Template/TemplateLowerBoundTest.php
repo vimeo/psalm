@@ -496,32 +496,6 @@ final class TemplateLowerBoundTest extends TestCase
     }
 
     /**
-     * A docblock reads `super` in a callable type as `of`, so the docblock form of a closure type leaves its lower
-     * bounds out, which only its id keeps
-     */
-    public function testDocblockFormOfAClosureLeavesOutItsLowerBound(): void
-    {
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
-        $file_path = (string) getcwd() . '/src/somefile.php';
-        $this->addFile($file_path, '<?php
-            final class Cat {}
-            /**
-             * @template T super Cat
-             * @param T $v
-             * @return T
-             */
-            function keep(mixed $v): mixed { return $v; }
-            $f = keep(...);');
-
-        $context = new Context();
-        $this->analyzeFile($file_path, $context);
-        $type = $context->vars_in_scope['$f'];
-
-        self::assertSame('Closure[impure]<T super Cat>(T):T', $type->getId());
-        self::assertSame('Closure[impure]<T>(T):T', $type->toNamespacedString(null, [], null, false));
-    }
-
-    /**
      * A stub's lower bound is kept as it is, as its upper bounds and defaults are, even when it is invalid
      */
     public function testStubKeepsAnInvalidLowerBound(): void
@@ -1380,13 +1354,13 @@ final class TemplateLowerBoundTest extends TestCase
                     $f = keep(...);
                     $x = $f(1);',
                 'assertions' => [
-                    '$x===' => '1|Cat',
+                    '$x===' => 'mixed',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
-            // the call of a first-class callable binds no default: a template it gives nothing is its lower bound
-            'firstClassCallableTakesTheDefaultAsACallDoes' => [
+            // the closure of a function whose template has a lower bound has the template's bound, not its default
+            'firstClassCallableOfLowerBoundIsItsBound' => [
                 'code' => self::ANIMALS . '
                     /**
                      * @template T super Cat = Animal
@@ -1404,8 +1378,8 @@ final class TemplateLowerBoundTest extends TestCase
                     $h = optional(...);
                     $y = $h(null);',
                 'assertions' => [
-                    '$x===' => 'list<Animal>',
-                    '$y===' => 'list<Animal>',
+                    '$x===' => 'list<mixed>',
+                    '$y===' => 'list<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1431,7 +1405,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'firstClassMethodCallableKeepsReceiverLowerBound' => [
+            'firstClassMethodCallableOfLowerBoundIsErased' => [
                 'code' => self::ANIMALS . '
                     /** @template T */
                     class Base {
@@ -1455,13 +1429,13 @@ final class TemplateLowerBoundTest extends TestCase
                     $g = WithCat::staticKeep(...);
                     $y = $g(1);',
                 'assertions' => [
-                    '$x===' => '1|Cat',
-                    '$y===' => '1|Cat',
+                    '$x===' => 'mixed',
+                    '$y===' => 'mixed',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
-            'closureLiteralKeepsLowerBound' => [
+            'closureLiteralOfLowerBoundIsErased' => [
                 'code' => self::ANIMALS . '
                     $f =
                         /**
@@ -1472,9 +1446,9 @@ final class TemplateLowerBoundTest extends TestCase
                         function (mixed $v): mixed { return $v; };
                     $x = $f(1);',
                 'assertions' => [
-                    '$x===' => '1|Cat',
+                    '$x===' => 'mixed',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
             // the closure of a method keeps the lower bounds of its templates as the receiver types them
@@ -1494,9 +1468,9 @@ final class TemplateLowerBoundTest extends TestCase
                     $g = holder()->orValue(...);
                     $x = $g(1);',
                 'assertions' => [
-                    '$x===' => '1|Animal',
+                    '$x===' => 'mixed',
                 ],
-                'ignored_issues' => ['MixedReturnTypeCoercion'],
+                'ignored_issues' => ['MixedReturnTypeCoercion', 'MixedAssignment'],
                 'php_version' => '8.1',
             ],
             'firstClassCallableThroughTypedReceiver' => [
@@ -1516,9 +1490,9 @@ final class TemplateLowerBoundTest extends TestCase
                     $g = $base->pick(...);
                     $x = $g(1);',
                 'assertions' => [
-                    '$x===' => '1|Cat',
+                    '$x===' => 'mixed',
                 ],
-                'ignored_issues' => ['MixedReturnTypeCoercion'],
+                'ignored_issues' => ['MixedReturnTypeCoercion', 'MixedAssignment'],
                 'php_version' => '8.1',
             ],
             'firstClassCallableOfStaticLowerBound' => [
@@ -1533,7 +1507,24 @@ final class TemplateLowerBoundTest extends TestCase
                     }
                     $x = (new Keeper())->keep(...)(1);',
                 'assertions' => [
-                    '$x===' => '1|Keeper',
+                    '$x===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            // a closure of a function with a lower bound calls it with the template at its upper bound
+            'firstClassCallableOfBoundedTemplateIsItsUpperBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T of Animal super Cat
+                     * @param T $v
+                     * @return T
+                     */
+                    function keep(mixed $v): mixed { return $v; }
+                    $f = keep(...);
+                    $x = $f(new Cat());',
+                'assertions' => [
+                    '$x===' => 'Animal',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1668,7 +1659,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'assertions' => [
                     '$a===' => 'Lst<1|2|Cat>',
                     '$b===' => 'Lst<1|2|Cat>',
-                    '$c===' => 'list{1|2|Cat, 1|2|Cat}',
+                    '$c===' => 'list{mixed, mixed}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2278,6 +2269,21 @@ final class TemplateLowerBoundTest extends TestCase
 
                     each(function (string $s): void {});',
                 'error_message' => 'string does not contain its lower bound Stringable',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            // the call of a closure of a function with a lower bound may give the lower bound: its result is the bound
+            'firstClassCallableResultIsItsBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @param T $v
+                     * @return T
+                     */
+                    function keep(mixed $v): mixed { return new Cat(); }
+                    function takeInt(int $i): void {}
+                    takeInt(keep(...)(1));',
+                'error_message' => 'MixedArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

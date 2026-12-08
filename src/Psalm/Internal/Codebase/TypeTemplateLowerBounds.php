@@ -458,21 +458,15 @@ final class TypeTemplateLowerBounds
     }
 
     /**
-     * The lower bound a template of a call is declared with: that of a generic callable called, else that of the
-     * codebase's index
+     * The lower bound a template of a call is declared with, if the template is one of a function-like
      *
      * @psalm-mutation-free
      */
-    public static function getLowerBound(
-        Codebase $codebase,
-        TemplateResult $template_result,
-        string $defining_id,
-        string $template_name,
-    ): ?Union {
-        return $template_result->type_lower_bounds[$template_name][$defining_id]
-            ?? (str_starts_with($defining_id, 'fn-')
-                ? $codebase->type_template_lower_bounds->get($defining_id, $template_name)
-                : null);
+    public static function getLowerBound(Codebase $codebase, string $defining_id, string $template_name): ?Union
+    {
+        return str_starts_with($defining_id, 'fn-')
+            ? $codebase->type_template_lower_bounds->get($defining_id, $template_name)
+            : null;
     }
 
     /**
@@ -574,7 +568,7 @@ final class TypeTemplateLowerBounds
         ?string $method_id,
         bool $with_unbound = false,
     ): TemplateResult {
-        if ($codebase->type_template_lower_bounds->isEmpty() && $template_result->type_lower_bounds === []) {
+        if ($codebase->type_template_lower_bounds->isEmpty()) {
             return $template_result;
         }
 
@@ -582,7 +576,7 @@ final class TypeTemplateLowerBounds
 
         foreach ($template_result->template_types as $template_name => $type_map) {
             foreach ($type_map as $defining_id => $_) {
-                $lower_bound = self::getLowerBound($codebase, $template_result, $defining_id, $template_name);
+                $lower_bound = self::getLowerBound($codebase, $defining_id, $template_name);
 
                 if ($lower_bound === null
                     || (!$with_unbound && !isset($template_result->lower_bounds[$template_name][$defining_id]))

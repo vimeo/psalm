@@ -43,15 +43,6 @@ final class TemplateResult
     public array $upper_bounds = [];
 
     /**
-     * The lower bounds the templates of a generic callable called are declared with (`Closure<T super Cat>(T): T`),
-     * by template and owner: those of the templates of the codebase are in its index
-     * ({@see \Psalm\Internal\Codebase\TypeTemplateLowerBounds})
-     *
-     * @var array<string, array<string, Union>>
-     */
-    public array $type_lower_bounds = [];
-
-    /**
      * If set to true then we shouldn't update the template bounds
      */
     public bool $readonly = false;
