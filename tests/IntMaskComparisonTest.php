@@ -525,6 +525,20 @@ final class IntMaskComparisonTest extends TestCase
                     }',
                 'error_message' => 'IntMaskComparison',
             ],
+            'importedTypeAliasOfLiterals' => [
+                'code' => '<?php
+                    /** @psalm-type Flags = int-mask<1, 2, 4> */
+                    final class Foo {}
+
+                    /** @psalm-import-type Flags from Foo */
+                    final class UsesImport {
+                        /** @param Flags $f */
+                        public static function isTwo(int $f): bool {
+                            return $f === 2;
+                        }
+                    }',
+                'error_message' => 'IntMaskComparison',
+            ],
             'byReferenceParameter' => [
                 'code' => '<?php' . self::FLAG . '
                     /** @param int-mask<Flag::A, Flag::B> $m */
