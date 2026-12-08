@@ -140,6 +140,24 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedClosureParam'],
             ],
+            'closureParamDefaultingToNullKeepsNullWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    take(static function ($s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    /** @param list<int> $list */
+                    function sum(array $list): void {
+                        array_map(static fn(?int $x = null): int => $x ?? 0, $list);
+                    }',
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
