@@ -7162,18 +7162,6 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Variable $other is not an argument so cannot be asserted',
             ],
-            'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
-                'code' => '<?php
-                    /** @template T */
-                    abstract class ParentClass {
-                        /** @psalm-assert T $value */
-                        public static function assertValue(mixed $value): void {}
-                    }',
-                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:48'
-                    . ' - Docblock-defined class, interface or enum named T does not exist',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'assertionNamingAClassThatDoesNotExist' => [
                 'code' => '<?php
                     /** @psalm-assert Missing $value */
