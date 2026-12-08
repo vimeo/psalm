@@ -1062,6 +1062,42 @@ final class PurityTemplateTest extends TestCase
                         return apply(fn(): int => 1, fn(): int => 2);
                     }',
             ],
+            'wildcardPurityOfACallableObject' => [
+                'code' => '<?php
+                    final class PureInvoke {
+                        /** @psalm-pure */
+                        public function __invoke(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param object&callable[_](int): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c(1);
+                    }
+
+                    /** @psalm-pure */
+                    function good(): int {
+                        return viaCallableObject(new PureInvoke());
+                    }',
+            ],
+            'underscoreShapeKeysAreNoPurityWildcard' => [
+                'code' => '<?php
+                    /**
+                     * @return array{_: "a", b: array{_: "b"}}|array{_: "c", _d?: list<array{_: "e"}>}
+                     */
+                    function make(): array {
+                        return ["_" => "a", "b" => ["_" => "b"]];
+                    }
+
+                    $made = make();',
+                'assertions' => [
+                    '$made===' => 'array{_: \'a\', b: array{_: \'b\'}}|array{_: \'c\', _d?: list<array{_: \'e\'}>}',
+                ],
+            ],
             'wildcardPurityNested' => [
                 'code' => '<?php
                     /**
@@ -3643,6 +3679,29 @@ final class PurityTemplateTest extends TestCase
                         });
                     }',
                 'error_message' => 'ImpureFunctionCall',
+            ],
+            'wildcardPurityOfACallableObjectPropagatesImpureInvoke' => [
+                'code' => '<?php
+                    final class Impure {
+                        public function __invoke(int $i): int {
+                            echo $i;
+                            return $i;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param object&callable[_](int): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c(1);
+                    }
+
+                    /** @psalm-pure */
+                    function bad(): int {
+                        return viaCallableObject(new Impure());
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:32',
             ],
             'wildcardPurityOnlyInParams' => [
                 'code' => '<?php

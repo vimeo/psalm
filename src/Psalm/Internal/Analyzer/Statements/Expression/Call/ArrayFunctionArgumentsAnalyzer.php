@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -73,6 +74,8 @@ use function is_numeric;
 use function str_contains;
 use function strtolower;
 use function substr;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -243,9 +246,18 @@ final class ArrayFunctionArgumentsAnalyzer
         $closure_index = $method_id === 'array_map' ? 0 : 1;
 
         $array_arg_types = [];
+        $unpacked_arg_count = 0;
 
         foreach ($args as $i => $arg) {
             if ($i === 0 && $method_id === 'array_map') {
+                continue;
+            }
+
+            // any number of arrays, the values of the unpacked one
+            if ($arg->unpack && $method_id === 'array_map') {
+                $unpacked_arg_count++;
+                $array_arg_types[] = null;
+
                 continue;
             }
 
@@ -277,7 +289,8 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if ($closure_arg && $closure_arg_type) {
-            $min_closure_param_count = $max_closure_param_count = count($array_arg_types);
+            $max_closure_param_count = $unpacked_arg_count > 0 ? PHP_INT_MAX : count($array_arg_types);
+            $min_closure_param_count = count($array_arg_types) - $unpacked_arg_count;
 
             if ($method_id === 'array_filter') {
                 $max_closure_param_count = count($args) > 2 ? 2 : 1;
@@ -287,6 +300,23 @@ final class ArrayFunctionArgumentsAnalyzer
 
             $new = [];
             foreach ($closure_arg_type->getAtomicTypes() as $closure_type) {
+                // a generic callback alone is called with the elements of one array, else with its templates at their
+                // bounds
+                if (($closure_type instanceof TClosure || $closure_type instanceof TCallable)
+                    && $closure_type->templates !== null
+                ) {
+                    $closure_type = ($method_id === 'array_map'
+                        && count($array_arg_types) === 1
+                        && $unpacked_arg_count === 0
+                        && $closure_arg_type->isSingleAtomic()
+                        ? CallableTemplates::instantiate(
+                            $statements_analyzer->getCodebase(),
+                            $closure_type,
+                            [$array_arg_types[0]?->type_params[1]],
+                        )
+                        : null) ?? CallableTemplates::atBounds($statements_analyzer->getCodebase(), $closure_type);
+                }
+
                 self::checkClosureType(
                     $statements_analyzer,
                     $context,
@@ -350,10 +380,6 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     $context->inside_assignment = $was_inside_assignment;
 
-                    $old_node_data = $statements_analyzer->node_data;
-
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     ArrayAssignmentAnalyzer::analyze(
                         $statements_analyzer,
                         new VirtualArrayDimFetch(
@@ -365,8 +391,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         $args[$i]->value,
                         $statements_analyzer->node_data->getType($args[$i]->value) ?? Type::getMixed(),
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
 
                     if ($i === 1 && $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                         $evaluated_operands = ArrayAssignmentAnalyzer::getOperands($array_arg);
@@ -644,7 +668,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         ...$length_arg_type->getLiteralFloats(),
                     ] as $literal) {
                         if ($literal->isNumericType()
-                            && ($literal_val = LiteralCast::toInt($literal->value) ?? 0)
+                            && ($literal_val = LiteralCast::toInt($literal->value)) !== null
                             && ((isset($length_min) && $length_min> $literal_val) || !isset($length_min))) {
                             $length_min = $literal_val;
                         }
@@ -756,7 +780,7 @@ final class ArrayFunctionArgumentsAnalyzer
             return null;
         }
 
-        $replacement_parent_nodes = $replacement_arg_type?->parent_nodes ?? [];
+        $replacement_parent_nodes = $replacement_arg_type->parent_nodes ?? [];
 
         if ($array_type) {
             AssignmentAnalyzer::assignByRefParam(
@@ -937,6 +961,25 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
+                // array_map() has no callable type the callback is compared with: a callable type and an invokable
+                // object are checked as a closure is (a function name or a method array is called with the elements)
+                if ($closure_type instanceof TCallable || $closure_type instanceof TNamedObject) {
+                    $callable = self::getArrayWalkCallable($statements_analyzer, $context, $closure_type);
+
+                    if ($callable !== null && $callable->params !== null) {
+                        self::checkClosureTypeArgs(
+                            $statements_analyzer,
+                            $context,
+                            $method_id,
+                            $callable,
+                            $closure_arg,
+                            $min_closure_param_count,
+                            $max_closure_param_count,
+                            $array_arg_types,
+                        );
+                    }
+                }
+
                 return;
             }
 
@@ -1319,7 +1362,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @return array{Union, Union}|null
      */
-    private static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
+    public static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
     {
         $element_types = self::collectArrayWalkElementTypes($array_type, $recursive);
 

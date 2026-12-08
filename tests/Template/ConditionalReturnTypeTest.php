@@ -2220,7 +2220,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [
                     '$final===' => 'FinalChild',
                     '$finalByBase===' => 'FinalChild',
-                    '$open===' => 'OpenChild&static',
+                    '$open===' => 'OpenChild',
                     '$finalStatic===' => 'FinalChild',
                     '$openStatic===' => 'OpenChild',
                 ],
@@ -2242,7 +2242,7 @@ final class ConditionalReturnTypeTest extends TestCase
                     $coll = new Coll();
                     $tapped = $coll->tap(fn (Coll $_c): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'Coll<int>&static',
+                    '$tapped===' => 'Coll<int>',
                 ],
             ],
             'paramConditionalOnStaticParam' => [
@@ -2714,7 +2714,7 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     $tapped = named()->tap(fn ($_x): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'IBox&static&HasName',
+                    '$tapped===' => 'IBox&HasName',
                 ],
                 'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
             ],
@@ -2743,7 +2743,7 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     $tapped = (new MixUser())->tap(fn ($_t): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'MixUser&static',
+                    '$tapped===' => 'MixUser',
                 ],
                 'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
             ],
@@ -3237,6 +3237,65 @@ final class ConditionalReturnTypeTest extends TestCase
                     $value = describe(source());
                     PHP,
                 'assertions' => ['$value===' => "'no'"],
+            ],
+            'iterableArgumentResolvesThroughTheArrayAndTraversableBranches' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue>|Traversable<TKey, TValue>|scalar $input
+                     * @return ($input is array<TKey, TValue> ? array<TKey, TValue> : ($input is Traversable<TKey, TValue> ? array<TKey, TValue> : array<int, mixed>))
+                     */
+                    function to_array(mixed $input): array { return []; }
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param iterable<K, V> $it
+                     * @return array<K, V>
+                     */
+                    function f(iterable $it): array {
+                        return to_array($it);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'iterableArgumentWhoseKeysCantBeArrayKeysIsOnlyTheEmptyArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is non-empty-array ? "ne" : "other")
+                     */
+                    function nonEmptyOr(mixed $x): string { throw new Exception(); }
+                    /** @return iterable<object, string> */
+                    function source(): iterable { return []; }
+                    $value = nonEmptyOr(source());
+                    PHP,
+                'assertions' => ['$value===' => "'other'"],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'iterableArgumentOfAnArrayConditionalIsATraversableInTheElseBranch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is array ? "array" : T)
+                     */
+                    function arrayOr(mixed $x): mixed { throw new Exception(); }
+                    /** @return iterable<int, string> */
+                    function source(): iterable { return []; }
+                    $value = arrayOr(source());
+                    PHP,
+                'assertions' => ['$value===' => "'array'|Traversable<int, string>"],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'overlapAlongsideFalseCandidate' => [
                 'code' => <<<'PHP'
@@ -3924,6 +3983,92 @@ final class ConditionalReturnTypeTest extends TestCase
                 'error_message' => 'UndefinedDocblockClass',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'methodArgumentOfAParamTheConditionalReturnTypeReadsIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ObjectType {}
+
+                    final class Type {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string ? ObjectType<T> : null)
+                         */
+                        public function object(?string $className = null): ?ObjectType {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key, Type $t): void {
+                        $t->object($key);
+                    }',
+                'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type array-key'
+                    . ' provided',
+            ],
+            'staticMethodArgumentOfAParamTheConditionalReturnTypeReadsIsChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ObjectType {}
+
+                    final class Type {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string ? ObjectType<T> : null)
+                         */
+                        public static function object(?string $className = null): ?ObjectType {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): void {
+                        Type::object($key);
+                    }',
+                'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type array-key'
+                    . ' provided',
+            ],
+            'untemplatedMethodArgumentOfAParamTheConditionalReturnTypeReadsIsChecked' => [
+                'code' => '<?php
+                    final class S {
+                        /**
+                         * @param string $s
+                         * @return ($s is "" ? "" : non-empty-string)
+                         */
+                        public static function ucfirst(string $s): string {
+                            return ucfirst($s);
+                        }
+                    }
+
+                    /** @param array-key $key */
+                    function f($key): string {
+                        return S::ucfirst($key);
+                    }',
+                'error_message' => 'Argument 1 of S::ucfirst expects string, but parent type array-key provided',
+            ],
+            'methodArgumentOfAParamTheConditionalReturnTypeReadsIsComparedWithTheWholeParamType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ObjectType {}
+
+                    final class Type {
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string ? ObjectType<T> : null)
+                         */
+                        public function object(?string $className = null): ?ObjectType {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function f(string $s, Type $t): void {
+                        $t->object($s);
+                    }',
+                'error_message' => 'Argument 1 of Type::object expects class-string|null, but parent type string'
+                    . ' provided',
             ],
             'conditionalElseBranchKeepsABoundMemberContainedOnlyByAStringCast' => [
                 'code' => '<?php

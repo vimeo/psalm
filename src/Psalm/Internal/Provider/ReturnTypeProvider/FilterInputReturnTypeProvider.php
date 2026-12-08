@@ -58,6 +58,11 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         $arg_names = array_flip(['type', 'var_name', 'filter', 'options']);
         $call_args = [];
         foreach ($event->getCallArgs() as $idx => $arg) {
+            // which parameters it gives isn't known
+            if ($arg->unpack) {
+                return null;
+            }
+
             if (isset($arg->name)) {
                 $call_args[$arg_names[$arg->name->name]] = $arg;
             } else {
@@ -128,7 +133,14 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             );
         }
 
-        [$default, $min_range, $max_range, $has_range, $regexp] = FilterUtils::getOptions(
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+        ] = FilterUtils::getOptions(
             $filter_int_used,
             $flags_int_used,
             $options,
@@ -150,16 +162,12 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $throws_on_failure = FilterUtils::throwsOnFailure($codebase, $flags_int_used);
 
-        if (!$default || $throws_on_failure) {
-            [$fails_type, $not_set_type, $fails_or_not_set_type] = FilterUtils::getFailsNotSetType(
-                $flags_int_used,
-                $throws_on_failure,
-            );
-        } else {
-            $fails_type = $default;
-            $not_set_type = $default;
-            $fails_or_not_set_type = $default;
-        }
+        [$fails_type, $not_set_type, $fails_or_not_set_type] = FilterUtils::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
 
         if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
             if ($codebase->analysis_php_version_id >= 8_00_00) {

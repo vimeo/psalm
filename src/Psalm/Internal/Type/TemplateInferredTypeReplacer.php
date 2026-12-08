@@ -14,6 +14,7 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -39,6 +40,7 @@ use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -117,7 +119,7 @@ final class TemplateInferredTypeReplacer
                 $atomic_type = self::expandStaticOfCall($codebase, $atomic_type, $template_result);
             }
 
-            $atomic_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            $atomic_type = self::replaceInAtomic($atomic_type, $template_result, $codebase);
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(
@@ -241,20 +243,20 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        if ($is_mixed) {
-            if (!$new_types) {
-                throw new UnexpectedValueException('This array should be full');
-            }
+        return self::combineReplacedTypes($union, $is_mixed ? $new_types : [...$types, ...$new_types], $codebase);
+    }
 
-            return $union->getBuilder()->setTypes(
-                TypeCombiner::combine(
-                    $new_types,
-                    $codebase,
-                )->getAtomicTypes(),
-            )->freeze();
+    /**
+     * @param list<Atomic> $atomic_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
+    {
+        // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
+        if ($atomic_types === array_values($union->getAtomicTypes())) {
+            return $union;
         }
 
-        $atomic_types = [...$types, ...$new_types];
         if (!$atomic_types) {
             throw new UnexpectedValueException('This array should be full');
         }
@@ -265,6 +267,70 @@ final class TemplateInferredTypeReplacer
                 $codebase,
             )->getAtomicTypes(),
         )->freeze();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInAtomic(
+        Atomic $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Atomic {
+        if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
+            || $atomic_type->templates === null
+        ) {
+            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+            return $codebase
+                && $atomic_type instanceof TGenericObject
+                && $replaced_type instanceof TGenericObject
+                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
+                : $replaced_type;
+        }
+
+        // a template the callable declares hides one of the same name that a callable around it declares
+        foreach ($atomic_type->templates as $template) {
+            if (isset($template_result->lower_bounds[$template->name][CallableTemplates::OWNER])) {
+                $template_result = clone $template_result;
+                unset($template_result->lower_bounds[$template->name][CallableTemplates::OWNER]);
+            }
+        }
+
+        // the bounds and defaults of the templates a callable declares may use templates of the scope
+        $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase)->setTemplates(
+            self::replaceCallableTemplates($atomic_type->templates, $template_result, $codebase),
+        );
+
+        // a template the signature gets is none of those the callable declares, whatever its name
+        return $replaced_type === $atomic_type
+            ? $atomic_type
+            : CallableTemplates::distinct($codebase, $replaced_type, $atomic_type);
+    }
+
+    /**
+     * @param non-empty-list<CallableTemplateParam> $templates
+     * @return non-empty-list<CallableTemplateParam>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceCallableTemplates(
+        array $templates,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $replaced_templates = [];
+        $replaced = false;
+
+        foreach ($templates as $template) {
+            $replaced_template = $template->replace(
+                self::replace($template->as, $template_result, $codebase),
+                $template->default ? self::replace($template->default, $template_result, $codebase) : null,
+            );
+            $replaced = $replaced || $replaced_template !== $template;
+            $replaced_templates[] = $replaced_template;
+        }
+
+        return $replaced ? $replaced_templates : $templates;
     }
 
     /**
@@ -330,7 +396,7 @@ final class TemplateInferredTypeReplacer
 
                     $class_template_types[] = new TTemplateParamClass(
                         $template_type_part->param_name,
-                        $template_type_part->as->getId(),
+                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
                         $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
                         $template_type_part->defining_class,
                     );
@@ -622,6 +688,26 @@ final class TemplateInferredTypeReplacer
             $codebase,
         );
 
+        // the template stands for a template of a callable type: `key-of<T>` with `T` of a callable type opened or
+        // renamed, which is the template under its bound
+        $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
+
+        if ($template instanceof TTemplateParam && CallableTemplates::isOwner($template->defining_class)) {
+            return $atomic_type instanceof TTemplateKeyOf
+                ? new TTemplateKeyOf(
+                    $template->param_name,
+                    $template->defining_class,
+                    $template->as,
+                    $atomic_type->from_docblock,
+                )
+                : new TTemplateValueOf(
+                    $template->param_name,
+                    $template->defining_class,
+                    $template->as,
+                    $atomic_type->from_docblock,
+                );
+        }
+
         if ($atomic_type instanceof TTemplateKeyOf
             && TKeyOf::isViableTemplateType($template_type)
         ) {
@@ -692,6 +778,7 @@ final class TemplateInferredTypeReplacer
             : null;
 
         $subject_type = $atomic_type->subject_type;
+        $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
         if ($template_type && $subject_type !== null) {
             $template_type = TypeExpander::expandUnion(
@@ -751,7 +838,9 @@ final class TemplateInferredTypeReplacer
             $is_decidable = true;
 
             $l = $template_type->getAtomicTypes();
-            foreach (isset($l['mixed']) ? [$l['mixed']] : $l as $candidate_atomic_type) {
+            $candidates = array_values(isset($l['mixed']) ? [$l['mixed']] : $l);
+
+            while (($candidate_atomic_type = array_shift($candidates)) !== null) {
                 $candidate = new Union([$candidate_atomic_type]);
                 $comparison_result = new TypeComparisonResult();
                 if (UnionTypeComparator::isOfConditionalType(
@@ -761,6 +850,16 @@ final class TemplateInferredTypeReplacer
                     $comparison_result,
                 )) {
                     $matching_if_types[] = $candidate_atomic_type;
+
+                    continue;
+                }
+
+                // an iterable not of the condition as a whole is an array or a Traversable, each of which may be
+                if ($candidate_atomic_type instanceof TIterable
+                    && !$candidate_atomic_type->extra_types
+                    && !$conditional_type->isNever()
+                ) {
+                    $candidates = [...$candidates, ...AtomicParts::splitIterable($candidate_atomic_type, $codebase)];
 
                     continue;
                 }
@@ -905,7 +1004,8 @@ final class TemplateInferredTypeReplacer
             $else_type,
         );
 
-        return $class_template_type;
+        // the value may be of the other branch
+        return $from_type_variable ? $class_template_type->setFromTypeVariable(true) : $class_template_type;
     }
 
     /**

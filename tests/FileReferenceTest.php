@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -246,6 +248,7 @@ final class FileReferenceTest extends TestCase
         $config = new TestConfig();
         $cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $file_path = $this->scanFileWithReferenceCache($cache);
+        $this->project_analyzer->getCodebase()->store_node_types = true;
         $this->project_analyzer->getCodebase()->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
         self::assertArrayHasKey('b::foo', $cache->getAnalyzedMethodCache()[$file_path] ?? []);
@@ -255,6 +258,64 @@ final class FileReferenceTest extends TestCase
         self::assertInstanceOf(IssueData::class, $issue);
         self::assertSame('InvalidReturnStatement', $issue->type);
         self::assertSame([$file_path], $cache->getCachedFileReferences()[$file_path]['i'] ?? null);
+    }
+
+    public function testAnalysisSkipsTheFileReferencesNothingReads(): void
+    {
+        $parent_path = $this->analyzeParentAndChild();
+
+        self::assertSame(
+            [],
+            $this->project_analyzer->getCodebase()->file_reference_provider->getFilesInheritingFromFile($parent_path),
+        );
+    }
+
+    public function testAnalysisKeepsTheFileReferencesForTheCache(): void
+    {
+        $cache = new FileReferenceCacheProvider(new TestConfig(), '', CacheMode::Memory);
+        $this->file_provider = new FakeFileProvider();
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers($this->file_provider, new FakeParserCacheProvider(), null, null, $cache),
+        );
+        $parent_path = $this->analyzeParentAndChild();
+
+        self::assertSame(
+            [self::$src_dir_path . 'child.php'],
+            $cache->getCachedFileReferences()[$parent_path]['i'] ?? null,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{Closure(Codebase): void}>
+     */
+    public static function providerInMemoryFileReferenceReaders(): iterable
+    {
+        yield 'diff run' => [static function (Codebase $codebase): void {
+            $codebase->diff_methods = true;
+        }];
+        yield 'server' => [static function (Codebase $codebase): void {
+            $codebase->server_mode = true;
+        }];
+        yield 'language server' => [static function (Codebase $codebase): void {
+            $codebase->language_server = true;
+        }];
+    }
+
+    /**
+     * @param Closure(Codebase): void $make_reader
+     */
+    #[DataProvider('providerInMemoryFileReferenceReaders')]
+    public function testAnalysisKeepsTheFileReferencesForInMemoryReaders(Closure $make_reader): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $make_reader($codebase);
+        $parent_path = $this->analyzeParentAndChild();
+
+        self::assertSame(
+            [self::$src_dir_path . 'child.php'],
+            $codebase->file_reference_provider->getFilesInheritingFromFile($parent_path),
+        );
     }
 
     public function testCacheSavedWithoutEdgesIsOnlyLoadedByRunsThatDoNotNeedThem(): void
@@ -399,6 +460,24 @@ final class FileReferenceTest extends TestCase
         self::assertSame([$host_path], $provider->getFilesInheritingFromFile($mid_path));
     }
 
+    /**
+     * @return string the file of the parent class
+     */
+    private function analyzeParentAndChild(): string
+    {
+        $parent_path = self::$src_dir_path . 'parent.php';
+        $child_path = self::$src_dir_path . 'child.php';
+        $this->file_provider->registerFile($parent_path, '<?php class ParentClass {}');
+        $this->file_provider->registerFile($child_path, '<?php final class ChildClass extends ParentClass {}');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->addFilesToAnalyze([$parent_path => $parent_path, $child_path => $child_path]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        return $parent_path;
+    }
+
     private function scanFileWithReferenceCache(FileReferenceCacheProvider $cache): string
     {
         $this->file_provider = new FakeFileProvider();
@@ -509,6 +588,21 @@ final class FileReferenceTest extends TestCase
                     }',
                 'A::foo',
                 ['9:36:foo', '13:29:foo'],
+            ],
+            'getStaticMethodLocationOncePerCall' => [
+                '<?php
+                    class A {
+                        public static function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    A::foo();
+                    echo B::foo();',
+                'A::foo',
+                ['10:24:foo', '11:29:foo'],
             ],
             'getInterfaceMethodLocationWithUsedReturnValue' => [
                 '<?php

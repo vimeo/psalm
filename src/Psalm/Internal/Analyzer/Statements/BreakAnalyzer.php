@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\IssueBuffer;
 use Psalm\Type;
@@ -45,12 +46,8 @@ final class BreakAnalyzer
         $loop_scope = $context->loop_scope;
 
         $break_depth = $stmt->num instanceof PhpParser\Node\Scalar\Int_ ? $stmt->num->value : 1;
-        $target_index = count($context->break_types) - $break_depth;
+        [$target_index, $loops_between, $target_scope] = self::getJumpTarget($context, $break_depth);
         $inner_break_types = $target_index >= 0 ? array_slice($context->break_types, $target_index + 1) : [];
-        $loops_between = count(array_filter(
-            $inner_break_types,
-            static fn(string $break_type): bool => $break_type === 'loop',
-        ));
         $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
         $leaving_switch = true;
@@ -133,43 +130,32 @@ final class BreakAnalyzer
             }
 
             // `break 2` or more also leaves the loops around the innermost one, up to the one it targets
-            if ($break_depth > 1
-                && $target_index >= 0
-                && $context->break_types[$target_index] === 'loop'
-            ) {
-                $target_scope = $loop_scope;
+            if ($target_scope && $target_scope !== $loop_scope) {
+                $target_scope->final_actions[] = ScopeAnalyzer::ACTION_BREAK;
+                $target_scope->addJump($context);
+                $target_scope->addBreak($context);
+                $target_scope->references_in_scope_at_breaks[] = $context->references_in_scope;
 
-                for ($i = 0; $i < $loops_between && $target_scope; $i++) {
-                    $target_scope = $target_scope->loop_parent_context->loop_scope;
+                $target_redefined_vars = $context->getRedefinedVars(
+                    $target_scope->loop_parent_context->vars_in_scope,
+                );
+
+                foreach ($target_redefined_vars as $var => $type) {
+                    $target_scope->possibly_redefined_loop_parent_vars[$var] = Type::combineUnionTypes(
+                        $type,
+                        $target_scope->possibly_redefined_loop_parent_vars[$var] ?? null,
+                    );
                 }
 
-                if ($target_scope && $target_scope !== $loop_scope) {
-                    $target_scope->final_actions[] = ScopeAnalyzer::ACTION_BREAK;
-                    $target_scope->addJump($context);
-                    $target_scope->addBreak($context);
-                    $target_scope->references_in_scope_at_breaks[] = $context->references_in_scope;
-
-                    $target_redefined_vars = $context->getRedefinedVars(
-                        $target_scope->loop_parent_context->vars_in_scope,
-                    );
-
-                    foreach ($target_redefined_vars as $var => $type) {
-                        $target_scope->possibly_redefined_loop_parent_vars[$var] = Type::combineUnionTypes(
-                            $type,
-                            $target_scope->possibly_redefined_loop_parent_vars[$var] ?? null,
-                        );
-                    }
-
-                    if ($target_scope->iteration_count === 0) {
-                        foreach ($context->vars_in_scope as $var_id => $type) {
-                            if (!isset($target_scope->loop_parent_context->vars_in_scope[$var_id])
-                                || $target_scope->loop_parent_context->vars_in_scope[$var_id]->possibly_undefined
-                            ) {
-                                $target_scope->possibly_defined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
-                                    $type,
-                                    $target_scope->possibly_defined_loop_parent_vars[$var_id] ?? null,
-                                );
-                            }
+                if ($target_scope->iteration_count === 0) {
+                    foreach ($context->vars_in_scope as $var_id => $type) {
+                        if (!isset($target_scope->loop_parent_context->vars_in_scope[$var_id])
+                            || $target_scope->loop_parent_context->vars_in_scope[$var_id]->possibly_undefined
+                        ) {
+                            $target_scope->possibly_defined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
+                                $type,
+                                $target_scope->possibly_defined_loop_parent_vars[$var_id] ?? null,
+                            );
                         }
                     }
                 }
@@ -229,5 +215,40 @@ final class BreakAnalyzer
         }
 
         $context->has_returned = true;
+    }
+
+    /**
+     * Where `break N` / `continue N` lands: the index in `$context->break_types` of the loop or switch it targets
+     * (negative when there are fewer than N levels), how many loops it leaves on the way, the innermost one
+     * included unless it is the target, and the scope of the loop it targets (null if it targets a switch or
+     * there are fewer than N levels).
+     *
+     * @return array{int, int, ?LoopScope}
+     * @psalm-capabilities read-props
+     */
+    public static function getJumpTarget(Context $context, int $depth): array
+    {
+        $target_index = count($context->break_types) - $depth;
+
+        if ($target_index < 0) {
+            return [$target_index, 0, null];
+        }
+
+        $loops_between = count(array_filter(
+            array_slice($context->break_types, $target_index + 1),
+            static fn(string $break_type): bool => $break_type === 'loop',
+        ));
+
+        if ($context->break_types[$target_index] !== 'loop') {
+            return [$target_index, $loops_between, null];
+        }
+
+        $target_scope = $context->loop_scope;
+
+        for ($i = 0; $i < $loops_between && $target_scope; $i++) {
+            $target_scope = $target_scope->loop_parent_context->loop_scope;
+        }
+
+        return [$target_index, $loops_between, $target_scope];
     }
 }

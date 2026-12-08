@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -78,6 +79,13 @@ final class FunctionCallInfo
     public ?Union $callable_return_type = null;
 
     /**
+     * The defaults of the templates of $callable_template_types that have one
+     *
+     * @var array<string, array<string, Union>>
+     */
+    public array $callable_template_defaults = [];
+
+    /**
      * The variables of the scope the called closure may write, as it captured them by reference
      *
      * @var array<string, true>
@@ -98,6 +106,14 @@ final class FunctionCallInfo
      * @var array<string, true>|null
      */
     public ?array $kept_memoized_results = null;
+
+    /**
+     * The methods the call may call through a callable array (`[$object, 'method']`) or string (`'Foo::method'`), each
+     * with the type of the object or class of the array
+     *
+     * @var list<array{MethodIdentifier, ?Union}>
+     */
+    public array $callable_methods = [];
 
     /**
      * A callable value the call may run, what it may write and the memoized method results it cannot change

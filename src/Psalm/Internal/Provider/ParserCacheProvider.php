@@ -15,7 +15,7 @@ use function filemtime;
 use const DIRECTORY_SEPARATOR;
 
 /** @internal */
-final class ParserCacheProvider
+class ParserCacheProvider
 {
     private const PARSER_CACHE_DIRECTORY = 'php-parser';
 
@@ -63,6 +63,17 @@ final class ParserCacheProvider
                 $item[1],
             ),
         ];
+    }
+
+    /**
+     * Drops the statements of a file from memory. A persistent cache reads them again from disk, the memory one
+     * parses the file again.
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictStatements(string $file_path): void
+    {
+        $this->stmtCache->evictItem($file_path);
     }
 
     public function getHash(string $file_path): ?string

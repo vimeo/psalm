@@ -15,6 +15,7 @@ use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
+use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -24,6 +25,7 @@ use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\InvalidReturnType;
+use Psalm\Issue\MissingDependency;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
@@ -181,6 +183,111 @@ final class CodebaseTest extends TestCase
             array_keys($provider->get($ns . 'j')->dependent_classlikes),
         );
         self::assertSame([$ns . 'd'], array_keys($provider->get($ns . 'b')->dependent_classlikes));
+    }
+
+    #[Test]
+    public function dependentClasslikesOnlyIncludeDirectDependentsWithoutTaintAnalysis(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+
+        self::assertSame([$ns . 'b'], array_keys($provider->get($ns . 'a')->dependent_classlikes));
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsWhenTaintsAreTrackedWithoutTheConfig(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context, true, true);
+
+        $ns = 'psalm\\currenttest\\';
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c'],
+            array_keys($this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsForAServerThatMayTrackTaintsLater(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+        $this->codebase->record_string_starts = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $ns = 'psalm\\currenttest\\';
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c'],
+            array_keys($this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function stubOfAPopulatedClassIsInheritedByItsIndirectDescendantsWithoutTaintAnalysis(): void
+    {
+        $this->codebase->config->run_taint_analysis = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {}
+                class B extends A {}
+                class C extends B {}
+            ',
+        );
+        $this->addStubFile(
+            'stub.phpstub',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {
+                    public function fromStub(): string {}
+                }
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        self::assertTrue(
+            $this->codebase->methodExists('Psalm\CurrentTest\C::fromStub'),
+        );
     }
 
     #[Test]
@@ -490,6 +597,46 @@ final class CodebaseTest extends TestCase
         $this->analyzeFile('somefile.php', new Context);
         self::assertSame(0, IssueBuffer::getErrorCount());
     }
+    #[Test]
+    public function acceptsOrRecordsIsFalseForASuppressedIssueWhenAnotherIsRecorded(): void
+    {
+        $eventHandler = new class implements BeforeAddIssueInterface
+        {
+            #[Override]
+            public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
+            {
+                $issue = $event->getIssue();
+
+                if ($issue instanceof MissingDependency) {
+                    IssueBuffer::accepts(new InvalidReturnType('another issue', $issue->code_location));
+                }
+
+                return null;
+            }
+        };
+
+        (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
+            ->registerHooksFromClass(get_class($eventHandler));
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php');
+        $this->codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $location = new Raw('<?php', $file_path, 'somefile.php', 0, 5);
+
+        IssueBuffer::startRecording();
+
+        try {
+            self::assertFalse(IssueBuffer::acceptsOrRecords(
+                new MissingDependency('suppressed', $location, 'Foo'),
+                ['MissingDependency'],
+            ));
+            self::assertTrue(IssueBuffer::acceptsOrRecords(new MissingDependency('recorded', $location, 'Foo')));
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+        }
+    }
+
     #[Test]
     public function addingCodeIssueIsMarkedAsRedundant(): void
     {
