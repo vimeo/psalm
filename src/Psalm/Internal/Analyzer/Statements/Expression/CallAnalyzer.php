@@ -1672,11 +1672,17 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
+        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
+        $if_true_assertions = $assertions_resolver->resolveIfTrue($method_storage, $class_storage);
+        $if_false_assertions = $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+
+        if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
+            return;
+        }
+
         // `self` in the assertions of a method of a trait is the class using the trait, where it appears
         $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
             ?? $class_storage->name;
-
-        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
 
         if ($assertions) {
             $var_assertions = self::resolveStaticPropertyAssertionClasses(
@@ -1728,9 +1734,9 @@ abstract class CallAnalyzer
 
         self::setConditionalAssertions(
             $stmt,
-            $assertions_resolver,
+            $if_true_assertions,
+            $if_false_assertions,
             $method_storage,
-            $class_storage,
             $args,
             $template_result,
             $this_var_id,
@@ -1746,6 +1752,8 @@ abstract class CallAnalyzer
     /**
      * Records what a method call asserts when it returns true and when it returns false
      *
+     * @param array<int, Possibilities> $if_true_assertions
+     * @param array<int, Possibilities> $if_false_assertions
      * @param list<PhpParser\Node\Arg> $args
      * @param ?string $this_var_id the object the method is called on, null when the call has none
      * @param ?string $static_class the class `static` is in the called method, as for
@@ -1753,9 +1761,9 @@ abstract class CallAnalyzer
      */
     public static function setConditionalAssertions(
         PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
-        AssertionsFromInheritanceResolver $assertions_resolver,
+        array $if_true_assertions,
+        array $if_false_assertions,
         MethodStorage $method_storage,
-        ClassLikeStorage $class_storage,
         array $args,
         TemplateResult $template_result,
         ?string $this_var_id,
@@ -1769,9 +1777,7 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ([true, false] as $if_true) {
-            $assertions = $if_true
-                ? $assertions_resolver->resolveIfTrue($method_storage, $class_storage)
-                : $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+            $assertions = $if_true ? $if_true_assertions : $if_false_assertions;
 
             if ($this_var_id === null) {
                 $assertions = self::removeThisAssertions($assertions);
