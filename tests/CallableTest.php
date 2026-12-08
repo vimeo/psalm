@@ -155,6 +155,24 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'interfaceInvokeOfTheSameSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        takesStringToString($o);
+                        if (is_callable($o)) {
+                            takesStringToString($o);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedParam', 'RedundantConditionGivenDocblockType', 'RedundantCondition'],
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -6058,6 +6076,20 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'interfaceInvokeOfAnotherSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        takesIntToString($o);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php
                     /** @param object&pure-callable(int): string $o */
