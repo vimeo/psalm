@@ -861,6 +861,50 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, substr_count($result['STDOUT'], 'ParseError'));
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testUnusedSuppressionsOfAFileAnalysedByTwoWorkersAreAllReported(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" findUnusedPsalmSuppress="true"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The worker that analyses Child also analyses the constructor of ParentClass, and finishes first
+        file_put_contents(self::$tmpDir . '/src/A_Child.php', "<?php\nfinal class Child extends ParentClass {}\n");
+        $slow = '';
+        for ($i = 0; $i < 500; $i++) {
+            $slow .= "        \$a$i = strlen(\$x) + $i;\n        if (\$a$i > 3) { \$x .= 'y'; }\n";
+        }
+        file_put_contents(
+            self::$tmpDir . '/src/B_Parent.php',
+            "<?php\nclass ParentClass\n{\n    public int \$count;\n\n"
+                . "    /** @psalm-suppress InvalidReturnType */\n    public function __construct()\n    {\n"
+                . "        \$this->count = 1;\n    }\n\n"
+                . "    /** @psalm-suppress InvalidArgument */\n    public function other(): void {}\n\n"
+                . "    public function slow(string \$x): string\n    {\n$slow        return \$x;\n    }\n}\n",
+        );
+        for ($i = 0; $i < 6; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--threads=2', '--output-format=json']);
+
+        /** @var list<array{type: string, line_from: int}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $lines = [];
+        foreach ($issues as $issue) {
+            if ($issue['type'] === 'UnusedPsalmSuppress') {
+                $lines[] = $issue['line_from'];
+            }
+        }
+        sort($lines);
+        $this->assertSame([6, 12], $lines);
+    }
+
     public function testTruncatedEllipsisInDocblockReportsInvalidDocblock(): void
     {
         $this->runPsalmInit(1);
