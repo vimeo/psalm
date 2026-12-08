@@ -17,14 +17,12 @@ use Amp\Parallel\Worker\Execution;
 use Amp\Parallel\Worker\Task;
 use Amp\Parallel\Worker\TaskFailureThrowable;
 use Amp\Parallel\Worker\Worker;
-use Amp\Parallel\Worker\WorkerException;
 use Amp\Parallel\Worker\WorkerPool;
 use Amp\Serialization\NativeSerializer;
 use Amp\Serialization\Serializer;
 use Amp\Sync\ChannelException;
 use AssertionError;
 use Closure;
-use Generator;
 use Override;
 use Psalm\Config;
 use Psalm\Internal\Crash\CrashContext;
@@ -36,7 +34,6 @@ use RuntimeException;
 use Throwable;
 
 use function Amp\Future\await;
-use function Amp\Future\awaitAll;
 use function Amp\async;
 use function array_filter;
 use function array_map;
@@ -47,8 +44,9 @@ use function file_get_contents;
 use function gc_collect_cycles;
 use function in_array;
 use function is_file;
-use function ksort;
 use function strlen;
+use function sys_get_temp_dir;
+use function tempnam;
 use function unlink;
 
 use const PHP_EOL;
@@ -144,9 +142,12 @@ final class Pool
     }
 
     /**
+     * Each worker takes the next task data as soon as it is done with the previous one.
+     *
      * @template TResult
      * @template TReceive
      * @template TSend
+     * @template TFinal
      * @param array<string> $process_task_data_iterator
      * An array of task data items to be divided up among the
      * workers. The size of this is the number of forked processes.
@@ -158,89 +159,167 @@ final class Pool
      * @param null|Closure(TSend):TReceive $message_handler Handles a message sent by a worker over its task
      *        channel and returns the reply. Used to answer requests a task makes mid-execution (e.g.
      *        registering a custom taint in the parent process).
+     * @param ?Task<TFinal, void, void> $final_task Runs on each worker once no task data is left for it. The worker is
+     *        killed after it, so the pool can't be used again.
+     * @param ?Closure(TFinal):void $consume Takes the result of the final task of each worker, while the other workers
+     *        may still run their tasks
      */
     public function run(
         array $process_task_data_iterator,
         string $main_task,
         ?Closure $task_done_closure = null,
         ?Closure $message_handler = null,
+        ?Task $final_task = null,
+        ?Closure $consume = null,
     ): void {
-        $total = count($process_task_data_iterator);
-        $this->progress->debug("Processing ".$total." tasks...".PHP_EOL);
+        if (($final_task === null) !== ($consume === null)) {
+            throw new AssertionError('A final task needs a consumer of its results');
+        }
 
-        $cnt = 0;
+        $files = array_values($process_task_data_iterator);
+        $total = count($files);
+        $this->progress->debug("Processing ".$total." tasks...".PHP_EOL);
 
         // Fork the missing workers before submitting anything. A worker forked while tasks run inherits the
         // parent's event loop, reads of the other workers' channels included, and can take their results.
         $workers = [];
-        while ($this->pool->getWorkerCount() < $this->threads) {
+        for ($i = 0; $i < $this->threads; $i++) {
             $workers []= $this->pool->getWorker();
         }
-        unset($workers);
 
         // When a worker dies, amphp fails its task and then throws from the event loop while it closes the worker.
-        // That would end submit() or await() before the failed task says which file the worker died on.
+        // That would end await() before the failed task says which file the worker died on.
         $uncaught = null;
         $previous_error_handler = EventLoop::getErrorHandler();
         EventLoop::setErrorHandler(static function (Throwable $e) use (&$uncaught): void {
             $uncaught ??= $e;
         });
 
-        $submit_failure = null;
-        $results = [];
+        $next = 0;
+        $done = 0;
+        $failed = false;
+        // the result files the final tasks write, until they are read
+        $paths = [];
+
+        $loops = [];
+        foreach ($workers as $worker) {
+            $loops []= $loop = async(function () use (
+                $worker,
+                $files,
+                $total,
+                $main_task,
+                $task_done_closure,
+                $message_handler,
+                $final_task,
+                $consume,
+                &$next,
+                &$done,
+                &$failed,
+                &$paths,
+            ): void {
+                try {
+                    while (!$failed && $next < $total) {
+                        $result = $this->runTask($worker, $main_task, $files[$next++], $message_handler);
+
+                        if (++$done % 10 === 0) {
+                            $percent = (int) (($done * 100) / $total);
+                            $this->progress->debug("Processing tasks: $done/$total ($percent%)...".PHP_EOL);
+                        }
+
+                        if ($task_done_closure) {
+                            $task_done_closure($result);
+                        }
+                    }
+
+                    if ($final_task === null || $consume === null || $failed) {
+                        return;
+                    }
+
+                    $path = tempnam(sys_get_temp_dir(), 'psalm-worker-');
+                    if ($path === false) {
+                        throw new RuntimeException('Could not create a temporary file for the worker result');
+                    }
+
+                    $paths[$path] = true;
+                    $worker->submit(new FileResultTask($final_task, $path))->getFuture()->await();
+                    // its whole analysis state goes before the parent unpacks the result
+                    $worker->kill();
+                    unset($paths[$path]);
+
+                    /** @var TFinal $result */
+                    $result = self::readResult($path);
+                    $consume($result);
+                } catch (Throwable $e) {
+                    // no worker starts another task
+                    $failed = true;
+
+                    throw $e;
+                }
+            });
+            // a failure after the first one is not reported
+            $loop->ignore();
+        }
+        unset($workers, $worker, $loop);
 
         try {
-            foreach ($process_task_data_iterator as $file) {
-                try {
-                    $execution = $this->pool->submit(new $main_task($file));
-                } catch (WorkerException $e) {
-                    // it was handed a worker that has died; the task it was running fails below
-                    $submit_failure = $e;
-                    break;
-                }
+            await($loops);
 
-                // a task that fails says which file it was given: the trace of the worker cuts the path short
-                $results []= $f = $execution->getFuture()->catch(
-                    static function (Throwable $e) use ($file, $main_task): never {
-                        throw $e instanceof TaskFailureThrowable
-                            ? TaskCrashedException::inWorker($file, CrashContext::fromWorker($e), $main_task)
-                            : TaskCrashedException::workerLost($file, $e);
-                    },
-                );
-                if ($message_handler !== null) {
-                    $results []= $this->pumpMessages($execution, $f, $message_handler);
-                }
-                if ($task_done_closure) {
-                    $results []= $f->map($task_done_closure);
-                }
-                // once per task: repeating it every few seconds would bury the rest of the output
-                $id = EventLoop::delay($this->timeLimit, function () use ($file): void {
-                    $this->progress->warning(
-                        Config::getInstance()->shortenFileName($file)
-                        . " is taking over {$this->timeLimit}s to process (--debug-by-line shows the line it is on)",
-                    );
-                });
-                $results []= $f->finally(static function () use ($id): void {
-                    EventLoop::cancel($id);
-                });
-                $results []= $f->map(function () use (&$cnt, $total): void {
-                    $cnt++;
-                    if (!($cnt % 10)) {
-                        $percent = (int) (($cnt*100) / $total);
-                        $this->progress->debug("Processing tasks: $cnt/$total ($percent%)...".PHP_EOL);
+            if ($uncaught !== null) {
+                $failed = true;
+
+                throw $uncaught;
+            }
+        } finally {
+            if ($failed || $final_task !== null) {
+                $this->pool->kill();
+                $this->resumeCallbacks();
+
+                foreach ($paths as $path => $_) {
+                    if (is_file($path)) {
+                        unlink($path);
                     }
-                });
+                }
             }
 
-            // awaiting subscribes to every derived future too, so a failure is not reported again when they're
-            // destroyed
-            await($results);
-        } finally {
             EventLoop::setErrorHandler($previous_error_handler);
         }
+    }
 
-        if ($uncaught !== null || $submit_failure !== null) {
-            throw $uncaught ?? $submit_failure;
+    /**
+     * @template TResult
+     * @template TReceive
+     * @template TSend
+     * @param class-string<Task<TResult, TReceive, TSend>> $main_task
+     * @param null|Closure(TSend):TReceive $message_handler
+     * @return TResult
+     */
+    private function runTask(Worker $worker, string $main_task, string $file, ?Closure $message_handler): mixed
+    {
+        $execution = $worker->submit(new $main_task($file));
+
+        // a task that fails says which file it was given: the trace of the worker cuts the path short
+        $result = $execution->getFuture()->catch(
+            static function (Throwable $e) use ($file, $main_task): never {
+                throw $e instanceof TaskFailureThrowable
+                    ? TaskCrashedException::inWorker($file, CrashContext::fromWorker($e), $main_task)
+                    : TaskCrashedException::workerLost($file, $e);
+            },
+        );
+
+        // once per task: repeating it every few seconds would bury the rest of the output
+        $id = EventLoop::delay($this->timeLimit, function () use ($file): void {
+            $this->progress->warning(
+                Config::getInstance()->shortenFileName($file)
+                . " is taking over {$this->timeLimit}s to process (--debug-by-line shows the line it is on)",
+            );
+        });
+
+        try {
+            return $message_handler === null
+                ? $result->await()
+                : $this->pumpMessages($execution, $result, $message_handler)->await();
+        } finally {
+            EventLoop::cancel($id);
         }
     }
 
@@ -256,18 +335,17 @@ final class Pool
      * @param Execution<TResult, TReceive, TSend> $execution
      * @param Future<TResult> $result
      * @param Closure(TSend):TReceive $message_handler
-     * @return Future<void>
+     * @return Future<TResult> the result of the task, or the failure of the message handler
      */
     private function pumpMessages(Execution $execution, Future $result, Closure $message_handler): Future
     {
         $channel = $execution->getChannel();
 
-        // the task's own future, awaited in run(), reports a failure
         $result->finally(static function () use ($channel): void {
             $channel->close();
         })->ignore();
 
-        return async(static function () use ($channel, $message_handler): void {
+        return async(static function () use ($channel, $result, $message_handler): mixed {
             try {
                 while (true) {
                     // The worker blocks on the reply, so answer each request in turn.
@@ -276,6 +354,8 @@ final class Pool
             } catch (ChannelException) {
                 // The channel was closed once the task finished; nothing more to answer.
             }
+
+            return $result->await();
         });
     }
 
@@ -327,52 +407,19 @@ final class Pool
     }
 
     /**
-     * Runs a task on every worker, then kills the workers before handing back
-     * the results one at a time.
-     *
-     * Each worker holds its whole analysis state until it is killed. Waiting
-     * for the pool to go out of scope keeps that state alive while the
-     * results are unpacked and merged, so kill the workers first. The pool
-     * cannot be used again afterwards.
-     *
-     * @template T
-     * @param Task<T, void, void> $task
-     * @return Generator<int, T, mixed, void>
+     * Reads and removes the file a FileResultTask wrote
      */
-    public function runAllThenKill(Task $task): Generator
+    private static function readResult(string $path): mixed
     {
-        [$errors, $paths] = awaitAll($this->runAll(new FileResultTask($task)));
-        $this->pool->kill();
-        $this->resumeCallbacks();
-        ksort($paths);
-
-        try {
-            foreach ($errors as $error) {
-                throw $error;
-            }
-
-            $serializer = self::createSerializer();
-            foreach ($paths as $key => $path) {
-                $serialized = file_get_contents($path);
-                unlink($path);
-                unset($paths[$key]);
-                if ($serialized === false) {
-                    throw new RuntimeException("Could not read the worker result from $path");
-                }
-
-                Perf\Collector::payload(strlen($serialized));
-
-                /** @var T */
-                $result = $serializer->unserialize($serialized);
-                unset($serialized);
-                yield $result;
-            }
-        } finally {
-            foreach ($paths as $path) {
-                if (is_file($path)) {
-                    unlink($path);
-                }
-            }
+        Perf\Collector::collectStart();
+        $serialized = file_get_contents($path);
+        unlink($path);
+        if ($serialized === false) {
+            throw new RuntimeException("Could not read the worker result from $path");
         }
+
+        Perf\Collector::payload(strlen($serialized));
+
+        return self::createSerializer()->unserialize($serialized);
     }
 }
