@@ -137,18 +137,47 @@ final class Php82Test extends TestCase
                 'code' => '<?php
                     /** @var array<int, string>|ArrayIterator<string, float> */
                     $a = $GLOBALS["a"];
-                    /** @var array<int, string>|iterable<string, float> */
+                    /** @var array{a: int}|Traversable<string, float> */
                     $b = $GLOBALS["b"];
 
                     $r = iterator_to_array($a);
                     $l = iterator_to_array($a, false);
-                    $s = iterator_to_array($b);',
+                    $rb = iterator_to_array($b);
+                    $lb = iterator_to_array($b, false);',
                 'assertions' => [
                     '$r===' => 'array<int|string, float|string>',
                     '$l===' => 'list<float|string>',
-                    '$s===' => 'array<int|string, float|string>',
+                    '$rb===' => 'array<string, float|int>',
+                    '$lb===' => 'list<float|int>',
                 ],
                 'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfTwoArrayTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, int>
+                     * @template B of non-empty-array<string, float>
+                     * @param A|B $a
+                     */
+                    function h(array $a): void {
+                        $r = iterator_to_array($a, false);
+                        /** @psalm-check-type-exact $r = list<float|int> */
+                        $_ = $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayUnpackedArg' => [
+                'code' => '<?php
+                    /** @var non-empty-list<array<string, int>> */
+                    $arrays = $GLOBALS["arrays"];
+                    $r = iterator_to_array(...$arrays);',
+                'assertions' => [
+                    '$r===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['InvalidArgument'],
                 'php_version' => '8.2',
             ],
         ];

@@ -55,13 +55,15 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
             return Type::getMixed();
         }
 
-        if (($first_arg_type = $statements_source->node_data->getType($call_args[0]->value))) {
+        if (!$call_args[0]->unpack
+            && ($first_arg_type = $statements_source->node_data->getType($call_args[0]->value))
+        ) {
             $key_type = null;
             $value_type = null;
 
             $codebase = $statements_source->getCodebase();
 
-            $atomic_types = $first_arg_type->getAtomicTypes();
+            $atomic_types = array_values($first_arg_type->getAtomicTypes());
 
             $second_arg_type = isset($call_args[1])
                 ? $statements_source->node_data->getType($call_args[1]->value)
@@ -74,7 +76,10 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
 
             while ($call_arg_atomic_type = array_shift($atomic_types)) {
                 if ($call_arg_atomic_type instanceof TTemplateParam) {
-                    $atomic_types = array_merge($atomic_types, $call_arg_atomic_type->as->getAtomicTypes());
+                    $atomic_types = array_merge(
+                        $atomic_types,
+                        array_values($call_arg_atomic_type->as->getAtomicTypes()),
+                    );
                     continue;
                 }
 
@@ -119,16 +124,24 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                     )
                 ) {
                     $has_valid_iterator = true;
+                    $iterable_key_type = null;
+                    $iterable_value_type = null;
                     ForeachAnalyzer::handleIterable(
                         $statements_source,
                         $call_arg_atomic_type,
                         $call_args[0]->value,
                         $codebase,
                         $context,
-                        $key_type,
-                        $value_type,
+                        $iterable_key_type,
+                        $iterable_value_type,
                         $has_valid_iterator,
                     );
+                    if ($iterable_key_type !== null) {
+                        $key_type = Type::combineUnionTypes($key_type, $iterable_key_type, $codebase);
+                    }
+                    if ($iterable_value_type !== null) {
+                        $value_type = Type::combineUnionTypes($value_type, $iterable_value_type, $codebase);
+                    }
                 }
             }
 
