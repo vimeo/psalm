@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
@@ -60,6 +61,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -219,6 +221,28 @@ final class Codebase
     public ?TaintFlowGraph $taint_flow_graph = null;
 
     /**
+     * Whether the scan records the string starts of the taint analysis (see StringStartScanner) even if the config
+     * doesn't run it, for a server that may run it later
+     *
+     * @internal
+     */
+    public bool $record_string_starts = false;
+
+    /**
+     * Whether a taint analysis may run on what this codebase scans: by the config, on the graph it tracks, or on
+     * the graph a server creates for a later request
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function mayRunTaintAnalysis(): bool
+    {
+        return $this->config->run_taint_analysis
+            || $this->taint_flow_graph !== null
+            || $this->record_string_starts;
+    }
+
+    /**
      * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
      * built once they all are (see StringStartScanner)
      *
@@ -356,6 +380,8 @@ final class Codebase
      */
     private ?Channel $taint_registration_channel = null;
 
+    private readonly ?ProjectCacheProvider $project_cache_provider;
+
     /** @internal */
     public function __construct(
         public Config $config,
@@ -367,6 +393,7 @@ final class Codebase
         }
         $this->file_storage_provider = $providers->file_storage_provider;
         $this->classlike_storage_provider = $providers->classlike_storage_provider;
+        $this->project_cache_provider = $providers->project_cache_provider;
         $this->progress = $progress;
         $this->file_provider = $providers->file_provider;
         $this->file_reference_provider = $providers->file_reference_provider;
@@ -658,16 +685,82 @@ final class Codebase
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
         }
 
-        if ($this->taint_count+1 === (PHP_INT_SIZE * 8)) {
-            return $this->reportTaintSlotsExhausted($location);
-        }
         if ($taint_type[0] === '(') {
             return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
+
+        if ($this->project_cache_provider === null) {
+            return $this->registerCustomTaint($taint_type, $location);
+        }
+
+        // Runs sharing the cache give bits from the same mapping: their storages land in the same cache
+        $id = null;
+        $this->project_cache_provider->updateCustomTaints(
+            function (?array $stored) use ($taint_type, $location, &$id): array {
+                if ($stored !== null) {
+                    $this->importCustomTaints($stored);
+                }
+
+                $id = $this->registerCustomTaint($taint_type, $location);
+
+                return $this->exportCustomTaints();
+            },
+        );
+
+        return $id;
+    }
+
+    private function registerCustomTaint(string $taint_type, ?CodeLocation $location): ?int
+    {
+        if (isset($this->taint_map[$taint_type])) {
+            return $this->taint_map[$taint_type];
+        }
+
+        if ($this->taint_count+1 === (PHP_INT_SIZE * 8)) {
+            return $this->reportTaintSlotsExhausted($location);
+        }
+
         $id = 1 << ($this->taint_count++);
         $this->custom_taints[$id] = $taint_type;
         $this->taint_map[$taint_type] = $id;
         return $id;
+    }
+
+    /**
+     * The name of a custom taint. Another run sharing the cache may have given the bit after this run last read the
+     * mapping, for a storage this run loaded from the cache.
+     *
+     * @internal
+     */
+    public function getCustomTaintName(int $taint): string
+    {
+        if (!isset($this->custom_taints[$taint]) && $this->project_cache_provider !== null) {
+            $stored = $this->project_cache_provider->loadCustomTaints();
+
+            if ($stored !== null) {
+                $this->importCustomTaints($stored);
+            }
+        }
+
+        return $this->custom_taints[$taint];
+    }
+
+    /**
+     * Stores the custom taints of this run in the mapping of the cache, with those other runs sharing it added.
+     *
+     * @internal
+     */
+    public function persistCustomTaints(): void
+    {
+        $this->project_cache_provider?->updateCustomTaints(
+            function (?array $stored): array {
+                if ($stored !== null) {
+                    $this->importCustomTaints($stored);
+                }
+
+                return $this->exportCustomTaints();
+            },
+        );
     }
 
     /**
@@ -891,11 +984,10 @@ final class Codebase
     }
 
     /**
-     * Restore the custom taint mapping persisted by a previous run (see {@see self::exportCustomTaints()}),
-     * so that taint bits baked into cached storage keep pointing at the same taint names.
-     *
-     * Must be called before any custom taint is registered in this run (i.e. before scanning), so it is a
-     * no-op if anything custom has already been registered.
+     * Restore the custom taint mapping persisted by a previous run or by a run sharing the cache (see {@see
+     * self::exportCustomTaints()}), so that taint bits baked into cached storage keep pointing at the same taint
+     * names. A taint name or bit this run already registered keeps its meaning. Aliases are registered again by
+     * each run.
      *
      * @param array{count: int, custom: array<int, string>, map: array<string, int>} $data
      * @internal
@@ -903,14 +995,14 @@ final class Codebase
      */
     public function importCustomTaints(array $data): void
     {
-        if ($this->custom_taints !== []) {
-            return;
+        foreach ($data['custom'] as $id => $taint_type) {
+            if (!isset($this->custom_taints[$id]) && !isset($this->taint_map[$taint_type])) {
+                $this->custom_taints[$id] = $taint_type;
+                $this->taint_map[$taint_type] = $id;
+            }
         }
 
-        $this->taint_count = $data['count'];
-        $this->custom_taints = $data['custom'];
-        // Keep the builtin taints (and any already-registered alias) and add the persisted ones on top.
-        $this->taint_map += $data['map'];
+        $this->taint_count = max($this->taint_count, $data['count']);
     }
 
     /**
@@ -941,6 +1033,7 @@ final class Codebase
 
         FunctionLikeAnalyzer::clearCache();
         GlobalAnalyzer::clearCache();
+        ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
@@ -1147,6 +1240,7 @@ final class Codebase
             $this->analysis_php_version_id,
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
+            $this->scanner->isStubFile($file_path),
         );
     }
 
@@ -1346,6 +1440,26 @@ final class Codebase
     public function isDeprecatedGlobalConstant(string $const_id): bool
     {
         return isset(self::$deprecated_stubbed_constants[$const_id]);
+    }
+
+    /**
+     * @internal
+     * @param array<string, true> $const_ids
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function addDeprecatedGlobalConstants(array $const_ids): void
+    {
+        self::$deprecated_stubbed_constants += $const_ids;
+    }
+
+    /**
+     * @internal
+     * @return array<string, true>
+     * @psalm-capabilities read-globals
+     */
+    public function getAllDeprecatedGlobalConstants(): array
+    {
+        return self::$deprecated_stubbed_constants;
     }
 
     /**
@@ -1754,6 +1868,20 @@ final class Codebase
         foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
             $this->classlike_storage_provider->remove($fq_classlike_name, $file_path);
             $this->classlikes->removeClassLike($fq_classlike_name);
+        }
+
+        // the scan of the new contents declares again the global constants the file still has, among those it makes
+        // known everywhere (see ReflectorVisitor): a stub may declare one of its other constants
+        foreach ($file_storage->declaring_constants as $const_id => $declaring_file_path) {
+            if ($declaring_file_path === $file_path
+                && ($this->all_constants_global || str_contains($const_id, '\\'))
+            ) {
+                unset(
+                    self::$stubbed_constants[$const_id],
+                    self::$unresolved_stubbed_constants[$const_id],
+                    self::$deprecated_stubbed_constants[$const_id],
+                );
+            }
         }
 
         $this->file_storage_provider->remove($file_path);
@@ -3552,7 +3680,7 @@ final class Codebase
         }
 
         $graph->addNode($write_node);
-        foreach ($value_type?->parent_nodes ?? [] as $parent_node) {
+        foreach ($value_type->parent_nodes ?? [] as $parent_node) {
             $graph->addPath($parent_node, $write_node, $path_type);
         }
 
@@ -3708,7 +3836,7 @@ final class Codebase
         $guarded = null;
 
         foreach ([Context::PHP_VERSION_ID_VAR_ID, Context::PHP_SYMBOL_GUARD_VAR_ID] as $var_id) {
-            $type = $context?->vars_in_scope[$var_id] ?? null;
+            $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type === null) {
                 continue;

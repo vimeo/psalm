@@ -149,6 +149,23 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'manyArmsLeaveTheOtherValuesToTheDefault' => [
+                'code' => '<?php
+                    $s = ["a", "b", "c", "d", "e", "f"][rand(0, 5)];
+
+                    $r = match ($s) {
+                        "a" => 1,
+                        "b" => 2,
+                        "c" => 3,
+                        "d" => 4,
+                        default => $s,
+                    };',
+                'assertions' => [
+                    '$r===' => '\'e\'|\'f\'|1|2|3|4',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nestedTernaryWithAThrowingBranchAssignsVarInTheParent' => [
                 'code' => '<?php
                     function pick(bool $a, bool $b): int {
@@ -468,6 +485,86 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'matchOfATestWithTrueAndFalseArmsNarrowsInEachArm' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function getHead(array $list): int {
+                        return $list[0];
+                    }
+
+                    /** @param list<int> $list */
+                    function viaEmpty(array $list): ?int {
+                        return match (empty($list)) {
+                            true => null,
+                            false => getHead($list),
+                        };
+                    }
+
+                    function viaComparison(?string $s): int {
+                        return match ($s === null) {
+                            false => strlen($s),
+                            true => 0,
+                        };
+                    }
+
+                    function viaInstanceofWithDefault(object $o): int {
+                        return match ($o instanceof Countable) {
+                            true => count($o),
+                            default => 0,
+                        };
+                    }
+
+                    function viaFunctionCall(int|string $u): int {
+                        return match (is_int($u)) {
+                            true => $u,
+                            false => strlen($u),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfATestIsAnalysedOnceAndNarrowsThroughAnyCallAndDefaultArm' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true string $s */
+                        public static function isString(mixed $s): bool {
+                            return is_string($s);
+                        }
+                    }
+
+                    function viaStaticCall(mixed $s): int {
+                        return match (Check::isString($s)) {
+                            true => strlen($s),
+                            false => 0,
+                        };
+                    }
+
+                    function viaComparisonWithDefault(?string $s): int {
+                        return match ($s === null) {
+                            false => strlen($s),
+                            default => 0,
+                        };
+                    }
+
+                    /** @template T of string */
+                    final class App {
+                        /**
+                         * @psalm-if-this-is App<"idle">
+                         * @psalm-this-out App<"started">
+                         */
+                        public function start(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @var App<"idle"> */
+                    $app = new App();
+                    $x = match (!$app->start()) { true => 1, default => 0 };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -478,6 +575,15 @@ final class MatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'matchOfANonBooleanTestKeepsTheExhaustivenessCheck' => [
+                'code' => '<?php
+                    function f(?bool $v): int {
+                        return match ($v ?? 1) { false => 0 };
+                    }',
+                'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'matchFalseArmDoesNotNarrowTheOtherCases' => [
                 'code' => '<?php
                     function f(int|string $x): int {
@@ -631,6 +737,24 @@ final class MatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'notAllLiteralsMetAfterManyArms' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e"|"f" $s
+                     */
+                    function foo(string $s): int {
+                        return match ($s) {
+                            "a" => 1,
+                            "b" => 2,
+                            "c" => 3,
+                            "d" => 4,
+                            "f" => 6,
+                        };
+                    }',
+                'error_message' => 'UnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:39 - This match expression is not exhaustive - consider values \'e',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'notAllConstEnumsMet' => [
                 'code' => '<?php
                     class Airport {
@@ -661,6 +785,22 @@ final class MatchTest extends TestCase
                         };
                     };',
                 'error_message' => 'ParadoxicalCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'paradoxWithDuplicateValueAfterManyArms' => [
+                'code' => '<?php
+                    function foo(string $s) : void {
+                        echo match ($s) {
+                            "a" => 0,
+                            "b" => 1,
+                            "c" => 2,
+                            "d" => 3,
+                            "b" => 4,
+                            default => 5,
+                        };
+                    };',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -734,6 +874,18 @@ final class MatchTest extends TestCase
                         };
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfATestWithTrueAndFalseArmsNarrowsTheTrueArmToo' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        return match ($s === null) {
+                            true => strlen($s),
+                            false => 0,
+                        };
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

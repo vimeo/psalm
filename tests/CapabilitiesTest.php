@@ -445,7 +445,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
             'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheBranch' => [
@@ -1866,7 +1866,7 @@ final class CapabilitiesTest extends TestCase
                     }
 
                     /** @psalm-capabilities time */
-                    function today(): DateTimeImmutable|false {
+                    function today(): DateTimeImmutable {
                         return date_create_immutable("today");
                     }
 
@@ -2049,6 +2049,34 @@ final class CapabilitiesTest extends TestCase
                     function run(Closure $f, callable $g): int {
                         $f();
                         return $g();
+                    }',
+            ],
+            'callableObjectTypeWithPurity' => [
+                'code' => '<?php
+                    /**
+                     * @param object&callable[read-globals](): int $f
+                     * @param object&pure-callable(int): int $g
+                     * @psalm-capabilities read-globals
+                     */
+                    function run(object $f, object $g): int {
+                        return $f() + $f->__invoke() + $g(1) + $g->__invoke(1);
+                    }',
+            ],
+            'otherMethodOfACallableObjectIntersectionIsNotItsInvoke' => [
+                'code' => '<?php
+                    interface Sized {
+                        /** @psalm-pure */
+                        public function size(): int;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Sized&callable(): string $c
+                     */
+                    function size(Sized $c): int {
+                        $n = $c->size();
+                        /** @psalm-check-type-exact $n = int */
+                        return $n;
                     }',
             ],
             'throwingAnExceptionIsPure' => [
@@ -2881,6 +2909,18 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-capabilities write-refs */
                     function passesOwnByRefParam(int &$x): void {
                         setRef($x);
+                    }',
+            ],
+            'byReferenceArgumentsOfACallableObjectCostWhatTheyWrite' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object&callable[write-refs](int&): void $set
+                     */
+                    function passesLocal(object $set): int {
+                        $x = 0;
+                        $set($x);
+                        return $x;
                     }',
             ],
             'bindingGlobalOnlyReadsIt' => [
@@ -3812,6 +3852,106 @@ final class CapabilitiesTest extends TestCase
                             return $this->helper->same($this);
                         }
                     }',
+            ],
+            'staticMethodWithAConditionalReturnGivingBackItsThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Proxy {
+                        /** @param T $target */
+                        public function __construct(public $target) {}
+                    }
+
+                    final class Helper {
+                        /**
+                         * @template TValue
+                         * @param TValue $value
+                         * @param (callable(TValue): mixed)|null $callback
+                         * @return ($callback is null ? Proxy<TValue> : TValue)
+                         */
+                        public static function tap($value, $callback = null) {
+                            if ($callback === null) {
+                                return new Proxy($value);
+                            }
+                            $callback($value);
+                            return $value;
+                        }
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(): static {
+                            return Helper::tap($this, function (A $_a): void {});
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackItsVariadicThisArgumentsReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function pick($first, ...$rest) {
+                        return $rest ? $rest[array_key_last($rest)] : $first;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(): static {
+                            return pick($this, $this, $this);
+                        }
+                    }',
+            ],
+            'functionGivingBackItsTernaryOfThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function a(): static {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function configure(bool $v): static {
+                            return same($v ? $this : $this->a());
+                        }
+                    }',
+            ],
+            'functionGivingBackItsMatchOfThisArgumentReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same($value) {
+                        return $value;
+                    }
+
+                    final class A {
+                        /** @return $this */
+                        public function configure(int $v): static {
+                            return same(match ($v) {
+                                0 => $this,
+                                default => throw new Exception(),
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'assigningToAPropertyOfACallGivingBackItsThisArgumentOnlyMutatesThis' => [
                 'code' => '<?php
@@ -5524,6 +5664,62 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'callingACallableObjectIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object&callable(int): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c(1);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'invokingACallableObjectIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object&callable(int): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c->__invoke(1);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'callingACallableObjectWithoutSignatureIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param callable-object $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        $c();
+                        return 1;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'callingACallableObjectNeedsItsCapabilities' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-capabilities read-globals
+                     * @param object&callable[io](): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c();
+                    }',
+                'error_message' => 'requires io',
+            ],
+            'callingACallableObjectInAnIntersectionIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Countable&callable(int): int $c
+                     */
+                    function viaCallableObject(Countable $c): int {
+                        return $c(1);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'readingTheErrorHandlerIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -5741,6 +5937,26 @@ final class CapabilitiesTest extends TestCase
                     }
                     /** @param callable():void $clear */
                     function f(Owner $owner, callable $clear): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $clear();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'callableObjectCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param object&callable():void $clear */
+                    function f(Owner $owner, object $clear): Child {
                         if ($owner->getChild() === null) {
                             return new Child();
                         }
@@ -7680,6 +7896,70 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - The context is read-globals but property assignment to Box::$n on an object reached from global state requires write-props|write-globals',
             ],
+            'functionCannotWriteAnObjectACallableObjectReadFromGlobalState' => [
+                'code' => '<?php
+                    /** @psalm-external-mutation-free */
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-globals|write-props
+                     * @param object&callable[read-globals](): Box $c
+                     */
+                    function set(object $c): void {
+                        $b = $c();
+                        $b->n = 5;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - The context is write-props|read-globals but property assignment to Box::$n on an object reached from global state requires write-props|write-globals',
+            ],
+            'functionCannotWriteAnObjectAnInvokedObjectReadFromGlobalState' => [
+                'code' => '<?php
+                    /** @psalm-external-mutation-free */
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    final class Holder {
+                        public static ?Box $box = null;
+                    }
+
+                    final class Getter {
+                        /** @psalm-capabilities read-globals */
+                        public function __invoke(): Box {
+                            return Holder::$box ?? new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-globals|write-props */
+                    function set(Getter $g): void {
+                        $b = $g();
+                        $b->n = 5;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:25 - The context is write-props|read-globals but property assignment to Box::$n on an object reached from global state requires write-props|write-globals',
+            ],
+            'callableObjectCannotBeGivenAnObjectReachedFromGlobalState' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    final class Holder {
+                        public static ?Box $box = null;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-globals|write-props
+                     * @param object&callable[write-props](Box): void $c
+                     */
+                    function f(object $c): void {
+                        $b = Holder::$box;
+                        if ($b !== null) {
+                            $c($b);
+                        }
+                    }',
+                'error_message' => 'passing a value reached from global state to method callable-object::__invoke, which may mutate it, requires write-globals',
+            ],
             'pureClosureCannotWriteAPropertyOfAnObjectCapturedByValue' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -8964,6 +9244,24 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'globalObjectReadThroughAnUnknownKeyCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(array $data, string $key): void {
+                        $data["global"] = Box::$g;
+                        $b = $data[$key];
+                        if ($b instanceof Box) {
+                            $b->x = 1;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => ['MixedAssignment'],
+            ],
             'passingGlobalObjectToMutatorNeedsWriteGlobals' => [
                 'code' => '<?php
                     final class Box {
@@ -9988,6 +10286,93 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackAnUnpackedThisArgumentIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function pick($first, ...$rest) {
+                        return $rest ? $rest[array_key_last($rest)] : $first;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copyMaybe(): static {
+                            return pick($this, ...[clone $this]);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+            ],
+            'functionWithAConditionalReturnGivingBackAnArgumentThatIsNotThisIsNotThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Proxy {
+                        /** @param T $target */
+                        public function __construct(public $target) {}
+                    }
+
+                    /**
+                     * @template TValue
+                     * @param TValue $value
+                     * @param (callable(TValue): mixed)|null $callback
+                     * @return ($callback is null ? Proxy<TValue> : TValue)
+                     */
+                    function tap($value, $callback = null) {
+                        if ($callback === null) {
+                            return new Proxy($value);
+                        }
+                        $callback($value);
+                        return $value;
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(): static {
+                            return tap(clone $this, function (Counter $_c): void {});
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnGivingBackAnotherArgumentThanThisIsNotThis' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Proxy {
+                        /** @param T $target */
+                        public function __construct(public $target) {}
+                    }
+
+                    final class Helper {
+                        /**
+                         * @template TValue
+                         * @param object $_context
+                         * @param TValue $value
+                         * @param (callable(TValue): mixed)|null $callback
+                         * @return ($callback is null ? Proxy<TValue> : TValue)
+                         */
+                        public function tap(object $_context, $value, $callback = null) {
+                            if ($callback === null) {
+                                return new Proxy($value);
+                            }
+                            $callback($value);
+                            return $value;
+                        }
+                    }
+
+                    final class Counter {
+                        /** @return $this */
+                        public function copy(Helper $helper): static {
+                            return $helper->tap($this, clone $this, function (Counter $_c): void {});
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:36 - The declared return type \'$this\' for Counter::copy requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

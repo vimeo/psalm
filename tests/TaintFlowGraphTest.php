@@ -15,13 +15,17 @@ use Psalm\Internal\DataFlow\Path;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
+use ReflectionClass;
+use ReflectionClassConstant;
 use ReflectionMethod;
+use ReflectionNamedType;
 use ReflectionProperty;
 
 use function array_diff;
 use function array_keys;
 use function array_reverse;
 use function hrtime;
+use function in_array;
 use function json_encode;
 use function ksort;
 use function memory_get_usage;
@@ -696,6 +700,63 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * Every property but the file, raw offsets, raw line number and previous location goes in the compact state, in
+     * the order of the declarations, once it differs from its value in a location made of those alone.
+     */
+    public function testCompactStateHoldsEveryOtherProperty(): void
+    {
+        $kept = ['file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end', 'previous_location'];
+
+        /** @var array<class-string<CodeLocation>, true> $classes */
+        $classes = (new ReflectionClassConstant(CodeLocation::class, 'COMPACT_CLASSES'))->getValue();
+
+        foreach ($classes as $class => $_) {
+            $location = CodeLocation::fromCompactState(
+                '/a/b.php',
+                'b.php',
+                10,
+                100,
+                120,
+                $class === CodeLocation::class ? [] : ['class' => $class],
+            );
+            $expected = $class === CodeLocation::class ? [] : ['class' => $class];
+            $this->assertSame($expected, $location->getCompactState());
+
+            // The private properties of CodeLocation, then those a subclass declares
+            $properties = (new ReflectionClass(CodeLocation::class))->getProperties();
+            foreach ((new ReflectionClass($class))->getProperties() as $property) {
+                if ($property->getDeclaringClass()->getName() !== CodeLocation::class) {
+                    $properties[] = $property;
+                }
+            }
+
+            foreach ($properties as $index => $property) {
+                $name = $property->getName();
+                if ($property->isStatic() || in_array($name, $kept, true)) {
+                    continue;
+                }
+
+                $type = $property->getType();
+                $this->assertInstanceOf(ReflectionNamedType::class, $type);
+                $value = match ($type->getName()) {
+                    'int' => 1_000 + $index,
+                    'bool' => true,
+                    'string' => 'value of ' . $name,
+                };
+                $property->setValue($location, $value);
+                $expected[$name] = $value;
+
+                $state = $location->getCompactState();
+                $this->assertSame($expected, $state);
+                $this->assertSame(
+                    (array) $location,
+                    (array) CodeLocation::fromCompactState('/a/b.php', 'b.php', 10, 100, 120, $state),
+                );
+            }
+        }
+    }
+
+    /**
      * A sink the body of a specialized function adds taints for is reported through each call to it (see
      * TaintFlowResolution::addEntrySink()). Here those flows all have the same origins, so all but the first are
      * dropped as already reported, and finding that out mustn't rebuild the trace of each, through the whole body,
@@ -713,13 +774,13 @@ final class TaintFlowGraphTest extends TestCase
         }
 
         $code = "<?php\n"
-            . "/** @psalm-taint-unescape input */\n"
-            . "function unescape(string \$s): string { return \$s; }\n"
+            . "/** @psalm-taint-source input */\n"
+            . "function source(string \$s): string { return \$s; }\n"
             . "/** @psalm-taint-sink input \$s */\n"
             . "function sink(string \$s): void {}\n"
             . "/** @psalm-taint-specialize */\n"
             . "function f(string \$p): void {\n"
-            . "    \$x0 = unescape(\$p);\n"
+            . "    \$x0 = source(\$p);\n"
             . $body
             . "    sink(\$x$steps);\n"
             . "}\n"
@@ -763,7 +824,7 @@ final class TaintFlowGraphTest extends TestCase
             }
         }
 
-        // the flows of the unescaped taints and of those the calls keep, whatever the number of calls
+        // the flows of the source's taints and of those the calls keep, whatever the number of calls
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);

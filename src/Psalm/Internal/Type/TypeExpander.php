@@ -20,38 +20,56 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNonspecificLiteralInt;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TResource;
+use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TUnknownClassString;
@@ -82,6 +100,41 @@ use const ARRAY_FILTER_USE_BOTH;
 final class TypeExpander
 {
     /**
+     * Exact classes of the atomics no expansion changes. Subclasses that do expand (TClassString, TKeyOf, TIntMask,
+     * TCallableObject...) are matched by exact class, so they are not in it.
+     */
+    private const NEVER_EXPANDED = [
+        TString::class => true,
+        TNonEmptyString::class => true,
+        TNonFalsyString::class => true,
+        TLowercaseString::class => true,
+        TNonEmptyLowercaseString::class => true,
+        TNumericString::class => true,
+        TLiteralString::class => true,
+        TNonspecificLiteralString::class => true,
+        TInt::class => true,
+        TLiteralInt::class => true,
+        TIntRange::class => true,
+        TNonspecificLiteralInt::class => true,
+        TFloat::class => true,
+        TLiteralFloat::class => true,
+        TBool::class => true,
+        TTrue::class => true,
+        TFalse::class => true,
+        TNull::class => true,
+        TMixed::class => true,
+        TNonEmptyMixed::class => true,
+        TVoid::class => true,
+        TNever::class => true,
+        TArrayKey::class => true,
+        TNumeric::class => true,
+        TScalar::class => true,
+        TResource::class => true,
+        TClosedResource::class => true,
+        TObject::class => true,
+    ];
+
+    /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
      *                    the object a method is called on isn't late static itself
      * @psalm-suppress InaccessibleProperty We just created the type
@@ -104,7 +157,16 @@ final class TypeExpander
         $changed = $int_mask_bits !== null;
 
         foreach ($return_type->getAtomicTypes() as $return_type_part) {
-            $is_int_mask = self::isIntMask($codebase, $return_type_part, $self_class);
+            if (isset(self::NEVER_EXPANDED[$return_type_part::class])) {
+                $new_return_type_parts[] = $return_type_part;
+
+                continue;
+            }
+
+            $is_int_mask = $return_type_part instanceof TIntMask
+                || $return_type_part instanceof TIntMaskOf
+                || ($return_type_part instanceof TTypeAlias
+                    && self::isIntMaskAlias($codebase, $return_type_part, $self_class));
             $original_part = $return_type_part;
 
             $parts = self::expandAtomic(
@@ -146,6 +208,23 @@ final class TypeExpander
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
         if (!$changed) {
+            // the usual case, where the type already has the values set below, without the dynamic reads of
+            // setProperties(): keep both lists in sync
+            if (!$return_type->from_calculation
+                && $return_type->initialized_class === null
+                && !$return_type->failed_reconciliation
+                && !$return_type->ignore_isset
+                && !$return_type->from_template_default
+                && !$return_type->reference_free
+                && !$return_type->closure_state
+                && $return_type->allow_mutations
+                && $return_type->has_mutations
+                && !$return_type->propagate_parent_nodes
+                && !$return_type->different
+            ) {
+                return $return_type;
+            }
+
             return $return_type->setProperties([
                 'from_calculation' => false,
                 'initialized_class' => null,
@@ -248,21 +327,12 @@ final class TypeExpander
     }
 
     /**
-     * Whether an atomic type is an int-mask type, or an alias of one, before it is expanded to the
-     * literals of its bits.
+     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
      *
      * @psalm-mutation-free
      */
-    private static function isIntMask(Codebase $codebase, Atomic $atomic, ?string $self_class): bool
+    private static function isIntMaskAlias(Codebase $codebase, TTypeAlias $atomic, ?string $self_class): bool
     {
-        if ($atomic instanceof TIntMask || $atomic instanceof TIntMaskOf) {
-            return true;
-        }
-
-        if (!$atomic instanceof TTypeAlias) {
-            return false;
-        }
-
         $declaring_fq_classlike_name = $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
             ? $self_class
             : $atomic->declaring_fq_classlike_name;
@@ -484,7 +554,10 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
             }
-        } elseif ($return_type instanceof TTemplateParam) {
+        } elseif ($return_type instanceof TTemplateParam
+            // a template a callable type declares is no type of its own until the callable is called
+            && $return_type->defining_class !== CallableTemplates::OWNER
+        ) {
             $new_as_type = self::expandUnion(
                 $codebase,
                 $return_type->as,
@@ -887,9 +960,10 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 ));
             }
-        } elseif ($return_type instanceof TKeyedArray && $return_type->disjoint_shapes !== null) {
+        } elseif ($return_type instanceof TKeyedArray && $return_type->hasDisjointMembers()) {
+            $members = $return_type->getDisjointMembers();
             $shapes = [];
-            foreach ($return_type->disjoint_shapes as $shape) {
+            foreach ($members as $shape) {
                 $shapes = [...$shapes, ...self::expandAtomic(
                     $codebase,
                     $shape,
@@ -904,7 +978,7 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 )];
             }
-            if ($shapes !== $return_type->disjoint_shapes) {
+            if ($shapes !== $members) {
                 return array_values(TypeCombiner::combine($shapes, $codebase)->getAtomicTypes());
             }
         } elseif ($return_type instanceof TKeyedArray) {
@@ -1090,6 +1164,34 @@ final class TypeExpander
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 ));
+            }
+
+            if ($return_type->templates !== null) {
+                $templates = [];
+
+                foreach ($return_type->templates as $template) {
+                    $expanded = ['as' => $template->as, 'default' => $template->default];
+
+                    foreach ($expanded as $key => $type) {
+                        $expanded[$key] = $type === null ? null : self::expandUnion(
+                            $codebase,
+                            $type,
+                            $self_class,
+                            $static_class_type,
+                            $parent_class,
+                            $evaluate_class_constants,
+                            $evaluate_conditional_types,
+                            $final,
+                            $expand_generic,
+                            $expand_templates,
+                            $throw_on_unresolvable_constant,
+                        );
+                    }
+
+                    $templates[] = $template->replace($expanded['as'] ?? $template->as, $expanded['default']);
+                }
+
+                $return_type = $return_type->setTemplates($templates);
             }
         }
 
@@ -1449,7 +1551,7 @@ final class TypeExpander
 
             // Psalm has no type for the intersection: as a docblock type it can't parse, it's ignored (and reported
             // by TypeChecker)
-            return [new TMixed($return_type->from_docblock)];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         // an intersection no value has all the types of, reported by TypeChecker when the declared type is one
@@ -1716,6 +1818,7 @@ final class TypeExpander
     }
 
     /**
+     * @param array<lowercase-string, true> $expanding the classes whose properties are being listed around this one
      * @return non-empty-list<Atomic>
      */
     private static function expandPropertiesOf(
@@ -1723,6 +1826,7 @@ final class TypeExpander
         TPropertiesOf &$return_type,
         ?string $self_class,
         string|TNamedObject|TTemplateParam|null $static_class_type,
+        array $expanding = [],
     ): array {
         if ($self_class) {
             $return_type = $return_type->replaceClassLike(
@@ -1748,9 +1852,11 @@ final class TypeExpander
         }
 
         // a class that exists but is not scanned (or populated) yet
-        if (!$class_storage?->populated) {
+        if (!$class_storage?->populated || isset($expanding[strtolower($class_storage->name)])) {
             return [$return_type];
         }
+
+        $expanding[strtolower($class_storage->name)] = true;
 
         $all_sealed = true;
         $properties = [];
@@ -1809,6 +1915,32 @@ final class TypeExpander
                     )
                     : $property_type
                 ;
+
+                // a property that is itself a `properties-of<...>` holds the shape of that class
+                $type_parts = [];
+                $has_properties_of = false;
+                foreach ($type->getAtomicTypes() as $type_part) {
+                    if ($type_part instanceof TPropertiesOf) {
+                        $has_properties_of = true;
+                        $type_parts = [
+                            ...$type_parts,
+                            ...self::expandPropertiesOf(
+                                $codebase,
+                                $type_part,
+                                $storage->name,
+                                $storage->name,
+                                $expanding,
+                            ),
+                        ];
+                    } else {
+                        $type_parts[] = $type_part;
+                    }
+                }
+
+                if ($has_properties_of) {
+                    $type = TypeCombiner::combine($type_parts, $codebase);
+                }
+
                 $properties[$key] = $type;
             }
         }

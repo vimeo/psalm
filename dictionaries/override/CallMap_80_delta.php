@@ -9589,7 +9589,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'non-empty-string',
+        0 => 'false|non-empty-string',
         'algo' => 'string',
         'password' => 'string',
         'salt' => 'string',
@@ -32353,8 +32353,8 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-        'callback' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+        0 => 'callable[impure](int, string, string, int):bool|null',
+        'callback' => 'callable[impure](int, string, string, int):bool|null',
         'error_levels=' => 'int',
       ),
     ),

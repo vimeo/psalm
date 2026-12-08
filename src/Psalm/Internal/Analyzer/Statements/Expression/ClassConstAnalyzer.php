@@ -15,7 +15,6 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -28,10 +27,8 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\InaccessibleClassConstant;
-use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClassConstantType;
 use Psalm\Issue\InvalidConstantAssignmentValue;
 use Psalm\Issue\InvalidOverride;
@@ -289,21 +286,22 @@ final class ClassConstAnalyzer
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->name === 'class') {
-                if ($codebase->classlikes->classExists($fq_class_name, null, $context)) {
+                if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                     $const_class_storage = $codebase->classlike_storage_provider->get(
                         $codebase->classlikes->getUnAliasedName($fq_class_name),
                     );
-                    $fq_class_name = $const_class_storage->name;
+                    ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                        $statements_analyzer,
+                        $context,
+                        $const_class_storage,
+                        $const_class_storage->name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
+                    );
 
-                    if ($const_class_storage->deprecated && $fq_class_name !== $context->self) {
-                        IssueBuffer::maybeAdd(
-                            new DeprecatedClass(
-                                'Class ' . $fq_class_name . ' is deprecated',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                                $fq_class_name,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
+                    // the literal keeps the spelling of an alias of an interface or an enum
+                    if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
+                        $fq_class_name = $const_class_storage->name;
                     }
                 }
 
@@ -851,59 +849,41 @@ final class ClassConstAnalyzer
             }
         }
 
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-        if (!$context->collect_initializations
-            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $const_class_storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to '
-                        . InternalClass::listToPhrase($const_class_storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        if ($const_class_storage->deprecated && $fq_class_name !== $context->self) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    'Class ' . $fq_class_name . ' is deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif ($const_storage?->deprecated) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedConstant(
-                    'Constant ' . $const_id . ' is deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif (!$const_class_storage->user_defined) {
-            $builtin_message = PhpDeprecations::getClassConstantMessage(
-                [
-                    $const_class_storage->name,
-                    ...array_values($const_class_storage->parent_classes),
-                    ...array_values($const_class_storage->class_implements),
-                ],
-                $const_name,
-            );
-
-            if ($builtin_message !== null) {
+        // the deprecation of the class covers its constants
+        if (!ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $const_class_storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        )) {
+            if ($const_storage?->deprecated) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
-                        $builtin_message,
+                        'Constant ' . $const_id . ' is deprecated',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
+            } elseif (!$const_class_storage->user_defined) {
+                $builtin_message = PhpDeprecations::getClassConstantMessage(
+                    [
+                        $const_class_storage->name,
+                        ...array_values($const_class_storage->parent_classes),
+                        ...array_values($const_class_storage->class_implements),
+                    ],
+                    $const_name,
+                );
+
+                if ($builtin_message !== null) {
+                    IssueBuffer::maybeAdd(
+                        new DeprecatedConstant(
+                            $builtin_message,
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
             }
         }
 
@@ -1020,7 +1000,7 @@ final class ClassConstAnalyzer
             }
 
             $visited[$id] = true;
-            $value_storage = $codebase->classlikes->getStorageFor($class)?->constants[$name] ?? null;
+            $value_storage = $codebase->classlikes->getStorageFor($class)->constants[$name] ?? null;
 
             if ($value_storage !== null) {
                 $taints |= self::getTaints($codebase, $value_storage, $visited);
@@ -1320,7 +1300,7 @@ final class ClassConstAnalyzer
 
             foreach ($class_storage->used_traits as $used_trait) {
                 $trait_const_location = $codebase->classlikes->getStorageFor($used_trait)
-                    ?->constants[$const_name]->location ?? null;
+                    ->constants[$const_name]->location ?? null;
 
                 if ($trait_const_location !== null
                     && $trait_const_location->getHash() === $const_storage->location->getHash()
@@ -1415,7 +1395,7 @@ final class ClassConstAnalyzer
             ...$class_storage->class_implements,
             ...$class_storage->parent_interfaces,
         ] as $ancestor) {
-            $inherited = $codebase->classlikes->getStorageFor($ancestor)?->constants[$const_name] ?? null;
+            $inherited = $codebase->classlikes->getStorageFor($ancestor)->constants[$const_name] ?? null;
 
             if ($inherited === null) {
                 continue;
@@ -1449,7 +1429,7 @@ final class ClassConstAnalyzer
             ...$class_storage->class_implements,
             ...$class_storage->parent_interfaces,
         ] as $ancestor) {
-            $inherited = $codebase->classlikes->getStorageFor($ancestor)?->constants[$const_name] ?? null;
+            $inherited = $codebase->classlikes->getStorageFor($ancestor)->constants[$const_name] ?? null;
 
             if ($inherited !== null
                 && ($inherited === $const_storage || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)

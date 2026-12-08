@@ -435,6 +435,49 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $metas */
+                    function f(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            return;
+                        }
+                    }
+
+                    function g(): void {
+                        $x = 0;
+                        while (rand(0, 1)) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                continue;
+                            }
+                            $x = "s";
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param list<string> $metas */
+                    function h(array $metas): void {
+                        $x = 0;
+                        foreach ($metas as $_meta) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            if (rand(0, 1)) {
+                                $x = 1;
+                            } else {
+                                $x = "s";
+                                return;
+                            }
+                        }
+                    }',
+            ],
             'breakTwoDoesNotRedefineAfterTheInnerLoop' => [
                 'code' => '<?php
                     /** @return list<int> */
@@ -501,6 +544,67 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'continueTwoFromANestedLoopContinuesTheOuterLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $_) {
+                            if ($x !== null) {
+                                echo "seen";
+                            }
+                            foreach ($a as $v) {
+                                if ($v === 1) {
+                                    $x = 1;
+                                    continue 2;
+                                }
+                            }
+                            $x = null;
+                        }
+                    }',
+            ],
+            'continueThreeFromASwitchInTwoLoopsContinuesTheOuterLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $_) {
+                            if ($x !== null) {
+                                echo "seen";
+                            }
+                            foreach ($a as $v) {
+                                switch ($v) {
+                                    case 1:
+                                        $x = 1;
+                                        continue 3;
+                                }
+                            }
+                            $x = null;
+                        }
+                    }',
+            ],
+            'continueThreeFromThreeLoopsContinuesTheOutermostLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        $x = null;
+                        foreach ($a as $_) {
+                            if ($x !== null) {
+                                echo "seen";
+                            }
+                            foreach ($a as $_b) {
+                                foreach ($a as $v) {
+                                    if ($v === 1) {
+                                        $x = 1;
+                                        continue 3;
+                                    }
+                                }
+                                $x = null;
+                            }
+                            $x = null;
+                        }
+                    }',
+            ],
             'variableAssignedBeforeEveryBreakAndContinueOfALoopInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     /** @param non-empty-list<string> $candidates */
@@ -534,6 +638,38 @@ final class ForeachTest extends TestCase
                                 break;
                             }
                             /** @psalm-check-type-exact $picked = 1|"s" */;
+                        }
+                    }',
+            ],
+            'searchLoopInsideALoopKeepsWhatItFinds' => [
+                'code' => '<?php
+                    /** @param list<non-empty-list<int>> $lists */
+                    function search(array $lists): void {
+                        foreach ($lists as $list) {
+                            $found = null;
+                            foreach ($list as $s) {
+                                if ($s > 5) {
+                                    $found = $s;
+                                    break;
+                                }
+                            }
+                            /** @psalm-check-type-exact $found = int<6, max>|null */;
+                        }
+                    }',
+            ],
+            'foreachValueByReferenceNarrowedByABreakChangesTheArray' => [
+                'code' => '<?php
+                    /** @param list<list<int|string>> $lists */
+                    function f(array $lists): void {
+                        foreach ($lists as $list) {
+                            foreach ($list as &$v) {
+                                if (is_int($v)) {
+                                    break;
+                                }
+                                $v = null;
+                            }
+                            unset($v);
+                            /** @psalm-check-type-exact $list = list<int|null|string> */;
                         }
                     }',
             ],
@@ -1360,7 +1496,7 @@ final class ForeachTest extends TestCase
 
                         unset($row);
 
-                        /** @psalm-check-type-exact $rows = list<array{extra?: 1, label: string}> */
+                        /** @psalm-check-type-exact $rows = list<array{extra: 1, label: \'a\'}|array{label: string}> */
                         echo count($rows);
                     }',
                 'assertions' => [],
@@ -2745,6 +2881,77 @@ final class ForeachTest extends TestCase
                         echo $item->prop;
                     }',
             ],
+            'traversableExtendedWithATemplateInsideAnotherTypeGetsTheTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends Traversable<int, T|null>
+                     */
+                    interface Stream extends Traversable {}
+
+                    /**
+                     * @template T
+                     * @extends Traversable<int, list<T>>
+                     */
+                    interface Batches extends Traversable {}
+
+                    /**
+                     * @template U
+                     * @extends Stream<list<U>>
+                     */
+                    interface Chained extends Stream {}
+
+                    /**
+                     * @template T
+                     * @extends ArrayAccess<int, T|null>
+                     */
+                    interface Row extends ArrayAccess {}
+
+                    /** @param Stream<int> $x */
+                    function sum(Stream $x): int {
+                        $total = 0;
+                        foreach ($x as $v) {
+                            if ($v !== null) {
+                                $total += $v;
+                            }
+                        }
+                        return $total;
+                    }
+
+                    /** @return Stream<string> */
+                    function strings(): Stream {
+                        throw new Exception();
+                    }
+
+                    /** @return Batches<string> */
+                    function batches(): Batches {
+                        throw new Exception();
+                    }
+
+                    /** @return Chained<string> */
+                    function chained(): Chained {
+                        throw new Exception();
+                    }
+
+                    /** @return Row<string> */
+                    function row(): Row {
+                        throw new Exception();
+                    }
+
+                    $string = null;
+                    foreach (strings() as $string) {}
+                    $batch = [];
+                    foreach (batches() as $batch) {}
+                    $chained = null;
+                    foreach (chained() as $chained) {}
+                    [$cell] = row();',
+                'assertions' => [
+                    '$string===' => 'null|string',
+                    '$batch===' => 'list<string>',
+                    '$chained===' => 'list<string>|null',
+                    '$cell===' => 'null|string',
+                ],
+            ],
             'foreachIntersectionTraversable' => [
                 'code' => '<?php
                     /** @var Countable&Traversable<int> */
@@ -2960,6 +3167,47 @@ final class ForeachTest extends TestCase
 
                             $arr[$i]["a"] += 5;
                         }
+                    }',
+            ],
+            'foreachAlwaysEnteredKeepsWhatItsBodyAssignsAVariableNarrowerThanBefore' => [
+                'code' => '<?php
+                    function f(?int $x): int {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                        }
+                        /** @psalm-check-type-exact $x = 1 */;
+                        return $x;
+                    }',
+            ],
+            'nestedForeachCountsInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    function f(): int {
+                        $total = 0;
+                        foreach ([1, 2] as $_) {
+                            foreach ([3, 4] as $_) {
+                                while (rand(0, 1)) {
+                                    $n = ($n ?? 0) + 1;
+                                    $total += $n;
+                                }
+                            }
+                        }
+                        /** @psalm-check-type-exact $total = int<0, max> */;
+                        return $total;
+                    }',
+            ],
+            'nestedForeachConcatenatesInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    /** @param list<list<non-empty-string>> $lists */
+                    function f(array $lists): string {
+                        $s = "";
+                        foreach ($lists as $l) {
+                            foreach ($l as $item) {
+                                $acc = ($acc ?? "") . $item;
+                                $s .= $acc;
+                            }
+                        }
+                        /** @psalm-check-type-exact $s = string */;
+                        return $s;
                     }',
             ],
             'iteratorForeach' => [
@@ -4631,6 +4879,23 @@ final class ForeachTest extends TestCase
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
             ],
+            'foreachKeyBoundByReferenceToTheValueAssignsItTheNextKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class C {
+                        public function run(): void {}
+                    }
+
+                    /** @param list<C> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $k => $v) {
+                            $v->run();
+                            $k =& $v;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:13',
+            ],
             'foreachReadOfAVariableAssignedOnlyBeforeContinue' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4923,6 +5188,7 @@ final class ForeachTest extends TestCase
                         $moo = $foo;
                     }',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => ['ContinueTargetingSwitch'],
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php
@@ -5052,6 +5318,27 @@ final class ForeachTest extends TestCase
                         }
                     }',
                 'error_message' => 'ContinueOutsideLoop - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'continueThreeFromThreeLoopsSkipsTheRestOfTheMiddleLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        foreach ($a as $_) {
+                            $x = null;
+                            foreach ($a as $_b) {
+                                if ($x !== null) {
+                                    echo "seen";
+                                }
+                                foreach ($a as $v) {
+                                    if ($v === 1) {
+                                        $x = 1;
+                                        continue 3;
+                                    }
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
             ],
             'possiblyUndefinedVariableInForeachDueToBreakBefore' => [
                 'code' => '<?php

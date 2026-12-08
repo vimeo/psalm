@@ -627,6 +627,7 @@ final class Methods
                         return new Union([new TClosure(
                             $callable_type->params,
                             $callable_type->return_type,
+                            templates: $callable_type->templates,
                         )]);
                     }
 
@@ -1008,6 +1009,49 @@ final class Methods
         $class_storage->appearing_method_ids[$method_name_lc] = new MethodIdentifier(
             $appearing_fq_class_name,
             $appearing_method_name_lc,
+        );
+    }
+
+    /**
+     * A recursive call is no reference to the method, but its result is used when it goes anywhere other than
+     * into the method's own return value.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addUseOfRecursiveCallResult(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        Context $context,
+        ?CodeLocation $code_location,
+        string $file_path,
+    ): void {
+        // in a return, a call, a condition or an isset() only computes the return value
+        if ($context->calling_method_id === null
+            || !($context->inside_assignment
+                || $context->inside_throw
+                || (!$context->inside_return
+                    && ($context->inside_call
+                        || $context->inside_general_use
+                        || $context->inside_conditional
+                        || $context->inside_isset)))
+        ) {
+            return;
+        }
+
+        $declaring_method_id = $this->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null
+            || $context->calling_method_id !== strtolower((string) $declaring_method_id)
+        ) {
+            return;
+        }
+
+        $codebase->addReferenceToFunctionLike(
+            $context->calling_method_id,
+            $code_location,
+            $context,
+            true,
+            $file_path,
         );
     }
 

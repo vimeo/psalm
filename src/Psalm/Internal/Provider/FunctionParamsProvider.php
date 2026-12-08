@@ -84,7 +84,9 @@ final class FunctionParamsProvider
         ?Context $context = null,
         ?CodeLocation $code_location = null,
     ): ?array {
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $class_handler) {
+        $function_id = strtolower($function_id);
+
+        foreach (self::$handlers[$function_id] ?? [] as $class_handler) {
             $event = new FunctionParamsProviderEvent(
                 $statements_source,
                 $function_id,

@@ -41,6 +41,8 @@ use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -51,6 +53,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -196,6 +199,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public bool $signalling_by_ref_capture = false;
 
+    /** Whether the regular analysis skipped the body because the signature fails its check */
+    public bool $body_skipped = false;
+
     /**
      * The mutations performed by this function-like itself, excluding those of
      * the unannotated callees in $deferred_callees.
@@ -305,6 +311,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         protected FunctionLikeStorage $storage,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->suppressed_issues = $source->getSuppressedIssues();
         $this->codebase = $source->getCodebase();
     }
@@ -594,6 +602,26 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        // as for the type of a parameter, but the body is analysed anyway: an assertion doesn't change how it is
+        foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
+            foreach ($assertions as $assertion) {
+                foreach ($assertion->rule as $rule) {
+                    $atomic_type = $rule->getAtomicType();
+
+                    if ($atomic_type !== null && $storage->location) {
+                        /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
+                        (new Union([$atomic_type]))->setFromDocblock()->check(
+                            $this->source,
+                            $storage->location,
+                            $storage->suppressed_issues + $this->suppressed_issues,
+                            [],
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+
         $this->taintPromotedProperties($statements_analyzer, $context);
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
@@ -625,6 +653,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $var,
                 $function_stmts,
             );
+            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, $byref_uses);
 
             $statements_analyzer->analyze(
                 [$virtual_while],
@@ -693,7 +722,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if ($storage->signature_return_type && $storage->signature_return_type_location) {
+        if ($codebase->store_node_types
+            && $storage->signature_return_type
+            && $storage->signature_return_type_location
+        ) {
             [$start, $end] = $storage->signature_return_type_location->getSelectionBounds();
 
             $codebase->analyzer->addOffsetReference(
@@ -781,6 +813,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a signature that fails the check skips the body, but what the body initialises still counts:
         // its regular analysis reports the signature
         if (!$check_stmts && !$context->collect_initializations) {
+            $this->body_skipped = true;
+
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer
@@ -1194,16 +1228,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     // what is known of an offset or property of a capture can change while the capture keeps its type
                     if (!array_diff_key($this->captured_by_ref_enclosing_types, $byref_vars)) {
                         foreach ($byref_vars as $var_id => $creation_type) {
-                            $byref_use_creation_types[substr($var_id, 1)] = $creation_type;
+                            $byref_use_creation_types[substr($var_id, 1)] = CallableTemplates::atOwnBounds(
+                                $codebase,
+                                $creation_type,
+                                $storage,
+                            );
                         }
                     }
 
                     foreach ($this->captured_by_ref_writes as $var_id => $_) {
                         if (isset($byref_vars[$var_id])) {
-                            $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
-                                $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
-                                $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                            $byref_use_types[substr($var_id, 1)] = CallableTemplates::atOwnBounds(
                                 $codebase,
+                                self::combineByRefPathTypes(
+                                    $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
+                                    $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                                    $codebase,
+                                ),
+                                $storage,
                             );
                         }
                     }
@@ -1213,7 +1255,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $statements_analyzer->node_data->setType(
                     $this->function,
                     new Union([
-                        new TClosure(
+                        CallableTemplates::bind($this->codebase, new TClosure(
                             $closure_atomic->params,
                             $new_closure_return_type,
                             $closure_purity,
@@ -1224,7 +1266,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
                             $byref_use_creation_types,
-                        ),
+                        ), $storage),
                     ], ['reference_free' => true]),
                 );
             }
@@ -2372,7 +2414,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($own_params[$offset])
                 && !$own_params[$offset]->has_docblock_type;
 
-            if ($signature_type && $signature_type_location && $signature_type->hasObjectType()) {
+            if ($codebase->store_node_types
+                && $signature_type
+                && $signature_type_location
+                && $signature_type->hasObjectType()
+            ) {
                 $referenced_type = $signature_type;
                 if ($referenced_type->isNullable()) {
                     $referenced_type = $referenced_type->getBuilder();
@@ -2928,6 +2974,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 false,
             );
 
+            (new GeneratedParamNamer($storage->params))->traverse($replace_type);
+
             $codebase->classlikes->handleDocblockTypeInMigration(
                 $codebase,
                 $this,
@@ -2951,6 +2999,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getParentFQCLN(),
                     false,
                 );
+
+                (new GeneratedParamNamer($storage->params))->traverse($replace_type);
 
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,
@@ -3336,24 +3386,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     public function getFunctionLikeStorage(?StatementsAnalyzer $statements_analyzer = null): FunctionLikeStorage
     {
-        $codebase = $this->codebase;
-
-        if ($this->function instanceof ClassMethod && $this instanceof MethodAnalyzer) {
-            $method_id = $this->getMethodId();
-            $codebase_methods = $codebase->methods;
-
-            try {
-                return $codebase_methods->getStorage($method_id);
-            } catch (UnexpectedValueException) {
-                $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
-
-                if ($declaring_method_id === null) {
-                    throw new UnexpectedValueException('Cannot get storage for function that doesn‘t exist');
-                }
-
-                // happens for fake constructors
-                return $codebase_methods->getStorage($declaring_method_id);
-            }
+        if ($this instanceof MethodAnalyzer) {
+            return $this->storage;
         }
 
         if ($this instanceof FunctionAnalyzer) {
@@ -3364,7 +3398,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             throw new UnexpectedValueException('This is weird');
         }
 
-        return $codebase->functions->getStorage($statements_analyzer, $function_id);
+        return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
     /** @return non-empty-string */
@@ -3906,14 +3940,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             $byref_uses = $storage instanceof FunctionStorage ? $storage->byref_uses : [];
 
-            $closure_type = new TClosure(
+            $closure_type = CallableTemplates::bind($this->codebase, new TClosure(
                 $closure_params,
                 $closure_return_type,
                 $storage->capabilities,
                 $byref_uses,
                 callable_id: $this->getClosureId(),
                 byref_use_scopes: ClosureAnalyzer::getByRefUseScopes($this->source, $byref_uses),
-            );
+            ), $storage);
             $this->closure_type = $closure_type;
 
             $type_provider->setType(

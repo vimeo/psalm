@@ -17,12 +17,18 @@ use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
 use Psalm\Internal\Fork\PsalmRestarter;
+use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
+use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
+use Psalm\Internal\Provider\Providers;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
 use Psalm\Progress\LongProgress;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Report;
+use Psalm\Report\ReportOptions;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -977,6 +983,65 @@ final class CliUtils
         }
 
         return null;
+    }
+
+    /**
+     * The project analyzer of the commands that alter code: psalter and psalm-refactor. Add the plugins of
+     * `--plugin` to the config before calling it, the caches are keyed on them
+     */
+    public static function createAlterProjectAnalyzer(
+        Config $config,
+        array $options,
+        string $current_dir,
+        bool $in_ci,
+    ): ProjectAnalyzer {
+        self::initCachePhpVersion($options, $config);
+
+        if ($config->cache_directory === null) {
+            $providers = new Providers(
+                new FileProvider(),
+            );
+        } else {
+            $providers = new Providers(
+                new FileProvider(),
+                null,
+                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
+                null,
+                new ProjectCacheProvider(),
+            );
+        }
+
+        $report_options = new ReportOptions();
+        $report_options->use_color = self::useColor($options, true);
+        $report_options->in_ci = $in_ci;
+
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        Preloader::preload($threads, $scan_threads);
+
+        $project_analyzer = new ProjectAnalyzer(
+            $config,
+            $providers,
+            $report_options,
+            [],
+            $threads,
+            $scan_threads,
+            self::getAlterProgress($options, $in_ci),
+        );
+
+        if (array_key_exists('debug-by-line', $options)) {
+            $project_analyzer->debug_lines = true;
+        }
+
+        if (array_key_exists('debug-emitted-issues', $options)) {
+            $config->debug_emitted_issues = true;
+        }
+
+        self::initPhpVersion($options, $config, $project_analyzer);
+
+        return $project_analyzer;
     }
 
     /**

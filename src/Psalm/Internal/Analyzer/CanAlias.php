@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Issue\InvalidClass;
 use Psalm\Issue\ReservedWord;
 use Psalm\IssueBuffer;
 
@@ -75,12 +76,14 @@ trait CanAlias
                     break;
 
                 case PhpParser\Node\Stmt\Use_::TYPE_NORMAL:
-                    $codebase->analyzer->addOffsetReference(
-                        $this->getFilePath(),
-                        (int) $use->getAttribute('startFilePos'),
-                        (int) $use->getAttribute('endFilePos'),
-                        $use_path,
-                    );
+                    if ($codebase->store_node_types) {
+                        $codebase->analyzer->addOffsetReference(
+                            $this->getFilePath(),
+                            (int) $use->getAttribute('startFilePos'),
+                            (int) $use->getAttribute('endFilePos'),
+                            $use_path,
+                        );
+                    }
                     if ($codebase->collect_locations) {
                         // register the path
                         $location = new CodeLocation($this, $use);
@@ -105,11 +108,36 @@ trait CanAlias
                         $this->aliased_classes_flipped_replaceable[$use_path_lc] = $use_alias;
                     }
 
+                    $this->checkCasingOfUsedClassLike($use_path, $use);
+
                     $this->aliased_classes[$use_alias_lc] = $use_path;
                     $this->aliased_class_locations[$use_alias_lc] = new CodeLocation($this, $stmt);
                     $this->aliased_classes_flipped[$use_path_lc] = $use_alias;
                     break;
             }
+        }
+    }
+
+    /**
+     * The name a `use` statement gives is the one its alias stands for everywhere in the file: its casing is
+     * reported here, once, and not where the alias is used (see ClassLikeAnalyzer)
+     */
+    private function checkCasingOfUsedClassLike(string $use_path, PhpParser\Node\UseItem $use): void
+    {
+        $classlikes = $this->getCodebase()->classlikes;
+
+        if (($classlikes->classExists($use_path) && !$classlikes->classHasCorrectCasing($use_path))
+            || ($classlikes->interfaceExists($use_path) && !$classlikes->interfaceHasCorrectCasing($use_path))
+            || ($classlikes->enumExists($use_path) && !$classlikes->enumHasCorrectCasing($use_path))
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidClass(
+                    'Class, interface or enum ' . $use_path . ' has wrong casing',
+                    new CodeLocation($this, $use->name),
+                    $use_path,
+                ),
+                $this->getSuppressedIssues(),
+            );
         }
     }
 
@@ -153,6 +181,8 @@ trait CanAlias
                         $location = new CodeLocation($this, $use);
                         $codebase->use_referencing_locations[strtolower($use_path)][$location->getHash()] = $location;
                     }
+
+                    $this->checkCasingOfUsedClassLike($use_path, $use);
 
                     $this->aliased_classes[strtolower($use_alias)] = $use_path;
                     $this->aliased_classes_flipped[strtolower($use_path)] = $use_alias;

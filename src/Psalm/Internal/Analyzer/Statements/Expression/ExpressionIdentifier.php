@@ -11,6 +11,7 @@ use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
@@ -21,6 +22,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function preg_quote;
 use function preg_replace;
 use function stripslashes;
 use function strtolower;
@@ -62,6 +64,8 @@ final class ExpressionIdentifier
     public static function getLiteralPropertyNames(Union $name_type): array
     {
         if (count($name_type->getAtomicTypes()) > self::MAX_LITERAL_PROPERTY_NAMES) {
+            Perf\Collector::cap('property_names.literals');
+
             return [];
         }
 
@@ -377,9 +381,21 @@ final class ExpressionIdentifier
     }
 
     /**
-     * The id of a call of a function with scalar literals as its only arguments, `lookup('test', 1)`, or null for
-     * any other call. The result of a pure function is the same for the same arguments, so it can be remembered
-     * under this id.
+     * Whether $key names $var_id in an offset, a property name or the arguments of a remembered call (`$a[$v]`,
+     * `$o->{$v}`, `f($v)`), or is an item or property of it (`$v[0]`, `$v->p`): what is known about $key is stale
+     * once $var_id is assigned
+     *
+     * @psalm-pure
+     */
+    public static function dependsOnVar(string $key, string $var_id): bool
+    {
+        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)]/', $key) === 1;
+    }
+
+    /**
+     * The id of a call of a function with only scalar literals and variables as arguments, `strpos($s, 'a')`, or
+     * null for any other call. The result of a pure function is the same for the same arguments, so it can be
+     * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
      */
     public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
     {
@@ -406,6 +422,8 @@ final class ExpressionIdentifier
                 && in_array(strtolower($value->name->toString()), ['true', 'false', 'null'], true)
             ) {
                 $arguments[] = strtolower($value->name->toString());
+            } elseif ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                $arguments[] = '$' . $value->name;
             } else {
                 return null;
             }

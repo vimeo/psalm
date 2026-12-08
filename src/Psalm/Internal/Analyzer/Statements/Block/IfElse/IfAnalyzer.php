@@ -30,7 +30,6 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_combine;
 use function array_diff;
 use function array_diff_key;
 use function array_filter;
@@ -41,7 +40,6 @@ use function array_key_first;
 use function array_key_last;
 use function array_keys;
 use function array_merge;
-use function array_reduce;
 use function count;
 use function in_array;
 use function preg_match;
@@ -81,18 +79,14 @@ final class IfAnalyzer
             $outer_context->clauses,
             static fn(Clause $clause): bool => (bool) $clause->possibilities,
         )) {
-            $omit_keys = array_reduce(
-                $outer_context->clauses,
-                /**
-                 * @param array<string> $carry
-                 * @return array<string>
-                 */
-                static fn(array $carry, Clause $clause): array
-                    => array_merge($carry, array_keys($clause->possibilities)),
-                [],
-            );
+            $omit_keys = [];
 
-            $omit_keys = array_combine($omit_keys, $omit_keys);
+            foreach ($outer_context->clauses as $clause) {
+                foreach ($clause->possibilities as $key => $_) {
+                    $omit_keys[$key] = $key;
+                }
+            }
+
             $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($outer_context->clauses));
 
             // the outer clauses only get in the way when they assert something of the variable the condition doesn't,
@@ -168,7 +162,12 @@ final class IfAnalyzer
                                 $var_id,
                             )
                         ) {
-                            $if_context->removePossibleReference($var_id);
+                            Reconciler::updateDependentVarOfBranch(
+                                $statements_analyzer->getCodebase(),
+                                $if_context,
+                                $var_id,
+                                $changed_var_id,
+                            );
                         }
                     }
                 }
@@ -425,48 +424,47 @@ final class IfAnalyzer
         $exprs = self::getDefinitelyEvaluatedOredExpressions($cond);
 
         // if there was no assignment in the first expression it's safe to proceed
-        $old_node_data = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $old_node_data;
+        $statements_analyzer->node_data->startTrial();
+        IssueBuffer::startRecording(is_trial: true);
 
-        IssueBuffer::startRecording();
+        try {
+            foreach ($exprs as $expr) {
+                if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
+                    $fake_not = new VirtualBooleanOr(
+                        self::negateExpr($expr->left),
+                        self::negateExpr($expr->right),
+                        $expr->getAttributes(),
+                    );
+                } else {
+                    $fake_not = self::negateExpr($expr);
+                }
 
-        foreach ($exprs as $expr) {
-            if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
-                $fake_not = new VirtualBooleanOr(
-                    self::negateExpr($expr->left),
-                    self::negateExpr($expr->right),
+                $fake_negated_expr = new VirtualFuncCall(
+                    new VirtualFullyQualified('assert'),
+                    [new VirtualArg(
+                        $fake_not,
+                        false,
+                        false,
+                        $expr->getAttributes(),
+                    )],
                     $expr->getAttributes(),
                 );
-            } else {
-                $fake_not = self::negateExpr($expr);
+
+                $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
+
+                ExpressionAnalyzer::analyze(
+                    $statements_analyzer,
+                    $fake_negated_expr,
+                    $post_leaving_if_context,
+                );
+
+                $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
             }
-
-            $fake_negated_expr = new VirtualFuncCall(
-                new VirtualFullyQualified('assert'),
-                [new VirtualArg(
-                    $fake_not,
-                    false,
-                    false,
-                    $expr->getAttributes(),
-                )],
-                $expr->getAttributes(),
-            );
-
-            $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
-
-            ExpressionAnalyzer::analyze(
-                $statements_analyzer,
-                $fake_negated_expr,
-                $post_leaving_if_context,
-            );
-
-            $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
         }
-
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
-
-        $statements_analyzer->node_data = $old_node_data;
 
         foreach ($assigned_in_conditional_var_ids as $var_id => $_) {
             if (isset($post_leaving_if_context->vars_in_scope[$var_id])) {

@@ -520,18 +520,6 @@ final class FunctionLikeNodeScanner
                         + $docblock_info->since_php_minor_version * 100;
                 }
 
-                if ($stmt instanceof PhpParser\Node\Expr\Closure
-                    || $stmt instanceof PhpParser\Node\Expr\ArrowFunction
-                ) {
-                    if ($docblock_info->templates !== []) {
-                        $docblock_info->templates = [];
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            'Templated closures are not supported',
-                            new CodeLocation($this->file_scanner, $stmt, null, true),
-                        );
-                    }
-                }
-
                 FunctionLikeDocblockScanner::addDocblockInfo(
                     $this->codebase,
                     $this->file_scanner,
@@ -568,7 +556,12 @@ final class FunctionLikeNodeScanner
                 || (($this->codebase->all_functions_global
                         || ($this->codebase->register_autoload_files
                             && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                    && !InternalCallMapHandler::isNativeFunction($function_id))
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                    && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
+                        $function_id,
+                        $this->file_path,
+                        $this->codebase->scanner,
+                    ))
             ) {
                 $this->codebase->functions->addGlobalFunction($function_id, $storage);
             }
@@ -1263,7 +1256,7 @@ final class FunctionLikeNodeScanner
         $property_name = $hook->getAttribute('propertyName');
 
         return is_string($property_name)
-            ? $this->classlike_storage?->properties[$property_name] ?? null
+            ? $this->classlike_storage->properties[$property_name] ?? null
             : null;
     }
 
@@ -1588,8 +1581,32 @@ final class FunctionLikeNodeScanner
 
             if ($stmt instanceof PhpParser\Node\Expr\Closure) {
                 foreach ($stmt->uses as $closure_use) {
-                    if ($closure_use->byRef && is_string($closure_use->var->name)) {
-                        $storage->byref_uses[$closure_use->var->name] = true;
+                    if (is_string($closure_use->var->name)) {
+                        $storage->captured_vars[$closure_use->var->name] = true;
+
+                        if ($closure_use->byRef) {
+                            $storage->byref_uses[$closure_use->var->name] = true;
+                        }
+                    }
+                }
+            } else {
+                $param_names = [];
+
+                foreach ($stmt->params as $param) {
+                    if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                        $param_names[$param->var->name] = true;
+                    }
+                }
+
+                foreach ((new PhpParser\NodeFinder())->findInstanceOf(
+                    $stmt->expr,
+                    PhpParser\Node\Expr\Variable::class,
+                ) as $variable) {
+                    if (is_string($variable->name)
+                        && $variable->name !== 'this'
+                        && !isset($param_names[$variable->name])
+                    ) {
+                        $storage->captured_vars[$variable->name] = true;
                     }
                 }
             }

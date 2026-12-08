@@ -14,6 +14,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\CallableTemplates;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -25,6 +27,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
@@ -43,6 +46,8 @@ use function end;
 use function in_array;
 use function is_numeric;
 use function ltrim;
+use function max;
+use function range;
 use function str_contains;
 use function str_starts_with;
 use function strpos;
@@ -75,13 +80,40 @@ final class CallableTypeComparator
                 return false;
             }
         }
-        if ($input_type_part->isCallableType()
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            // a callable object of known signature is checked like that signature
+            $input_type_part = $input_type_part->callable;
+        } elseif ($input_type_part instanceof TCallableObject) {
+            // its __invoke() is unknown, so it may be impure
+            if (!UnionTypeComparator::isContainedBy(
+                $codebase,
+                (new TCallable())->purity,
+                $container_type_part->purity,
+            )) {
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->type_coerced = true;
+                }
+
+                return false;
+            }
+
+            return true;
+        } elseif ($input_type_part->isCallableType()
             && !$input_type_part instanceof TCallable // it has stricter checks below
             && !$input_type_part instanceof TClosure // it has stricter checks below
         ) {
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
+
+        if ($input_type_part->templates !== null || $container_type_part->templates !== null) {
+            return self::isGenericCallableContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $atomic_comparison_result,
+            );
+        }
 
         // a callable needing fewer capabilities fits where more are allowed, never the reverse
         if (!UnionTypeComparator::isContainedBy(
@@ -218,6 +250,90 @@ final class CallableTypeComparator
     }
 
     /**
+     * Whether a callable fits where another is expected, when either declares templates: it has to fit each call
+     * the expected callable allows, with each number of arguments from the required ones to all. The templates of the
+     * expected callable are rigid, as the callable given must work for any type they allow; if the callable given is
+     * generic, those the arguments of the call don't choose stand for their defaults or bounds. The templates of the
+     * callable given are inferred from what the expected one passes it, as in a call.
+     */
+    private static function isGenericCallableContainedBy(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        TClosure|TCallable $container_type_part,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $required_count = 0;
+
+        foreach ($container_type_part->params ?? [] as $offset => $container_param) {
+            $input_param = $input_type_part->params[$offset] ?? null;
+
+            // a call may leave out an optional or variadic parameter, which the callable given must allow
+            if (($container_param->is_optional || $container_param->is_variadic)
+                && $input_param !== null
+                && !$input_param->is_optional
+                && !$input_param->is_variadic
+            ) {
+                return false;
+            }
+
+            if ($offset === $required_count && !$container_param->is_optional && !$container_param->is_variadic) {
+                $required_count++;
+            }
+        }
+
+        $container_params = $container_type_part->params ?? [];
+        $max_count = count($container_params);
+
+        // a variadic parameter takes as many arguments as the callable given has parameters
+        if ($max_count > 0 && $container_params[$max_count - 1]->is_variadic) {
+            $max_count = max($max_count, count($input_type_part->params ?? []));
+        }
+
+        $compared = [];
+
+        // each number of arguments may infer the templates differently; a call with fewer arguments of the same
+        // instance passes fewer of the same parameters, so the comparison of more decides it
+        for ($count = $max_count; $count >= $required_count; $count--) {
+            $offsets = $count === 0 ? [] : range(0, $count - 1);
+            $expected = CallableTemplates::rigid($codebase, $container_type_part, $input_type_part, $offsets);
+            $expected_params = [];
+
+            foreach ($offsets as $offset) {
+                $expected_param = CallableTemplates::getParamAt($expected->params ?? [], $offset);
+                assert($expected_param !== null);
+                $expected_params[] = $expected_param;
+            }
+
+            $given = $input_type_part->templates === null
+                ? $input_type_part
+                : CallableTemplates::instantiateFor($codebase, $input_type_part, $expected_params);
+
+            if ($given === null) {
+                return false;
+            }
+
+            $key = $given->getId() . ' ' . $expected->getId();
+
+            // an id abbreviates a long literal (`'aaa...'`): callables of such ids are compared each time
+            if (isset($compared[$key]) && !str_contains($key, "...'")) {
+                continue;
+            }
+
+            $compared[$key] = true;
+
+            if ($expected->params !== null) {
+                $expected = $expected->replace($expected_params, $expected->return_type);
+            }
+
+            if (!self::isContainedBy($codebase, $given, $expected, $atomic_comparison_result)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Compares a contravariant parameter position: the container's parameter
      * type must be contained by the input's. Any type-variable bound recorded
      * by the comparison is already in the correct direction (see the note in
@@ -254,6 +370,20 @@ final class CallableTypeComparator
         );
     }
 
+    /**
+     * Whether a generic array could hold the keys 0 and 1 of a callable array
+     *
+     * @psalm-pure
+     */
+    public static function canKeysBeCallableArrayKeys(TArray $array): bool
+    {
+        $key_type = $array->type_params[0];
+
+        return $key_type->hasInt()
+            || $key_type->hasArrayKey()
+            || $key_type->hasMixed()
+            || $key_type->hasTemplate();
+    }
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -282,6 +412,13 @@ final class CallableTypeComparator
             if (!$input_type_part->type_params[1]->hasString()) {
                 return false;
             }
+
+            // a generic array is never a callable array (those are keyed arrays)
+            if ($atomic_comparison_result && self::canKeysBeCallableArrayKeys($input_type_part)) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
         } elseif ($input_type_part instanceof TKeyedArray) {
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 
@@ -487,25 +624,12 @@ final class CallableTypeComparator
             // Resolve method-level templates against the expected callable shape, so
             // `[Id::class, 'id']` with `@template B` matches `callable(int): int` etc.
             if ($method_storage->template_types !== null && $container_type_part !== null) {
-                $template_result = new TemplateResult($method_storage->template_types, []);
-
-                TemplateStandinTypeReplacer::fillTemplateResult(
-                    new Union([$callable]),
-                    $template_result,
+                $callable = self::inferMethodTemplates(
                     $codebase,
-                    null,
-                    new Union([$container_type_part]),
+                    $callable,
+                    $method_storage->template_types,
+                    $container_type_part,
                 );
-
-                $replaced = TemplateInferredTypeReplacer::replace(
-                    new Union([$callable]),
-                    $template_result,
-                    $codebase,
-                )->getSingleAtomic();
-
-                if ($replaced instanceof TCallable) {
-                    $callable = $replaced;
-                }
             }
 
             // the templates generated for the parameters are resolved, those of the caller are not the method's
@@ -546,6 +670,70 @@ final class CallableTypeComparator
         } catch (UnexpectedValueException) {
             return null;
         }
+    }
+
+    /**
+     * The templates of a method passed as a callable take the types of the expected callable: those of its return
+     * type, and the types its params are called with for a template only the params name
+     *
+     * @param array<string, non-empty-array<string, Union>> $method_template_types
+     */
+    private static function inferMethodTemplates(
+        Codebase $codebase,
+        TCallable $callable,
+        array $method_template_types,
+        TCallable $container_type_part,
+    ): TCallable {
+        $template_result = new TemplateResult($method_template_types, []);
+
+        TemplateStandinTypeReplacer::fillTemplateResult(
+            new Union([$callable]),
+            $template_result,
+            $codebase,
+            null,
+            new Union([$container_type_part]),
+        );
+
+        // the params bound their templates from above
+        $param_template_result = new TemplateResult($method_template_types, []);
+
+        TemplateStandinTypeReplacer::fillTemplateResult(
+            new Union([$callable]),
+            $param_template_result,
+            $codebase,
+            null,
+            new Union([$container_type_part]),
+            null,
+            null,
+            null,
+            false,
+        );
+
+        foreach ($param_template_result->upper_bounds as $template_name => $upper_bounds) {
+            foreach ($upper_bounds as $defining_id => $upper_bound) {
+                // a type outside the template's bound is not one the method takes
+                if (isset($method_template_types[$template_name][$defining_id])
+                    && !isset($template_result->lower_bounds[$template_name][$defining_id])
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $upper_bound->type,
+                        $method_template_types[$template_name][$defining_id],
+                    )
+                ) {
+                    $template_result->lower_bounds[$template_name][$defining_id] = [
+                        new TemplateBound($upper_bound->type),
+                    ];
+                }
+            }
+        }
+
+        $replaced = TemplateInferredTypeReplacer::replace(
+            new Union([$callable]),
+            $template_result,
+            $codebase,
+        )->getSingleAtomic();
+
+        return $replaced instanceof TCallable ? $replaced : $callable;
     }
 
     /**
@@ -660,6 +848,11 @@ final class CallableTypeComparator
 
         if ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure) {
             return $input_type_part;
+        }
+
+        // `object&callable(int): string`
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            return $input_type_part->callable;
         }
 
         if ($input_type_part instanceof TLiteralString && $input_type_part->value) {
@@ -910,6 +1103,18 @@ final class CallableTypeComparator
                             $template_result,
                             $codebase,
                         )->getSingleAtomic();
+                    }
+
+                    if ($callable instanceof TCallable
+                        && $method_storage->template_types !== null
+                        && $container_type_part !== null
+                    ) {
+                        $callable = self::inferMethodTemplates(
+                            $codebase,
+                            $callable,
+                            $method_storage->template_types,
+                            $container_type_part,
+                        );
                     }
 
                     // the types the templates were bound to may name `self` or `static`

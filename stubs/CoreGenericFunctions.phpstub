@@ -950,10 +950,10 @@ function explode(string $separator, string $string, int $limit = 922337203685477
 function preg_split(string $pattern, string $subject, int $limit = -1, int $flags = 0) {}
 
 /**
- * @param array $array
+ * @param array<array-key, int|float|bool|null|numeric-string|object> $array
  *
  * @return (
- *     $array is array<int>
+ *     $array is array<int|bool|null>
  *     ? int
  *     : ($array is array<float>
  *         ? float
@@ -964,7 +964,7 @@ function preg_split(string $pattern, string $subject, int $limit = -1, int $flag
 function array_sum(array $array) {}
 
 /**
- * @param array $array
+ * @param array<array-key, int|float|bool|null|numeric-string|object> $array
  *
  * The product of booleans is whether they are all true, as 1 or 0
  *
@@ -973,7 +973,7 @@ function array_sum(array $array) {}
  *     ? 1
  *     : ($array is array<bool>
  *         ? 0|1
- *         : ($array is array<int>
+ *         : ($array is array<int|bool|null>
  *             ? int
  *             : ($array is array<float>
  *                 ? float
@@ -1907,27 +1907,17 @@ function sha1(string $string, bool $binary = false): string {}
  * @psalm-pure
  * @psalm-flow ($data) -> return
  * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
- * @return non-empty-string
+ * @return non-empty-string|false
  */
-function hash(string $algo, string $data, bool $binary = false): string {}
-
-/**
- * @psalm-pure
- * @psalm-flow ($data) -> return
- * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
- * @param array{seed: scalar} $options
- * @return non-empty-string
- * @php-from 8.1
- */
-function hash(string $algo, string $data, bool $binary = false, array $options = []): string {}
+function hash(string $algo, string $data, bool $binary = false) {}
 
 /**
  * @psalm-pure
  * @psalm-flow ($data, $key) -> return
  * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
- * @return non-empty-string
+ * @return non-empty-string|false
  */
-function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}
+function hash_hmac(string $algo, string $data, string $key, bool $binary = false) {}
 
 /**
  * @psalm-pure

@@ -290,9 +290,6 @@ final class TaintFlowResolution
     /** The ints of a later reach of a state (see $later_reaches) */
     private const LATER_REACH_SIZE = 6;
 
-    /** @var array<string, true> */
-    private array $sink_reachable = [];
-
     /**
      * Node id => the nodes linked to it by a specialization, either way
      *
@@ -1075,7 +1072,7 @@ final class TaintFlowResolution
 
     public function resolve(Progress $progress): void
     {
-        $this->prepareGraph();
+        $sink_reachable = $this->prepareGraph();
 
         $sources = $this->sources;
         ksort($sources);
@@ -1083,7 +1080,7 @@ final class TaintFlowResolution
         foreach ($sources as $id => $source) {
             $source_taints = $this->table->getTaints($source);
 
-            if (!isset($this->sink_reachable[$id]) || $source_taints === 0) {
+            if (!isset($sink_reachable[$id]) || $source_taints === 0) {
                 continue;
             }
 
@@ -1101,6 +1098,8 @@ final class TaintFlowResolution
 
             $this->reach($id, -1, $open_assignments, 0, $source_taints, -1, 0, -1);
         }
+
+        unset($sink_reachable);
 
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
@@ -1125,6 +1124,9 @@ final class TaintFlowResolution
 
         // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
         // and the calls entering the entries first or with new taints: the rest goes before they make theirs
+        $this->forward_edges = [];
+        $this->observable_depths = [];
+        $this->taint_adding_reachable = [];
         $this->state_ids = [];
         $this->state_copies = [];
         $this->entry_ids = [];
@@ -1154,9 +1156,10 @@ final class TaintFlowResolution
      * Restricts the resolution to the nodes from which a sink is reachable, and computes what it needs to
      * know of the graph beforehand.
      *
+     * @return array<string, true> the nodes from which a sink is reachable
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function prepareGraph(): void
+    private function prepareGraph(): array
     {
         /** @var array<string, string|list<string>> $reverse */
         $reverse = [];
@@ -1190,10 +1193,11 @@ final class TaintFlowResolution
         // The search runs backwards from the sinks over the forward edges, treating specialization links
         // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
         // itself kept (the resolution walk maps freely between the two).
+        $sink_reachable = [];
         $queue = [];
 
         foreach ($this->sinks as $id => $_) {
-            $this->sink_reachable[$id] = true;
+            $sink_reachable[$id] = true;
             $queue[] = $id;
         }
 
@@ -1201,22 +1205,22 @@ final class TaintFlowResolution
             $id = array_pop($queue);
 
             foreach ((array) ($reverse[$id] ?? []) as $from_id) {
-                if (!isset($this->sink_reachable[$from_id])) {
-                    $this->sink_reachable[$from_id] = true;
+                if (!isset($sink_reachable[$from_id])) {
+                    $sink_reachable[$from_id] = true;
                     $queue[] = $from_id;
                 }
             }
 
             foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
-                if (!isset($this->sink_reachable[$linked_id])) {
-                    $this->sink_reachable[$linked_id] = true;
+                if (!isset($sink_reachable[$linked_id])) {
+                    $sink_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
                 }
             }
         }
 
         foreach ($this->forward_edges as $from_id => $destinations) {
-            if (!isset($this->sink_reachable[$from_id])) {
+            if (!isset($sink_reachable[$from_id])) {
                 unset($this->forward_edges[$from_id]);
 
                 continue;
@@ -1225,7 +1229,7 @@ final class TaintFlowResolution
             // Only the edges a flow can take, in the same order whichever order the analysis of the files
             // added them in: the traces of the flows reported depend on the order the states are walked in.
             foreach ($destinations as $to_id => $_) {
-                if (!isset($this->sink_reachable[$to_id]) || !isset($this->nodes[$to_id])) {
+                if (!isset($sink_reachable[$to_id]) || !isset($this->nodes[$to_id])) {
                     unset($destinations[$to_id]);
                 }
             }
@@ -1247,6 +1251,8 @@ final class TaintFlowResolution
 
         $this->computeObservableDepths($reverse);
         $this->computeTaintAddingReachable($reverse);
+
+        return $sink_reachable;
     }
 
     /**
@@ -1308,12 +1314,17 @@ final class TaintFlowResolution
     private function computeObservableDepths(array $reverse): void
     {
         $queue = [];
+        $initial_depths = [];
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             $depths = 0;
 
             foreach ($destinations as $path) {
-                $depths = self::maxDepths($depths, $this->getObservedDepths(0, $this->getPathTypeId($path->type)));
+                // An edge alone observes either zero or one depth per family, so their maximum is their union.
+                $depths |= $initial_depths[$path->type] ??= $this->getObservedDepths(
+                    0,
+                    $this->getPathTypeId($path->type),
+                );
             }
 
             if ($depths !== 0) {
@@ -1616,14 +1627,17 @@ final class TaintFlowResolution
      */
     private static function capMadeOpenAssignments(array &$made, array &$closed, int $family): void
     {
-        self::capOpenAssignments(
-            $made,
-            $closed,
-            $family,
-            $closed[$family] === self::NO_CALL
-                ? self::MAX_OPEN_ASSIGNMENT_DEPTH
-                : self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH,
-        );
+        $depth = $closed[$family] === self::NO_CALL
+            ? self::MAX_OPEN_ASSIGNMENT_DEPTH
+            : self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH;
+
+        if (count($made[$family]) > $depth) {
+            Perf\Collector::cap(
+                $closed[$family] === self::NO_CALL ? 'taint.open_assignment_depth' : 'taint.call_open_assignment_depth',
+            );
+        }
+
+        self::capOpenAssignments($made, $closed, $family, $depth);
     }
 
     /**
@@ -2954,6 +2968,8 @@ final class TaintFlowResolution
 
         if (!isset($this->convergence_open_assignments[$id][$open_assignments])) {
             if (count($this->convergence_open_assignments[$id] ?? []) >= self::MAX_CONVERGENCE_KEYS) {
+                Perf\Collector::cap('taint.convergence_keys');
+
                 return self::CALL_OPEN_ASSIGNMENTS;
             }
 
@@ -3147,9 +3163,17 @@ final class TaintFlowResolution
      */
     private function tracksClasses(int $entry): bool
     {
-        return $this->entry_bases[$entry] === $entry
-            || (count($this->entry_facts[$entry]) <= self::MAX_TRACKING_FILTER_FACTS
-                && ($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) < self::MAX_FILTERS);
+        if ($this->entry_bases[$entry] === $entry) {
+            return true;
+        }
+
+        if (count($this->entry_facts[$entry]) > self::MAX_TRACKING_FILTER_FACTS) {
+            Perf\Collector::cap('taint.tracking_filter_facts');
+
+            return false;
+        }
+
+        return ($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) < self::MAX_FILTERS;
     }
 
     /**
@@ -3375,6 +3399,8 @@ final class TaintFlowResolution
         }
 
         if (($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS) {
+            Perf\Collector::cap('taint.filters');
+
             return $entry;
         }
 
@@ -3547,6 +3573,8 @@ final class TaintFlowResolution
         }
 
         if (($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS) {
+            Perf\Collector::cap('taint.filters');
+
             return $entry;
         }
 
@@ -3615,6 +3643,8 @@ final class TaintFlowResolution
         }
 
         if (($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS) {
+            Perf\Collector::cap('taint.filters');
+
             return $entry;
         }
 
@@ -3701,6 +3731,8 @@ final class TaintFlowResolution
         $is_convergence = $this->entry_kinds[$context] !== self::ENTRY_CALL;
 
         if ($is_convergence && $levels === 0) {
+            Perf\Collector::cap('taint.convergence_levels');
+
             // see getAssignmentClass()
             return true;
         }
@@ -3792,6 +3824,8 @@ final class TaintFlowResolution
         $is_convergence = $this->entry_kinds[$context] !== self::ENTRY_CALL;
 
         if ($is_convergence && $levels === 0) {
+            Perf\Collector::cap('taint.convergence_levels');
+
             // Made before the flows entering a convergence reached the convergence they are in themselves, and
             // so on through CONVERGENCE_LEVELS convergences. Telling apart the flows entering each of them by
             // the class of their open assignment there, in filters of it, would multiply the walks for every
@@ -4040,6 +4074,8 @@ final class TaintFlowResolution
         if (!isset($this->entry_class_filters[$entry][$position][$class])
             && ($this->entry_filter_counts[$this->entry_bases[$entry]] ?? 0) >= self::MAX_FILTERS
         ) {
+            Perf\Collector::cap('taint.filters');
+
             // past MAX_FILTERS, the calls of a class with no filter yet go on in the filter of the class of none,
             // which every fetch takes (see tracksClasses()): one walk for each class of the arrays a function is
             // called with made most of the states on large code bases
