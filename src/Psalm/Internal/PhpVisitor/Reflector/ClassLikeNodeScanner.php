@@ -267,14 +267,28 @@ final class ClassLikeNodeScanner
                     $storage->stubbed = true;
                     $storage->aliases = $this->aliases;
 
-                    foreach ($storage->dependent_classlikes as $dependent_name_lc => $_) {
-                        try {
-                            $dependent_storage = $this->codebase->classlike_storage_provider->get($dependent_name_lc);
-                        } catch (InvalidArgumentException) {
-                            continue;
+                    // all the descendants: without the taint analysis, dependent_classlikes only lists the direct ones
+                    $dependents = $storage->dependent_classlikes;
+                    $level = $dependents;
+
+                    while ($level !== []) {
+                        $next_level = [];
+
+                        foreach ($level as $dependent_name_lc => $_) {
+                            try {
+                                $dependent_storage = $this->codebase->classlike_storage_provider->get(
+                                    $dependent_name_lc,
+                                );
+                            } catch (InvalidArgumentException) {
+                                continue;
+                            }
+                            $dependent_storage->populated = false;
+                            $this->codebase->classlike_storage_provider->makeNew($dependent_name_lc);
+                            $next_level += $dependent_storage->dependent_classlikes;
                         }
-                        $dependent_storage->populated = false;
-                        $this->codebase->classlike_storage_provider->makeNew($dependent_name_lc);
+
+                        $level = array_diff_key($next_level, $dependents);
+                        $dependents += $level;
                     }
                 }
             }

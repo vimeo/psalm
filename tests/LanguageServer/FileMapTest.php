@@ -126,6 +126,56 @@ final class FileMapTest extends TestCase
         );
     }
 
+    public function testReferencesAreRecordedForLanguageServer(): void
+    {
+        $this->addReferencesFile();
+
+        [$reference_map] = $this->codebase->analyzer->getMapsForFile('somefile.php');
+        $references = array_column($reference_map, 1);
+
+        foreach (['ArrayAccess', 'Foo\I', 'Countable', 'ArrayObject', '$g', 'PHP_EOL', '$_GET'] as $reference) {
+            $this->assertContains($reference, $references);
+        }
+    }
+
+    public function testNoMapIsRecordedOutsideLanguageServer(): void
+    {
+        $this->codebase->store_node_types = false;
+
+        $this->addReferencesFile();
+
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile('somefile.php'));
+        $this->assertSame([], $this->codebase->analyzer->getFileMaps());
+    }
+
+    private function addReferencesFile(): void
+    {
+        $this->codebase->config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Foo;
+
+                use ArrayAccess;
+
+                interface I {}
+
+                class A implements I {
+                    public function foo(?\ArrayObject $o): \Countable {
+                        global $g;
+                        echo \PHP_EOL;
+                        echo $_GET["a"];
+                        return $o ?? new \SplObjectStorage();
+                    }
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testMapIsUpdatedAfterEditingMethod(): void
     {
         $codebase = $this->codebase;

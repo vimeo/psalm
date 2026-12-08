@@ -188,6 +188,31 @@ final class StringStartsScanTest extends TestCase
         self::assertFalse($config->run_taint_analysis);
     }
 
+    public function testRunWithoutCacheKeepsNoReferenceCache(): void
+    {
+        $config = $this->createConfig(false);
+        $config->cache_directory = null;
+
+        $providers = ProjectBootstrap::initProviders([], $config, $config->base_dir);
+
+        self::assertNull($providers->file_reference_provider->cache);
+        self::assertNotNull($providers->statements_provider->parser_cache_provider);
+    }
+
+    public function testRunWithoutReferenceCacheKeepsNone(): void
+    {
+        $config = $this->createConfig(false);
+
+        $providers = ProjectBootstrap::initProviders(
+            ['no-file-cache' => false, 'no-reflection-cache' => false, 'no-reference-cache' => false],
+            $config,
+            $config->base_dir,
+        );
+
+        self::assertNull($providers->file_reference_provider->cache);
+        self::assertNotNull($providers->statements_provider->parser_cache_provider);
+    }
+
     /**
      * psalm_trace runs the taint analysis that the config doesn't
      */

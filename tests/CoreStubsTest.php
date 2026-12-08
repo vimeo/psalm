@@ -95,6 +95,47 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'SplPriorityQueue::compare() compares priorities' => [
+            'code' => '<?php
+            /**
+             * @extends SplPriorityQueue<int, string>
+             * @psalm-capabilities read-props|write-this-props
+             */
+            final class MinQueue extends SplPriorityQueue {
+                /**
+                 * @param int $priority1
+                 * @param int $priority2
+                 * @psalm-pure
+                 */
+                public function compare($priority1, $priority2): int {
+                    return $priority2 <=> $priority1;
+                }
+            }
+
+            /** @param SplPriorityQueue<int, string> $queue */
+            function compareInQueue(SplPriorityQueue $queue): int {
+                return $queue->compare(1, 2);
+            }',
+        ];
+        yield 'MultipleIterator iterates over the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @return MultipleIterator<string, int> */
+            function multiple(): MultipleIterator {
+                $multiple = new MultipleIterator();
+                $multiple->attachIterator(new ArrayIterator(["a" => 1]));
+                return $multiple;
+            }
+
+            $keys = multiple()->key();
+            $values = multiple()->current();
+            $wrapped = new IteratorIterator(multiple());
+            $wrappedKeys = $wrapped->key();',
+            'assertions' => [
+                '$keys===' => 'array<array-key, null|string>',
+                '$values===' => 'array<array-key, int|null>',
+                '$wrappedKeys===' => 'array<array-key, null|string>|null',
+            ],
+        ];
         yield 'RecursiveRegexIterator accepts each of its modes' => [
             'code' => '<?php
             $iterator = new RecursiveArrayIterator(["a"]);
@@ -668,6 +709,17 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @param Iterator<string, int> $iterator */
+            function takesIterator(Iterator $iterator): void {}
+
+            /** @param MultipleIterator<string, int> $multiple */
+            function f(MultipleIterator $multiple): void {
+                takesIterator($multiple);
+            }',
+            'error_message' => 'InvalidArgument',
+        ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
                 json_decode("true", depth: -1);

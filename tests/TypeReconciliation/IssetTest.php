@@ -1103,6 +1103,168 @@ final class IssetTest extends TestCase
                         return $a["k"];
                     }',
             ],
+            'isTypeCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (is_array($attributes[$key] ?? null)) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToNullAtAPropertyOffsetInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public int $id = 1;
+                        public string $v = "a";
+                    }
+
+                    /** @return list<Item> */
+                    function getItems(): array {
+                        return [new Item()];
+                    }
+                    $groups = [];
+                    foreach (getItems() as $item) {
+                        if (is_array($groups[$item->id] ?? null)) {
+                            $groups[$item->id][] = $item->v;
+                        } else {
+                            $groups[$item->id] = [$item->v];
+                        }
+                    }',
+                'assertions' => [
+                    '$groups===' => 'array<int, non-empty-list<string>>',
+                ],
+            ],
+            'isStringCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getValues(): array {
+                        return [1];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $_) {
+                        if (is_string($attributes[$key] ?? null)) {
+                            $previous = $attributes[$key];
+                            $attributes[$key] = $previous;
+                        } else {
+                            $attributes[$key] = "a";
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, \'a\'>',
+                ],
+            ],
+            'truthyCheckAfterATypeCheckOfACoalesceToNullInALoopKeepsTheValueType' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getValues(): array {
+                        return [1];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    function getString(): string {
+                        return "";
+                    }
+                    $key = getKey();
+                    $cache = [];
+                    $out = [];
+                    foreach (getValues() as $_) {
+                        if (is_string($cache[$key] ?? null)) {
+                            if ($cache[$key]) {
+                                $out[] = $cache[$key];
+                            }
+                        }
+                        $cache[$key] = getString();
+                    }',
+                'assertions' => [
+                    '$out===' => 'list<non-falsy-string>',
+                ],
+            ],
+            'shortTernaryInALoop' => [
+                'code' => '<?php
+                    function getString(): string {
+                        return "";
+                    }
+                    foreach ([1, 2] as $_) {
+                        $s = getString() ?: "d";
+                    }',
+                'assertions' => [
+                    '$s===' => 'non-falsy-string',
+                ],
+            ],
+            'isTypeCheckOfAVariableAssignedAnIssetPropertyOffsetInALoopNarrowsIt' => [
+                'code' => '<?php
+                    final class A {
+                        private array $arguments = [];
+
+                        /** @param list<string> $names */
+                        public function f(array $names): void {
+                            $this->arguments = [];
+                            foreach ($names as $name) {
+                                if (!isset($this->arguments[$name])) {
+                                    break;
+                                }
+                                $value = $this->arguments[$name];
+                                if (is_array($value)) {
+                                    takesArray($value);
+                                }
+                            }
+                        }
+                    }
+
+                    function takesArray(array $_a): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'isTypeCheckOfAnIssetUndeclaredPropertyInALoopNarrowsIt' => [
+                'code' => '<?php
+                    abstract class Shape {}
+
+                    /** @param list<Shape> $shapes */
+                    function f(array $shapes): void {
+                        foreach ($shapes as $shape) {
+                            if (isset($shape->type) && is_array($shape->type)) {
+                                takesArray($shape->type);
+                            }
+                        }
+                    }
+
+                    function takesArray(array $_a): void {}',
+            ],
+            'negatedIsTypeCheckOfAnIssetUndeclaredPropertyInALoopNarrowsIt' => [
+                'code' => '<?php
+                    abstract class Shape {}
+
+                    /** @param list<Shape> $shapes */
+                    function f(array $shapes): void {
+                        foreach ($shapes as $shape) {
+                            if (!isset($shape->type) || !is_array($shape->type)) {
+                                continue;
+                            }
+                            takesArray($shape->type);
+                        }
+                    }
+
+                    function takesArray(array $_a): void {}',
+            ],
             'isNullCheckOfACoalesceToNullIsNotIsset' => [
                 'code' => '<?php
                     /** @return int|string */
@@ -1295,6 +1457,61 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidArrayOffset'],
                 'php_version' => '8.1',
+            ],
+            'offsetUnderSeveralLiteralKeysAShapeDoesNotListIsWhatItsOtherKeysHold' => [
+                'code' => '<?php
+                    /**
+                     * @param array{status: int, ...<string, string>} $data
+                     * @param "x"|"y" $field
+                     */
+                    function unlisted(array $data, string $field): string {
+                        if (isset($data[$field])) {
+                            return $data[$field];
+                        }
+                        return "";
+                    }
+
+                    /**
+                     * @param array{status: int, x?: non-empty-string, ...<string, string>} $data
+                     * @param "x"|"y" $field
+                     */
+                    function listedAndUnlisted(array $data, string $field): string {
+                        if (isset($data[$field])) {
+                            return $data[$field];
+                        }
+                        return "";
+                    }
+
+                    function getData(): array {
+                        return [];
+                    }
+
+                    $data = getData();
+                    if ($data["status"] !== "spam") {
+                        $data["status"] = 1;
+                    }
+                    $field = rand(0, 1) ? "x" : "y";
+                    if (!isset($data[$field])) {
+                        exit;
+                    }
+                    $value = $data[$field];',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'emptyOnAKeyAShapeDoesNotListMayBeTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array{status: positive-int, ...<string, positive-int>} $data
+                     * @param "x"|"y" $field
+                     */
+                    function oneOfSeveralKeys(array $data, string $field): bool {
+                        if (empty($data[$field])) {
+                            return true;
+                        }
+                        return false;
+                    }',
             ],
             'stringWithACharacterAtAnOffsetIsNonEmpty' => [
                 'code' => '<?php
@@ -1868,6 +2085,26 @@ final class IssetTest extends TestCase
                     '$foo[\'a\']' => 'mixed|string',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'issetArithmeticOffset' => [
+                'code' => '<?php
+                    /** @param list<array{int, string, int}> $tokens */
+                    function previousToken(array $tokens): void {
+                        foreach ($tokens as $offset => $token) {
+                            if (isset($tokens[$offset - 1])) {
+                                echo $tokens[$offset - 1][0];
+                            }
+                        }
+                    }',
+            ],
+            'nullCoalesceArithmeticOffset' => [
+                'code' => '<?php
+                    /** @param list<array{int, string, int}> $tokens */
+                    function previousLine(array $tokens): void {
+                        foreach ($tokens as $offset => $token) {
+                            $previous = ($tokens[$offset - 1][0] ?? null);
+                        }
+                    }',
             ],
             'noRedundantConditionOnMixed' => [
                 'code' => '<?php

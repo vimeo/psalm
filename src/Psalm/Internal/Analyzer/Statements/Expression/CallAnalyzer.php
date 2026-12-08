@@ -104,7 +104,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function mt_rand;
 use function preg_match;
 use function preg_replace;
 use function spl_object_id;
@@ -122,6 +121,18 @@ abstract class CallAnalyzer
 {
     /** Set on the instance call a static call is analysed as, to the static call */
     public const FORWARDED_STATIC_CALL_ATTRIBUTE = 'psalmForwardedStaticCall';
+
+    /**
+     * Set on the instance call a static call through a `@mixin` is analysed as, to the class using the mixin (with its
+     * template params), whose return type provider types the call first
+     */
+    public const STATIC_MIXIN_HOST_ATTRIBUTE = 'psalmStaticMixinHost';
+
+    /**
+     * Set on the instance call a static call through a generic `@mixin` is analysed as, to the class the static call
+     * names and the mixin it found the method on
+     */
+    public const STATIC_MIXIN_ATTRIBUTE = 'psalmStaticMixin';
 
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
@@ -1337,10 +1348,22 @@ abstract class CallAnalyzer
         $assertions_on_args = [];
 
         foreach ($assertions as $assertion) {
-            if (!is_int($assertion->var_id)) {
+            if (is_int($assertion->var_id)) {
+                if (isset($arg_offsets[$assertion->var_id])) {
+                    $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
+                }
+            } elseif (preg_match('/^(\d+)(->[^(]+)$/', $assertion->var_id, $matches) === 1
+                && isset($matches[1], $matches[2])
+            ) {
+                // `1->name` is a property of the argument passed for the parameter at position 1
+                if (isset($arg_offsets[(int) $matches[1]])) {
+                    $assertions_on_args[] = new Possibilities(
+                        $arg_offsets[(int) $matches[1]] . $matches[2],
+                        $assertion->rule,
+                    );
+                }
+            } else {
                 $assertions_on_args[] = $assertion;
-            } elseif (isset($arg_offsets[$assertion->var_id])) {
-                $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
             }
         }
 
@@ -2038,8 +2061,8 @@ abstract class CallAnalyzer
                     );
 
                     $assert_clauses = FormulaGenerator::getFormula(
-                        mt_rand(0, 1_000_000),
-                        mt_rand(0, 1_000_000),
+                        spl_object_id($arg_value),
+                        spl_object_id($arg_value),
                         $conditional,
                         $context->self,
                         $statements_analyzer,

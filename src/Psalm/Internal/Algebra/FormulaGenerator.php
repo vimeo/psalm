@@ -58,8 +58,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function is_string;
-use function preg_match;
-use function preg_quote;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
@@ -1067,24 +1065,13 @@ final class FormulaGenerator
             }
 
             foreach ($var_ids as $var_id => $_) {
-                if (self::namesVarInAnOffsetOrProperty($var, $var_id)) {
+                if (ExpressionIdentifier::dependsOnVar($var, $var_id)) {
                     return true;
                 }
             }
         }
 
         return false;
-    }
-
-    /**
-     * Whether a variable id names the variable in an offset or a property name, as `$a[$k]` and `$o->{$k}` do `$k`,
-     * which assigning `$k` makes stale (as in Context::filterClauses())
-     *
-     * @psalm-pure
-     */
-    public static function namesVarInAnOffsetOrProperty(string $var, string $var_id): bool
-    {
-        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-}]/', $var) === 1;
     }
 
     /**
@@ -1661,7 +1648,7 @@ final class FormulaGenerator
                     || str_starts_with($var, $assigned_id . '[')
                     || str_starts_with($var, $assigned_id . '->')
                     || str_starts_with($assigned_id, $var . '[')
-                    || self::namesVarInAnOffsetOrProperty($var, $assigned_id)
+                    || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
                 ) {
                     return true;
                 }

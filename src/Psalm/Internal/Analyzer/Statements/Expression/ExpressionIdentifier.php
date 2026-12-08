@@ -18,10 +18,12 @@ use Psalm\Type\Union;
 
 use function addcslashes;
 use function count;
+use function get_class;
 use function implode;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function preg_quote;
 use function preg_replace;
 use function stripslashes;
 use function strtolower;
@@ -268,7 +270,14 @@ final class ExpressionIdentifier
                             : (int) $stmt_dim_type->getSingleStringLiteral()->value;
                     } elseif ($stmt_dim_type->isSingleIntLiteral()) {
                         $offset = $stmt_dim_type->getSingleIntLiteral()->value;
+                    } else {
+                        $offset = self::getArithmeticOffsetKey($stmt->dim);
                     }
+                } elseif ($stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
+                    || $stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                    || $stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                ) {
+                    $offset = self::getArithmeticOffsetKey($stmt->dim);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
@@ -380,9 +389,87 @@ final class ExpressionIdentifier
     }
 
     /**
-     * The id of a call of a function with scalar literals as its only arguments, `lookup('test', 1)`, or null for
-     * any other call. The result of a pure function is the same for the same arguments, so it can be remembered
-     * under this id.
+     * Whether $key names $var_id in an offset, a property name or the arguments of a remembered call (`$a[$v]`,
+     * `$o->{$v}`, `f($v)`), or is an item or property of it (`$v[0]`, `$v->p`): what is known about $key is stale
+     * once $var_id is assigned
+     *
+     * @psalm-pure
+     */
+    public static function dependsOnVar(string $key, string $var_id): bool
+    {
+        // the characters that can directly follow a variable inside a key: the brackets
+        // and operators of property/offset access, and the arithmetic operators of an
+        // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
+        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+    }
+
+    /**
+     * A canonical key for an arithmetic offset expression, parenthesizing every operation
+     * so distinct expressions can never share a key: `$i + 1` becomes `($i+1)` and
+     * `($i + 1) * 2` becomes `(($i+1)*2)`. Null when the expression is not arithmetic over
+     * variables and integer literals: keys of impure or non-arithmetic expressions cannot
+     * be tracked soundly, so they keep no id, as before. Float literals are untracked
+     * because their lossy string representation can make distinct offsets share a key.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getArithmeticOffsetKey(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\Int_) {
+            return (string) $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name)) {
+            return '$' . $expr->name;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\UnaryMinus
+            || $expr instanceof PhpParser\Node\Expr\UnaryPlus
+        ) {
+            $inner = self::getArithmeticOffsetKey($expr->expr);
+
+            if ($inner === null) {
+                return null;
+            }
+
+            $sign = $expr instanceof PhpParser\Node\Expr\UnaryMinus ? '-' : '+';
+
+            return '(' . $sign . $inner . ')';
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mul
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Div
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mod
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Pow
+        ) {
+            $left = self::getArithmeticOffsetKey($expr->left);
+            $right = self::getArithmeticOffsetKey($expr->right);
+
+            if ($left === null || $right === null) {
+                return null;
+            }
+
+            $operators = [
+                PhpParser\Node\Expr\BinaryOp\Plus::class => '+',
+                PhpParser\Node\Expr\BinaryOp\Minus::class => '-',
+                PhpParser\Node\Expr\BinaryOp\Mul::class => '*',
+                PhpParser\Node\Expr\BinaryOp\Div::class => '/',
+                PhpParser\Node\Expr\BinaryOp\Mod::class => '%',
+                PhpParser\Node\Expr\BinaryOp\Pow::class => '**',
+            ];
+
+            return '(' . $left . $operators[get_class($expr)] . $right . ')';
+        }
+
+        return null;
+    }
+
+    /**
+     * The id of a call of a function with only scalar literals and variables as arguments, `strpos($s, 'a')`, or
+     * null for any other call. The result of a pure function is the same for the same arguments, so it can be
+     * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
      */
     public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
     {
@@ -409,6 +496,8 @@ final class ExpressionIdentifier
                 && in_array(strtolower($value->name->toString()), ['true', 'false', 'null'], true)
             ) {
                 $arguments[] = strtolower($value->name->toString());
+            } elseif ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                $arguments[] = '$' . $value->name;
             } else {
                 return null;
             }
