@@ -2105,6 +2105,31 @@ final class BinaryOperationTest extends TestCase
                     foo(-123.456 . 789);
                 ',
             ],
+            'concatenationWithANumericStringOrAFloatIsNotLowercase' => [
+                'code' => '<?php
+                    /** @var numeric-string $numeric */
+                    $numeric = "1E5";
+                    /** @var float $float */
+                    $float = 1.0E25;
+                    /** @var int $int */
+                    $int = 5;
+                    /** @var lowercase-string&numeric-string $lowercase_numeric */
+                    $lowercase_numeric = "1e5";
+
+                    $prefixed_numeric = "amount_" . $numeric;
+                    $suffixed_numeric = $numeric . "_amount";
+                    $prefixed_float = "x" . $float;
+                    $prefixed_int = "x" . $int;
+                    $prefixed_lowercase_numeric = "x" . $lowercase_numeric;
+                    $lowered = strtolower($prefixed_numeric);',
+                'assertions' => [
+                    '$prefixed_numeric===' => 'non-falsy-string',
+                    '$suffixed_numeric===' => 'non-falsy-string',
+                    '$prefixed_float===' => 'non-falsy-string',
+                    '$prefixed_int===' => 'non-empty-lowercase-string',
+                    '$prefixed_lowercase_numeric===' => 'non-empty-lowercase-string',
+                ],
+            ],
             'concatenateIntIsLowercase' => [
                 'code' => '<?php
                     /**

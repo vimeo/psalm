@@ -42,10 +42,12 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
@@ -527,7 +529,13 @@ final class ConcatAnalyzer
                     }
                 }
 
-                $lowercase_type = $numeric_type->getBuilder()->addType(new TLowercaseString())->freeze();
+                // a numeric string or a float may be printed with an `E` (`1E5`, `1.0E+25`) or be `INF` or `NAN`
+                $lowercase_type = new Union([
+                    new TInt(),
+                    new TLowercaseNumericString(),
+                    new TNonFalsyLowercaseNumericString(),
+                    new TLowercaseString(),
+                ]);
 
                 $all_lowercase = UnionTypeComparator::isContainedBy(
                     $codebase,
