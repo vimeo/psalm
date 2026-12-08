@@ -3637,8 +3637,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             $method_id = $this->getMethodId($context->self);
 
+            $classlike_storage_provider = $codebase->classlike_storage_provider;
+
             $fq_class_name = (string)$context->self;
-            $appearing_class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+            $appearing_class_storage = $classlike_storage_provider->get($fq_class_name);
 
             if ($add_mutations) {
                 if (!$context->collect_initializations) {
