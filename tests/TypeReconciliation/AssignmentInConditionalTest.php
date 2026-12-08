@@ -1385,6 +1385,34 @@ final class AssignmentInConditionalTest extends TestCase
                         /** @psalm-check-type-exact $b = int|null */
                     }',
             ],
+            'variableAssignedInAMiddleOperandOfALogicalOrChainIsTypedInTheNextOperands' => [
+                'code' => '<?php
+                    final class User {
+                        public function isActive(): bool {
+                            return true;
+                        }
+                    }
+
+                    function find(int $id): ?User {
+                        return $id > 0 ? new User() : null;
+                    }
+
+                    function chain(?int $id): string {
+                        if ($id === null or !($user = find($id)) or !$user->isActive()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }
+
+                    function innerOr(?int $id): string {
+                        if (($id === null or !($user = find($id))) || !$user->isActive()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }',
+            ],
         ];
     }
 
@@ -1840,6 +1868,23 @@ final class AssignmentInConditionalTest extends TestCase
                         return $b && !($c && ($x = $s) === "b") && $x === "a";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedInAMiddleOperandOfALogicalOrChainIsCheckedInTheNextOperands' => [
+                'code' => '<?php
+                    final class User {}
+
+                    function find(int $id): ?User {
+                        return $id > 0 ? new User() : null;
+                    }
+
+                    function chain(?int $id): string {
+                        if ($id === null or !($user = find($id)) or $user->nope()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
         ];
     }
