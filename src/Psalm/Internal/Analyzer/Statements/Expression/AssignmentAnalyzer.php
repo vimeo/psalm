@@ -110,6 +110,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
@@ -120,10 +121,12 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
@@ -2964,14 +2967,26 @@ final class AssignmentAnalyzer
 
         $config = $statements_analyzer->getCodebase()->config;
 
-        if (is_string($offset_value)) {
-            if ($config->ensure_array_string_offsets_exist) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        } elseif ($config->ensure_array_int_offsets_exist) {
+        // a key that is no single literal is a string or an int as its type says
+        $key_type = $offset_value === null && $item->key
+            ? $statements_analyzer->node_data->getType($item->key)
+            : null;
+        $may_be_string = $key_type === null
+            ? is_string($offset_value)
+            : array_any(
+                $key_type->getAtomicTypes(),
+                static fn(Atomic $key): bool => $key instanceof TString || $key instanceof TArrayKey,
+            );
+        $may_be_int = $key_type === null ? !is_string($offset_value) : !$key_type->isString();
+
+        if ($may_be_string && $config->ensure_array_string_offsets_exist) {
+            IssueBuffer::maybeAdd(
+                new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        if ($may_be_int && $config->ensure_array_int_offsets_exist) {
             IssueBuffer::maybeAdd(
                 new PossiblyUndefinedIntArrayOffset('Possibly undefined array key', $location),
                 $statements_analyzer->getSuppressedIssues(),
