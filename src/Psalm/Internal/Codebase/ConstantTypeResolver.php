@@ -120,8 +120,8 @@ final class ConstantTypeResolver
     }
 
     /**
-     * The type of a constant expression where one atomic type is needed: a key, an operand or the value of an enum
-     * case. A constant whose type is a union, as `float|int` of a division, is mixed here.
+     * The type of a constant expression where one atomic type is needed: a key or the value of an enum case. A
+     * constant whose type is a union, as `float|int` of a division, is mixed here.
      */
     public static function resolve(
         ClassLikes $classlikes,

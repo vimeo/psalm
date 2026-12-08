@@ -3132,6 +3132,7 @@ final class ConstantTest extends TestCase
                         public const TOTAL = 100;
                         public const HALF = self::TOTAL / 2;
                         public const NAMES = ["half" => self::HALF];
+                        public const SIGN = 1 <=> 2;
                     }
 
                     final class Layout {
@@ -3139,17 +3140,20 @@ final class ConstantTest extends TestCase
                         public const COLUMNS = [Size::HALF, Size::TOTAL];
                         public const PICKED = true ? Size::HALF : 0;
                         public const OFFSET = Size::NAMES["half"];
+                        public const NEXT = Size::SIGN + 1;
                     }
 
                     $column = Layout::COLUMN;
                     $columns = Layout::COLUMNS;
                     $picked = Layout::PICKED;
-                    $offset = Layout::OFFSET;',
+                    $offset = Layout::OFFSET;
+                    $next = Layout::NEXT;',
                 'assertions' => [
                     '$column===' => 'float|int',
                     '$columns===' => 'list{float|int, 100}',
                     '$picked===' => 'float|int',
                     '$offset===' => 'float|int',
+                    '$next===' => '0|1|2',
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],

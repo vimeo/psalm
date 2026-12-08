@@ -299,9 +299,9 @@ final class ClassLikeStubGenerator
 
             if ($constant_storage->unresolved_node) {
                 $type = ConstantTypeResolver::resolveUnion(
-                        $codebase->classlikes,
-                        $constant_storage->unresolved_node
-                    );
+                    $codebase->classlikes,
+                    $constant_storage->unresolved_node,
+                );
             } elseif ($constant_storage->type) {
                 $type = $constant_storage->type;
             } else {
