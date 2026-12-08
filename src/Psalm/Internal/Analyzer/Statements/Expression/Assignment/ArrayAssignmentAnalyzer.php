@@ -2143,6 +2143,8 @@ final class ArrayAssignmentAnalyzer
         ;
         assert($array_atomic_type !== null);
 
+        $array_assignment_type = new Union([$array_atomic_type]);
+
         if ($templated_assignment) {
             $new_child_type = $root_type;
         } else {
@@ -2150,7 +2152,7 @@ final class ArrayAssignmentAnalyzer
             // them too, as the nested writes under one key in a loop do
             $new_child_type = Type::combineArrayWithWrite(
                 $root_type,
-                new Union([$array_atomic_type]),
+                $array_assignment_type,
                 $codebase,
                 $is_nested_write,
             );
