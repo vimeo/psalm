@@ -121,12 +121,20 @@ final class TemplateInferredTypeReplacer
         foreach ($union->getAtomicTypes() as $type) {
             // the key of an iterable or an object shape leaves out what it is intersected with, so a union can't hold
             // two of them
-            $parts = ($type instanceof TNamedObject
+            if (($type instanceof TNamedObject
                     || $type instanceof TTemplateParam
                     || $type instanceof TCallableObject)
                 && $type->extra_types
-                ? self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase)
-                : [$type];
+            ) {
+                $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
+            } elseif ($type instanceof TClassString && $type->as_type && $type->as_type->extra_types) {
+                $parts = array_map(
+                    static fn(TNamedObject $as_type): TClassString => $type->setAs($type->as, $as_type),
+                    self::getIntersectionsOfInferredTemplates($type->as_type, $template_result, $codebase),
+                );
+            } else {
+                $parts = [$type];
+            }
 
             $distributed = $distributed || count($parts) > 1;
             $types = [...$types, ...$parts];

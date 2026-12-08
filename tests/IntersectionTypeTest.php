@@ -1220,6 +1220,30 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfATemplateInferredAsAUnionInAnIntersectionIsNotOfEveryMember' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return class-string<Foo&T>
+                     */
+                    function f(object $t): string {
+                        throw new Exception();
+                    }
+
+                    /** @param class-string<Foo&A&B> $c */
+                    function takesBoth(string $c): void {}
+
+                    /** @param A|B $x */
+                    function test($x): void {
+                        takesBoth(f($x));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:35 - Argument 1 of takesBoth expects class-string<Foo&A&B>, but class-string<Foo&',
+            ],
             'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
                 'code' => '<?php
                     /** @param object{id: int}&object{id: string} $o */
