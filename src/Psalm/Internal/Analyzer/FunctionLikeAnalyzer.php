@@ -3386,8 +3386,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     public function getFunctionLikeStorage(?StatementsAnalyzer $statements_analyzer = null): FunctionLikeStorage
     {
-        $codebase = $this->codebase;
-
         if ($this instanceof MethodAnalyzer) {
             return $this->storage;
         }
@@ -3400,7 +3398,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             throw new UnexpectedValueException('This is weird');
         }
 
-        return $codebase->functions->getStorage($statements_analyzer, $function_id);
+        return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
     /** @return non-empty-string */
