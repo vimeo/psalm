@@ -8815,6 +8815,78 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheVarIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $a = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnVarIsDroppedWhenAReferenceToAReferenceIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        $s = load();
+
+                        if ($a === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheMiddleReferenceIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'clauseOnVarIsDroppedWhenAReferenceFromAForeachByReferenceIsAssigned' => [
                 'code' => '<?php
                     function takesInt(int $_i): void {}
