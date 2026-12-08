@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use Closure;
 use InvalidArgumentException;
 use PhpParser;
 use Psalm\Internal\Analyzer\ConstructorExits;
@@ -633,14 +634,6 @@ final class Context
         }
 
         return $copy;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        $this->case_scope = null;
     }
 
     /**
@@ -1376,15 +1369,20 @@ final class Context
         ?StatementsAnalyzer $statements_analyzer = null,
         bool $value_changed = true,
     ): array {
-        $new_type_string = $new_type ? $new_type->getId() : '';
+        if ($clauses === []) {
+            return [];
+        }
+
+        $new_type_string = null;
         $clauses_to_keep = [];
-        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
 
         foreach ($clauses as $clause) {
             $clause = $clause->calculateNegation();
 
             foreach ($clause->possibilities as $var_id => $_) {
-                if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
+                if (str_contains($var_id, $remove_var_id)
+                    && ExpressionIdentifier::dependsOnVar($var_id, $remove_var_id)
+                ) {
                     continue 2;
                 }
             }
@@ -1393,9 +1391,15 @@ final class Context
                 continue;
             }
 
-            if (!isset($clause->possibilities[$remove_var_id])
-                || (count($clause->possibilities[$remove_var_id]) === 1
-                    && isset($clause->possibilities[$remove_var_id][$new_type_string]))
+            if (!isset($clause->possibilities[$remove_var_id])) {
+                $clauses_to_keep[] = $clause;
+                continue;
+            }
+
+            $new_type_string ??= $new_type ? $new_type->getId() : '';
+
+            if (count($clause->possibilities[$remove_var_id]) === 1
+                && isset($clause->possibilities[$remove_var_id][$new_type_string])
             ) {
                 $clauses_to_keep[] = $clause;
             } elseif ($statements_analyzer &&
@@ -1500,12 +1504,18 @@ final class Context
      */
     public function getVarsBoundTo(string $var_id): array
     {
-        $referenced_var_id = $this->references_in_scope[$var_id] ?? $var_id;
-        $bound_var_ids = [];
-        $references = [$referenced_var_id => $referenced_var_id] + $this->references_in_scope;
+        if ($this->references_in_scope === []) {
+            return [];
+        }
 
-        foreach ($references as $reference_id => $target_id) {
-            if ($target_id === $referenced_var_id && $reference_id !== $var_id) {
+        $referenced_var_id = $this->references_in_scope[$var_id] ?? $var_id;
+        $bound_var_ids = $referenced_var_id !== $var_id ? [$referenced_var_id] : [];
+
+        foreach ($this->references_in_scope as $reference_id => $target_id) {
+            if ($target_id === $referenced_var_id
+                && $reference_id !== $var_id
+                && $reference_id !== $referenced_var_id
+            ) {
                 $bound_var_ids[] = $reference_id;
             }
         }
@@ -1696,7 +1706,11 @@ final class Context
      */
     public function releaseKeysBoundToList(string $list_var_id): void
     {
-        if (!isset($this->list_key_bound_lists[$list_var_id])) {
+        // a key taken in a nested scope (an if branch, a loop that breaks) reaches this one without being recorded
+        // here: an array may have it
+        if (!isset($this->list_key_bound_lists[$list_var_id])
+            && !($this->vars_in_scope[$list_var_id] ?? null)?->hasArray()
+        ) {
             return;
         }
 
@@ -1877,7 +1891,6 @@ final class Context
             $statements_analyzer,
         );
 
-        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
         $removed_any = false;
 
         foreach ($this->vars_in_scope as $var_id => $type) {
@@ -1890,7 +1903,7 @@ final class Context
                 $type = $this->vars_in_scope[$var_id];
             }
 
-            if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
+            if (str_contains($var_id, $remove_var_id) && ExpressionIdentifier::dependsOnVar($var_id, $remove_var_id)) {
                 $this->remove($var_id, false);
                 $removed_any = true;
 
@@ -2127,7 +2140,7 @@ final class Context
                 && (($forget_properties
                         && ($property_prefix === null
                             ? str_contains($var_id, '->')
-                            : str_starts_with($var_id, $property_prefix)))
+                            : self::usesPropertyOf($var_id, $property_prefix)))
                     || ($forget_statics && (str_contains($var_id, '::') || self::isInSuperGlobal($var_id))))
                 && (!$methods_only || strpos($var_id, '()'))
             ) {
@@ -2162,7 +2175,7 @@ final class Context
                     && (($forget_properties
                             && ($property_prefix === null
                                 ? str_contains($key, '->')
-                                : str_starts_with($key, $property_prefix)))
+                                : self::usesPropertyOf($key, $property_prefix)))
                         || ($forget_statics && (str_contains($key, '::') || self::isInSuperGlobal($key))))
                     && (!$methods_only || strpos($key, '()'))
                 ) {
@@ -2192,22 +2205,44 @@ final class Context
 
         $offset = 0;
         while (($arrow = strpos($var_id, '->', $offset)) !== false) {
-            $this->forgetMemoizedMethodResults(substr($var_id, 0, $arrow));
+            $prefix = substr($var_id, 0, $arrow) . '->';
+            $this->forgetMemoizedResults(
+                static fn(string $id): bool => str_starts_with($id, $prefix)
+                    && preg_match('/^[^\[\-]*\(\)/', substr($id, strlen($prefix))) === 1,
+            );
             $offset = $arrow + 2;
         }
     }
 
     /**
-     * Forgets the memoized results of the methods of the object (`$object->method()`)
+     * Forgets the remembered calls given a variable that `$var_id`, or what is bound to it by reference, is or is an
+     * item or a property of
      */
-    private function forgetMemoizedMethodResults(string $object_id): void
+    public function forgetFunctionCallsDependingOn(string $var_id): void
     {
-        $prefix = $object_id . '->';
-        $is_method_result = static fn(string $var_id): bool => str_starts_with($var_id, $prefix)
-            && preg_match('/^[^\[\-]*\(\)/', substr($var_id, strlen($prefix))) === 1;
+        $written_var_ids = [
+            $var_id,
+            ...$this->getVarsBoundTo($var_id),
+            ...array_keys($this->references_possibly_bound_to[$var_id] ?? []),
+        ];
 
+        foreach ($written_var_ids as $written_var_id) {
+            $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
+            $this->forgetMemoizedResults(
+                static fn(string $id): bool => str_contains($id, $root_var_id)
+                    && ExpressionIdentifier::isFunctionCallId($id)
+                    && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
+            );
+        }
+    }
+
+    /**
+     * @param Closure(string): bool $is_result
+     */
+    private function forgetMemoizedResults(Closure $is_result): void
+    {
         foreach ($this->vars_in_scope as $var_id => $_) {
-            if ($is_method_result($var_id)) {
+            if ($is_result($var_id)) {
                 $this->forgetPropertyBoundByReference($var_id, true);
                 // forgotten, not unset: Context::update() tells the two apart
                 $this->vars_possibly_in_scope[$var_id] = true;
@@ -2218,7 +2253,7 @@ final class Context
         $clauses_to_keep = [];
         foreach ($this->clauses as $clause) {
             foreach ($clause->possibilities as $key => $_) {
-                if ($is_method_result($key)) {
+                if ($is_result($key)) {
                     $this->parent_remove_vars[$key] = ++self::$clause_removal_count;
                     continue 2;
                 }
@@ -2315,6 +2350,17 @@ final class Context
         // written through the binding: the variables bound to it get the type too
         $this->vars_in_scope[$var_id] = ($this->byref_constraints[$reference_id]->type ?? Type::getMixed())
             ->setParentNodes($existing_type->parent_nodes);
+    }
+
+    /**
+     * Whether the id is a property of the object or uses one as an offset (`$a[$this->p]`), which changes with it,
+     * unlike a quoted key that only names it (`$a['$this->p']`)
+     *
+     * @psalm-pure
+     */
+    private static function usesPropertyOf(string $var_id, string $property_prefix): bool
+    {
+        return str_starts_with($var_id, $property_prefix) || str_contains($var_id, '[' . $property_prefix);
     }
 
     /**

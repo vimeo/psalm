@@ -68,6 +68,48 @@ use function spl_object_id;
 final class ConstantTypeResolver
 {
     /**
+     * The fully qualified names a constant may have, in the order PHP tries them: an unqualified name in a namespace
+     * is the constant of that namespace, else the global one
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    private static function getConstantNames(Constant $c): array
+    {
+        $names = [ltrim($c->name, '\\')];
+
+        if (!$c->is_fully_qualified && $c->namespace !== '') {
+            array_unshift($names, $c->namespace . '\\' . $c->name);
+        }
+
+        return $names;
+    }
+
+    /**
+     * The name of a constant is resolved in the namespace declaring it, not in that of the code fetching it
+     */
+    private static function resolveConstant(
+        ClassLikes $classlikes,
+        Constant $c,
+        ?StatementsAnalyzer $statements_analyzer,
+        array $visited_constant_ids,
+    ): Atomic {
+        if (!$statements_analyzer) {
+            return self::resolveScannedConstant($classlikes, $c, $visited_constant_ids);
+        }
+
+        foreach (self::getConstantNames($c) as $name) {
+            $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, true, null);
+
+            if ($found_type) {
+                return $found_type->getSingleAtomic();
+            }
+        }
+
+        return new TMixed;
+    }
+
+    /**
      * Without an analyzer to resolve the name, the constant is looked up in the scanned files
      */
     private static function resolveScannedConstant(
@@ -75,14 +117,8 @@ final class ConstantTypeResolver
         Constant $c,
         array $visited_constant_ids,
     ): Atomic {
-        $names = [ltrim($c->name, '\\')];
-
-        if (!$c->is_fully_qualified && $c->namespace !== '') {
-            array_unshift($names, $c->namespace . '\\' . $c->name);
-        }
-
         // PHP resolves `A\SOME` of any file before the global `SOME`
-        foreach ($names as $name) {
+        foreach (self::getConstantNames($c) as $name) {
             foreach (FileStorageProvider::getAll() as $file_storage) {
                 if (isset($file_storage->unresolved_constants[$name])) {
                     return self::resolve(
@@ -391,20 +427,7 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof Constant) {
-            if ($statements_analyzer) {
-                $found_type = ConstFetchAnalyzer::getConstType(
-                    $statements_analyzer,
-                    $c->name,
-                    $c->is_fully_qualified,
-                    null,
-                );
-
-                if ($found_type) {
-                    return $found_type->getSingleAtomic();
-                }
-            } else {
-                return self::resolveScannedConstant($classlikes, $c, $visited_constant_ids);
-            }
+            return self::resolveConstant($classlikes, $c, $statements_analyzer, $visited_constant_ids);
         }
 
         if ($c instanceof EnumPropertyFetch) {
