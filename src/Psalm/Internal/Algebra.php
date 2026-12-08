@@ -13,8 +13,11 @@ use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
 use UnexpectedValueException;
 
 use function array_filter;
@@ -226,9 +229,25 @@ final class Algebra
             $only_possibilities = $clause_a->possibilities[$clause_var];
             $only_type = $only_possibilities[array_key_first($only_possibilities)];
             $negated_clause_type = $only_type->getNegation();
-            $negated_clause_type_string = (string)$negated_clause_type;
+            $impossible_type_strings = [(string)$negated_clause_type];
 
-            if (!isset($present_possibilities[$clause_var][$negated_clause_type_string])) {
+            // a variable that is an object, a scalar or an array is not null either
+            if ($only_type instanceof IsType
+                && ($only_type->type instanceof TNamedObject
+                    || $only_type->type instanceof TObject
+                    || $only_type->type instanceof Scalar
+                    || $only_type->type instanceof TArray
+                    || $only_type->type instanceof TKeyedArray)
+            ) {
+                $impossible_type_strings[] = 'null';
+            }
+
+            $impossible_type_strings = array_filter(
+                $impossible_type_strings,
+                static fn(string $type_string): bool => isset($present_possibilities[$clause_var][$type_string]),
+            );
+
+            if (!$impossible_type_strings) {
                 continue;
             }
 
@@ -240,9 +259,13 @@ final class Algebra
                 if (isset($clause_b->possibilities[$clause_var])) {
                     $clause_var_possibilities = $clause_b->possibilities[$clause_var];
 
-                    if (isset($clause_var_possibilities[$negated_clause_type_string])) {
-                        unset($clause_var_possibilities[$negated_clause_type_string]);
+                    $possible_count = count($clause_var_possibilities);
 
+                    foreach ($impossible_type_strings as $impossible_type_string) {
+                        unset($clause_var_possibilities[$impossible_type_string]);
+                    }
+
+                    if (count($clause_var_possibilities) !== $possible_count) {
                         if (!$clause_var_possibilities) {
                             $updated_clause = $clause_b->removePossibilities($clause_var);
 

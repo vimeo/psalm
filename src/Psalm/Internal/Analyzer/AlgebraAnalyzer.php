@@ -127,13 +127,16 @@ final class AlgebraAnalyzer
     ): bool {
         $type = $vars_in_scope[$var_id] ?? null;
 
+        // nothing is known yet of a variable without a type (the property of an object the condition narrows)
+        if ($type === null) {
+            return false;
+        }
+
         // reconciling a type variable records bounds on it
-        if ($type === null
-            || array_any(
-                $type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
-            )
-        ) {
+        if (array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
+        )) {
             return true;
         }
 
