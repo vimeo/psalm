@@ -7951,6 +7951,27 @@ final class CallableTest extends TestCase
                     c("hii");',
                 'error_message' => 'InvalidArgument',
             ],
+            'negatedArgumentOfALiteralCallableStringCallIsAnalysed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function take(bool $_b): void {}
+                    }
+
+                    /** @param mixed $value */
+                    function f($value): void {
+                        $cb = "Foo::take";
+                        $cb(!$value->flag);
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30',
+            ],
+            'argumentOfACallableStringCallIsAnalysed' => [
+                'code' => '<?php
+                    /** @param callable-string $cb */
+                    function f(string $cb, int $i): void {
+                        $cb(-$undefined, $i);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+            ],
             'nonFalsyStringIsNotCallableString' => [
                 'code' => '<?php
                     /**

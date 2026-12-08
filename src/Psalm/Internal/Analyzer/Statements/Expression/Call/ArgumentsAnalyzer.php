@@ -3040,28 +3040,10 @@ final class ArgumentsAnalyzer
         PhpParser\Node\Arg $arg,
         Context $context,
     ): ?bool {
-        // there are a bunch of things we want to evaluate even when we don't
-        // know what function/method is being called
-        if ($arg->value instanceof PhpParser\Node\Expr\Closure
-            || $arg->value instanceof PhpParser\Node\Expr\ConstFetch
-            || $arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            || $arg->value instanceof PhpParser\Node\Expr\FuncCall
-            || $arg->value instanceof PhpParser\Node\Expr\MethodCall
-            || $arg->value instanceof PhpParser\Node\Expr\StaticCall
-            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            || $arg->value instanceof PhpParser\Node\Expr\New_
-            || $arg->value instanceof PhpParser\Node\Expr\Cast
-            || $arg->value instanceof PhpParser\Node\Expr\Assign
-            || $arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch
-            || $arg->value instanceof PhpParser\Node\Expr\PropertyFetch
-            || $arg->value instanceof PhpParser\Node\Expr\Array_
-            || $arg->value instanceof PhpParser\Node\Expr\BinaryOp
-            || $arg->value instanceof PhpParser\Node\Expr\Ternary
-            || $arg->value instanceof PhpParser\Node\Scalar\InterpolatedString
-            || $arg->value instanceof PhpParser\Node\Expr\PostInc
-            || $arg->value instanceof PhpParser\Node\Expr\PostDec
-            || $arg->value instanceof PhpParser\Node\Expr\PreInc
-            || $arg->value instanceof PhpParser\Node\Expr\PreDec
+        // the function or method being called is unknown: a variable or a static property may be passed by reference
+        // and is handled below, any other expression is evaluated
+        if (!$arg->value instanceof PhpParser\Node\Expr\Variable
+            && !$arg->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
             $was_inside_call = $context->inside_call;
             $context->inside_call = true;
