@@ -155,6 +155,14 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'byReferenceParamOfAClosureOfAUnionCalledWithAVariable' => [
+                'code' => '<?php
+                    /** @param Closure(int &$_):void|Closure(int):void $f */
+                    function byRefFirst(Closure $f): void {
+                        $i = 1;
+                        $f($i);
+                    }',
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -6058,6 +6066,14 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'byReferenceParamOfTheFirstClosureOfAUnionCalledWithALiteral' => [
+                'code' => '<?php
+                    /** @param Closure(int &$_):void|Closure(int):void $f */
+                    function byRefFirst(Closure $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php
                     /** @param object&pure-callable(int): string $o */

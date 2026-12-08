@@ -2180,7 +2180,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // of several takes and returns what the bounds of its templates allow
         $var_type_part = CallableTemplates::atBounds($codebase, $var_type_part);
 
-        $function_call_info->function_params = $var_type_part->params;
+        $function_params = $var_type_part->params;
+
+        // any callable of a union may be called: an argument one of them takes by reference must be one that can be,
+        // whatever the order of the union
+        if ($function_params !== null && $function_call_info->function_params !== null) {
+            foreach ($function_params as $offset => $function_param) {
+                if (!$function_param->by_ref
+                    && ($function_call_info->function_params[$offset]->by_ref ?? false)
+                ) {
+                    $function_param = clone $function_param;
+                    $function_param->by_ref = true;
+                    $function_params[$offset] = $function_param;
+                }
+            }
+        }
+
+        $function_call_info->function_params = $function_params;
 
         // the type variables the closure returns resolve as those a method call returns
         $closure_return_type = $var_type_part->return_type
