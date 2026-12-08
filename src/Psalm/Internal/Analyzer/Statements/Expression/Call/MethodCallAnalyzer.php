@@ -638,18 +638,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
 
-        // each target is analysed from the context the call starts in: the arguments are evaluated once. What a
-        // constructor's callees initialize is collected from any target, as the callee is analysed once.
-        $several_targets = $call_count > 1 && !$context->collect_initializations;
-        $call_vars = $context->vars_in_scope;
-        $targets_vars = [];
-        $target_index = 0;
+        $targets_vars = CallTargetsVars::startCall($context, $call_count);
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
-                if ($several_targets && $target_index++ > 0) {
-                    $context->vars_in_scope = $call_vars;
-                }
+                $targets_vars?->startTarget($context);
 
                 $aside = $result->setAsideFoundMethods();
 
@@ -718,11 +711,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // a correlated call's missing methods are reported once every receiver is known
                 $result->addBackFoundMethods($aside, $correlated_call);
 
-                if ($call_count > 1) {
-                    if ($returns && $several_targets) {
-                        $targets_vars[] = $context->vars_in_scope;
-                    }
+                $targets_vars?->endTarget($context, $returns);
 
+                if ($call_count > 1) {
                     if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
@@ -742,9 +733,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($targets_vars) {
-            $context->vars_in_scope = self::combineTargetVars($targets_vars, $codebase);
-        }
+        $targets_vars?->endCall($context, $codebase);
 
         $union_receiver_assertions?->endCall($context, $codebase);
 
