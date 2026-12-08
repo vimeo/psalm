@@ -460,7 +460,9 @@ final class TypeCombiner
 
         [$new_types, $has_never] = self::addValueTypes($combination, $new_types, $from_docblock);
 
-        $new_types = self::setIterablePurity($new_types, $combination);
+        if ($combination->iterable_purity !== null) {
+            $new_types = self::setIterablePurity($new_types, $combination->iterable_purity);
+        }
 
         if ($arrays_refine_native_array === true) {
             $new_types = array_map(
@@ -825,17 +827,13 @@ final class TypeCombiner
      *
      * @param list<Atomic> $new_types
      * @return list<Atomic>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
-    private static function setIterablePurity(array $new_types, TypeCombination $combination): array
+    private static function setIterablePurity(array $new_types, Union $purity): array
     {
-        if ($combination->iterable_purity === null) {
-            return $new_types;
-        }
-
         foreach ($new_types as $i => $new_type) {
             if ($new_type instanceof TIterable) {
-                $new_types[$i] = $new_type->setPurity($combination->iterable_purity);
+                $new_types[$i] = $new_type->setPurity($purity);
             }
         }
 
@@ -2729,14 +2727,11 @@ final class TypeCombiner
             return false;
         }
 
+        // keys first: comparing the values costs much more
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
-                || ($input_property->getId() !== $container_property->getId()
-                    && !($codebase
-                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
-                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2744,6 +2739,17 @@ final class TypeCombiner
 
         foreach ($container->properties as $key => $container_property) {
             if (!isset($input->properties[$key]) && !$container_property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        foreach ($input->properties as $key => $input_property) {
+            $container_property = $container->properties[$key];
+            if ($input_property->getId() !== $container_property->getId()
+                && !($codebase
+                    ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                    : self::propertyHasTypesOfProperty($container_property, $input_property))
+            ) {
                 return false;
             }
         }
