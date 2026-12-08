@@ -607,6 +607,7 @@ final class AssignmentTest extends TestCase
                 'code' => '<?php
                     final class O {
                         public int $p = 0;
+                        public static int $s = 0;
                     }
 
                     $queue = [1, 2];
@@ -617,7 +618,17 @@ final class AssignmentTest extends TestCase
 
                     $j = 0;
                     $o = new O();
-                    $o->p = $d = ++$j;',
+                    $o->p = $d = ++$j;
+
+                    $k = 0;
+                    O::$s = $e = ++$k;
+
+                    $l = 0;
+                    $arr = [];
+                    $arr["x"] = $f = ++$l;
+
+                    $m = 0;
+                    [$g] = $h = [++$m];',
                 'assertions' => [
                     '$queue===' => 'list{2}',
                     '$first===' => '1',
@@ -625,6 +636,11 @@ final class AssignmentTest extends TestCase
                     '$a===' => '1',
                     '$c===' => '1',
                     '$j===' => '1',
+                    '$k===' => '1',
+                    '$l===' => '1',
+                    '$arr===' => 'array{x: 1}',
+                    '$m===' => '1',
+                    '$g===' => '1',
                 ],
             ],
             'variableOfAChainedAssignmentOfAPropertyIsNotAProperty' => [
