@@ -2859,7 +2859,7 @@ final class ArrayFetchAnalyzer
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2878,7 +2878,7 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();

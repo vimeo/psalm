@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidNamedArgument;
 use Psalm\Issue\ParseError;
@@ -101,7 +102,10 @@ final class PartialApplicationAnalyzer
                 && ($atomic = $callee_type->getSingleAtomic()) instanceof TClosure
                 && $atomic->params !== null
             ) {
-                $closure = $atomic;
+                // the first-class callable of a generic function binds its parameters as at the templates' bounds
+                $closure = $atomic->callable_id !== null
+                    ? CallableTemplates::atBounds($codebase, $atomic)
+                    : $atomic;
             }
         }
 
@@ -552,6 +556,11 @@ final class PartialApplicationAnalyzer
      */
     private static function hasTemplates(StatementsAnalyzer $statements_analyzer, TClosure $closure): bool
     {
+        // the binding of the parameters of a generic closure would keep no templates of it
+        if ($closure->templates !== null) {
+            return true;
+        }
+
         foreach ([...$closure->params ?? [], $closure] as $part) {
             $type = $part instanceof TClosure ? $part->return_type : $part->type;
 
