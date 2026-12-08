@@ -3265,7 +3265,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame(['b', 'array_map', 'fopen', 'a'], $plugin::$function_ids);
     }
 
-    public function testPerNodeHandlersRegisteredAfterThePluginsAreCalled(): void
+    public function testPerNodeHandlersRegisteredAfterPluginInitializationAreCalled(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(

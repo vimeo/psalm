@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use PhpParser\Node\ArrayItem;
+use PhpParser\Node\Expr;
+use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
@@ -46,6 +50,7 @@ use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
 use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
+use Psalm\StatementsSource;
 use Psalm\Type\Atomic\TLiteralString;
 use Throwable;
 
@@ -670,6 +675,26 @@ final class EventDispatcher
         }
 
         return null;
+    }
+
+    /**
+     * The taints the handlers add to and remove from a node: the event is only built when a handler listens
+     *
+     * @return array{int, int} added, removed
+     */
+    public function dispatchAddRemoveTaints(
+        ArrayItem|Expr $expr,
+        Context $context,
+        StatementsSource $statements_source,
+        Codebase $codebase,
+    ): array {
+        if ($this->add_taints_checks === [] && $this->remove_taints_checks === []) {
+            return [0, 0];
+        }
+
+        $event = new AddRemoveTaintsEvent($expr, $context, $statements_source, $codebase);
+
+        return [$this->dispatchAddTaints($event), $this->dispatchRemoveTaints($event)];
     }
 
     public function dispatchAddTaints(AddRemoveTaintsEvent $event): int

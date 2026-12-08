@@ -22,7 +22,6 @@ use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
@@ -72,9 +71,12 @@ final class DynamicPropertyTaints
         $name_args = [new VirtualArg($name)];
         $is_unset_target = $context->inside_unset && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
+            $stmt,
+            $context,
+            $statements_analyzer,
+            $codebase,
+        );
 
         foreach (self::getObjectTypes($object_type) as $atomic) {
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
@@ -210,10 +212,13 @@ final class DynamicPropertyTaints
         );
         $graph->addNode($write_node);
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event)
-            | $value_type->getTaintsToRemove($codebase->getInputTaints());
+        [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
+            $stmt,
+            $context,
+            $statements_analyzer,
+            $codebase,
+        );
+        $removed_taints |= $value_type->getTaintsToRemove($codebase->getInputTaints());
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {

@@ -13,7 +13,6 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type\TaintKind;
 
@@ -54,10 +53,12 @@ final class EvalAnalyzer
                 $statements_analyzer->taint_flow_graph->addSink($eval_param_sink);
 
                 $codebase = $statements_analyzer->getCodebase();
-                $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+                [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
+                    $stmt,
+                    $context,
+                    $statements_analyzer,
+                    $codebase,
+                );
 
                 $taints = $added_taints & ~$removed_taints;
                 if ($taints !== 0) {

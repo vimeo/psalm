@@ -68,7 +68,6 @@ use Psalm\Node\Expr\VirtualStaticCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -2694,10 +2693,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                 $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
 
-                $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+                [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
+                    $stmt,
+                    $context,
+                    $statements_analyzer,
+                    $codebase,
+                );
 
                 $taints = $added_taints & ~$removed_taints;
                 if ($taints !== 0) {

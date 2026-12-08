@@ -35,7 +35,6 @@ use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\CallerStaticResolver;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -452,16 +451,14 @@ final class MethodCallReturnTypeFetcher
 
         // the event of taintMethodCallResult() is about the receiver; this one is about the call
         if ($taint_flow_graph) {
-            $event = new AddRemoveTaintsEvent(
+            $dispatcher = $statements_analyzer->getCodebase()->config->eventDispatcher;
+
+            [$result_added_taints, $result_removed_taints] = $dispatcher->dispatchAddRemoveTaints(
                 $stmt,
                 $context,
                 $statements_analyzer,
                 $statements_analyzer->getCodebase(),
             );
-            $dispatcher = $statements_analyzer->getCodebase()->config->eventDispatcher;
-
-            $result_added_taints = $dispatcher->dispatchAddTaints($event);
-            $result_removed_taints = $dispatcher->dispatchRemoveTaints($event);
 
             [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
                 new AddRemoveCallTaintsEvent(
@@ -803,10 +800,12 @@ final class MethodCallReturnTypeFetcher
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $event = new AddRemoveTaintsEvent($var_expr, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $codebase->config->eventDispatcher->dispatchAddRemoveTaints(
+            $var_expr,
+            $context,
+            $statements_analyzer,
+            $codebase,
+        );
 
         $method_storage = $codebase->methods->getStorage(
             $declaring_method_id,
