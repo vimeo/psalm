@@ -3785,7 +3785,19 @@ final class ArgumentAnalyzer
         // of that class where we know that TKey is int and TValue is string, then we
         // want to substitute the expected parameters so it's as if we were actually
         // calling "add(int $key, string $value)"
-        $readonly_template_result = new TemplateResult($class_generic_params, []);
+        // the bounds of the function's own templates come from the arguments: a template of that name in an argument is
+        // the caller's (a recursive call) or a leaked one, which they don't bind
+        $arg_generic_params = [];
+
+        foreach ($class_generic_params as $template_name => $type_map) {
+            foreach ($type_map as $defining_class => $bound_type) {
+                if (!str_starts_with($defining_class, 'fn-')) {
+                    $arg_generic_params[$template_name][$defining_class] = $bound_type;
+                }
+            }
+        }
+
+        $readonly_template_result = new TemplateResult($arg_generic_params, []);
 
         // This flag ensures that the template results will never be written to
         // It also supersedes the `$add_lower_bounds` flag so that closure params
