@@ -4865,7 +4865,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$pieces===' => 'non-empty-array<int, string>',
+                    '$pieces===' => 'list{0: string, 1?: string, ...<string>}',
                 ],
             ],
             'listThatMayBeEmptyStaysPossiblyEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
