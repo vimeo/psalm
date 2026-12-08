@@ -68,6 +68,10 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Union {
+        if (TemplateStandinTypeReplacer::isTemplateFree($union)) {
+            return $union;
+        }
+
         $union = self::replaceTypes($union, $template_result, $codebase);
 
         if (!$codebase
