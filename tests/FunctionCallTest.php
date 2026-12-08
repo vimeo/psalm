@@ -5290,6 +5290,7 @@ final class FunctionCallTest extends TestCase
             ],
             'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
                 'code' => '<?php
+                    /** @param non-empty-string $needle */
                     function check(string $haystack, string $needle): void {
                         if (strpos($haystack, $needle)) {
                             /** @psalm-check-type-exact $haystack = non-empty-string */
