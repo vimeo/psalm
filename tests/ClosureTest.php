@@ -129,6 +129,17 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
+
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {});',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -3828,6 +3839,16 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = 5): void {
+                        echo $s ?? "";
+                    });',
+                'error_message' => 'InvalidParamDefault',
+            ],
             'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
