@@ -92,15 +92,6 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
-            'paramUnpackedAsAnInvalidOperandIsUsed' => [
-                'code' => '<?php
-                    /** @psalm-suppress InvalidOperand */
-                    function firstRow(iterable $rows): array {
-                        $all = [...$rows];
-                        return $all;
-                    }
-                ',
-            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -3144,6 +3135,15 @@ final class UnusedVariableTest extends TestCase
                         $r = [...$s, ...$b];
                         return $r;
                     }',
+            ],
+            'paramUnpackedAsAnInvalidOperandIsUsed' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function firstRow(iterable $rows): array {
+                        $all = [...$rows];
+                        return $all;
+                    }
+                ',
             ],
             'funcGetArgs' => [
                 'code' => '<?php
