@@ -2738,13 +2738,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 $default_type = $statements_analyzer->node_data->getType($parser_param->default);
 
+                // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
+                // which may be narrower than what the closure declares: its default value is checked against the latter
+                $default_param_type = $function_param->type_inferred && $function_param->signature_type
+                    ? $function_param->signature_type
+                    : $param_type;
+
                 if ($default_type
                     && !$default_type->hasMixed()
-                    && !($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+                    && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
                         $default_type,
-                        $param_type,
+                        $default_param_type,
                         false,
                         false,
                         null,
@@ -2755,7 +2761,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         new InvalidParamDefault(
                             'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
                                 . ' of method ' . $cased_method_id
-                                . ' does not match the given type ' . $param_type->getId(),
+                                . ' does not match the given type ' . $default_param_type->getId(),
                             $function_param->type_location,
                         ),
                         $storage->suppressed_issues,
