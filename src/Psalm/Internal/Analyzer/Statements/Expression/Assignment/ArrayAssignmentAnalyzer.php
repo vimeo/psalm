@@ -1129,6 +1129,27 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The offsets of a string the keys write at: PHP throws for a key that is no integer string
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getStringOffsets(array $key_values): array
+    {
+        $offsets = [];
+        foreach ($key_values as $key_value) {
+            if ($key_value instanceof TLiteralInt) {
+                $offsets[] = $key_value->value;
+            } elseif (preg_match('/^\s*[+-]?\d+\s*$/D', $key_value->value) === 1) {
+                $offsets[] = (int) $key_value->value;
+            }
+        }
+
+        return $offsets;
+    }
+
+    /**
      * The string a value's first character is written into at an offset, at one that isn't known when null
      */
     private static function writeCharacter(Codebase $codebase, TString $string, ?int $offset, Union $value): TString
@@ -1261,13 +1282,12 @@ final class ArrayAssignmentAnalyzer
             ) {
                 // `$map[Foo::class] = new Foo()` is what the class-string-map holds
                 $has_matching_objectlike_property = true;
-            } elseif ($type instanceof TString) {
-                // a string written at any key stays a string
+            } elseif ($type instanceof TString && ($offsets = self::getStringOffsets($key_values)) !== []) {
                 $has_matching_string = true;
                 $type = self::writeCharacter(
                     $codebase,
                     $type,
-                    count($key_values) === 1 && $key_values[0] instanceof TLiteralInt ? $key_values[0]->value : null,
+                    count($key_values) === 1 ? $offsets[0] : null,
                     $current_type,
                 );
             }

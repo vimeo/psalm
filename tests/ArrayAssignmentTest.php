@@ -3540,6 +3540,23 @@ final class ArrayAssignmentTest extends TestCase
                 // #15889
                 'ignored_issues' => ['InvalidArrayOffset'],
             ],
+            'characterIsWrittenIntoAStringOnlyAtAnIntegerKey' => [
+                'code' => '<?php
+                    /** @return array<string, string>|string */
+                    function stringOrArray() {
+                        return "";
+                    }
+
+                    $at_a_name = stringOrArray();
+                    $at_a_name["name"] = "X";
+                    $at_an_integer_string = stringOrArray();
+                    $at_an_integer_string["1"] = "X";',
+                'assertions' => [
+                    '$at_a_name===' => 'array{name: \'X\', ...<string, string>}|string',
+                    '$at_an_integer_string===' => 'array{1: \'X\', ...<string, string>}|non-empty-string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'arraySpread' => [
                 'code' => '<?php
                     $arrayA = [1, 2, 3];
