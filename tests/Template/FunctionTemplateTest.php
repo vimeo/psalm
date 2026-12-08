@@ -1467,6 +1467,36 @@ final class FunctionTemplateTest extends TestCase
 
                     bar(A::foo("string"));',
             ],
+            'staticCallOnTheMethodsOwnTemplateBindsItOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @return list<T>
+                         */
+                        public static function first(array $e): array {
+                            $x = self::first([$e]);
+                            /** @psalm-check-type-exact $x = list<list<T>> */
+                            return $x[0] ?? $e;
+                        }
+                    }',
+            ],
+            'instanceCallOnTheMethodsOwnTemplateBindsItOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @return list<T>
+                         */
+                        public function first(array $e): array {
+                            $x = $this->first([$e]);
+                            /** @psalm-check-type-exact $x = list<list<T>> */
+                            return $x[0] ?? $e;
+                        }
+                    }',
+            ],
             'validTemplatedInstanceMethodType' => [
                 'code' => '<?php
                     namespace FooFoo;

@@ -1749,7 +1749,8 @@ final class ArgumentsAnalyzer
         // what replaces the templates in the types of the parameters: a template of the function itself that an
         // argument outside its bound gave is not replaced, as the bound is compared with the argument then. Nor is
         // one that a type variable gave: the variable fits the bound only by taking it as an upper bound, which
-        // checking the argument records
+        // checking the argument records. Nor one whose bound names the template itself (the argument of a recursive
+        // call, or one holding a leaked template): that name in the bound is not the template it binds
         $param_class_generic_params = [];
 
         foreach ($template_result->lower_bounds as $template_name => $type_map) {
@@ -1760,6 +1761,10 @@ final class ArgumentsAnalyzer
 
                 $lower_bound_type = reset($lower_bounds)->type;
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
+
+                if (self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)) {
+                    continue;
+                }
 
                 $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
                 $bound_comparison = new TypeComparisonResult();
@@ -2455,6 +2460,21 @@ final class ArgumentsAnalyzer
         }
 
         return $names;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function boundNamesItsTemplate(Union $bound, string $template_name, string $defining_class): bool
+    {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray($bound->getAtomicTypes());
+
+        return array_any(
+            $collector->getTemplateTypes(),
+            static fn(TTemplateParam $template_type): bool => $template_type->param_name === $template_name
+                && $template_type->defining_class === $defining_class,
+        );
     }
 
     /**
