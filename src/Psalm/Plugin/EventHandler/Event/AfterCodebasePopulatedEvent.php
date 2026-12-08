@@ -7,6 +7,7 @@ namespace Psalm\Plugin\EventHandler\Event;
 use Psalm\Codebase;
 
 /**
+ * @psalm-capabilities read-props|write-this-props|write-refs
  * @api
  */
 final class AfterCodebasePopulatedEvent
@@ -30,7 +31,7 @@ final class AfterCodebasePopulatedEvent
      * These inputs may change analysis results without changing scanned declarations.
      *
      * @param array<string, string> $fingerprints Absolute project file paths and stable fingerprints.
-     * @psalm-capabilities write-this-props
+     * @psalm-capabilities read-props|write-this-props
      */
     public function registerFileAnalysisFingerprints(string $provider, array $fingerprints): void
     {
