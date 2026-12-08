@@ -105,8 +105,7 @@ final class CallTargetsVars
                 if (!isset($vars[$var_id])) {
                     $vars[$var_id] = $type;
                 } elseif ($vars[$var_id] !== $type) {
-                    // a target that leaves a mixed variable as it is keeps it mixed, not part of a union
-                    $vars[$var_id] = Type::combineUnionTypes($vars[$var_id], $type, $codebase, false, false);
+                    $vars[$var_id] = Type::combineUnionTypes($vars[$var_id], $type, $codebase);
                 }
             }
         }

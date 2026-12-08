@@ -707,6 +707,41 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aPropertyOnlyOneTargetOfACallAssignsIsNotRememberedForTheOthers' => [
+                'code' => '<?php
+                    final class Handler {}
+
+                    final class View {
+                        public ?Handler $handler = null;
+
+                        public function setDisplay(): void {
+                            $this->handler = new Handler();
+                        }
+                    }
+
+                    /** @var View|mixed $view */
+                    $view = null;
+                    $view->setDisplay();
+                    $handler = $view->handler;',
+                'assertions' => [
+                    '$handler===' => 'Handler|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall', 'MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'aVariableOfAUnionWithMixedStaysSoAfterACallWithSeveralTargets' => [
+                'code' => '<?php
+                    /** @var ArrayAccess|array<array-key, mixed>|mixed $data */
+                    $data = null;
+                    /** @var mixed $raw */
+                    $raw = null;
+                    $key = random_int(0, 1) ? "a" : $raw;
+                    $is_set = isset($data[$key]);',
+                'assertions' => [
+                    '$key===' => '\'a\'|mixed',
+                ],
+                'ignored_issues' => ['MixedArrayOffset', 'MixedArrayTypeCoercion', 'MixedAssignment'],
+            ],
             'aReferenceStaysBoundAfterACallWithSeveralTargets' => [
                 'code' => '<?php
                     final class A {
