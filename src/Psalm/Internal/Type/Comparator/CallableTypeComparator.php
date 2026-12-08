@@ -83,8 +83,13 @@ final class CallableTypeComparator
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
-        } elseif ($input_type_part instanceof TCallableObject) {
-            // its __invoke() is unknown, so it may be impure
+        } elseif ($input_type_part instanceof TCallableObject
+            || ($input_type_part->isCallableType()
+                && !$input_type_part instanceof TCallable
+                && !$input_type_part instanceof TClosure)
+        ) {
+            // its __invoke(), or the function or method a callable-string or callable-array names, is unknown, so it
+            // may be impure
             if (!UnionTypeComparator::isContainedBy(
                 $codebase,
                 (new TCallable())->purity,
@@ -97,11 +102,6 @@ final class CallableTypeComparator
                 return false;
             }
 
-            return true;
-        } elseif ($input_type_part->isCallableType()
-            && !$input_type_part instanceof TCallable // it has stricter checks below
-            && !$input_type_part instanceof TClosure // it has stricter checks below
-        ) {
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
