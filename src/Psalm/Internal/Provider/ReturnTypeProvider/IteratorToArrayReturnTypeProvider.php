@@ -90,20 +90,31 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                     )
                 ) {
                     $has_valid_iterator = true;
+                    // resolved on its own: handleIterable() only falls back to the Traversable type parameters when
+                    // nothing was collected yet
+                    $part_key_type = null;
+                    $part_value_type = null;
                     ForeachAnalyzer::handleIterable(
                         $statements_source,
                         $call_arg_atomic_type,
                         $call_args[0]->value,
                         $codebase,
                         $context,
-                        $key_type,
-                        $value_type,
+                        $part_key_type,
+                        $part_value_type,
                         $has_valid_iterator,
                     );
+                    $key_type = Type::combineUnionTypes($key_type, $part_key_type ?? Type::getMixed());
+                    $value_type = Type::combineUnionTypes($value_type, $part_value_type ?? Type::getMixed());
                 }
             }
 
             if ($value_type) {
+                // a docblock `mixed` from an untyped iterator doesn't absorb the values it is combined with
+                if ($value_type->hasMixed()) {
+                    $value_type = Type::getMixed();
+                }
+
                 $second_arg_type = isset($call_args[1])
                     ? $statements_source->node_data->getType($call_args[1]->value)
                     : null;

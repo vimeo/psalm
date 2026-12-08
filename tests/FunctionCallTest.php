@@ -2707,6 +2707,25 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'iteratorToArrayOfAnArrayOrAnIteratorKeepsWhatTheIteratorGives' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Iterator<string, string> $map_or_iterator
+                     * @param array<string, int>|Iterator $map_or_untyped_iterator
+                     * @param Iterator<int, string>|IteratorAggregate<string, float> $two_iterators
+                     */
+                    function f($map_or_iterator, $map_or_untyped_iterator, $two_iterators): void {
+                        $from_a_map_or_an_iterator = iterator_to_array($map_or_iterator);
+                        $from_a_map_or_an_untyped_iterator = iterator_to_array($map_or_untyped_iterator);
+                        $from_two_iterators = iterator_to_array($two_iterators);
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterator = array<string, int|string> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_untyped_iterator = array<array-key, mixed> */
+                        /** @psalm-check-type-exact $from_two_iterators = array<int|string, float|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'iteratorToArrayOfAnArrayOrAnIteratorBeforePhp82TakesOnlyTheIterator' => [
                 'code' => '<?php
                     /**
