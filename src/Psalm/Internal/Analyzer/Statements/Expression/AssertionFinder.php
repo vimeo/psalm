@@ -1954,7 +1954,7 @@ final class AssertionFinder
 
     /**
      * The id of the property of an argument that an `@psalm-assert-if-*` of `N->property` is about, or null, after
-     * reporting why it can't be asserted
+     * reporting why it can't be asserted if the docblock is at fault
      *
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -1968,7 +1968,7 @@ final class AssertionFinder
         $var_id = $exploded_id[0];
         $property = $exploded_id[1] ?? null;
 
-        if (!is_numeric($var_id) || !isset($args[(int) $var_id]) || $property === null) {
+        if (!is_numeric($var_id) || $property === null) {
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     'Variable '.$var_id.' is not an argument so cannot be asserted',
@@ -1980,19 +1980,17 @@ final class AssertionFinder
             return null;
         }
 
+        // like an assertion on the argument itself, one on an argument that isn't passed or isn't a variable has
+        // nothing to narrow
+        if (!isset($args[(int) $var_id])) {
+            return null;
+        }
+
         $arg_value = $args[(int) $var_id]->value;
 
         $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg_value, null, $source);
 
         if (null === $arg_var_id) {
-            IssueBuffer::maybeAdd(
-                new InvalidDocblock(
-                    'Variable being asserted as argument ' . ((int) $var_id + 1) . ' cannot be found in local scope',
-                    new CodeLocation($source, $expr),
-                ),
-                $source->getSuppressedIssues(),
-            );
-
             return null;
         }
 

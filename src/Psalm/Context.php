@@ -637,14 +637,6 @@ final class Context
     }
 
     /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        $this->case_scope = null;
-    }
-
-    /**
      * @psalm-mutation-free
      */
     public function isMutationFree(): bool
@@ -1377,7 +1369,11 @@ final class Context
         ?StatementsAnalyzer $statements_analyzer = null,
         bool $value_changed = true,
     ): array {
-        $new_type_string = $new_type ? $new_type->getId() : '';
+        if ($clauses === []) {
+            return [];
+        }
+
+        $new_type_string = null;
         $clauses_to_keep = [];
 
         foreach ($clauses as $clause) {
@@ -1395,9 +1391,15 @@ final class Context
                 continue;
             }
 
-            if (!isset($clause->possibilities[$remove_var_id])
-                || (count($clause->possibilities[$remove_var_id]) === 1
-                    && isset($clause->possibilities[$remove_var_id][$new_type_string]))
+            if (!isset($clause->possibilities[$remove_var_id])) {
+                $clauses_to_keep[] = $clause;
+                continue;
+            }
+
+            $new_type_string ??= $new_type ? $new_type->getId() : '';
+
+            if (count($clause->possibilities[$remove_var_id]) === 1
+                && isset($clause->possibilities[$remove_var_id][$new_type_string])
             ) {
                 $clauses_to_keep[] = $clause;
             } elseif ($statements_analyzer &&
@@ -1502,12 +1504,18 @@ final class Context
      */
     public function getVarsBoundTo(string $var_id): array
     {
-        $referenced_var_id = $this->references_in_scope[$var_id] ?? $var_id;
-        $bound_var_ids = [];
-        $references = [$referenced_var_id => $referenced_var_id] + $this->references_in_scope;
+        if ($this->references_in_scope === []) {
+            return [];
+        }
 
-        foreach ($references as $reference_id => $target_id) {
-            if ($target_id === $referenced_var_id && $reference_id !== $var_id) {
+        $referenced_var_id = $this->references_in_scope[$var_id] ?? $var_id;
+        $bound_var_ids = $referenced_var_id !== $var_id ? [$referenced_var_id] : [];
+
+        foreach ($this->references_in_scope as $reference_id => $target_id) {
+            if ($target_id === $referenced_var_id
+                && $reference_id !== $var_id
+                && $reference_id !== $referenced_var_id
+            ) {
                 $bound_var_ids[] = $reference_id;
             }
         }
@@ -2132,7 +2140,7 @@ final class Context
                 && (($forget_properties
                         && ($property_prefix === null
                             ? str_contains($var_id, '->')
-                            : str_starts_with($var_id, $property_prefix)))
+                            : self::usesPropertyOf($var_id, $property_prefix)))
                     || ($forget_statics && (str_contains($var_id, '::') || self::isInSuperGlobal($var_id))))
                 && (!$methods_only || strpos($var_id, '()'))
             ) {
@@ -2167,7 +2175,7 @@ final class Context
                     && (($forget_properties
                             && ($property_prefix === null
                                 ? str_contains($key, '->')
-                                : str_starts_with($key, $property_prefix)))
+                                : self::usesPropertyOf($key, $property_prefix)))
                         || ($forget_statics && (str_contains($key, '::') || self::isInSuperGlobal($key))))
                     && (!$methods_only || strpos($key, '()'))
                 ) {
@@ -2341,6 +2349,17 @@ final class Context
         // written through the binding: the variables bound to it get the type too
         $this->vars_in_scope[$var_id] = ($this->byref_constraints[$reference_id]->type ?? Type::getMixed())
             ->setParentNodes($existing_type->parent_nodes);
+    }
+
+    /**
+     * Whether the id is a property of the object or uses one as an offset (`$a[$this->p]`), which changes with it,
+     * unlike a quoted key that only names it (`$a['$this->p']`)
+     *
+     * @psalm-pure
+     */
+    private static function usesPropertyOf(string $var_id, string $property_prefix): bool
+    {
+        return str_starts_with($var_id, $property_prefix) || str_contains($var_id, '[' . $property_prefix);
     }
 
     /**

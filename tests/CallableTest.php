@@ -155,6 +155,35 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
+                'code' => '<?php
+                    final class CountedInt implements Countable {
+                        public function count(): int { return 0; }
+                        public function __invoke(): int { return 1; }
+                    }
+
+                    /** @param Countable&callable(): int $c */
+                    function callCountable(Countable $c): int {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Countable&callable(): T $c
+                     * @return T
+                     */
+                    function callCountableT(Countable $c): mixed {
+                        return $c();
+                    }
+
+                    callCountable(new CountedInt());
+                    $d = callCountableT(new CountedInt());',
+                'assertions' => [
+                    '$d===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -6058,6 +6087,21 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
+                'code' => '<?php
+                    final class CountedString implements Countable {
+                        public function count(): int { return 0; }
+                        public function __invoke(): string { return ""; }
+                    }
+
+                    /** @param Countable&callable(): int $c */
+                    function callCountable(Countable $c): int {
+                        return $c();
+                    }
+
+                    callCountable(new CountedString());',
+                'error_message' => 'InvalidArgument',
+            ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php
                     /** @param object&pure-callable(int): string $o */

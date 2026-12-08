@@ -629,11 +629,14 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ErrorSuppress) {
+            $was_error_suppressing = $context->error_suppressing;
             $context->error_suppressing = true;
-            if (self::analyze($statements_analyzer, $stmt->expr, $context) === false) {
+            $analyzed = self::analyze($statements_analyzer, $stmt->expr, $context);
+            // a nested @ must not end the suppression of an enclosing one
+            $context->error_suppressing = $was_error_suppressing;
+            if ($analyzed === false) {
                 return false;
             }
-            $context->error_suppressing = false;
 
             $expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
