@@ -86,7 +86,7 @@ final class ConditionalTaintSinks
         $all_nodes = [];
         if ($args_by_param === null) {
             foreach ($args as $arg) {
-                foreach ($statements_analyzer->node_data->getType($arg->value)?->parent_nodes ?? [] as $parent_node) {
+                foreach ($statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [] as $parent_node) {
                     $all_nodes[] = $parent_node;
                 }
             }

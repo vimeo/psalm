@@ -417,6 +417,18 @@ return array (
         'settings' => 'array<array-key, mixed>',
       ),
     ),
+    'swoole\\table::count' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'mode=' => 'int',
+      ),
+    ),
     'swoole_get_local_ip' => 
     array (
       'old' => 

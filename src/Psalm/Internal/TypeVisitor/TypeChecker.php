@@ -39,7 +39,9 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TIntMask;
@@ -137,6 +139,30 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
+     * Reports the defaults of the templates a callable declares that are outside their bounds, as for `@template`
+     */
+    private function checkCallableTemplateDefaults(TCallable|TClosure $callable): void
+    {
+        foreach ($callable->templates ?? [] as $template) {
+            if ($template->default === null
+                || $template->as->isMixed()
+                || UnionTypeComparator::isContainedBy($this->source->getCodebase(), $template->default, $template->as)
+            ) {
+                continue;
+            }
+
+            IssueBuffer::maybeAdd(
+                new InvalidDocblock(
+                    // the bound and default may use the templates before, which only the callable names
+                    'A default of ' . $callable->getId() . ' is not within the bound of its template',
+                    $this->code_location,
+                ),
+                $this->suppressed_issues,
+            );
+        }
+    }
+
+    /**
      * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
      */
     #[Override]
@@ -151,6 +177,10 @@ final class TypeChecker extends TypeVisitor
                 || $this->checked_positions[$id] === [$this->position, $this->bound_position])
         ) {
             return self::DONT_TRAVERSE_CHILDREN;
+        }
+
+        if (($type instanceof TCallable || $type instanceof TClosure) && $type->templates !== null) {
+            $this->checkCallableTemplateDefaults($type);
         }
 
         if ($type instanceof TNamedObject) {
@@ -590,7 +620,7 @@ final class TypeChecker extends TypeVisitor
         $is_relative = $atomic->fq_classlike_name === 'self' || $atomic->fq_classlike_name === 'static';
         // in a trait, the context's self is the class using it
         $fq_classlike_name = $is_relative
-            ? ($this->context?->self ?? $this->source->getFQCLN())
+            ? ($this->context->self ?? $this->source->getFQCLN())
             : $atomic->fq_classlike_name;
 
         if (!$fq_classlike_name) {
@@ -854,7 +884,7 @@ final class TypeChecker extends TypeVisitor
     public function checkIntersection(TIntersection $atomic): void
     {
         $codebase = $this->source->getCodebase();
-        $self_class = $this->context?->self ?? $this->source->getFQCLN();
+        $self_class = $this->context->self ?? $this->source->getFQCLN();
 
         $types = [];
 

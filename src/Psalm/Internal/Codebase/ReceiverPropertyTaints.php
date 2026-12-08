@@ -1095,7 +1095,7 @@ final class ReceiverPropertyTaints
         $has_value = false;
         foreach ($value_args as $arg) {
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
-            foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
+            foreach ($arg_type->parent_nodes ?? [] as $parent_node) {
                 self::addPaths($graph, $parent_node, $write_node, $path_types, $call_location);
                 $has_value = true;
             }
@@ -1563,7 +1563,7 @@ final class ReceiverPropertyTaints
                     ? $codebase->classlike_storage_provider->get($declaring_class)
                     : null;
 
-                if (!($declaring_storage?->properties[$prop_name]->is_static ?? false)) {
+                if (!($declaring_storage->properties[$prop_name]->is_static ?? false)) {
                     $names[$prop_name] = true;
                 }
             }
