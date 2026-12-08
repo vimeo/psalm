@@ -1289,6 +1289,7 @@ final class ArrayFetchAnalyzer
                     $by_reference || $replacement_type === null,
                     $offset_call_receiver_type,
                     $replacement_type,
+                    $in_assignment && !$by_reference && $replacement_type === null,
                 );
             } elseif (!$array_type->hasMixed()) {
                 $non_array_types[] = (string)$type;
@@ -3064,6 +3065,7 @@ final class ArrayFetchAnalyzer
         bool $in_place,
         ?Union $receiver_type,
         ?Union $replacement_type,
+        bool $is_written_into,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
         if (strtolower($type->value) === 'simplexmlelement'
@@ -3306,7 +3308,7 @@ final class ArrayFetchAnalyzer
 
                     // a nested write (`$a[$k][] = $v`) writes into what offsetGet() returns, which is not stored
                     // back into the object: what the method returns doesn't flow into the value written
-                    if ($in_assignment) {
+                    if ($is_written_into) {
                         $call_array_access_type = $call_array_access_type->setParentNodes([]);
                     }
                 }
