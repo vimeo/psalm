@@ -5197,6 +5197,16 @@ final class FunctionCallTest extends TestCase
                         return stristr($text, "<x");
                     }',
             ],
+            'typeCheckOfARememberedCallReturningAnIntThatMayOverflowIsNotRedundant' => [
+                'code' => '<?php
+                    function isInt(int $i): void {
+                        if (is_int(pow($i, 2))) {}
+                    }
+
+                    function isFloat(int $i): void {
+                        if (is_float(pow($i, 2))) {}
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -6396,6 +6406,44 @@ final class FunctionCallTest extends TestCase
                         return strlen(getenv("HOME"));
                     }',
                 'error_message' => 'PossiblyFalseArgument',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithAVariableIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (is_float(round(3.5))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfACallRememberedBeforeTheConditionIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        echo round($f);
+
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'isFloatOfARememberedCallThatIsNotAnIntIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): float {
+                        if (is_int(pow($i, 2))) {
+                            return 0.0;
+                        }
+
+                        if (is_float(pow($i, 2))) {
+                            return pow($i, 2);
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
             ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php

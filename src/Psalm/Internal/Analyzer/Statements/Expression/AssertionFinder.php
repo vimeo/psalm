@@ -1472,10 +1472,15 @@ final class AssertionFinder
 
         $expected_type = new Union([$assertion->type]);
 
+        // an int from a calculation may have overflowed to a float, as the reconciler takes it for a variable
+        $compared_type = $first_var_type->from_calculation && $first_var_type->hasInt()
+            ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
+            : $first_var_type;
+
         // an int is not a float for is_float()
         if (UnionTypeComparator::isContainedBy(
             $codebase,
-            $first_var_type,
+            $compared_type,
             $expected_type,
             false,
             false,
@@ -1490,7 +1495,7 @@ final class AssertionFinder
             && !UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
                 $expected_type,
-                self::withoutTypeArguments($first_var_type),
+                self::withoutTypeArguments($compared_type),
             )
         ) {
             $always_holds = false;

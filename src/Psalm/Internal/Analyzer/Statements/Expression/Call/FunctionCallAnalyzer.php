@@ -565,6 +565,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context->vars_in_scope[$call_var_id] = $stmt_type;
                 }
 
+                // read as a variable is: a condition reports a check of it that always or never holds
+                $context->cond_referenced_var_ids[$call_var_id] = true;
+
                 $stmt->setAttribute('memoizable', true);
             }
 
