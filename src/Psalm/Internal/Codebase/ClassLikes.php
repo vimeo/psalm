@@ -745,6 +745,10 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
+        if ($this->classlike_aliases_map === []) {
+            return $alias_name;
+        }
+
         $alias_name_lc = strtolower($alias_name);
         if ($this->existing_classlikes_lc[$alias_name_lc] ?? false) {
             return $alias_name;
