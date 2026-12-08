@@ -4878,6 +4878,29 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'itemOfAnObjectOnlyKnownByBuiltinInterfacesDoesNotTakeWhatAnArrayAccessClassReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function render(mixed $value): void {
+                        if ($value instanceof Traversable && $value instanceof ArrayAccess) {
+                            echo (string) $value["title"];
+                        }
+                    }',
+            ],
             'valueWrittenIntoAnArrayNarrowedByIssetDoesNotGoIntoAnArrayAccessClass' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -16826,6 +16849,30 @@ final class TaintTest extends TestCase
 
                     function save(Store $store): void {
                         $store["name"] = (string) $_GET["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnObjectOfAnInterfaceExtendingArrayAccessIsWhatItsImplementationsReturn' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class RequestStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Store $store): void {
+                        echo $store["name"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
