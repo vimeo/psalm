@@ -33,14 +33,6 @@ abstract class SourceAnalyzer implements StatementsSource
 
     protected string $file_name;
 
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        unset($this->source);
-    }
-
     /** @psalm-mutation-free */
     #[Override]
     public function getAliases(): Aliases

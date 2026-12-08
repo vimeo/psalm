@@ -220,6 +220,15 @@ final class ExpressionResolver
                 );
             }
 
+            // a qualified name is resolved with the imports of the file declaring it, as PHP does
+            if ($stmt->name->isQualified()) {
+                return new Constant(
+                    Type::getFQCLNFromString($stmt->name->toString(), $aliases),
+                    true,
+                    $aliases->namespace ?? '',
+                );
+            }
+
             return new Constant(
                 $stmt->name->toString(),
                 $stmt->name instanceof PhpParser\Node\Name\FullyQualified,

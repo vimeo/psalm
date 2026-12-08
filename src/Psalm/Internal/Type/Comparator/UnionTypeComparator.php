@@ -48,9 +48,7 @@ use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
-use function array_pop;
 use function array_push;
-use function array_reverse;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -107,13 +105,13 @@ final class UnionTypeComparator
         // input literal or enum case needs them
         $container_parts_by_key = [];
 
-        $input_atomic_types = array_reverse(self::getInputParts(
+        $input_atomic_types = self::getInputParts(
             $codebase,
             $input_type,
             $container_type,
             $container_type_parts,
             $union_comparison_result,
-        ));
+        );
 
         // every input part no container part accepts is examined before the comparison fails, so that the result
         // does not depend on the order of the input parts
@@ -130,7 +128,7 @@ final class UnionTypeComparator
             }
         }
 
-        while ($input_type_part = array_pop($input_atomic_types)) {
+        foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
                 continue;
             }
@@ -569,6 +567,10 @@ final class UnionTypeComparator
         array $container_parts,
         ?TypeComparisonResult $union_comparison_result,
     ): array {
+        if (!self::hasInputPartToReplace($input_type)) {
+            return array_values($input_type->getAtomicTypes());
+        }
+
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, !self::hasTemplateKeyOrValueOf($container_type)),
@@ -613,6 +615,29 @@ final class UnionTypeComparator
         }
 
         return $parts;
+    }
+
+    /**
+     * Whether getInputParts() can replace a part of the input: only its top-level parts are replaced
+     *
+     * @psalm-pure
+     */
+    private static function hasInputPartToReplace(Union $input_type): bool
+    {
+        foreach ($input_type->getAtomicTypes() as $part) {
+            if ($part instanceof TTemplateParam
+                || $part instanceof TConditional
+                || $part instanceof TDependentGetClass
+                || $part instanceof TTemplateKeyOf
+                || $part instanceof TTemplateValueOf
+                || $part instanceof TTypeAlias
+                || $part instanceof TClassConstant
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
