@@ -198,10 +198,14 @@ final class CallableTypeComparator
             }
         }
 
-        if ($input_variadic_param_idx && isset($input_type_part->params[$input_variadic_param_idx])) {
+        if ($input_variadic_param_idx !== null && isset($input_type_part->params[$input_variadic_param_idx])) {
             $input_param = $input_type_part->params[$input_variadic_param_idx];
 
             foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {
+                if ($input_param->by_ref && !$container_param->by_ref && $atomic_comparison_result) {
+                    $atomic_comparison_result->callable_by_reference_mismatch = true;
+                }
+
                 if ($container_param->type
                     && !$container_param->type->hasMixed()
                     && !self::isParamContainedBy(

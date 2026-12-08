@@ -2008,6 +2008,30 @@ final class CallableTest extends TestCase
 
                     takesRefCallable("bump");',
             ],
+            'byReferenceVariadicCalleeGivenWhereEveryParamIsByReferenceIsAccepted' => [
+                'code' => '<?php
+                    /** @param Closure(int &$a, int &$b): int $f */
+                    function take(Closure $f): int { $a = 1; $b = 2; return $f($a, $b); }
+
+                    function refs(int &...$xs): int { return count($xs); }
+
+                    take(refs(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstParamVariadicAcceptingEveryParamIsAccepted' => [
+                'code' => '<?php
+                    /** @param Closure(int, int): void $f */
+                    function take(Closure $f): void {}
+
+                    function ints(int ...$xs): void {}
+
+                    take(ints(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'byReferenceCalleeIsAcceptedByTheByReferenceAlternativeOfAUnion' => [
                 'code' => '<?php
                     /** @param callable(int): void|callable(int &$i): void $byValueFirst */
@@ -6596,6 +6620,30 @@ final class CallableTest extends TestCase
 
                     takesValueCallable("bump");',
                 'error_message' => 'CallableByReferenceMismatch',
+            ],
+            'byReferenceVariadicGivenWhereALaterParamIsAValueIsNotCallableWithValues' => [
+                'code' => '<?php
+                    /** @param Closure(int &$a, int $b): int $f */
+                    function take(Closure $f): int { $a = 1; return $f($a, 2); }
+
+                    function refs(int &...$xs): int { return count($xs); }
+
+                    take(refs(...));',
+                'error_message' => 'CallableByReferenceMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstParamVariadicIsCheckedAgainstLaterParams' => [
+                'code' => '<?php
+                    /** @param Closure(int, string): void $f */
+                    function take(Closure $f): void {}
+
+                    function ints(int ...$xs): void {}
+
+                    take(ints(...));',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'stringNamingAFunctionForClosureParamOnly' => [
                 'code' => <<<'PHP'
