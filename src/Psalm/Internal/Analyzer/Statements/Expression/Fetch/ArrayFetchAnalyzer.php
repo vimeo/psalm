@@ -111,6 +111,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -3206,6 +3207,21 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
             }
 
+            // an object only known to be ArrayAccess (what isset() makes of a mixed item) may be of any class, like a
+            // mixed value: what the calls give it goes into no implementation, and what they return not into the item
+            $of_any_class = strtolower($type->value) === 'arrayaccess';
+            $non_virtual_args = $of_any_class
+                ? array_filter(
+                    [$stmt->dim, $assign_value],
+                    static fn(?PhpParser\Node\Expr $arg): bool => $arg !== null
+                        && $arg->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) !== true,
+                )
+                : [];
+
+            foreach ($non_virtual_args as $arg) {
+                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+            }
+
             if ($in_assignment) {
                 // PHP does not call offsetSet() for an item modified in place, passed by reference or written into:
                 // the call is analysed for what calling the method implies, but has no arguments to check
@@ -3224,7 +3240,10 @@ final class ArrayFetchAnalyzer
 
                 // the type assigned is that of the item, which the call checks like a value it was given
                 if (!$value_is_given && $replacement_type !== null && !$in_place) {
-                    $value_expr = new VirtualConstFetch(new VirtualName('null'), $stmt->getAttributes());
+                    $value_expr = new VirtualConstFetch(
+                        new VirtualName('null'),
+                        [...$stmt->getAttributes(), ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE => $of_any_class],
+                    );
                     $statements_analyzer->node_data->setType($value_expr, $replacement_type);
                     $statements_analyzer->node_data->markEvaluated([$value_expr]);
                     $value_is_given = true;
@@ -3367,14 +3386,16 @@ final class ArrayFetchAnalyzer
                         $call_array_access_type = $call_array_access_type->setParentNodes([]);
                     }
 
-                    // an object only known to be ArrayAccess (what isset() makes of a mixed item) may be of any class,
-                    // like a mixed value: what each implementation returns doesn't flow into the item
-                    if (strtolower($type->value) !== 'arrayaccess') {
+                    if (!$of_any_class) {
                         $offset_call_nodes += $call_array_access_type->parent_nodes;
                     }
                 }
             } else {
                 $call_array_access_type = Type::getVoid();
+            }
+
+            foreach ($non_virtual_args as $arg) {
+                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, false);
             }
 
             if ($outer_receiver_type !== null) {
