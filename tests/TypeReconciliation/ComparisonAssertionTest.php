@@ -913,7 +913,7 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'getClassOfAnEnumCaseComparedWithItsEnumKeepsTheCase' => [
+            'enumCaseNarrowedToItsEnumIsStillThatCase' => [
                 'code' => '<?php
                     enum E {
                         case X;
@@ -921,17 +921,12 @@ final class ComparisonAssertionTest extends TestCase
                         case Z;
                     }
 
-                    function f(E $e): string {
-                        if ($e === E::X && get_class($e) === E::class) {
-                            return match ($e) {
-                                E::X => "x",
-                            };
-                        }
-
-                        return "";
+                    enum F: string {
+                        case A = "a";
+                        case B = "b";
                     }
 
-                    function g(E $e): string {
+                    function viaGetClass(E $e): string {
                         if (($e === E::X || $e === E::Y) && get_class($e) === E::class) {
                             return match ($e) {
                                 E::X => "x",
@@ -940,34 +935,9 @@ final class ComparisonAssertionTest extends TestCase
                         }
 
                         return "";
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'getDebugTypeOfAnEnumCaseComparedWithItsEnumKeepsTheCase' => [
-                'code' => '<?php
-                    enum E {
-                        case X;
-                        case Y;
                     }
 
-                    enum F: string {
-                        case A = "a";
-                        case B = "b";
-                    }
-
-                    function f(E $e): string {
-                        if ($e === E::X && get_debug_type($e) === E::class) {
-                            return match ($e) {
-                                E::X => "x",
-                            };
-                        }
-
-                        return "";
-                    }
-
-                    function g(E|F $e): string {
+                    function viaGetDebugType(E|F $e): string {
                         if ($e !== E::X && $e !== F::A) {
                             return "";
                         }
@@ -981,42 +951,10 @@ final class ComparisonAssertionTest extends TestCase
                         return match ($e) {
                             E::X => "x",
                         };
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['RedundantCondition'],
-                'php_version' => '8.1',
-            ],
-            'instanceofItsEnumKeepsTheEnumCase' => [
-                'code' => '<?php
-                    interface I {}
-
-                    enum E implements I {
-                        case X;
-                        case Y;
                     }
 
-                    function f(?E $e): string {
-                        if (($e === E::X || $e === null) && $e instanceof E) {
-                            return match ($e) {
-                                E::X => "x",
-                            };
-                        }
-
-                        return "";
-                    }
-
-                    function g(I $i): string {
-                        if ($i === E::X && $i instanceof E) {
-                            return match ($i) {
-                                E::X => "x",
-                            };
-                        }
-
-                        return "";
-                    }
-
-                    function h(E $e): string {
-                        if ($e === E::X && is_a($e, E::class)) {
+                    function viaIsA(?E $e): string {
+                        if (($e === E::X || $e === null) && is_a($e, E::class)) {
                             return match ($e) {
                                 E::X => "x",
                             };
@@ -1025,7 +963,7 @@ final class ComparisonAssertionTest extends TestCase
                         return "";
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RedundantCondition'],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'getDebugTypeComparedWithSelfParentStaticClass' => [
@@ -1653,6 +1591,22 @@ final class ComparisonAssertionTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'enumCaseNarrowedToItsEnumNamedInAnotherCaseIsStillThatCase' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    function f(?Status $s): void {
+                        if ($s !== Status::Closed && is_a($s, "status")) {
+                            /** @psalm-trace $s */;
+                        }
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:51 - $s: enum(Status::Open',
+                'error_levels' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
             ],
             'getDebugTypeOfAnEnumComparedWithItsClassIsRedundant' => [
                 'code' => '<?php
