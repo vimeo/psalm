@@ -287,10 +287,6 @@ final class FunctionLikeDocblockScanner
             $storage->inheritdoc = true;
         }
 
-        $template_types = $classlike_storage && $classlike_storage->template_types
-            ? $classlike_storage->template_types
-            : null;
-
         $function_template_types = $existing_function_template_types;
         $class_template_types = $classlike_storage ? ($classlike_storage->template_types ?: []) : [];
 
@@ -305,7 +301,7 @@ final class FunctionLikeDocblockScanner
                 $storage,
                 $docblock_info,
                 $aliases,
-                $outer_template_types + ($template_types ?? []),
+                $outer_template_types + $class_template_types,
                 $type_aliases,
                 $file_scanner,
                 $stmt,

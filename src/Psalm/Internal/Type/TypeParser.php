@@ -2881,15 +2881,6 @@ final class TypeParser
             $is_by_ref = false;
             $param_name = '';
 
-            // `$x=` wraps the named parameter in a parameter that only carries the default
-            if ($child_tree instanceof CallableParamTree
-                && isset($child_tree->children[0])
-                && $child_tree->children[0] instanceof CallableParamTree
-            ) {
-                $is_optional = $child_tree->has_default;
-                $child_tree = $child_tree->children[0];
-            }
-
             if ($child_tree instanceof CallableParamTree) {
                 if (isset($child_tree->children[0])) {
                     $tree_type = self::getTypeFromTree(
@@ -2905,7 +2896,7 @@ final class TypeParser
                 }
 
                 $is_variadic = $child_tree->variadic;
-                $is_optional = $is_optional || $child_tree->has_default;
+                $is_optional = $child_tree->has_default;
                 $is_by_ref = $child_tree->by_ref;
                 $param_name = $child_tree->name ?? '';
             } else {
@@ -3456,6 +3447,40 @@ final class TypeParser
     }
 
     /**
+     * The types of an intersection, with the types an operand is already intersected with listed after it, so that
+     * `(A&B)&C` is `A&B&C` and not `A&C`
+     *
+     * @param array<Atomic> $intersection_types
+     * @return list<Atomic>
+     * @psalm-mutation-free
+     */
+    private static function flattenIntersectedTypes(array $intersection_types): array
+    {
+        $flattened = [];
+
+        foreach ($intersection_types as $intersection_type) {
+            if (($intersection_type instanceof TNamedObject
+                    || $intersection_type instanceof TIterable
+                    || $intersection_type instanceof TTemplateParam
+                    || $intersection_type instanceof TObjectWithProperties)
+                && $intersection_type->extra_types !== []
+            ) {
+                $flattened[] = $intersection_type->setIntersectionTypes([]);
+
+                foreach (self::flattenIntersectedTypes($intersection_type->extra_types) as $extra_type) {
+                    $flattened[] = $extra_type;
+                }
+
+                continue;
+            }
+
+            $flattened[] = $intersection_type;
+        }
+
+        return $flattened;
+    }
+
+    /**
      * @param non-empty-array<Atomic> $intersection_types
      * @return non-empty-array<string,TIterable|TNamedObject|TCallableObject|TTemplateParam|TObjectWithProperties|TKeyedArray>
      */
@@ -3468,7 +3493,7 @@ final class TypeParser
         $callable_object = null;
         $any_object_type_found = $any_array_found = false;
 
-        foreach ($intersection_types as $intersection_type) {
+        foreach (self::flattenIntersectedTypes($intersection_types) as $intersection_type) {
             if ($intersection_type instanceof TKeyedArray
                 && !$intersection_type->is_callable
             ) {

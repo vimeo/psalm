@@ -1344,7 +1344,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process = $this->runPsalmOnAProjectWithTypeCoverage($attributes, [...$args, '--output-format=json']);
 
         $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
         $this->assertSame("[]\n", $process->getOutput());
     }
 
@@ -1367,7 +1367,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
 
         $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
         $this->assertStringContainsString('UndefinedClass', $process->getOutput());
     }
 
@@ -1378,7 +1378,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $full_run = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
 
         $this->assertSame(2, $full_run->getExitCode(), $full_run->getOutput() . $full_run->getErrorOutput());
-        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $full_run->getErrorOutput());
+        $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $full_run->getErrorOutput());
 
         $partial_run = $this->runPsalmInTheProject(['--no-cache', '--output-format=json', 'src/Untyped.php']);
 
@@ -1420,7 +1420,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
      */
     public static function provideTypeCoverageNotChecked(): iterable
     {
-        yield 'option overrides config' => ['minTypeCoverage="95"', ['--min-type-coverage=77.77']];
+        yield 'option overrides config' => ['minTypeCoverage="95"', ['--min-type-coverage=71.42']];
         yield 'creating the baseline' => ['minTypeCoverage="95"', ['--set-baseline=psalm-baseline.xml']];
     }
 
@@ -1485,7 +1485,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             );
 
             $this->assertSame($exit_code, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-            $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+            $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
         } finally {
             @unlink($report);
         }
@@ -1575,7 +1575,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 <projectFiles><directory name="src"/></projectFiles>
             </psalm>',
         );
-        // Psalm infers the types of 7 of the 9 expressions: 77.7778%
+        // Psalm infers the types of 5 of the 7 expressions: 71.4286%
         file_put_contents(self::$tmpDir . '/src/Typed.php', "<?php\nfunction typed(int \$a): int { \$b = \$a + 1; return \$b * 2; }\n");
         file_put_contents(self::$tmpDir . '/src/Untyped.php', "<?php\nfunction untyped(\$a) { return \$a->foo(\$a->bar); }\n");
     }
