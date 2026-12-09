@@ -1933,11 +1933,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMergeReturnTypeProvider.php">
-    <InvalidArgument>
-      <code><![CDATA[$class_strings ?: null]]></code>
-    </InvalidArgument>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
     <ImplicitToStringCast>
       <code><![CDATA[$array_arg_atomic_type->type_params[1]]]></code>
@@ -2587,11 +2582,6 @@
     </ImmutableDependency>
   </file>
   <file src="src/Psalm/Storage/Assertion/IsType.php">
-    <ImmutableDependency>
-      <code><![CDATA[#[Override]]]></code>
-    </ImmutableDependency>
-  </file>
-  <file src="src/Psalm/Storage/Assertion/NonEmptyCountable.php">
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
