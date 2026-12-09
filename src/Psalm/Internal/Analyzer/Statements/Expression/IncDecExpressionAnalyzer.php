@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
+use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\StaticPropertyFetch;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -137,8 +140,16 @@ final class IncDecExpressionAnalyzer
                 $stmt->getAttributes(),
             );
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
-                return false;
+            // PHP evaluates the keys and the object of the incremented item once
+            $operands = self::getOperands($stmt->var);
+            $statements_analyzer->node_data->markEvaluated($operands);
+
+            try {
+                if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
+                    return false;
+                }
+            } finally {
+                $statements_analyzer->node_data->unmarkEvaluated($operands);
             }
 
             if ($stmt instanceof PreInc || $stmt instanceof PreDec) {
@@ -152,6 +163,35 @@ final class IncDecExpressionAnalyzer
         self::markPreIncrementUsed($statements_analyzer, $stmt, $context);
 
         return true;
+    }
+
+    /**
+     * The expressions an array item or a property is reached through, whose side effects happen once
+     *
+     * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
+     */
+    private static function getOperands(PhpParser\Node\Expr $var): array
+    {
+        if ($var instanceof ArrayDimFetch) {
+            return ArrayAssignmentAnalyzer::getOperands($var);
+        }
+
+        $operands = [];
+
+        if ($var instanceof PropertyFetch) {
+            $operands[] = $var->var;
+        } elseif ($var instanceof StaticPropertyFetch && $var->class instanceof PhpParser\Node\Expr) {
+            $operands[] = $var->class;
+        }
+
+        if (($var instanceof PropertyFetch || $var instanceof StaticPropertyFetch)
+            && $var->name instanceof PhpParser\Node\Expr
+        ) {
+            $operands[] = $var->name;
+        }
+
+        return $operands;
     }
 
     /**
