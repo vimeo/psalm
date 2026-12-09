@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
+use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
 use Psalm\Issue\DuplicateParam;
@@ -49,7 +50,9 @@ use Psalm\Type\Union;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function spl_object_id;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -134,12 +137,28 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public ?TClosure $closure_type = null;
 
     /**
-     * The types of the variables captured by reference where the closure body returns, or throws an exception it
-     * does not catch.
+     * The types of the variables captured by reference, and of their offsets and properties, where a call of the
+     * closure ends: where the body returns, throws an exception it may not catch or calls what never returns, after
+     * the finally blocks it leaves through.
      *
      * @var array<string, list<Union>>
      */
     public array $captured_by_ref_types_at_return = [];
+
+    /**
+     * The finally blocks not analysed yet that a call of the closure ends through, by the object id of their scope
+     *
+     * @var array<int, true>
+     */
+    private array $finally_scopes_at_exits = [];
+
+    /**
+     * While a catch of a try with a finally block is analysed, the finally scope of its context (the one around the
+     * try) and the scope of that finally block, which the catch leaves through
+     *
+     * @var array{?FinallyScope, FinallyScope}|null
+     */
+    private ?array $catch_finally_scopes = null;
 
     /**
      * The variables captured by reference whose literals the closure body sees widened (and their offsets and
@@ -149,6 +168,102 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * @var array<string, Union>
      */
     public array $captured_by_ref_enclosing_types = [];
+
+    /**
+     * Records what the variables captured by reference hold where a call of the closure the statements are in ends.
+     * Through a finally block, they hold what the block leaves: see addCapturedByRefTypesAfterFinally()
+     */
+    public static function addCapturedByRefTypesAtExit(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof self || !$context->captured_by_ref) {
+            return;
+        }
+
+        $finally_scope = $context->finally_scope;
+
+        if ($closure->catch_finally_scopes !== null && $finally_scope === $closure->catch_finally_scopes[0]) {
+            $finally_scope = $closure->catch_finally_scopes[1];
+        }
+
+        if ($finally_scope !== null) {
+            $closure->finally_scopes_at_exits[spl_object_id($finally_scope)] = true;
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if (!isset($context->captured_by_ref[substr($var_id, 0, strcspn($var_id, '[-'))])) {
+                continue;
+            }
+
+            if ($finally_scope === null) {
+                $closure->captured_by_ref_types_at_return[$var_id][] = $type;
+            } elseif (isset($finally_scope->vars_in_scope[$var_id])) {
+                // the finally block runs with what they hold here
+                $finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $finally_scope->vars_in_scope[$var_id],
+                    $type,
+                    $statements_analyzer->getCodebase(),
+                );
+            }
+        }
+    }
+
+    /**
+     * A catch of a try with a finally block leaves through that block, which its context does not know: to call
+     * before the catch is analysed, with what it returns once it is
+     *
+     * @return array{?FinallyScope, FinallyScope}|null
+     */
+    public static function enterCatchWithFinally(
+        StatementsAnalyzer $statements_analyzer,
+        Context $catch_context,
+        ?FinallyScope $finally_scope,
+    ): ?array {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof self) {
+            return null;
+        }
+
+        $outer = $closure->catch_finally_scopes;
+
+        if ($finally_scope !== null) {
+            $closure->catch_finally_scopes = [$catch_context->finally_scope, $finally_scope];
+        }
+
+        return $outer;
+    }
+
+    /**
+     * @param array{?FinallyScope, FinallyScope}|null $outer what enterCatchWithFinally() returned
+     */
+    public static function leaveCatchWithFinally(StatementsAnalyzer $statements_analyzer, ?array $outer): void
+    {
+        $closure = $statements_analyzer->getSource();
+
+        if ($closure instanceof self) {
+            $closure->catch_finally_scopes = $outer;
+        }
+    }
+
+    /**
+     * Once a finally block is analysed, records what it leaves in the variables captured by reference, when a call
+     * of the closure ends through it
+     */
+    public static function addCapturedByRefTypesAfterFinally(
+        StatementsAnalyzer $statements_analyzer,
+        FinallyScope $finally_scope,
+        Context $finally_context,
+    ): void {
+        $closure = $statements_analyzer->getSource();
+
+        if ($closure instanceof self && isset($closure->finally_scopes_at_exits[spl_object_id($finally_scope)])) {
+            unset($closure->finally_scopes_at_exits[spl_object_id($finally_scope)]);
+
+            self::addCapturedByRefTypesAtExit($statements_analyzer, $finally_context);
+        }
+    }
 
     /**
      * `A::$property::get` when this is the body of a property hook, see ClassAnalyzer::analyzePropertyHooks()

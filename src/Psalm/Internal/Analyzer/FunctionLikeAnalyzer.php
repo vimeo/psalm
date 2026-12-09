@@ -126,6 +126,7 @@ use function reset;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strpos;
 use function strtolower;
 use function strval;
@@ -668,6 +669,31 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this instanceof ClosureAnalyzer ? $this->captured_by_ref_types_at_return[$var_id] ?? [] : [],
                     $codebase,
                 );
+            }
+
+            // so do its offsets and properties: one that a call does not leave known where it ends is not known
+            if ($this instanceof ClosureAnalyzer) {
+                foreach ($context->vars_in_scope as $var_id => $_) {
+                    $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+                    if ($root_var_id === $var_id || !isset($byref_uses[$root_var_id])) {
+                        continue;
+                    }
+
+                    $types_at_return = $this->captured_by_ref_types_at_return[$var_id] ?? [];
+
+                    if (isset($ref_context->vars_in_scope[$var_id])
+                        && count($types_at_return) === count($this->captured_by_ref_types_at_return[$root_var_id] ?? [])
+                    ) {
+                        $context->vars_in_scope[$var_id] = self::combineByRefPathTypes(
+                            $ref_context->vars_in_scope[$var_id],
+                            $types_at_return,
+                            $codebase,
+                        );
+                    } else {
+                        $context->remove($var_id, false);
+                    }
+                }
             }
 
             // the body saw the literals of what it captured by reference widened, as the enclosing scope can change

@@ -387,11 +387,12 @@ final class LoopAnalyzer
 
                 $loop_scope->iteration_count++;
 
-                $has_changes = false;
-
-                if ($loop_scope->iterations_are_closure_calls) {
-                    self::addTypesAtClosureReturns($statements_analyzer, $loop_scope, $continue_context);
-                }
+                $has_changes = $loop_scope->iterations_are_closure_calls && self::addTypesAtClosureReturns(
+                    $statements_analyzer,
+                    $loop_scope,
+                    $continue_context,
+                    $pass_start_types,
+                );
 
                 // reset the $continue_context to what it was before we started the analysis,
                 // but union the types with what's in the loop scope
@@ -2214,28 +2215,54 @@ final class LoopAnalyzer
     }
 
     /**
-     * The next call of the closure starts with what a call left in the variables it captures by reference wherever
-     * it returned, not only at the end of the body
+     * The next call of the closure starts with what a call left in the variables it captures by reference, and in
+     * their offsets and properties, wherever it ended (see ClosureAnalyzer::$captured_by_ref_types_at_return), not
+     * only at the end of the body
+     *
+     * @param array<string, Union> $pass_start_types
+     * @return bool whether the next call no longer knows an offset or a property this one started with
      */
     private static function addTypesAtClosureReturns(
         StatementsAnalyzer $statements_analyzer,
         LoopScope $loop_scope,
         Context $continue_context,
-    ): void {
+        array $pass_start_types,
+    ): bool {
         $closure = $statements_analyzer->getSource();
 
-        if (!$closure instanceof ClosureAnalyzer) {
-            return;
+        if (!$closure instanceof ClosureAnalyzer || !$closure->captured_by_ref_types_at_return) {
+            return false;
         }
 
-        foreach ($loop_scope->closure_by_ref_var_ids as $var_id => $_) {
-            if (isset($continue_context->vars_in_scope[$var_id], $closure->captured_by_ref_types_at_return[$var_id])) {
-                $continue_context->vars_in_scope[$var_id] = Type::combineUnionTypeArray(
-                    [$continue_context->vars_in_scope[$var_id], ...$closure->captured_by_ref_types_at_return[$var_id]],
-                    $statements_analyzer->getCodebase(),
-                );
+        $has_changes = false;
+
+        foreach ($continue_context->vars_in_scope as $var_id => $type) {
+            $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+            if (!isset(
+                $loop_scope->closure_by_ref_var_ids[$root_var_id],
+                $closure->captured_by_ref_types_at_return[$root_var_id],
+            )) {
+                continue;
             }
+
+            $types_at_return = $closure->captured_by_ref_types_at_return[$var_id] ?? [];
+
+            // an offset or a property that is not known everywhere a call ends
+            if (count($types_at_return) !== count($closure->captured_by_ref_types_at_return[$root_var_id])) {
+                $continue_context->remove($var_id, false);
+                $has_changes = $has_changes || isset($pass_start_types[$var_id]);
+
+                continue;
+            }
+
+            $continue_context->vars_in_scope[$var_id] = Type::combineUnionTypeArray(
+                [$type, ...$types_at_return],
+                $statements_analyzer->getCodebase(),
+            );
         }
+
+        return $has_changes;
     }
 
     /**

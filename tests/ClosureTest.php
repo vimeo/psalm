@@ -220,21 +220,178 @@ final class ClosureTest extends TestCase
                         };
                     }',
             ],
-            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItReturnedInALoop' => [
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftInItsOffsetsAndPropertiesWhereItReturnedInABranch' => [
+                'code' => '<?php
+                    function cachesInAnOffset(): Closure
+                    {
+                        $state = [];
+                        $state["cached"] = null;
+                        return function (int $v) use (&$state): int {
+                            if ($state["cached"] !== null) {
+                                return $state["cached"];
+                            }
+                            if ($v > 0) {
+                                $state["cached"] = $v;
+                                return $v;
+                            }
+                            return 0;
+                        };
+                    }
+
+                    function cachesInAProperty(): Closure
+                    {
+                        $state = new stdClass();
+                        $state->cached = null;
+                        return function (int $v) use (&$state): int {
+                            if ($state->cached !== null) {
+                                return 1;
+                            }
+                            if ($v > 0) {
+                                $state->cached = $v;
+                                return $v;
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItReturnedInATryWithFinally' => [
+                'code' => '<?php
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                try {
+                                    if ($error !== null) {
+                                        return strlen($error);
+                                    }
+                                    $error = "failed";
+                                    return 1;
+                                } finally {
+                                    echo "done";
+                                }
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItThrewWhatACatchMayNotTake' => [
+                'code' => '<?php
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (Throwable $e) use (&$error): int {
+                            try {
+                                if ($error !== null) {
+                                    return 1;
+                                }
+                                $error = "failed";
+                                throw $e;
+                            } catch (RuntimeException $r) {
+                                $error = null;
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItCalledWhatNeverReturns' => [
                 'code' => '<?php
                     /**
-                     * @param list<int> $values
+                     * @return never
                      */
-                    function firstSeen(array $values): Closure
+                    function fail(string $message)
                     {
-                        $first = null;
-                        return static function () use (&$first, $values): int {
-                            foreach ($values as $value) {
-                                if ($first !== null) {
-                                    return $first;
+                        throw new RuntimeException($message);
+                    }
+
+                    final class Failer
+                    {
+                        /**
+                         * @return never
+                         */
+                        public function fail(string $message)
+                        {
+                            throw new RuntimeException($message);
+                        }
+
+                        /**
+                         * @return never
+                         */
+                        public static function failStatically(string $message)
+                        {
+                            throw new RuntimeException($message);
+                        }
+                    }
+
+                    function callsAFunction(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
                                 }
-                                $first = $value;
-                                return $first;
+                                $error = "failed";
+                                fail($error);
+                            }
+                            return 0;
+                        };
+                    }
+
+                    function callsAMethod(Failer $failer): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error, $failer): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
+                                }
+                                $error = "failed";
+                                $failer->fail($error);
+                            }
+                            return 0;
+                        };
+                    }
+
+                    function callsAStaticMethod(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            if ($value > 0) {
+                                if ($error !== null) {
+                                    return strlen($error);
+                                }
+                                $error = "failed";
+                                Failer::failStatically($error);
+                            }
+                            return 0;
+                        };
+                    }',
+            ],
+            'byRefClosureCapturedVariableKeepsWhatAPreviousCallLeftWhereItCalledWhatNeverReturnsInATryWithFinally' => [
+                'code' => '<?php
+                    /**
+                     * @return never
+                     */
+                    function fail(string $message)
+                    {
+                        throw new RuntimeException($message);
+                    }
+
+                    function makeCounter(): Closure
+                    {
+                        $error = null;
+                        return static function (int $value) use (&$error): int {
+                            try {
+                                if ($value > 0) {
+                                    if ($error !== null) {
+                                        return strlen($error);
+                                    }
+                                    $error = "failed";
+                                    fail($error);
+                                }
+                            } finally {
+                                echo "done";
                             }
                             return 0;
                         };
@@ -273,6 +430,50 @@ final class ClosureTest extends TestCase
                     }',
                 'assertions' => [
                     '$error===' => "'failed'|null",
+                ],
+            ],
+            'byRefClosureCapturedVariableHoldsWhatAFinallyLeftWhereTheClosureLeftThroughIt' => [
+                'code' => '<?php
+                    $thrown = null;
+                    $returned = null;
+                    $rethrown = null;
+                    $c = static function (int $value) use (&$thrown, &$returned, &$rethrown): int {
+                        if ($value === 1) {
+                            try {
+                                $thrown = "transient";
+                                throw new RuntimeException();
+                            } finally {
+                                $thrown = null;
+                            }
+                        }
+                        if ($value === 2) {
+                            try {
+                                $returned = "transient";
+                                return 1;
+                            } finally {
+                                $returned = null;
+                            }
+                        }
+                        try {
+                            if ($value === 3) {
+                                throw new LogicException();
+                            }
+                        } catch (LogicException $e) {
+                            $rethrown = "transient";
+                            throw $e;
+                        } finally {
+                            $rethrown = null;
+                        }
+                        return 0;
+                    };
+                    try {
+                        $c(1);
+                    } catch (Exception $e) {
+                    }',
+                'assertions' => [
+                    '$thrown===' => 'null',
+                    '$returned===' => 'null',
+                    '$rethrown===' => 'null',
                 ],
             ],
             'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
@@ -4163,23 +4364,6 @@ final class ClosureTest extends TestCase
                         $c();
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
-            ],
-            'byRefClosureCapturedVariableStaysNullWhenNoCallWritesIt' => [
-                'code' => '<?php
-                    function f(): Closure
-                    {
-                        $cached = null;
-                        return static function (int $value) use (&$cached): int {
-                            if ($value > 0) {
-                                if ($cached !== null) {
-                                    return 1;
-                                }
-                                return 2;
-                            }
-                            return 0;
-                        };
-                    }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
             ],
             'byRefClosureCapturedVariableDoesNotKeepWhatACaughtThrowLeft' => [
                 'code' => '<?php

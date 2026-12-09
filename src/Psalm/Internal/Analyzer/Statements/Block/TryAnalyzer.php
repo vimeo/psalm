@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -458,7 +459,15 @@ final class TryAnalyzer
 
             $catch_context->assigned_var_ids = [];
 
+            $outer_catch_finally_scopes = ClosureAnalyzer::enterCatchWithFinally(
+                $statements_analyzer,
+                $catch_context,
+                $try_context->finally_scope,
+            );
+
             $statements_analyzer->analyze($catch->stmts, $catch_context);
+
+            ClosureAnalyzer::leaveCatchWithFinally($statements_analyzer, $outer_catch_finally_scopes);
 
             // recalculate in case there's a no-return clause
             $catch_actions[$i] = ScopeAnalyzer::getControlActions(
@@ -597,6 +606,12 @@ final class TryAnalyzer
                 $post_try_context->possibly_assigned_var_ids = [];
 
                 $statements_analyzer->analyze($stmt->finally->stmts, $finally_context);
+
+                ClosureAnalyzer::addCapturedByRefTypesAfterFinally(
+                    $statements_analyzer,
+                    $try_context->finally_scope,
+                    $finally_context,
+                );
 
                 // a variable the finally block assigns on some paths only holds, after the try, what the block leaves
                 // when it runs from that state: the type it ends with has the state before the try in it too
