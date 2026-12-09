@@ -865,16 +865,24 @@ final class TypeParser
 
         $purity_trees = $parse_tree->purity->children ?? [];
 
-        // `T[K]`, with templates T and K: an indexed access
+        // `T[K]`, with a template T: an indexed access, as a template takes no purity arguments
         if ($parse_tree->children === []
-            && count($purity_trees) === 1
-            && $purity_trees[0] instanceof Value
+            && $purity_trees !== []
+            && $parse_tree->text === null
             && isset($template_type_map[$generic_type])
         ) {
+            if (count($purity_trees) !== 1) {
+                throw new TypeParseTreeException(
+                    'A template takes one offset in brackets, as ' . $generic_type . '[K]',
+                );
+            }
+
             return self::getTypeFromIndexedAccess(
                 $generic_type,
-                $purity_trees[0]->value,
+                $purity_trees[0],
+                $codebase,
                 $template_type_map,
+                $type_aliases,
                 $from_docblock,
             );
         }
@@ -3132,6 +3140,11 @@ final class TypeParser
         foreach ($parse_tree->children as $child_tree) {
             self::unqualifyTemplateNames($child_tree, $template_names);
         }
+
+        // the offset of `T[K]`
+        if ($parse_tree instanceof GenericTree && $parse_tree->purity !== null) {
+            self::unqualifyTemplateNames($parse_tree->purity, $template_names);
+        }
     }
 
     /**
@@ -3195,48 +3208,44 @@ final class TypeParser
 
     /**
      * @param array<string, array<string, Union>> $template_type_map
+     * @param array<string, TypeAlias> $type_aliases
      * @throws TypeParseTreeException
-     * @psalm-pure
      */
     private static function getTypeFromIndexedAccess(
         string $array_param_name,
-        string $offset_param_name,
+        ParseTree $offset_tree,
+        Codebase $codebase,
         array $template_type_map,
+        array $type_aliases,
         bool $from_docblock,
     ): TTemplateIndexedAccess {
-        if (!isset($template_type_map[$offset_param_name])) {
-            throw new TypeParseTreeException('Unrecognised template param ' . $offset_param_name);
-        }
-
-        $offset_template_data = $template_type_map[$offset_param_name];
-
-        $offset_defining_class = array_keys($offset_template_data)[0];
-
-        if (!$offset_defining_class
-            && isset($offset_template_data[''])
-            && $offset_template_data['']->isSingleAtomic()
-        ) {
-            $offset_template_type = $offset_template_data['']->getSingleAtomic();
-
-            if ($offset_template_type instanceof TTemplateKeyOf) {
-                $offset_defining_class = $offset_template_type->defining_class;
-            }
-        }
-
         $array_defining_class = array_keys($template_type_map[$array_param_name])[0];
 
         self::checkNoCallableTemplate($array_defining_class, 'An indexed access');
-        self::checkNoCallableTemplate($offset_defining_class, 'An indexed access');
 
-        if ($offset_defining_class !== $array_defining_class
-            && !str_starts_with($offset_defining_class, 'fn-')
-        ) {
-            throw new TypeParseTreeException('Template params are defined in different locations');
+        $offset = self::getTypeFromTree(
+            $offset_tree,
+            $codebase,
+            null,
+            $template_type_map,
+            $type_aliases,
+            $from_docblock,
+        );
+
+        if ($offset instanceof Atomic) {
+            $offset = new Union([$offset]);
+        }
+
+        $template_collector = new TemplateTypeCollector(true, true, true);
+        $template_collector->traverse($offset);
+
+        foreach ($template_collector->getTemplateTypes() as $offset_template) {
+            self::checkNoCallableTemplate($offset_template->defining_class, 'An indexed access');
         }
 
         return new TTemplateIndexedAccess(
             $array_param_name,
-            $offset_param_name,
+            $offset,
             $array_defining_class,
             $from_docblock,
         );

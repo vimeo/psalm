@@ -2586,6 +2586,38 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerIndexedAccessOffsets(): iterable
+    {
+        yield 'literal string' => ["T['a']", "T['a']"];
+        yield 'int' => ['T[int]', 'T[int]'];
+        yield 'literal int' => ['T[0]', 'T[0]'];
+        yield 'class constant' => ['T[Foo\\Baz::BAR]', 'T[Foo\\Baz::BAR]'];
+        yield 'union of templates' => ['T[K|L]', 'T[K|L]'];
+        yield 'nullable template' => ['T[?K]', 'T[K|null]'];
+        yield 'template and literal' => ["T[K|'a']", "T['a'|K]"];
+        yield 'key of a template' => ['T[key-of<K>]', 'T[key-of<K>]'];
+        yield 'shape holding a template' => ['T[array{a: K}]', 'T[array{a: K}]'];
+    }
+
+    #[DataProvider('providerIndexedAccessOffsets')]
+    public function testIndexedAccessOffsets(string $type, string $expected_id): void
+    {
+        $template_type_map = [
+            'T' => ['' => Type::getArray()],
+            'K' => ['fn-foo' => Type::getArrayKey()],
+            'L' => ['fn-foo' => Type::getArrayKey()],
+        ];
+
+        $id = Type::parseString($type, null, $template_type_map)->getId();
+
+        $this->assertSame($expected_id, $id);
+        $this->assertSame($id, Type::parseString($id, null, $template_type_map)->getId());
+    }
+
     public function testValueOfClassConstant(): void
     {
         $this->assertSame(

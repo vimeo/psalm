@@ -2084,7 +2084,7 @@ final class ArrayFetchAnalyzer
                             new Union([
                                 new TTemplateIndexedAccess(
                                     $offset_as->param_name,
-                                    $templated_offset_type->param_name,
+                                    new Union([$templated_offset_type]),
                                     $offset_as->defining_class,
                                 ),
                             ]),
