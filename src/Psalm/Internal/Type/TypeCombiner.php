@@ -31,8 +31,11 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -1507,12 +1510,12 @@ final class TypeCombiner
             }
 
             if ($combination->array_min_counts !== null) {
-                $min_prop_count = count(
-                    array_filter(
-                        $type->properties,
-                        static fn(Union $p): bool => !$p->possibly_undefined,
-                    ),
-                );
+                $min_prop_count = 0;
+                foreach ($type->properties as $property) {
+                    if (!$property->possibly_undefined) {
+                        $min_prop_count++;
+                    }
+                }
                 $combination->array_min_counts[$min_prop_count] = true;
             }
 
@@ -1754,6 +1757,15 @@ final class TypeCombiner
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {
             self::addToScalar($type, $combination);
+
+            return null;
+        }
+
+        if ($type instanceof TKeyOf) {
+            // unresolved: the keys it stands for aren't known yet, so it can't hold the strings and ints
+            if (!isset($combination->value_types['array-key'])) {
+                $combination->value_types[$type_key] = $type;
+            }
 
             return null;
         }
@@ -2525,6 +2537,9 @@ final class TypeCombiner
                         : new TNonspecificLiteralInt();
                 }
             }
+        } elseif ($type instanceof TIntMask || $type instanceof TIntMaskOf) {
+            // unresolved: the ints it stands for aren't known yet, so it can't hold the other ints
+            $combination->value_types[$type_key] = $type;
         } else {
             if ($type instanceof TNonspecificLiteralInt) {
                 if ($combination->ints || !isset($combination->value_types['int'])) {

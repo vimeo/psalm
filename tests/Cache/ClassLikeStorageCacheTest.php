@@ -20,6 +20,8 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 
+use function dirname;
+use function file_get_contents;
 use function microtime;
 
 use const DIRECTORY_SEPARATOR;
@@ -119,6 +121,42 @@ final class ClassLikeStorageCacheTest extends TestCase
 
         self::assertSame(['InvalidReturnStatement', 'InvalidReturnType'], $cold);
         self::assertSame($cold, $this->analyze($config, $providers_without_classlikes));
+    }
+
+    /**
+     * Stub files are scanned on every run: the storages of their class-likes aren't cached, those of the project are.
+     */
+    public function testClassLikesOfStubsAreNotCached(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+
+        $project_file = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Sqlite.php';
+        $user_stub = $config->base_dir . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'Stubbed.phpstub';
+        $user_stub_code = "<?php\nclass Stubbed {}\n";
+        $internal_stub = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'CoreGenericClasses.phpstub';
+
+        $file_provider->registerFile($project_file, self::CODE);
+        $file_provider->registerFile(
+            $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'useStubbed.php',
+            "<?php\nfunction useStubbed(Stubbed \$s): void { \$s->undefined(); }\n",
+        );
+        $file_provider->registerFile($user_stub, $user_stub_code);
+        $config->addStubFile($user_stub);
+
+        $cold = $this->analyze($config, $providers);
+
+        self::assertSame(['InvalidReturnStatement', 'InvalidReturnType', 'UndefinedMethod'], $cold);
+        // with the file storages of the stubs from the cache, the stubs are scanned again
+        self::assertSame($cold, $this->analyze($config, $providers));
+
+        $cache = $providers->classlike_storage_provider->cache;
+        self::assertNotNull($cache);
+        self::assertNull($cache->getLatestFromCache('stubbed', $user_stub, $user_stub_code));
+        self::assertNull(
+            $cache->getLatestFromCache('arrayobject', $internal_stub, (string) file_get_contents($internal_stub)),
+        );
+        self::assertNotNull($cache->getLatestFromCache('sqlite', $project_file, self::CODE));
     }
 
     /**

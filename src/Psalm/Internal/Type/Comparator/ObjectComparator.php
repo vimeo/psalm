@@ -113,12 +113,12 @@ final class ObjectComparator
 
             $any_inputs_contained = false;
 
-            $container_type_is_interface = $intersection_container_type_lower
+            $container_type_is_interface = $allow_interface_equality
+                && $intersection_container_type_lower
                 && $codebase->interfaceExists($intersection_container_type_lower);
 
             foreach ($intersection_input_types as $input_type_key => $intersection_input_type) {
-                if ($allow_interface_equality
-                    && $container_type_is_interface
+                if ($container_type_is_interface
                     && !isset($intersection_container_types[$input_type_key])
                 ) {
                     $any_inputs_contained = true;
@@ -355,12 +355,9 @@ final class ObjectComparator
             return true;
         }
 
-        $input_type_is_interface = $codebase->interfaceExists($intersection_input_type_lower);
-        $container_type_is_interface = $codebase->interfaceExists($intersection_container_type_lower);
-
         if ($allow_interface_equality
-            && $container_type_is_interface
-            && $input_type_is_interface
+            && $codebase->interfaceExists($intersection_container_type_lower)
+            && $codebase->interfaceExists($intersection_input_type_lower)
         ) {
             return true;
         }
@@ -384,7 +381,7 @@ final class ObjectComparator
             return true;
         }
 
-        if ($input_type_is_interface
+        if ($codebase->interfaceExists($intersection_input_type_lower)
             && $codebase->interfaceExtends(
                 $intersection_input_type_lower,
                 $intersection_container_type_lower,

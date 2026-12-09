@@ -35,6 +35,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander;
 use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -729,6 +730,20 @@ final class ExistingAtomicStaticCallAnalyzer
                 $class_storage,
                 $return_type_candidate,
             );
+
+            // the constants in the offsets of `T[...]` are read in the class the call is for, and `parent::` in the
+            // parent of the class the signature is in
+            if ($template_result->lower_bounds) {
+                (new IndexedAccessOffsetExpander(
+                    $codebase,
+                    $self_fq_class_name,
+                    $static_type,
+                    $self_fq_class_name !== null
+                        ? $codebase->classlike_storage_provider->get($self_fq_class_name)->parent_class
+                        : $class_storage->parent_class,
+                    $final,
+                ))->traverse($return_type_candidate);
+            }
 
             $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
                 $return_type_candidate,
