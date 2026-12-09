@@ -1052,7 +1052,7 @@ final class AssertAnnotationTest extends TestCase
                         }
 
                         if (strpos($d, 'x') !== false) {
-                            /** @psalm-check-type-exact $d = non-empty-string */
+                            /** @psalm-check-type-exact $d = non-falsy-string */
                         }
                     }
                     PHP,

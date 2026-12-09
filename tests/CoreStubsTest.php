@@ -608,6 +608,10 @@ final class CoreStubsTest extends TestCase
                 $case_insensitive_with_empty_needle = stripos($h, "") !== false ? $h : "-";
                 $case_insensitive_with_non_empty_needle = stripos($h, needle()) !== false ? $h : "-";
                 $truthy_with_needle_that_may_be_empty = strpos($h, haystack()) ? $h : "-";
+                $with_non_falsy_needle = strpos($h, "ab") !== false ? $h : "-";
+                $with_zero_needle = strpos($h, "0") !== false ? $h : "-";
+                $case_insensitive_with_non_falsy_needle = stripos($h, "ab", 1) !== false ? $h : "-";
+                $case_insensitive_with_zero_needle = stripos($h, "0") !== false ? $h : "-";
             ',
             'assertions' => [
                 '$with_empty_needle===' => 'string',
@@ -615,6 +619,10 @@ final class CoreStubsTest extends TestCase
                 '$case_insensitive_with_empty_needle===' => 'string',
                 '$case_insensitive_with_non_empty_needle===' => 'non-empty-string',
                 '$truthy_with_needle_that_may_be_empty===' => 'string',
+                '$with_non_falsy_needle===' => 'non-falsy-string',
+                '$with_zero_needle===' => 'non-empty-string',
+                '$case_insensitive_with_non_falsy_needle===' => 'non-falsy-string',
+                '$case_insensitive_with_zero_needle===' => 'non-empty-string',
             ],
             'ignored_issues' => ['RiskyTruthyFalsyComparison'],
         ];
