@@ -572,6 +572,58 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
     }
 
+    public function testAFileThatAnOpenFileIncludesKeepsNoAnalysis(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('b.php', 1, self::CLASS_CODE)],
+            3,
+            disk: ['b.php' => self::CLASS_CODE],
+            after_published: [$this->didClose('b.php'), $this->didOpen('a.php', 1, "\nrequire __DIR__ . '/b.php';")],
+            published_before: 1,
+        );
+
+        $this->assertSame([['b.php', 1], ['b.php', null], ['a.php', 1]], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
+        $this->assertArrayNotHasKey(self::filePath('b.php'), $this->codebase->analyzer->getAnalyzedMethods());
+        $this->assertArrayNotHasKey(
+            self::filePath('b.php'),
+            $this->codebase->file_reference_provider->getExistingIssues(),
+        );
+    }
+
+    /**
+     * @param array{line: int, character: int} $position
+     */
+    #[DataProvider('providerRequestsAboutAPendingChange')]
+    public function testARequestAboutAFileThatIsNotOpenReadsItsAnalysis(
+        string $method,
+        array $position,
+        string $expected,
+    ): void {
+        // a change without an open, like a file that the server read from disk
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didChange(
+                    'a.php',
+                    2,
+                    "\n\n\n\nfunction foo(int \$x): void {}\nfoo(1);"
+                    . "\nclass A { public function bar(): void {} }\n\$a = new A;\n\$a->",
+                ),
+            ],
+            2,
+            null,
+            $times,
+            $responses,
+            after_published: [$this->request(1, $method, 'a.php', $position), $this->didOpen('b.php', 1, '')],
+            published_before: 1,
+        );
+
+        // with no diagnostics of the request's analysis
+        $this->assertSame([['a.php', 2], ['b.php', 1]], $published);
+        $this->assertStringContainsString($expected, json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('a.php')));
+    }
+
     public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
     {
         $clientConfiguration = new ClientConfiguration();

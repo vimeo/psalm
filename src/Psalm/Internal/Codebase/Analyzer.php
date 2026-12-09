@@ -1696,6 +1696,20 @@ final class Analyzer
     }
 
     /**
+     * The files that analysed methods, issues or maps are kept for
+     *
+     * @return array<string, mixed>
+     */
+    public function getFilesWithAnalysis(FileReferenceProvider $file_reference_provider): array
+    {
+        return $this->analyzed_methods
+            + $this->reference_map
+            + $this->type_map
+            + $this->argument_map
+            + $file_reference_provider->getExistingIssues();
+    }
+
+    /**
      * @return FileMapType
      * @psalm-mutation-free
      */

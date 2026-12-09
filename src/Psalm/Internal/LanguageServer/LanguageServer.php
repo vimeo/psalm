@@ -13,6 +13,7 @@ use AdvancedJsonRpc\Response;
 use AdvancedJsonRpc\SuccessResponse;
 use Amp\Sync\LocalMutex;
 use Amp\Sync\Mutex;
+use Closure;
 use Fiber;
 use InvalidArgumentException;
 use JsonMapper;
@@ -167,6 +168,13 @@ final class LanguageServer extends Dispatcher
      * @var array<string, string>
      */
     private array $analyzedFiles = [];
+
+    /**
+     * The number of running requests about each file, whose analysis is kept until they end
+     *
+     * @var array<string, int>
+     */
+    private array $requestedFiles = [];
 
     /** Held by the analysis */
     private readonly Mutex $analysis_mutex;
@@ -878,6 +886,61 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * Runs a request about a file on the analysis of its current contents. A file that is not open in the editor is
+     * analyzed for the request, without diagnostics, and its analysis is forgotten when the request ends.
+     *
+     * @template T
+     * @param Closure(): T $request
+     * @return T
+     */
+    public function withAnalysisOf(string $file_path, Closure $request): mixed
+    {
+        $requested = isset($this->requestedFiles[$file_path]);
+        $this->requestedFiles[$file_path] = ($this->requestedFiles[$file_path] ?? 0) + 1;
+
+        try {
+            if (!$requested
+                && !isset($this->pendingAnalysis[$file_path])
+                && !isset($this->codebase->file_provider->getOpenFilesPath()[$file_path])
+                && $this->codebase->file_provider->fileExists($file_path)
+            ) {
+                $lock = $this->analysis_mutex->acquire();
+
+                try {
+                    $this->analyze([$file_path => $this->pathToUri($file_path)], [], false, false);
+                } finally {
+                    $lock->release();
+                }
+            } else {
+                $this->analyzePendingFile($file_path);
+            }
+
+            return $request();
+        } finally {
+            if (--$this->requestedFiles[$file_path] === 0) {
+                unset($this->requestedFiles[$file_path]);
+                $this->forgetAnalysisOfClosedFiles([$file_path => true]);
+            }
+        }
+    }
+
+    /**
+     * Forgets the analysis of the files that are neither open in the editor nor read by a running request: the editor
+     * asks only about its open files, and one it opens again is analyzed in full
+     *
+     * @param array<string, mixed> $files
+     */
+    private function forgetAnalysisOfClosedFiles(array $files): void
+    {
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
+        foreach ($files as $file_path => $_) {
+            if (!isset($open_files[$file_path]) && !isset($this->requestedFiles[$file_path])) {
+                $this->codebase->analyzer->forgetAnalysisOfFile($this->codebase->file_reference_provider, $file_path);
+            }
+        }
+    }
+
+    /**
      * Adds the files to the pending analysis, due after the debounce of this event. One analysis runs at a time: the
      * events that arrive meanwhile only update the pending files, and each file is analyzed once, at its latest
      * version. Each event only moves the deadline of its own files.
@@ -988,9 +1051,11 @@ final class LanguageServer extends Dispatcher
      * @param array<string, string> $files
      * @param array<string, ?int> $versions
      */
-    private function analyze(array $files, array $versions, bool $force): void
+    private function analyze(array $files, array $versions, bool $force, bool $publish = true): void
     {
         $this->analyzedFiles = $files;
+        $file_reference_provider = $this->codebase->file_reference_provider;
+        $files_with_analysis = $this->codebase->analyzer->getFilesWithAnalysis($file_reference_provider);
 
         try {
             $this->logDebug('Doing Analysis', ['versions' => $versions]);
@@ -1013,19 +1078,20 @@ final class LanguageServer extends Dispatcher
                 in_copy: EventLoop::getDriver()->isRunning(),
             );
 
-            // without those of a file that was closed or saved meanwhile
-            $this->emitVersionedIssues($this->analyzedFiles, $versions);
-
-            // the editor asks only about its open files, and one it opens again is analysed in full
-            $open_files = $this->codebase->file_provider->getOpenFilesPath();
-            foreach ($files as $file_path => $_) {
-                if (!isset($open_files[$file_path])) {
-                    $this->codebase->analyzer->forgetAnalysisOfFile(
-                        $this->codebase->file_reference_provider,
-                        $file_path,
-                    );
-                }
+            if ($publish) {
+                // without those of a file that was closed or saved meanwhile
+                $this->emitVersionedIssues($this->analyzedFiles, $versions);
+            } else {
+                IssueBuffer::clear();
             }
+
+            // also the files that the analyzed ones include
+            $this->forgetAnalysisOfClosedFiles(
+                $files + array_diff_key(
+                    $this->codebase->analyzer->getFilesWithAnalysis($file_reference_provider),
+                    $files_with_analysis,
+                ),
+            );
         } catch (Throwable $e) {
             $this->logError((string) $e);
         } finally {

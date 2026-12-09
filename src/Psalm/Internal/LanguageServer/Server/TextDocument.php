@@ -196,33 +196,33 @@ final class TextDocument
             return null;
         }
 
-        $this->server->analyzePendingFile($file_path);
+        return $this->server->withAnalysisOf($file_path, function () use ($file_path, $position): ?Location {
+            try {
+                $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
+            } catch (UnanalyzedFileException $e) {
+                $this->server->logThrowable($e);
+                return null;
+            }
 
-        try {
-            $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
-        } catch (UnanalyzedFileException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
-
-        if ($reference === null) {
-            return null;
-        }
+            if ($reference === null) {
+                return null;
+            }
 
 
-        $code_location = $this->codebase->getSymbolLocationByReference($reference);
+            $code_location = $this->codebase->getSymbolLocationByReference($reference);
 
-        if (!$code_location) {
-            return null;
-        }
+            if (!$code_location) {
+                return null;
+            }
 
-        return new Location(
-            $this->server->pathToUri($code_location->file_path),
-            new Range(
-                new Position($code_location->getLineNumber() - 1, $code_location->getColumn() - 1),
-                new Position($code_location->getEndLineNumber() - 1, $code_location->getEndColumn() - 1),
-            ),
-        );
+            return new Location(
+                $this->server->pathToUri($code_location->file_path),
+                new Range(
+                    new Position($code_location->getLineNumber() - 1, $code_location->getColumn() - 1),
+                    new Position($code_location->getEndLineNumber() - 1, $code_location->getEndColumn() - 1),
+                ),
+            );
+        });
     }
 
     /**
@@ -253,31 +253,31 @@ final class TextDocument
             return null;
         }
 
-        $this->server->analyzePendingFile($file_path);
+        return $this->server->withAnalysisOf($file_path, function () use ($file_path, $position): ?Hover {
+            try {
+                $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
+            } catch (UnanalyzedFileException $e) {
+                $this->server->logThrowable($e);
+                return null;
+            }
 
-        try {
-            $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
-        } catch (UnanalyzedFileException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
+            if ($reference === null) {
+                return null;
+            }
 
-        if ($reference === null) {
-            return null;
-        }
+            try {
+                $markup = $this->codebase->getMarkupContentForSymbolByReference($reference);
+            } catch (UnexpectedValueException $e) {
+                $this->server->logThrowable($e);
+                return null;
+            }
 
-        try {
-            $markup = $this->codebase->getMarkupContentForSymbolByReference($reference);
-        } catch (UnexpectedValueException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
+            if ($markup === null) {
+                return null;
+            }
 
-        if ($markup === null) {
-            return null;
-        }
-
-        return new Hover($markup, $reference->range);
+            return new Hover($markup, $reference->range);
+        });
     }
 
     /**
@@ -314,47 +314,47 @@ final class TextDocument
             return null;
         }
 
-        $this->server->analyzePendingFile($file_path);
+        return $this->server->withAnalysisOf($file_path, function () use ($file_path, $position): ?CompletionList {
+            try {
+                $completion_data = $this->codebase->getCompletionDataAtPosition($file_path, $position);
+                if ($completion_data) {
+                    [$recent_type, $gap, $offset] = $completion_data;
 
-        try {
-            $completion_data = $this->codebase->getCompletionDataAtPosition($file_path, $position);
-            if ($completion_data) {
-                [$recent_type, $gap, $offset] = $completion_data;
-
-                if ($gap === '->' || $gap === '::') {
-                    $snippetSupport = $this->server->clientCapabilities
-                        ->textDocument->completion->completionItem->snippetSupport ?? false;
-                    $completion_items =
-                        $this->codebase->getCompletionItemsForClassishThing($recent_type, $gap, $snippetSupport);
-                } elseif ($gap === '[') {
-                    $completion_items = $this->codebase->getCompletionItemsForArrayKeys($recent_type);
-                } else {
-                    $completion_items = $this->codebase->getCompletionItemsForPartialSymbol(
-                        $recent_type,
-                        $offset,
-                        $file_path,
-                    );
+                    if ($gap === '->' || $gap === '::') {
+                        $snippetSupport = $this->server->clientCapabilities
+                            ->textDocument->completion->completionItem->snippetSupport ?? false;
+                        $completion_items =
+                            $this->codebase->getCompletionItemsForClassishThing($recent_type, $gap, $snippetSupport);
+                    } elseif ($gap === '[') {
+                        $completion_items = $this->codebase->getCompletionItemsForArrayKeys($recent_type);
+                    } else {
+                        $completion_items = $this->codebase->getCompletionItemsForPartialSymbol(
+                            $recent_type,
+                            $offset,
+                            $file_path,
+                        );
+                    }
+                    return new CompletionList($completion_items, false);
                 }
-                return new CompletionList($completion_items, false);
+            } catch (UnanalyzedFileException|TypeParseTreeException $e) {
+                $this->server->logThrowable($e);
+                return null;
             }
-        } catch (UnanalyzedFileException|TypeParseTreeException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
 
-        try {
-            $type_context = $this->codebase->getTypeContextAtPosition($file_path, $position);
-            if ($type_context) {
-                $completion_items = $this->codebase->getCompletionItemsForType($type_context);
-                return new CompletionList($completion_items, false);
+            try {
+                $type_context = $this->codebase->getTypeContextAtPosition($file_path, $position);
+                if ($type_context) {
+                    $completion_items = $this->codebase->getCompletionItemsForType($type_context);
+                    return new CompletionList($completion_items, false);
+                }
+            } catch (UnexpectedValueException|TypeParseTreeException $e) {
+                $this->server->logThrowable($e);
+                return null;
             }
-        } catch (UnexpectedValueException|TypeParseTreeException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
 
-        $this->server->logError('completion not found at ' . $position->line . ':' . $position->character);
-        return null;
+            $this->server->logError('completion not found at ' . $position->line . ':' . $position->character);
+            return null;
+        });
     }
 
     /**
@@ -382,35 +382,35 @@ final class TextDocument
             return null;
         }
 
-        $this->server->analyzePendingFile($file_path);
+        return $this->server->withAnalysisOf($file_path, function () use ($file_path, $position): ?SignatureHelp {
+            try {
+                $argument_location = $this->codebase->getFunctionArgumentAtPosition($file_path, $position);
+            } catch (UnanalyzedFileException $e) {
+                $this->server->logThrowable($e);
+                return null;
+            }
 
-        try {
-            $argument_location = $this->codebase->getFunctionArgumentAtPosition($file_path, $position);
-        } catch (UnanalyzedFileException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
+            if ($argument_location === null) {
+                return null;
+            }
 
-        if ($argument_location === null) {
-            return null;
-        }
+            try {
+                $signature_information = $this->codebase->getSignatureInformation($argument_location[0], $file_path);
+            } catch (UnexpectedValueException $e) {
+                $this->server->logThrowable($e);
+                return null;
+            }
 
-        try {
-            $signature_information = $this->codebase->getSignatureInformation($argument_location[0], $file_path);
-        } catch (UnexpectedValueException $e) {
-            $this->server->logThrowable($e);
-            return null;
-        }
+            if (!$signature_information) {
+                return null;
+            }
 
-        if (!$signature_information) {
-            return null;
-        }
-
-        return new SignatureHelp(
-            [$signature_information],
-            0,
-            $argument_location[1],
-        );
+            return new SignatureHelp(
+                [$signature_information],
+                0,
+                $argument_location[1],
+            );
+        });
     }
 
     /**
