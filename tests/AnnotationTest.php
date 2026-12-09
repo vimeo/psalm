@@ -773,6 +773,33 @@ final class AnnotationTest extends TestCase
                         echo gettype($a), gettype($b), gettype($c);
                     }',
             ],
+            'invariantTypeArgumentInNamespace' => [
+                'code' => '<?php
+                    namespace N;
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @param Box<invariant int> $a */
+                    function f(Box $a): void {
+                        /** @psalm-check-type-exact $a = Box<int> */
+                        echo get_class($a);
+                    }',
+            ],
+            'largestIntConstantsAsIntRangeBoundsInNamespace' => [
+                'code' => '<?php
+                    namespace N;
+
+                    /**
+                     * @param int<\\PHP_INT_MIN, 5> $a
+                     * @param int<5, PHP_INT_MAX> $b
+                     */
+                    function f(int $a, int $b): void {
+                        /** @psalm-check-type-exact $a = int<min, 5> */
+                        /** @psalm-check-type-exact $b = int<5, max> */
+                        echo $a, $b;
+                    }',
+            ],
             'uppercaseStringKeywordTypesInNamespace' => [
                 'code' => '<?php
                     namespace N;

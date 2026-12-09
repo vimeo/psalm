@@ -131,6 +131,7 @@ use function strpos;
 use function strrev;
 use function strspn;
 use function strtolower;
+use function strtoupper;
 use function strtr;
 use function substr;
 use function usort;
@@ -1427,6 +1428,7 @@ final class TypeParser
                     || (!$generic_param->getSingleAtomic() instanceof TLiteralInt
                         && $parse_tree->value !== $bound_name
                         && $parse_tree->text !== $bound_name
+                        && ltrim($parse_tree->text ?? $parse_tree->value, '\\') !== 'PHP_INT_' . strtoupper($bound_name)
                     )
                 ) {
                     throw new TypeParseTreeException(

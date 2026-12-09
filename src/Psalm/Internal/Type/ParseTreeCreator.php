@@ -277,7 +277,12 @@ final class ParseTreeCreator
 
                     case 'covariant':
                     case 'contravariant':
-                        if ($this->isKeyOfKeyedArray()) {
+                    case 'invariant':
+                        // `invariant` is not reserved: it is a class name unless it is a keyword (see the tokenizer)
+                        if ($this->isKeyOfKeyedArray()
+                            || ($type_token[0] === 'invariant'
+                                && !TypeTokenizer::isInvariantKeyword($this->type_tokens, $this->t))
+                        ) {
                             $this->handleValue($type_token);
                             break;
                         }
@@ -292,10 +297,13 @@ final class ParseTreeCreator
                             );
                         }
 
-                        $this->current_leaf->projections[count($this->current_leaf->children)]
-                            = $type_token[0] === 'covariant'
-                                ? TypeArgumentProjection::Covariant
-                                : TypeArgumentProjection::Contravariant;
+                        // `invariant` is the argument as it is
+                        if ($type_token[0] !== 'invariant') {
+                            $this->current_leaf->projections[count($this->current_leaf->children)]
+                                = $type_token[0] === 'covariant'
+                                    ? TypeArgumentProjection::Covariant
+                                    : TypeArgumentProjection::Contravariant;
+                        }
 
                         if ($this->t + 1 < $this->type_token_count
                             && $this->type_tokens[$this->t + 1][0] === ' '
@@ -708,7 +716,11 @@ final class ParseTreeCreator
         // the name as written, not as qualified as a class name
         $name = $name_token === null ? '<empty>' : $name_token[2] ?? $name_token[0];
 
-        if ($name_token !== null && ($name_token[0] === 'covariant' || $name_token[0] === 'contravariant')) {
+        if ($name_token !== null
+            && ($name_token[0] === 'covariant'
+                || $name_token[0] === 'contravariant'
+                || TypeTokenizer::isInvariantKeyword($this->type_tokens, $start))
+        ) {
             throw new TypeParseTreeException(
                 'The template of a callable type has no variance, ' . $name_token[0] . ' is not allowed',
             );

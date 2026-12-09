@@ -210,7 +210,8 @@ final class TypeTokenizer
                 $was_char = false;
                 continue;
             } elseif ($was_space
-                && in_array($type_tokens[$rtc][0], ['covariant', 'contravariant'], true)
+                && (in_array($type_tokens[$rtc][0], ['covariant', 'contravariant'], true)
+                    || self::isInvariantKeyword($type_tokens, $rtc))
             ) {
                 $type_tokens[++$rtc] = ['', $i];
             } elseif ($was_char) {
@@ -468,6 +469,24 @@ final class TypeTokenizer
     }
 
     /**
+     * Whether the token at `$i` is the `invariant` keyword before a type argument (`Foo<invariant Bar>`), not a
+     * class named `invariant` (`Foo<invariant>`, `Foo<invariant|Bar>`)
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    public static function isInvariantKeyword(array $type_tokens, int $i): bool
+    {
+        return $type_tokens[$i][0] === 'invariant'
+            && in_array($type_tokens[$i - 1][0] ?? '', ['<', ','], true)
+            && !in_array(
+                $type_tokens[$i + 1][0] ?? '',
+                [',', '>', '|', '&', '<', '[', ')', '}', '=', 'of', 'as', 'super', 'covariant', 'contravariant'],
+                true,
+            );
+    }
+
+    /**
      * Whether the token at `$i` is a key of a shape, optional or not
      *
      * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
@@ -525,6 +544,7 @@ final class TypeTokenizer
                 ],
                 true,
             ) || self::isTemplateBoundOf($type_tokens, $i)
+                || self::isInvariantKeyword($type_tokens, $i)
             ) {
                 continue;
             }
