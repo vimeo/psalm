@@ -7514,6 +7514,27 @@ final class FunctionTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'classTemplatesInTheOffsetOfAPseudoMethodIndexedAccessChecksTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of array-key
+                     * @method void pick(T[K|"b"] $v)
+                     */
+                    class Box {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Box<array{a: int, b: string, c: float}, "a"> $box */
+                    function f(Box $box): void {
+                        $box->pick(1.5);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'templateDefaultNamingAnUndefinedClass' => [
                 'code' => '<?php
                     /**
