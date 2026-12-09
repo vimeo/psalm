@@ -265,76 +265,9 @@ $a = a(['test' => 123], 'test');
 /** @psalm-trace $a */; // 123
 ```
 
-The offset can be any type, not only a template: a literal, a class constant, `int`, `string`, or a union of these and of templates. Psalm gives the types the array has at the keys a value of the offset may be, and `mixed` if the array has nothing at one of them:
+Only a template can appear before the brackets. Offsets can be literals (`T['id']`), class constants (`T[Columns::ID]`), key types (`T[int]`), or unions (`T[K|L]`).
 
-```php
-<?php
-
-final class Columns {
-    public const ID = 'id';
-}
-
-interface Table {
-    /**
-     * @template T of array
-     * @param T $row
-     * @return T['id']
-     */
-    public function id(array $row): mixed;
-
-    /**
-     * @template T of array
-     * @param T $row
-     * @return T[Columns::ID]
-     */
-    public function idColumn(array $row): mixed;
-
-    /**
-     * @template T of array
-     * @param T $row
-     * @return T[int]
-     */
-    public function first(array $row): mixed;
-
-    /**
-     * @template T of array
-     * @template K of key-of<T>
-     * @template L of key-of<T>
-     * @param T $row
-     * @param K $k
-     * @param L $l
-     * @return T[K|L]
-     */
-    public function either(array $row, string $k, string $l): mixed;
-}
-
-function f(Table $table): void {
-    $id = $table->id(['id' => 123, 'name' => 'Ann']);
-    /** @psalm-trace $id */; // 123
-
-    $idColumn = $table->idColumn(['id' => 123, 'name' => 'Ann']);
-    /** @psalm-trace $idColumn */; // 123
-
-    $first = $table->first(['x', 'y']);
-    /** @psalm-trace $first */; // 'x'|'y'
-
-    /** @var list<string> $list */
-    $list = [];
-    $first = $table->first($list);
-    /** @psalm-trace $first */; // string
-
-    $either = $table->either(['id' => 123, 'name' => 'Ann', 'age' => 1.5], 'id', 'name');
-    /** @psalm-trace $either */; // 'Ann'|123
-
-    $missing = $table->id(['name' => 'Ann']);
-    /** @psalm-trace $missing */; // mixed
-
-    $empty = $table->id([]);
-    /** @psalm-trace $empty */; // mixed
-}
-```
-
-`T[?K]` reads `null` as the `''` key, and `T[true]` and `T['1']` read the `1` key, as PHP does. Only a template can be on the left of the brackets.
+For `T` bound to `array{id: int}`, `T['id']` gives `int` and `T['name']` gives `mixed`. An empty array also gives `mixed`. Psalm reads `null` as `''`, and `true` and `'1'` as `1`.
 
 ## Type aliases
 
