@@ -294,7 +294,7 @@ final class TemplateDefaults
      * and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an argument or from the receiver).
      * The other uninferred templates stay unbound, and are `never` in the return type.
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-impure
      */
     public static function bindUninferredToInferredBounds(
         TemplateResult $template_result,
@@ -338,13 +338,26 @@ final class TemplateDefaults
                     }
                 }
 
-                $inferred_bound = new TemplateBound(
+                // expanded, as a bound using this template reads it (`TArr[TKey]` reads the keys of `key-of<TArr>`)
+                $inferred_type = TypeExpander::expandUnion(
+                    $codebase,
                     TemplateInferredTypeReplacer::replace($bound, $template_result, $codebase),
+                    null,
+                    null,
+                    null,
                 );
+
+                unset($pending[$template_name]);
+
+                // a bound that doesn't resolve (`TArr[TKey]` of an array that isn't a shape) is replaced by mixed
+                if ($inferred_type->isMixed() && !$bound->isMixed()) {
+                    continue;
+                }
+
+                $inferred_bound = new TemplateBound($inferred_type);
                 $inferred_bound->from_constraint_fallback = true;
 
                 $template_result->lower_bounds[$template_name][$defining_id] = [$inferred_bound];
-                unset($pending[$template_name]);
                 $bound_one = true;
             }
         } while ($bound_one && $pending !== []);

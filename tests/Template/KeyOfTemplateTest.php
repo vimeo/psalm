@@ -628,6 +628,95 @@ final class KeyOfTemplateTest extends TestCase
                         return [$of_receiver, $of_extended];
                     }',
             ],
+            'returnTemplateBoundedByIndexedAccessOfTemplateBoundToItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @param TArr $arr
+                     * @return TVal
+                     */
+                    function offsetVal(array $arr) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template TVal of TArr[TKey]
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function offsetValsDeclaredInReverse(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @template TOut of list<TVal>
+                     * @param TArr $arr
+                     * @return TOut
+                     */
+                    function boundUsingTheIndexedAccess(array $arr) {
+                        throw new Exception();
+                    }
+
+                    final class C {
+                        /**
+                         * @template TArr of array<string, int>
+                         * @template TKey of key-of<TArr>
+                         * @template TVal of TArr[TKey]
+                         * @param TArr $arr
+                         * @return TVal
+                         */
+                        public function offsetVal(array $arr) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function useInt(int $_i): void {}
+
+                    function t(C $c): void {
+                        $value = offsetVal(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $value = 1|2 */
+                        useInt($value);
+                        $values = offsetValsDeclaredInReverse(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $values = list<1|2> */
+                        $nested = boundUsingTheIndexedAccess(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $nested = list<1|2> */
+                        $of_method = $c->offsetVal(["a" => 1]);
+                        /** @psalm-check-type-exact $of_method = 1 */
+                        useInt($of_method);
+                    }',
+            ],
+            'returnTemplateBoundedByIndexedAccessOfArrayThatIsNotAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<array-key, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function offsetVals(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @param array<string, int> $generic
+                     */
+                    function t(array $generic): void {
+                        $of_generic = offsetVals($generic);
+                        /** @psalm-check-type-exact $of_generic = list<int> */
+                        $of_list = offsetVals([10, 20]);
+                        /** @psalm-check-type-exact $of_list = list<10|20> */
+                        $of_empty = offsetVals([]);
+                        /** @psalm-check-type-exact $of_empty = array<never, never> */
+                    }',
+            ],
             'returnTemplateBoundedByKeyOfTemplateTheCallDoesNotInferStaysNever' => [
                 'code' => '<?php
                     /**
