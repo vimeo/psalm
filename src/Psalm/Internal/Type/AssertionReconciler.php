@@ -2458,6 +2458,17 @@ final class AssertionReconciler extends Reconciler
             $type_1_atomic = $type_1_atomic->setIsStatic(false);
         }
 
+        // `static` of a generic class has the type arguments the object already has
+        if ($type_1_atomic instanceof TGenericObject
+            && $type_2_atomic::class === TNamedObject::class
+            && $type_2_atomic->is_static
+            && !$type_1_atomic->extra_types
+            && !$type_2_atomic->extra_types
+            && strtolower($type_1_atomic->value) === strtolower($type_2_atomic->value)
+        ) {
+            return $type_1_atomic->setIsStatic(true);
+        }
+
         if ($type_1_atomic instanceof TNamedObject
             && $type_2_atomic instanceof TString
             && $codebase->classOrInterfaceExists($type_1_atomic->value)

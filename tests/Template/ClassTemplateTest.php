@@ -440,6 +440,27 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'instanceofStaticKeepsTheTypeArgumentsOfAGenericObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @param Box<int> $b */
+                        public function fromStatic(Box $b): void {
+                            if ($b instanceof static) {
+                                /** @psalm-check-type-exact $b = Box<int>&static */;
+                            } else {
+                                /** @psalm-check-type-exact $b = Box<int> */;
+                            }
+                        }
+
+                        /** @param Box<mixed> $b */
+                        public function ofMixed(Box $b): void {
+                            if ($b instanceof static) {
+                                /** @psalm-check-type-exact $b = Box<mixed>&static */;
+                            }
+                        }
+                    }',
+            ],
             'staticWithTheTypeArgumentsOfATemplateReceiverIsTheTemplate' => [
                 'code' => '<?php
                     /**
