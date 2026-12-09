@@ -913,6 +913,59 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'enumCaseNarrowedToItsEnumIsStillThatCase' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                        case Z;
+                    }
+
+                    enum F: string {
+                        case A = "a";
+                        case B = "b";
+                    }
+
+                    function viaGetClass(E $e): string {
+                        if (($e === E::X || $e === E::Y) && get_class($e) === E::class) {
+                            return match ($e) {
+                                E::X => "x",
+                                E::Y => "y",
+                            };
+                        }
+
+                        return "";
+                    }
+
+                    function viaGetDebugType(E|F $e): string {
+                        if ($e !== E::X && $e !== F::A) {
+                            return "";
+                        }
+
+                        if (get_debug_type($e) === F::class) {
+                            return match ($e) {
+                                F::A => "a",
+                            };
+                        }
+
+                        return match ($e) {
+                            E::X => "x",
+                        };
+                    }
+
+                    function viaIsA(?E $e): string {
+                        if (($e === E::X || $e === null) && is_a($e, E::class)) {
+                            return match ($e) {
+                                E::X => "x",
+                            };
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getDebugTypeComparedWithSelfParentStaticClass' => [
                 'code' => '<?php
                     class Base {}
@@ -1538,6 +1591,22 @@ final class ComparisonAssertionTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'enumCaseNarrowedToItsEnumNamedInAnotherCaseIsStillThatCase' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    function f(?Status $s): void {
+                        if ($s !== Status::Closed && is_a($s, "status")) {
+                            /** @psalm-trace $s */;
+                        }
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:51 - $s: enum(Status::Open',
+                'error_levels' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
             ],
             'getDebugTypeOfAnEnumComparedWithItsClassIsRedundant' => [
                 'code' => '<?php
