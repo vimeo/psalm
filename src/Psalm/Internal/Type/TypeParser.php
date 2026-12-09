@@ -3244,7 +3244,7 @@ final class TypeParser
                             ':: in array key is only allowed for ::class',
                         );
                     }
-                } elseif (preg_match('/^(?![\'"]).*[$*]/', $property_branch->value)) {
+                } elseif (preg_match('/^(?![\'"]).*\*/', $property_branch->value)) {
                     throw new TypeParseTreeException(
                         'Invalid array shape key ' . $property_branch->value . ', quote a key that is not a name',
                     );

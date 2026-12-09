@@ -1124,6 +1124,11 @@ final class TypeParseTest extends TestCase
         $this->assertSame('object{a:int, b:string}', (string) Type::parseString('object{a:int, b:string}'));
     }
 
+    public function testObjectWithDollarArgs(): void
+    {
+        $this->assertSame('object{a:int, $b:string}', (string) Type::parseString('object{a:int, $b:string}'));
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      * @psalm-pure
@@ -1140,7 +1145,6 @@ final class TypeParseTest extends TestCase
         yield 'doubled namespace separator' => ['Foo\\\\Bar', 'Invalid type'];
         yield '::class after a constant' => ['Foo::BAR::class', 'Unexpected token ::'];
         yield '::class after parentheses' => ['(Foo)::class', 'Unexpected token ::'];
-        yield 'variable as a shape key' => ['array{a: int, $b?: int}', 'Invalid array shape key $b'];
         yield 'wildcard as a shape key' => ['array{PHP_*: int}', 'Invalid array shape key PHP_*'];
     }
 
@@ -1165,10 +1169,8 @@ final class TypeParseTest extends TestCase
         yield 'by-reference callable param' => ['callable(int&): void', 'callable[impure](int &$_):void'];
         yield 'fully qualified name' => ['\\Foo\\Bar', 'Foo\\Bar'];
         yield 'class name constant' => ['Foo::class', 'Foo::class'];
-        yield 'quoted variable and wildcard shape keys' => [
-            'array{"$a": int, \'PHP_*\': int}',
-            "array{'\$a': int, 'PHP_*': int}",
-        ];
+        yield 'variable shape keys' => ['array{$a: int, $b?: int}', "array{'\$a': int, '\$b'?: int}"];
+        yield 'quoted wildcard shape key' => ["array{'PHP_*': int}", "array{'PHP_*': int}"];
     }
 
     #[DataProvider('wellFormedTypeProvider')]
