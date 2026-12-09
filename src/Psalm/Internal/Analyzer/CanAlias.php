@@ -59,7 +59,6 @@ trait CanAlias
 
         foreach ($stmt->uses as $use) {
             $use_path = $use->name->toString();
-            $use_path_lc = strtolower($use_path);
             $use_alias = $use->alias->name ?? $use->name->getLast();
             $use_alias_lc = strtolower($use_alias);
             $use_type = $use->type !== PhpParser\Node\Stmt\Use_::TYPE_UNKNOWN ? $use->type : $stmt->type;
@@ -76,12 +75,16 @@ trait CanAlias
                     break;
 
                 case PhpParser\Node\Stmt\Use_::TYPE_NORMAL:
-                    $codebase->analyzer->addOffsetReference(
-                        $this->getFilePath(),
-                        (int) $use->getAttribute('startFilePos'),
-                        (int) $use->getAttribute('endFilePos'),
-                        $use_path,
-                    );
+                    $use_path_lc = strtolower($use_path);
+
+                    if ($codebase->store_node_types) {
+                        $codebase->analyzer->addOffsetReference(
+                            $this->getFilePath(),
+                            (int) $use->getAttribute('startFilePos'),
+                            (int) $use->getAttribute('endFilePos'),
+                            $use_path,
+                        );
+                    }
                     if ($codebase->collect_locations) {
                         // register the path
                         $location = new CodeLocation($this, $use);

@@ -210,7 +210,9 @@ class Redis {
     public function hExists(string $key, string $field): Redis|bool {}
 
     /**
-     * @psalm-flow Redis::$data[$key] -> return
+     * The value of one field of the hash, which hMset() stores in an array
+     *
+     * @psalm-flow Redis::$data[$key] -(arrayvalue-fetch)-> return
      */
     public function hGet(string $key, string $member): Redis|mixed|false {}
 

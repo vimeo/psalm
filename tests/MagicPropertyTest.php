@@ -1888,6 +1888,39 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     $a->takesString($a->foo);',
             ],
+            'magicPropertyWrittenByCalleeKeepsItsDocblockType' => [
+                'code' => '<?php
+                    /**
+                     * @property list<int> $items
+                     */
+                    final class A {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        /** @return mixed */
+                        public function __get(string $name) {
+                            return $this->data[$name];
+                        }
+
+                        /** @param mixed $value */
+                        public function __set(string $name, $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        public function normalize(): void {
+                            $this->items = array_values(array_unique($this->items));
+                        }
+                    }
+
+                    function takesInt(int $_i): void {}
+
+                    $a = new A();
+                    $a->items = [1, 1, 2];
+                    $a->normalize();
+                    foreach ($a->items as $item) {
+                        takesInt($item);
+                    }',
+            ],
             'removeAssertionsAfterCall' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */

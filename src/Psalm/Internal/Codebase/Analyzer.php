@@ -308,6 +308,12 @@ final class Analyzer
             $this->file_provider->fileExists(...),
         );
 
+        // the private methods only running from the command line are found in the code use graph, if any method
+        // is known to (see CliOutput::getCliOnlyMethods())
+        if ($codebase->taint_flow_graph && CliOutput::declaresCliOnlyMethods($codebase)) {
+            $codebase->code_use_graph->record_edges = true;
+        }
+
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
@@ -343,7 +349,17 @@ final class Analyzer
         $codebase->file_reference_provider->setAnalyzedMethods($this->analyzed_methods);
         $codebase->file_reference_provider->setFileMaps($this->getFileMaps());
         $codebase->file_reference_provider->setTypeCoverage($this->mixed_counts);
-        $codebase->file_reference_provider->updateReferenceCache($codebase, $scanned_files);
+        // the files referencing each file only tell what a changed file affects: a later run reads them from the cache,
+        // a server and a diff run from memory
+        $codebase->file_reference_provider->updateReferenceCache(
+            $codebase,
+            $codebase->file_reference_provider->cache
+                || $codebase->diff_methods
+                || $codebase->server_mode
+                || $codebase->language_server
+                ? $scanned_files
+                : [],
+        );
 
         Perf\Collector::step('unused_suppressions');
 
