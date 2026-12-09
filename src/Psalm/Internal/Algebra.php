@@ -69,11 +69,19 @@ final class Algebra
                 $new_anded_types = [];
 
                 foreach ($anded_types as $orred_types) {
-                    if (count($orred_types) === 1) {
-                        $new_anded_types[] = $orred_types[0]->getNegation();
-                    } else {
+                    if (count($orred_types) !== 1) {
                         continue 2;
                     }
+
+                    $negation = $orred_types[0]->getNegation();
+
+                    // an assertion only implied by the expression (e.g. a bound taken from another operand)
+                    // has no negation, so nothing is known when the anded assertions don't all hold
+                    if ($negation instanceof Any && !$orred_types[0] instanceof Any) {
+                        continue 2;
+                    }
+
+                    $new_anded_types[] = $negation;
                 }
 
                 assert($new_anded_types !== []);
@@ -85,10 +93,19 @@ final class Algebra
             $new_orred_types = [];
 
             foreach ($anded_types[0] as $orred_type) {
-                $new_orred_types[] = [$orred_type->getNegation()];
+                $negation = $orred_type->getNegation();
+
+                // an assertion only implied by the expression has no negation: drop it from the anded result
+                if ($negation instanceof Any && !$orred_type instanceof Any) {
+                    continue;
+                }
+
+                $new_orred_types[] = [$negation];
             }
 
-            $negated_types[$key] = $new_orred_types;
+            if ($new_orred_types) {
+                $negated_types[$key] = $new_orred_types;
+            }
         }
 
         return $negated_types;
@@ -233,11 +250,6 @@ final class Algebra
             $only_possibilities = $clause_a->possibilities[$clause_var];
             $only_type = $only_possibilities[array_key_first($only_possibilities)];
             $negated_clause_type = $only_type->getNegation();
-
-            // assertions that cannot be negated (e.g. bounds implied by another operand) have no complement
-            if ($negated_clause_type instanceof Any) {
-                continue;
-            }
 
             $negated_clause_type_string = (string)$negated_clause_type;
             $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
