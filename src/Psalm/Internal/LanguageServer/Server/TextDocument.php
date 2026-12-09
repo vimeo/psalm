@@ -163,9 +163,9 @@ final class TextDocument
         $file_path = $this->server->uriToPath($textDocument->uri);
 
         $this->codebase->file_provider->closeFile($file_path);
-        $this->codebase->analyzer->forgetAnalysisOfFile($this->codebase->file_reference_provider, $file_path);
         $this->server->cancelPendingAnalysis($file_path);
         $this->server->client->textDocument->publishDiagnostics($textDocument->uri, []);
+        $this->server->forgetAnalysisOfClosedFile($file_path);
     }
 
     /**

@@ -591,10 +591,31 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    public function testAFileClosedDuringAnAnalysisThatIncludesItKeepsNoAnalysis(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('b.php', 1, self::CLASS_CODE)],
+            3,
+            disk: ['b.php' => self::CLASS_CODE],
+            after_published: [$this->didOpen('a.php', 1, "\nrequire __DIR__ . '/b.php';"), $this->didClose('b.php')],
+            published_before: 1,
+        );
+
+        $this->assertSame(['b.php', 1], $published[0]);
+        $this->assertContains(['b.php', null], $published);
+        $this->assertContains(['a.php', 1], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
+        $this->assertArrayNotHasKey(self::filePath('b.php'), $this->codebase->analyzer->getAnalyzedMethods());
+        $this->assertArrayNotHasKey(
+            self::filePath('b.php'),
+            $this->codebase->file_reference_provider->getExistingIssues(),
+        );
+    }
+
     /**
      * @param array{line: int, character: int} $position
      */
-    #[DataProvider('providerRequestsAboutAPendingChange')]
+    #[DataProvider('providerRequestsAboutTheChangedCode')]
     public function testARequestAboutAFileThatIsNotOpenReadsItsAnalysis(
         string $method,
         array $position,
@@ -802,7 +823,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @return iterable<string, array{string, array{line: int, character: int}, string}>
      * @psalm-pure
      */
-    public static function providerRequestsAboutAPendingChange(): iterable
+    public static function providerRequestsAboutTheChangedCode(): iterable
     {
         $call = ['line' => 6, 'character' => 1];
         yield 'definition' => ['textDocument/definition', $call, '"start":{"line":5,"character":9}'];
@@ -815,7 +836,7 @@ final class DiagnosticTest extends AsyncTestCase
     /**
      * @param array{line: int, character: int} $position
      */
-    #[DataProvider('providerRequestsAboutAPendingChange')]
+    #[DataProvider('providerRequestsAboutTheChangedCode')]
     public function testARequestReadsTheAnalysisOfThePendingChange(
         string $method,
         array $position,

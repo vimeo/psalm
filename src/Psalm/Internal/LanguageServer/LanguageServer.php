@@ -925,6 +925,20 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * Forgets the analysis of a file the editor closed, after the running analysis, which would merge it back
+     */
+    public function forgetAnalysisOfClosedFile(string $file_path): void
+    {
+        $lock = $this->analysis_mutex->acquire();
+
+        try {
+            $this->codebase->analyzer->forgetAnalysisOfFile($this->codebase->file_reference_provider, $file_path);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * Forgets the analysis of the files that are neither open in the editor nor read by a running request: the editor
      * asks only about its open files, and one it opens again is analyzed in full
      *
@@ -1084,7 +1098,9 @@ final class LanguageServer extends Dispatcher
             } else {
                 IssueBuffer::clear();
             }
-
+        } catch (Throwable $e) {
+            $this->logError((string) $e);
+        } finally {
             // also the files that the analyzed ones include
             $this->forgetAnalysisOfClosedFiles(
                 $files + array_diff_key(
@@ -1092,9 +1108,6 @@ final class LanguageServer extends Dispatcher
                     $files_with_analysis,
                 ),
             );
-        } catch (Throwable $e) {
-            $this->logError((string) $e);
-        } finally {
             $this->analyzedFiles = [];
         }
     }
