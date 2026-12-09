@@ -293,7 +293,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         $assertion_type = $assertion->getAtomicType();
 
-        if ($assertion_type instanceof TObject && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TObject::class && !$existing_var_type->hasMixed()) {
             return self::reconcileObject(
                 $assertion,
                 $existing_var_type,
@@ -306,7 +306,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TScalar && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TScalar::class && !$existing_var_type->hasMixed()) {
             return self::reconcileScalar(
                 $assertion,
                 $existing_var_type,
@@ -345,7 +345,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TNumeric && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TNumeric::class && !$existing_var_type->hasMixed()) {
             return self::reconcileNumeric(
                 $assertion,
                 $existing_var_type,
@@ -358,7 +358,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TFloat && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TFloat::class && !$existing_var_type->hasMixed()) {
             return self::reconcileFloat(
                 $assertion,
                 $existing_var_type,
@@ -398,7 +398,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TArray
+        if ($assertion_type
+            && $assertion_type::class === TArray::class
             && !$existing_var_type->hasMixed()
             && $assertion_type->type_params[0]->isArrayKey()
             && $assertion_type->type_params[1]->isMixed()
