@@ -513,6 +513,65 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    private const CLASS_CODE = "\nclass C {\n    public function foo(): void {}\n    public function bar(): void { \$this->foo(1); }\n}";
+
+    public function testClosingAFileForgetsItsAnalysis(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, self::CLASS_CODE)],
+            2,
+            after_published: [$this->didClose('a.php')],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('a.php')));
+        $this->assertArrayNotHasKey(self::filePath('a.php'), $this->codebase->analyzer->getAnalyzedMethods());
+        $this->assertArrayNotHasKey(
+            self::filePath('a.php'),
+            $this->codebase->file_reference_provider->getExistingIssues(),
+        );
+    }
+
+    public function testAFileOpenedAgainIsAnalyzedInFull(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, self::CLASS_CODE)],
+            3,
+            null,
+            $times,
+            $responses,
+            $issue_types,
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didOpen('a.php', 1, self::CLASS_CODE),
+                $this->request(1, 'textDocument/definition', 'a.php', ['line' => 4, 'character' => 41]),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', null], ['a.php', 1]], $published);
+        $this->assertSame(['TooManyArguments'], $issue_types['a.php'] ?? null);
+        $this->assertStringContainsString(
+            '"start":{"line":3,"character":20}',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    public function testTheAnalysisOfAFileThatIsNotOpenIsForgotten(): void
+    {
+        $published = $this->publishedDiagnostics([
+            [
+                'id' => 1,
+                'method' => 'workspace/executeCommand',
+                'params' => ['command' => 'psalm.analyze.uri', 'arguments' => ['uri' => self::fileUri('b.php')]],
+            ],
+        ], 1, disk: ['b.php' => self::CLASS_CODE]);
+
+        $this->assertSame([['b.php', null]], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
+    }
+
     public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
     {
         $clientConfiguration = new ClientConfiguration();

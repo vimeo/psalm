@@ -535,6 +535,14 @@ final class FileReferenceProvider
     }
 
     /**
+     * Forgets the analysis of a file, so that the next one analyses all of it
+     */
+    public function forgetAnalysisOfFile(string $file_path): void
+    {
+        unset(self::$analyzed_methods[$file_path], self::$issues[$file_path], self::$file_maps[$file_path]);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addIssue(string $file_path, IssueData $issue): void

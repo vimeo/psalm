@@ -1015,6 +1015,17 @@ final class LanguageServer extends Dispatcher
 
             // without those of a file that was closed or saved meanwhile
             $this->emitVersionedIssues($this->analyzedFiles, $versions);
+
+            // the editor asks only about its open files, and one it opens again is analysed in full
+            $open_files = $this->codebase->file_provider->getOpenFilesPath();
+            foreach ($files as $file_path => $_) {
+                if (!isset($open_files[$file_path])) {
+                    $this->codebase->analyzer->forgetAnalysisOfFile(
+                        $this->codebase->file_reference_provider,
+                        $file_path,
+                    );
+                }
+            }
         } catch (Throwable $e) {
             $this->logError((string) $e);
         } finally {
