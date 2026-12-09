@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Type\Atomic;
 
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_map;
 use function implode;
 use function sort;
 use function strlen;
@@ -61,7 +63,14 @@ trait IndexedAccessOperandTrait
             $template_collector->traverse($atomic_type);
 
             $parts[] = match (true) {
-                $atomic_type instanceof TTemplateParam => $atomic_type->param_name,
+                // an id of a template names its scope, which the docblock does not
+                $atomic_type instanceof TTemplateParam && $aliased_classes === null => implode('&', [
+                    $atomic_type->param_name,
+                    ...array_map(
+                        static fn(Atomic $extra_type): string => $extra_type->getId($exact),
+                        $atomic_type->extra_types,
+                    ),
+                ]),
                 $template_collector->getTemplateTypes() !== [],
                 $exact && ($aliased_classes !== null || $atomic_type instanceof TLiteralString)
                     => $atomic_type->toNamespacedString($namespace, $aliased_classes ?? [], $this_class, false),
