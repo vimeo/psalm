@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -948,6 +949,8 @@ final class ClassConstAnalyzer
         if ($taint_source !== null) {
             $stmt_type = $stmt_type->addParentNodes([$taint_source->id => $taint_source]);
         }
+
+        $stmt_type = HardcodedSecrets::addSource($statements_analyzer, $stmt, $stmt_type, $const_id);
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 

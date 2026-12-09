@@ -376,6 +376,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedEval](issues/TaintedEval.md)
  - [TaintedExtract](issues/TaintedExtract.md)
  - [TaintedFile](issues/TaintedFile.md)
+ - [TaintedHardcodedSecret](issues/TaintedHardcodedSecret.md)
  - [TaintedHeader](issues/TaintedHeader.md)
  - [TaintedHtml](issues/TaintedHtml.md)
  - [TaintedHtmlAttribute](issues/TaintedHtmlAttribute.md)

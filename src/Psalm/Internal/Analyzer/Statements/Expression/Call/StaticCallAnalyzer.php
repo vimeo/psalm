@@ -875,6 +875,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $codebase->getInputTaints(),
                 $method_storage->removed_taints | $removed_taints,
                 $added_taints,
+                FunctionCallReturnTypeFetcher::getJoinedArgRemovedTaints(
+                    $statements_analyzer,
+                    $method_storage,
+                    $stmt->getArgs(),
+                ),
             );
 
             FunctionCallReturnTypeFetcher::taintUsingCallableFlows(
