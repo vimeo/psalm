@@ -900,6 +900,7 @@ final class FunctionLikeDocblockScanner
             $template_types,
             $type_aliases,
             $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->parent_class : null,
         );
 
         $param_type_mapping = [];
