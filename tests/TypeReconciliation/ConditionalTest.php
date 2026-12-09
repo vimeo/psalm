@@ -4102,6 +4102,52 @@ final class ConditionalTest extends TestCase
                         if ($a === $b) {}
                     }',
             ],
+            'shapeCanBeIdenticalToAGenericArrayThatAllowsItsRequiredItems' => [
+                'code' => '<?php
+                    /** @param array<string, string> $expected */
+                    function sameRow(string $name, ?int $age, array $expected): bool {
+                        $row = ["name" => $name];
+                        if ($age !== null) {
+                            $row["age"] = $age;
+                        }
+
+                        return $row === $expected;
+                    }
+
+                    /** @param array<int, int> $expected */
+                    function sameIds(int|string $id, array $expected): bool {
+                        return [$id] === $expected;
+                    }
+
+                    /** @param array<string, string> $expected */
+                    function sameName(?string $name, array $expected): bool {
+                        return ["name" => $name] === $expected;
+                    }
+
+                    /**
+                     * @param array{name: string, age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowed(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array{name: string} */;
+                            /** @psalm-check-type-exact $expected = array{name: string} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyGenericArraysCanBeIdenticalWhenTheirKeysAndValuesOverlap' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, string|null> $before
+                     * @param non-empty-array<string, string|int> $after
+                     */
+                    function unchanged(array $before, array $after): bool {
+                        return $before === $after;
+                    }',
+            ],
             'literalUnionsCanBeIdenticalWhenTheyShareALiteral' => [
                 'code' => '<?php
                     /**
@@ -9332,6 +9378,28 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'shapeCannotBeIdenticalToAGenericArrayWithoutARequiredItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{name: int, age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function sameRow(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'nonEmptyGenericArraysCannotBeIdenticalWithoutACommonKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $a
+                     * @param non-empty-array<int, int> $b
+                     */
+                    function same(array $a, array $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
             'isArrayOfATemplateBoundedByAClosureIsImpossible' => [
                 'code' => '<?php
                     /**
