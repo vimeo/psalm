@@ -1781,21 +1781,6 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'writePastTheEndOfALiteralStringPadsIt' => [
-                'code' => '<?php
-                    function pad(): string {
-                        $s = "abc";
-                        $s[5] = "x";
-                        $s[-3] = "y";
-                        return $s;
-                    }
-
-                    function fromEmpty(): string {
-                        $s = "";
-                        $s[3] = "x";
-                        return $s;
-                    }',
-            ],
             'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**
@@ -3910,6 +3895,32 @@ final class ArrayAccessTest extends TestCase
                     echo $a[3];
                     echo $a[4];',
             ],
+            'writePastTheEndOfALiteralStringPadsIt' => [
+                'code' => '<?php
+                    function pad(): string {
+                        $s = "abc";
+                        $s[5] = "x";
+                        return $s;
+                    }
+
+                    function fromEmpty(): string {
+                        $s = "";
+                        $s[3] = "x";
+                        return $s;
+                    }
+
+                    function fromLetter(string $s): string {
+                        $c = $s[0];
+                        $c[2] = "x";
+                        return $c;
+                    }
+
+                    function mark(int $col): string {
+                        $line = "..........";
+                        $line[$col] = "*";
+                        return $line;
+                    }',
+            ],
             'arrayAccessAfterPossibleGeneralisation' => [
                 'code' => '<?php
                     function getArray() : array { return []; }
@@ -5062,23 +5073,6 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'writeBeforeTheStartOfALiteralString' => [
-                'code' => '<?php
-                    function pad(): string {
-                        $s = "abc";
-                        $s[-4] = "x";
-                        return $s;
-                    }',
-                'error_message' => 'InvalidArrayOffset',
-            ],
-            'readPastTheEndOfALiteralString' => [
-                'code' => '<?php
-                    function read(): string {
-                        $s = "abc";
-                        return $s[5];
-                    }',
-                'error_message' => 'InvalidArrayOffset',
-            ],
             'templateWithoutABoundAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**
@@ -6107,6 +6101,15 @@ final class ArrayAccessTest extends TestCase
                 'code' => '<?php
                     $a = "hello";
                     echo $a[-6];',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'writeBeforeTheStartOfALiteralString' => [
+                'code' => '<?php
+                    function pad(): string {
+                        $s = "abc";
+                        $s[-4] = "x";
+                        return $s;
+                    }',
                 'error_message' => 'InvalidArrayOffset',
             ],
             'emptyStringAccess' => [

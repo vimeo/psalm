@@ -3367,7 +3367,10 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        if ($in_assignment && ($type instanceof TSingleLetter || $type instanceof TLiteralString)) {
+        if ($in_assignment
+            && ($type instanceof TSingleLetter
+                || ($type instanceof TLiteralString && strlen($type->value) < 10))
+        ) {
             // a write past the end pads the string with spaces
             $valid_offset_type = new Union([new TIntRange(
                 $type instanceof TLiteralString ? -strlen($type->value) : -1,
