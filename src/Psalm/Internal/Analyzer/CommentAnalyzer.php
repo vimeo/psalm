@@ -533,6 +533,23 @@ final class CommentAnalyzer
                     continue;
                 }
 
+                // a description may start with `<` or `[` too, so the space stays a break unless the brackets
+                // hold only type syntax and are followed by the end of the type or by the name of the parameter
+                if (($next_char === '<' || $next_char === '[')
+                    && preg_match(
+                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
+                        . '(?: *(?:[|&]|\n|$)| +(?:&|\.\.\.)*\$\w+(?: |\n|$))/A',
+                        $return_block,
+                        $matches,
+                        0,
+                        $i + 1,
+                    )
+                ) {
+                    $type .= ' ';
+
+                    continue;
+                }
+
                 if ($next_char === ':') {
                     ++$i;
                     $type .= ' :';
