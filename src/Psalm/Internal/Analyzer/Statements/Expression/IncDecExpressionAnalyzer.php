@@ -88,6 +88,13 @@ final class IncDecExpressionAnalyzer
                 $stmt instanceof PostInc || $stmt instanceof PreInc ? 'inc' : 'dec',
             );
 
+            // addDataFlow() set the type with its parent nodes on $stmt
+            $result_type = $statements_analyzer->node_data->getType($stmt) ?? $result_type;
+
+            if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
+                $statements_analyzer->node_data->setType($stmt, $stmt_var_type);
+            }
+
             $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
 
             $codebase = $statements_analyzer->getCodebase();

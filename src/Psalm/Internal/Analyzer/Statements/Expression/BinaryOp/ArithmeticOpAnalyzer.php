@@ -38,6 +38,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -320,6 +321,16 @@ final class ArithmeticOpAnalyzer
         }
 
         return $expanded_parts;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayBeNumericString(Atomic $part): bool
+    {
+        return $part instanceof TString
+            && !$part instanceof TClassString
+            && (!$part instanceof TLiteralString || is_numeric($part->value));
     }
 
     /**
@@ -1210,7 +1221,7 @@ final class ArithmeticOpAnalyzer
 
             if ($left_type_part instanceof TFloat && $right_type_part instanceof TFloat) {
                 if (self::isIntegerOperator($parent)) {
-                    $result_type = Type::getInt();
+                    $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                 } else {
                     $result_type = Type::combineUnionTypes(Type::getFloat(), $result_type);
                 }
@@ -1238,7 +1249,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 if (self::isIntegerOperator($parent)) {
-                    $result_type = Type::getInt();
+                    $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                 } else {
                     $result_type = Type::combineUnionTypes(Type::getFloat(), $result_type);
                 }
@@ -1264,7 +1275,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 if (self::isIntegerOperator($parent)) {
-                    $result_type = Type::getInt();
+                    $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                 } else {
                     $result_type = new Union([new TInt, new TFloat]);
                 }
@@ -1273,6 +1284,14 @@ final class ArithmeticOpAnalyzer
                 $has_valid_left_operand = true;
 
                 return null;
+            }
+
+            // a bitwise operation on an int and a string that may be numeric gives an int
+            if (self::isBitwiseOperator($parent)
+                && (($left_type_part instanceof TInt && self::mayBeNumericString($right_type_part))
+                    || ($right_type_part instanceof TInt && self::mayBeNumericString($left_type_part)))
+            ) {
+                $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
             }
 
             if (!$left_type_part->isNumericType()) {
