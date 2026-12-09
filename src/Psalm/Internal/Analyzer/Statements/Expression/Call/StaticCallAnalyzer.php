@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -116,7 +117,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // collected by the atomic analyzers; a call nothing describes may do anything
         $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, null);
-        $source = $statements_analyzer->getSource();
 
         $config = $codebase->config;
 
@@ -228,7 +228,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
-                        new CodeLocation($source, $stmt->class),
+                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
                         !$context->collect_initializations
                             ? $context
                             : null,
@@ -258,24 +258,29 @@ final class StaticCallAnalyzer extends CallAnalyzer
                             null,
                             $context,
                         );
-                    } elseif (!$stmt->isFirstClassCallable()) {
-                        // not evaluated, but written: analysed for the variables its arguments use and assign, which
-                        // the statements after it read, without the issues of code that never runs
-                        IssueBuffer::startRecording();
-                        ArgumentsAnalyzer::analyze(
-                            $statements_analyzer,
+                    } elseif ($statements_analyzer->data_flow_graph && !$stmt->isFirstClassCallable()) {
+                        // not evaluated, but written: the variables its arguments name are used by it
+                        $variables = (new NodeFinder())->findInstanceOf(
                             $stmt->getArgs(),
-                            null,
-                            null,
-                            $context,
+                            PhpParser\Node\Expr\Variable::class,
                         );
-                        IssueBuffer::clearRecordingLevel();
-                        IssueBuffer::stopRecording();
+
+                        foreach ($variables as $variable) {
+                            $variable_type = is_string($variable->name)
+                                ? $context->vars_in_scope['$' . $variable->name] ?? null
+                                : null;
+
+                            foreach ($variable_type !== null ? $variable_type->parent_nodes : [] as $parent_node) {
+                                $statements_analyzer->data_flow_graph->addPath(
+                                    $parent_node,
+                                    DataFlowNode::getForVariableUse(),
+                                    'variable-use',
+                                );
+                            }
+                        }
                     }
 
-                    // the statements after it are analysed, as after `new Missing()`: stopping here left what they use
-                    // unused
-                    return true;
+                    return $does_class_exist !== false;
                 }
             }
 
@@ -402,6 +407,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // `A::$name()` with `$name` one of known strings calls each of those methods
         $name = $stmt->name;
         $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
+
+        // the return type of each class and method is combined into the type of the call: a call analysed again, as
+        // in a finally block, starts without the type of the previous analysis
+        $statements_analyzer->node_data->clearNodeOfTypeAndAssertions($stmt);
 
         // a call to one of several methods asserts only what each method it can run asserts
         $targets_if_true_assertions = [];

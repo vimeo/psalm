@@ -321,9 +321,11 @@ abstract class Type
     {
         $config = Config::getInstance();
 
-        $event = new StringInterpreterEvent($value, ProjectAnalyzer::getInstance()->getCodebase());
-
-        $type = $config->eventDispatcher->dispatchStringInterpreter($event);
+        $type = $config->eventDispatcher->string_interpreters !== []
+            ? $config->eventDispatcher->dispatchStringInterpreter(
+                new StringInterpreterEvent($value, ProjectAnalyzer::getInstance()->getCodebase()),
+            )
+            : null;
 
         if (!$type) {
             if ($value === '' || strlen($value) < $config->max_string_length) {
@@ -891,7 +893,6 @@ abstract class Type
 
         if ($held === null
             || $held::class !== $literal::class
-            || $held->getId() !== $literal->getId()
             || $held->from_docblock !== $literal->from_docblock
             || count($types) >= $literal_limit
         ) {

@@ -88,9 +88,7 @@ final class InstanceofAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(context: $context),
                     ) === false) {
-                        $statements_analyzer->node_data->setType($stmt, Type::getBool());
-
-                        return true;
+                        return false;
                     }
                 }
 

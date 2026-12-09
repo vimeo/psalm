@@ -47,7 +47,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -164,16 +163,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function __destruct()
-    {
-        unset($this->source);
-        unset($this->file_analyzer);
-    }
-
-    /**
      * Analyzes method $method_name of this class run on an object of a class inheriting it, `$this` in $context (see
      * InheritedMethodTaints)
      */
@@ -284,6 +273,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $fq_trait_name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
+                $this->fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -452,6 +442,37 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * A new context of the class-like. It inherits the classes an existence check of the file vouches
+     * for, but only those the codebase doesn't have: a check of one it has (`class_exists(Foo::class);` to preload
+     * it) must not make calls on it mixed
+     *
+     * @psalm-capabilities read-props
+     */
+    protected function createClassLikeContext(?Context $global_context): Context
+    {
+        $class_context = new Context($this->fq_class_name);
+        $class_context->parent = $this->parent_fq_class_name;
+
+        if (!$global_context) {
+            return $class_context;
+        }
+
+        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
+
+        foreach ($global_context->phantom_classes as $class_name => $_) {
+            if (!$classlike_storage_provider->has($class_name)) {
+                $class_context->phantom_classes[$class_name] = true;
+
+                if (isset($global_context->negated_phantom_classes[$class_name])) {
+                    $class_context->negated_phantom_classes[$class_name] = true;
+                }
+            }
+        }
+
+        return $class_context;
+    }
+
+    /**
      * Reports a class-like named after a keyword PHP adds
      *
      * @param array<array-key, string> $suppressed_issues
@@ -494,27 +515,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 );
             }
         }
-    }
-
-    /**
-     * A member of an intersection whose class is missing: it may declare any member
-     *
-     * @param array<Atomic> $intersection_types
-     */
-    public static function findMissingClassOfIntersection(
-        Codebase $codebase,
-        array $intersection_types,
-        ?Context $context,
-    ): ?TNamedObject {
-        foreach ($intersection_types as $intersection_type) {
-            if ($intersection_type instanceof TNamedObject
-                && !$codebase->classOrInterfaceOrEnumExists($intersection_type->value, null, $context)
-            ) {
-                return $intersection_type;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -593,7 +593,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && !($interface_exists && $options->allow_interface)
             && !($enum_exists && $options->allow_enum)
         ) {
-            if (!$check_classes) {
+            // a class an existence check of the context vouches for
+            if (!$check_classes || $context?->isPhantomClass($fq_class_name)) {
                 return null;
             }
             if (!$options->allow_trait
@@ -744,7 +745,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
             $event = new AfterClassLikeExistenceCheckEvent(
                 $fq_class_name,
                 $code_location,

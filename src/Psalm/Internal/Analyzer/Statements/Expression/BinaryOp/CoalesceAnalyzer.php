@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Node\Expr\VirtualIsset;
@@ -135,6 +136,7 @@ final class CoalesceAnalyzer
             }
 
             $has_fetch_chain = $fetch_root !== $left_expr;
+            NullsafeAnalyzer::markIssetChain($left_expr);
             $context->inside_isset = $was_inside_isset
                 || $has_fetch_chain
                 || ($fetch_root instanceof PhpParser\Node\Expr\NullsafeMethodCall

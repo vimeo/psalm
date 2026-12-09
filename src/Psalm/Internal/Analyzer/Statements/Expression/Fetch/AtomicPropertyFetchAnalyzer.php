@@ -921,8 +921,6 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        $extended_types = $property_class_storage->template_extended_params;
-
         if ($template_types) {
             if ($property_class_storage->template_types) {
                 foreach ($lhs_type_part->type_params as $param_offset => $lhs_param_type) {
@@ -952,6 +950,8 @@ final class AtomicPropertyFetchAnalyzer
 
                 $param_offset++;
             }
+
+            $extended_types = $property_class_storage->template_extended_params;
 
             // a template of a class in between (`@extends Two<string, W>`) is what the class passes to it
             $extended_template_types = [];
@@ -1044,7 +1044,6 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
             $statements_analyzer->getCodebase(),
             $context,
@@ -1141,7 +1140,7 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($var_type && $var_type->parent_nodes) {
             foreach ($var_type->parent_nodes as $parent_node) {
-                $data_flow_graph->addPath(
+                $graph->addPath(
                     $parent_node,
                     $var_node,
                     '=',
@@ -1411,7 +1410,6 @@ final class AtomicPropertyFetchAnalyzer
         bool $has_magic_getter,
         ?string $var_id,
         bool &$missing_in_isset,
-        ?TNamedObject $missing_class_of_intersection,
     ): void {
         if ($context->inside_isset || $context->collect_initializations) {
             // isset() sees null where the object doesn't have the property
@@ -1428,28 +1426,19 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($missing_class_of_intersection !== null) {
-            PropertyAccessAnalyzer::reportUndefinedClass(
-                $statements_analyzer,
-                $stmt,
-                $missing_class_of_intersection,
-                false,
-            );
-        } else {
-            PropertyAccessAnalyzer::reportUndefinedProperty(
-                $statements_analyzer,
-                $stmt,
-                $property_id,
-                false,
-                $stmt_var_id === '$this',
-                $has_magic_getter,
-            );
-        }
+        PropertyAccessAnalyzer::reportUndefinedProperty(
+            $statements_analyzer,
+            $stmt,
+            $property_id,
+            false,
+            $stmt_var_id === '$this',
+            $has_magic_getter,
+        );
 
         // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
         // __get() returns (see propertyFetchCanBeAnalyzed())
         $stmt_type = Type::getMixed()->setParentNodes(
-            $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [],
+            $statements_analyzer->node_data->getType($stmt)->parent_nodes ?? [],
         );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -1501,18 +1490,6 @@ final class AtomicPropertyFetchAnalyzer
                         return;
                     }
                 }
-            }
-
-            $missing_class = ClassLikeAnalyzer::findMissingClassOfIntersection(
-                $codebase,
-                $intersection_types,
-                null,
-            );
-
-            if ($missing_class !== null) {
-                PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $missing_class, false);
-                $interface_exists = false;
-                return;
             }
 
             $first_class_type = null;
@@ -1782,11 +1759,6 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
             $var_id,
             $missing_in_isset,
-            ClassLikeAnalyzer::findMissingClassOfIntersection(
-                $codebase,
-                $lhs_type_part->getIntersectionTypes(),
-                $context,
-            ),
         );
     }
 
