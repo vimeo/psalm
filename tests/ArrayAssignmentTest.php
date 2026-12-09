@@ -2262,6 +2262,34 @@ final class ArrayAssignmentTest extends TestCase
                     '$l===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
                 ],
             ],
+            'nestedWriteUnderOneOfSeveralKeysWritesTheItemOfTheRestUnderAKeyTheShapeLacks' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: array{z: int}, ...<string, array{z: int}>} $a
+                     * @param "a"|"x" $k
+                     */
+                    function f(array $a, string $k): int {
+                        $a[$k]["y"] = 2;
+                        /** @psalm-check-type-exact $a = array{a: array{y?: 2, z: int}, x?: array{y?: 2, z: int}, ...<string, array{z: int}>} */;
+
+                        if (isset($a["x"]["y"])) {
+                            return $a["x"]["z"];
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'concatenationUnderOneOfSeveralKeysMayLeaveAKeyTheShapeLacksUnset' => [
+                'code' => '<?php
+                    /** @param "a"|"c" $k */
+                    function f(string $k): void {
+                        $a = ["a" => "1", "t" => "t"];
+                        $a[$k] .= "x";
+                        /** @psalm-check-type-exact $a = array{a: non-falsy-string, c?: non-falsy-string, t: \'t\'} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand', 'PossiblyInvalidArrayOffset'],
+            ],
             'writeUnderOneOfSeveralKeysOfDisjointShapesMayLeaveAKeyAShapeLacksUnset' => [
                 'code' => '<?php
                     $k = rand(0, 1) ? "a" : "c";
@@ -5257,6 +5285,17 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readOfAKeyAWriteUnderOneOfSeveralKeysMayHaveLeftUnset' => [
+                'code' => '<?php
+                    /** @param "a"|"c" $k */
+                    function f(string $k): string {
+                        $a = ["a" => "1", "t" => "t"];
+                        $a[$k] = "x";
+
+                        return $a["c"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'typeAfterTheEllipsisOfAShapeIsAnInvalidDocblock' => [
                 'code' => '<?php
                     final class LocalizedStrings {
