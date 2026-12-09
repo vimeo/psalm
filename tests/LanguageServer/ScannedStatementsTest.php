@@ -88,7 +88,9 @@ final class ScannedStatementsTest extends TestCase
         try {
             $this->scan(true, CacheMode::Persistent);
 
-            $this->getTextDocument()->didClose(new TextDocumentIdentifier('file://' . $this->open_file));
+            $server = $this->getServer();
+            (new TextDocument($server, $this->project_analyzer->getCodebase()))
+                ->didClose(new TextDocumentIdentifier($server->pathToUri($this->open_file)));
             $this->deleteCacheDirectory();
 
             $this->assertNull($this->parser_cache->loadStatementsFromCache($this->open_file, self::OPEN_CONTENTS));
@@ -152,24 +154,20 @@ final class ScannedStatementsTest extends TestCase
         $codebase->scanFiles();
     }
 
-    private function getTextDocument(): TextDocument
+    private function getServer(): LanguageServer
     {
-        $codebase = $this->project_analyzer->getCodebase();
-
         $clientConfiguration = new ClientConfiguration();
         $clientConfiguration->logLevel = null;
 
-        $server = new LanguageServer(
+        return new LanguageServer(
             new MockProtocolStream(),
             new MockProtocolStream(),
             $this->project_analyzer,
-            $codebase,
+            $this->project_analyzer->getCodebase(),
             $clientConfiguration,
             new Progress,
             new PathMapper((string) getcwd(), (string) getcwd()),
         );
-
-        return new TextDocument($server, $codebase);
     }
 
     private function deleteCacheDirectory(): void
