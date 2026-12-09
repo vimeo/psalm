@@ -1205,6 +1205,19 @@ final class ArgumentsAnalyzer
             }
 
             if ($newly_inferred_type) {
+                // a closure may also be called without the argument elsewhere: a parameter defaulting to null keeps it
+                if ($param_storage->default_type instanceof Union
+                    && $param_storage->default_type->isNull()
+                    && !$newly_inferred_type->isNullable()
+                    && !$newly_inferred_type->hasMixed()
+                ) {
+                    $newly_inferred_type = Type::combineUnionTypes(
+                        $newly_inferred_type,
+                        Type::getNull(),
+                        $codebase,
+                    );
+                }
+
                 $param_storage->type = $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
