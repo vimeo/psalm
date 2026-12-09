@@ -15,7 +15,10 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -25,6 +28,7 @@ use Psalm\Type\Union;
 use function array_merge;
 use function array_values;
 use function count;
+use function is_int;
 use function is_string;
 use function max;
 
@@ -301,6 +305,26 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                         }
 
                         if ($unpacked_type_part->fallback_params !== null) {
+                            // a key the shape doesn't declare may replace the one an earlier argument has
+                            foreach ($generic_properties as $key => $keyed_type) {
+                                if (isset($unpacked_type_part->properties[$key])
+                                    || (!is_string($key) && !$is_replace)
+                                    || !self::canHoldKey($unpacked_type_part->fallback_params[0], $key)
+                                ) {
+                                    continue;
+                                }
+
+                                $generic_properties[$key] = Type::combineUnionTypes(
+                                    $keyed_type,
+                                    $unpacked_type_part->fallback_params[1],
+                                    $codebase,
+                                    false,
+                                    true,
+                                    TypeCombiner::LITERAL_LIMIT,
+                                    $keyed_type->possibly_undefined,
+                                );
+                            }
+
                             $arg_has_unknown_length = $arg_has_unknown_length
                                 || self::canHoldAnInt($unpacked_type_part->fallback_params[0]);
                             $all_keyed_arrays = false;
@@ -439,6 +463,32 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         return Type::getArray();
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function canHoldKey(Union $key_type, int|string $key): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString || $atomic_type instanceof TLiteralInt) {
+                if ($atomic_type->value === $key) {
+                    return true;
+                }
+            } elseif ($atomic_type instanceof TIntRange) {
+                if (is_int($key) && $atomic_type->contains($key)) {
+                    return true;
+                }
+            } elseif ($atomic_type instanceof TString) {
+                if (is_string($key)) {
+                    return true;
+                }
+            } elseif (!$atomic_type instanceof TInt || is_int($key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

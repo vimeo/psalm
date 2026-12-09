@@ -243,6 +243,35 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayMergeAndReplaceWidenEarlierKeysByTheRestOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $options
+                     * @param list<int> $list
+                     * @param array{a: int, ...<int, string>} $ints
+                     * @param array{0: int, ...<int, float>} $floats
+                     */
+                    function f(array $options, array $list, array $ints, array $floats): void {
+                        $options["debug"] = "1";
+                        $merged = array_merge(["timeout" => 30, "debug" => 0], $options);
+                        /** @psalm-check-type-exact $merged = array{debug: \'1\', timeout: 30|string, ...<string, string>} */;
+
+                        $replaced = array_replace(["x", "y"], $list);
+                        /** @psalm-check-type-exact $replaced = list{\'x\'|int, \'y\'|int, ...<int>} */;
+
+                        $appended = array_merge(["x", "y"], $list);
+                        /** @psalm-check-type-exact $appended = list{\'x\', \'y\', ...<int>} */;
+
+                        $other_keys = array_merge(["timeout" => 30], $ints);
+                        /** @psalm-check-type-exact $other_keys = array{a: int, timeout: 30, ...<int, string>} */;
+
+                        $by_offset = array_replace(["timeout" => 30, 0 => "zero", 1 => "one"], $floats);
+                        /** @psalm-check-type-exact $by_offset = array{0: int, 1: \'one\'|float, timeout: 30, ...<int, float>} */;
+
+                        $overwritten = array_merge(["timeout" => 30], $options, ["timeout" => 1]);
+                        /** @psalm-check-type-exact $overwritten = array{debug: \'1\', timeout: 1, ...<string, string>} */;
+                    }',
+            ],
             'arrayUnshiftOfUnpackedValuesAddsIntKeys' => [
                 'code' => '<?php
                     /**
