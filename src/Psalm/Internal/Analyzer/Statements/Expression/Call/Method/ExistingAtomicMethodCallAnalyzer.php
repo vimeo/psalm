@@ -317,6 +317,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        $result->arguments_analyzed = $result->arguments_analyzed || !$is_first_class_callable;
+
         $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
             $args,
