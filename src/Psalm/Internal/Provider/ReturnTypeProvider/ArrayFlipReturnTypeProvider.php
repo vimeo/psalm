@@ -5,16 +5,22 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
@@ -47,6 +53,7 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
         $call_args = $event->getCallArgs();
         if (!$statements_source instanceof StatementsAnalyzer
             || count($call_args) !== 1
+            || $call_args[0]->unpack
         ) {
             return null;
         }
@@ -80,10 +87,12 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
                 // exact: literal values become the keys, the original keys the
                 // values
                 $properties = [];
+                $class_strings = [];
                 foreach ($array->properties as $key => $value_type) {
-                    $literal = $value_type->isSingleIntLiteral()
-                        ? $value_type->getSingleIntLiteral()->value
-                        : $value_type->getSingleStringLiteral()->value;
+                    $value_atomic = $value_type->isSingleIntLiteral()
+                        ? $value_type->getSingleIntLiteral()
+                        : $value_type->getSingleStringLiteral();
+                    $literal = $value_atomic->value;
                     // PHP casts decimal int strings to int keys
                     if (!is_int($literal)) {
                         $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($literal);
@@ -93,17 +102,48 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
                     }
                     $flipped_value = new Union([is_int($key)
                         ? new TLiteralInt($key)
-                        : TLiteralString::make($key)]);
-                    $properties[$literal] = $flipped_value->setPossiblyUndefined(
+                        : (isset($array->class_strings[$key])
+                            ? new TLiteralClassString($key)
+                            : Type::getAtomicStringFromLiteral($key))]);
+                    $flipped_value = $flipped_value->setPossiblyUndefined(
                         $value_type->possibly_undefined,
                     );
+                    if (isset($properties[$literal])) {
+                        if (!$value_type->possibly_undefined) {
+                            // a later entry that is always present always wins
+                            // at runtime, so it replaces the earlier one
+                            $properties[$literal] = $flipped_value;
+                        } else {
+                            // when the later entry is optional the runtime value
+                            // is either entry's, and the key is present when any
+                            // of them is
+                            $combined = Type::combineUnionTypes(
+                                $properties[$literal]->setPossiblyUndefined(false),
+                                $flipped_value->setPossiblyUndefined(false),
+                            );
+                            $properties[$literal] = $combined->setPossiblyUndefined(
+                                $properties[$literal]->possibly_undefined,
+                            );
+                        }
+                    } else {
+                        $properties[$literal] = $flipped_value;
+                    }
+                    if (!is_int($literal) && $value_atomic instanceof TLiteralClassString) {
+                        $class_strings[$literal] = true;
+                    }
                 }
-                return new Union([TKeyedArray::make(
+                $flipped = TKeyedArray::make(
                     $properties,
-                    null,
+                    $class_strings ?: null,
                     null,
                     false,
-                )]);
+                );
+                if ($flipped instanceof TKeyedArray && $array->isNonEmpty()) {
+                    // every value is a literal, so nothing is skipped at runtime
+                    // and a non-empty input always flips to a non-empty result
+                    $flipped = $flipped->setNonEmpty();
+                }
+                return new Union([$flipped]);
             }
         }
 
@@ -123,8 +163,8 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
             $non_empty_input = $array instanceof TNonEmptyArray;
         }
 
-        $flippable = Type::intersectUnionTypes($value_type, $array_key, $codebase);
-        if ($flippable === null || $flippable->isNever()) {
+        $flippable = self::getFlippableKeys($value_type, $array_key, $codebase);
+        if ($flippable === null) {
             return Type::getEmptyArray();
         }
         // keys undergo the usual PHP array key casts, e.g. decimal int
@@ -133,11 +173,87 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
 
         // the flip of a non-empty input is itself non-empty only when every
         // value is flippable; otherwise entries may be skipped at runtime
-        $non_empty = $non_empty_input
-            && $codebase->isTypeContainedByType($value_type, $array_key);
+        $non_empty = $non_empty_input && self::allValuesFlippable($value_type);
 
         return new Union([$non_empty
             ? new TNonEmptyArray([$flippable, $key_type])
             : new TArray([$flippable, $key_type])]);
+    }
+
+    /**
+     * The part of a value type that array_flip() can actually flip. Floats and
+     * non-numeric-string scalars never become keys, so the intersection with
+     * array-key must not treat ints as contained by floats, and numeric — which
+     * includes floats — only contributes its int and numeric-string parts.
+     * Templates flip according to their bound: kept as-is when the bound is
+     * entirely flippable, narrowed to the flippable part of the bound when it
+     * only overlaps.
+     */
+    private static function getFlippableKeys(Union $value_type, Union $array_key, Codebase $codebase): ?Union
+    {
+        $ordinary = [];
+        $flippable = null;
+        foreach ($value_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                $bound_flippable = self::getFlippableKeys($atomic->as, $array_key, $codebase);
+                if ($bound_flippable === null) {
+                    continue;
+                }
+                if ($bound_flippable->equals($atomic->as)) {
+                    $flippable = $flippable === null
+                        ? new Union([$atomic])
+                        : Type::combineUnionTypes($flippable, new Union([$atomic]));
+                } else {
+                    $flippable = $flippable === null
+                        ? $bound_flippable
+                        : Type::combineUnionTypes($flippable, $bound_flippable);
+                }
+                continue;
+            }
+            if ($atomic instanceof TNumeric) {
+                $ordinary[] = new TInt();
+                $ordinary[] = new TNumericString();
+                continue;
+            }
+            $ordinary[] = $atomic;
+        }
+
+        if ($ordinary !== []) {
+            $ordinary_type = new Union($ordinary);
+            $ordinary_flippable = Type::intersectUnionTypes(
+                $ordinary_type,
+                $array_key,
+                $codebase,
+                false,
+                false,
+            );
+            if ($ordinary_flippable !== null && !$ordinary_flippable->isNever()) {
+                $flippable = $flippable === null
+                    ? $ordinary_flippable
+                    : Type::combineUnionTypes($flippable, $ordinary_flippable);
+            }
+        }
+
+        return $flippable;
+    }
+
+    /**
+     * Whether every value of the type can be flipped, strictly: ints and
+     * strings only, templates according to their bound.
+     *
+     * @psalm-pure
+     */
+    private static function allValuesFlippable(Union $value_type): bool
+    {
+        foreach ($value_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TInt || $atomic instanceof TString) {
+                continue;
+            }
+            if ($atomic instanceof TTemplateParam && self::allValuesFlippable($atomic->as)) {
+                continue;
+            }
+            return false;
+        }
+        return true;
     }
 }

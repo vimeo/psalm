@@ -5213,13 +5213,14 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arrayFlipNeverProducesNonArrayKeyKeys' => [
                 'code' => '<?php
-                    /**
-                     * @param list<float> $l
-                     * @return array<array-key, int>
-                     */
-                    function flipF(array $l): array {
-                        return array_flip($l);
-                    }',
+                    /** @var list<float> $f */
+                    $x = array_flip($f);
+                    /** @var non-empty-list<numeric> $n */
+                    $y = array_flip($n);',
+                'assertions' => [
+                    '$x===' => 'array<never, never>',
+                    '$y===' => 'array<int|numeric-string, int<0, max>>',
+                ],
             ],
             'arrayFlipStringValuesFlipToStringKeys' => [
                 'code' => '<?php
@@ -5258,6 +5259,42 @@ final class ArrayFunctionCallTest extends TestCase
                     $x = array_flip($a);',
                 'assertions' => [
                     '$x===' => 'non-empty-array<string, string>',
+                ],
+            ],
+            'arrayFlipTemplateValuesFlipByTheirBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     */
+                    function flipT(array $a): void {
+                        $x = array_flip($a);
+                        /** @psalm-check-type-exact $x = array<array-key, int<0, max>> */;
+                    }',
+            ],
+            'arrayFlipOptionalDuplicateKeysCombine' => [
+                'code' => '<?php
+                    /** @var array{a: \'x\', b?: \'x\'} $a */
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'array{x: \'a\'|\'b\'}',
+                ],
+            ],
+            'arrayFlipClassStringKeysStayClassStrings' => [
+                'code' => '<?php
+                    class Foo {}
+                    $x = array_flip([Foo::class => \'foo\']);',
+                'assertions' => [
+                    '$x===' => 'array{foo: Foo::class}',
+                ],
+            ],
+            'arrayFlipDisjointShapesStayNonEmpty' => [
+                'code' => '<?php
+                    /** @var bool $c */
+                    $a = $c ? [\'a\' => \'x\'] : [\'b\' => \'y\'];
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{x?: \'a\', y?: \'b\'}',
                 ],
             ],
             'arrayAnyAllReturnBoolWithTypedCallback' => [
