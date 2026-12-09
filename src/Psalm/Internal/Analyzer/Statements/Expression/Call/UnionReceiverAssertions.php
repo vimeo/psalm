@@ -203,18 +203,19 @@ final class UnionReceiverAssertions
             $type = null;
 
             foreach ($this->asserted_types as $asserted_types) {
-                // a receiver type that asserts nothing of the variable leaves it as it is
-                $receiver_type = array_key_exists($var_id, $asserted_types)
-                    ? $asserted_types[$var_id]
-                    : $context->vars_in_scope[$var_id] ?? null;
+                // a receiver type that asserts nothing of the variable leaves it as it is, and the variable
+                // combined with its own narrowings is the variable
+                if (!array_key_exists($var_id, $asserted_types)) {
+                    continue 2;
+                }
 
-                if ($receiver_type === null) {
+                if ($asserted_types[$var_id] === null) {
                     unset($context->vars_in_scope[$var_id]);
 
                     continue 2;
                 }
 
-                $type = Type::combineUnionTypes($type, $receiver_type, $codebase, false, false);
+                $type = Type::combineUnionTypes($type, $asserted_types[$var_id], $codebase);
             }
 
             if ($type !== null) {
