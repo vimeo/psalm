@@ -1271,8 +1271,268 @@ final class IntRangeTest extends TestCase
                         $i++;
                     }',
                 'assertions' => [
-                    '$i===' => 'int<0, max>',
+                    '$i===' => 'int<0, 100>',
                 ],
+            ],
+            'intRangeBoundComparisonNarrowsBothOperands' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function greaterOrEqual(int $a, int $b): void {
+                        if ($b >= $a) {
+                            /** @psalm-check-type-exact $a = int<5, 20> */;
+                            /** @psalm-check-type-exact $b = int<5, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function greater(int $a, int $b): void {
+                        if ($b > $a) {
+                            /** @psalm-check-type-exact $a = int<5, 19> */;
+                            /** @psalm-check-type-exact $b = int<6, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function lessOrEqual(int $a, int $b): void {
+                        if ($a <= $b) {
+                            /** @psalm-check-type-exact $a = int<5, 20> */;
+                            /** @psalm-check-type-exact $b = int<5, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function less(int $a, int $b): void {
+                        if ($a < $b) {
+                            /** @psalm-check-type-exact $a = int<5, 19> */;
+                            /** @psalm-check-type-exact $b = int<6, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<0, max> $min
+                     * @return int<0, max>
+                     */
+                    function asserted(int $min, int $max): int {
+                        assert($max >= $min);
+                        return $max;
+                    }',
+            ],
+            'intRangeBoundComparisonUsesBoundSetEarlierInCondition' => [
+                'code' => '<?php
+                    function f(int $a, int $b): void {
+                        if ($b > 5 && $a >= $b) {
+                            /** @psalm-check-type-exact $a = int<6, max> */;
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonIsNotAppliedToElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $min
+                     */
+                    function f(int $min, int $max): void {
+                        if ($max >= $min) {
+                            return;
+                        }
+                        // $max = 100, $min = 200 ends up here
+                        if ($max > 10) {
+                            echo "possible";
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonUsesTheWidestBoundOfAUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max>|int<-10, -1> $min
+                     */
+                    function lowest(int $min, int $max): void {
+                        if ($max >= $min) {
+                            /** @psalm-check-type-exact $max = int<-10, max> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<min, -5>|int<1, 10> $b
+                     */
+                    function highest(int $a, int $b): void {
+                        if ($a <= $b) {
+                            /** @psalm-check-type-exact $a = int<min, 10> */;
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonIgnoresNonIntOperand' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max>|null $min
+                     */
+                    function f(?int $min, int $max): void {
+                        if ($max >= $min) {
+                            // $max >= null is true for any int
+                            if ($max < 0) {
+                                echo "possible";
+                            }
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonImpliedAssertionIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, max> $a
+                     * @param int<1, max> $b
+                     */
+                    function f(int $a, int $b): void {
+                        // implies $b > 0, which is always true, but the condition itself is not
+                        if ($a < $b) {
+                            echo "possible";
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonFiltersNullOnlyWhenItCannotPass' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function greater(?int $a, int $b): void {
+                        // null > $b is false for any int
+                        if ($a > $b) {
+                            /** @psalm-check-type-exact $a = int<6, max> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<1, max> $b
+                     */
+                    function greaterOrEqual(?int $a, int $b): void {
+                        // null >= $b is true only for $b = 0
+                        if ($a >= $b) {
+                            /** @psalm-check-type-exact $a = int<1, max> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<0, max> $b
+                     */
+                    function greaterOrEqualToZero(?int $a, int $b): void {
+                        // null >= 0 is true
+                        if ($a >= $b) {
+                            /** @psalm-check-type-exact $a = int<0, max>|null */;
+                        }
+                    }
+
+                    /**
+                     * @param int<min, 0> $b
+                     */
+                    function less(?int $a, int $b): void {
+                        // null < -1 is true
+                        if ($a < $b) {
+                            /** @psalm-check-type-exact $a = int<min, -1>|null */;
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonIsNotATautologyWithComplement' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function f(int $a, int $b, bool $flag): void {
+                        if (($a >= $b || $a < 5) && $flag) {
+                            return;
+                        }
+                        // $a = 10, $b = 20, $flag = true ends up here
+                        if ($flag) {
+                            echo "reachable";
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonComparedToFalseHasNoComplement' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     * @param int<0, max> $c
+                     */
+                    function inOrClause(int $a, int $b, int $c, bool $flag): void {
+                        if (($a >= $b) && (($a >= $c) === false || $flag)) {
+                            // $a = 10, $b = 5, $c = 20, $flag = false ends up here
+                            if ($flag) {
+                                echo "possible";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $b
+                     * @param int<0, max> $c
+                     */
+                    function inBothClauses(int $a, int $b, int $c, ?string $s): void {
+                        if ((($a >= $b) === false || $s !== null) && (!(($a >= $c) === false) || $s !== null)) {
+                            // $a = 3, $b = 5, $c = 0, $s = null ends up here
+                            /** @psalm-check-type-exact $s = null|string */;
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonIgnoresOperandsThatAreNotPlainVariables' => [
+                'code' => '<?php
+                    /**
+                     * @param int<10, 20> $hi
+                     * @param int<5, 10> $lo
+                     */
+                    function assignments(int $hi, int $lo): void {
+                        // $hi = 10, $lo = 5 ends up here with $a = 5
+                        if (($a = $hi) > ($a = $lo)) {
+                            if ($a === 5) {
+                                echo "reachable";
+                            }
+                        }
+                    }
+
+                    /** @return int<5, 10> */
+                    function change(int &$n): int {
+                        $n = -100;
+                        return 5;
+                    }
+
+                    function byRefCall(int $a): void {
+                        $xs = [$a];
+                        // byRefCall(20) ends up here with $xs[0] = -100
+                        if ($xs[0] > change($xs[0])) {
+                            if ($xs[0] < 0) {
+                                echo "reachable";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @property-read int<5, 10> $magic
+                     */
+                    final class C {
+                        public int $value = 20;
+
+                        public function __get(string $name): int {
+                            $this->value = -100;
+                            return 5;
+                        }
+                    }
+
+                    function magicProperty(C $c): void {
+                        // reading $c->magic sets $c->value to -100
+                        if ($c->value > $c->magic) {
+                            if ($c->value < 0) {
+                                echo "reachable";
+                            }
+                        }
+                    }',
             ],
             'incrementInComparisonNarrows' => [
                 'code' => '<?php
@@ -2005,6 +2265,24 @@ final class IntRangeTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 175> for $cp is never > 175',
             ],
+            'checkInsideAnOrOfManyRangesWithABoundFromAVariableIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param int<10, 15> $lo
+                     */
+                    function f(int $cp, int $lo): void {
+                        if ($cp >= $lo && $cp <= 15 || $cp >= 20 && $cp <= 25 || $cp >= 30 && $cp <= 35
+                            || $cp >= 40 && $cp <= 45 || $cp >= 50 && $cp <= 55 || $cp >= 60 && $cp <= 65
+                            || $cp >= 70 && $cp <= 75 || $cp >= 80 && $cp <= 85 || $cp >= 90 && $cp <= 95
+                            || $cp >= 100 && $cp <= 105 || $cp >= 110 && $cp <= 115 || $cp >= 120 && $cp <= 125
+                            || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
+                            || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
+                        ) {
+                            if ($cp > 175) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Type int<10, 175> for $cp is never > 175',
+            ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php
                     /** @return int<1, 3> */
@@ -2252,6 +2530,19 @@ final class IntRangeTest extends TestCase
                     $p = rand(0, 100);
                     if ($p >= 101) {}',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Type int<0, 100> for $p is never >= 101',
+            ],
+            'intRangeBoundComparisonImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 3> $b
+                     */
+                    function f(int $a, int $b): void {
+                        if ($b >= $a) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'greaterThanPhpIntMaxIsImpossibleForInt' => [
                 'code' => '<?php
