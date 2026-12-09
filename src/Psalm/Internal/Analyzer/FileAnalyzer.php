@@ -11,6 +11,7 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\UnpreparedAnalysisException;
+use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
@@ -66,11 +67,6 @@ class FileAnalyzer extends SourceAnalyzer
      * @var array<string>
      */
     private array $suppressed_issues = [];
-
-    /**
-     * @var array<string, array<string, string>>
-     */
-    private array $namespace_aliased_classes = [];
 
     /**
      * @var array<string, array<lowercase-string, string>>
@@ -203,6 +199,20 @@ class FileAnalyzer extends SourceAnalyzer
             IssueBuffer::maybeAdd($docblock_issue);
         }
 
+        $fix_legacy_syntax = $codebase->alter_code && isset($this->project_analyzer->getIssuesToFix()['LegacySyntax']);
+
+        foreach ($file_storage->legacy_syntax_issues as [$legacy_syntax, $suppressed_issues]) {
+            if (!$fix_legacy_syntax) {
+                IssueBuffer::maybeAdd($legacy_syntax, $suppressed_issues, true);
+            } elseif (!IssueBuffer::isSuppressedInList($legacy_syntax, $suppressed_issues)) {
+                FileManipulationBuffer::add($this->file_path, [new FileManipulation(
+                    $legacy_syntax->code_location->raw_file_start,
+                    $legacy_syntax->code_location->raw_file_end,
+                    $legacy_syntax->replacement,
+                )]);
+            }
+        }
+
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
         if ($leftover_stmts) {
@@ -232,7 +242,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         // check any leftover interfaces not already evaluated
         foreach ($this->interface_analyzers_to_analyze as $interface_analyzer) {
-            $interface_analyzer->analyze();
+            $interface_analyzer->analyze($this->context);
         }
 
         // check any leftover classes not already evaluated
@@ -345,7 +355,6 @@ class FileAnalyzer extends SourceAnalyzer
                 $namespace_analyzer = new NamespaceAnalyzer($stmt, $this);
                 $namespace_analyzer->collectAnalyzableInformation($analyze_namespace_statements);
 
-                $this->namespace_aliased_classes[$namespace_name] = $namespace_analyzer->getAliases()->uses;
                 $this->namespace_aliased_classes_flipped[$namespace_name] =
                     $namespace_analyzer->getAliasedClassesFlipped();
                 $this->namespace_aliased_classes_flipped_replaceable[$namespace_name] =

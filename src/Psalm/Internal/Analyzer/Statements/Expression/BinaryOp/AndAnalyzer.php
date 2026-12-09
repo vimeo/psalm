@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -235,15 +236,6 @@ final class AndAnalyzer
             return false;
         }
 
-        $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
-
-        // offset 0 records what no assignment of the condition writes (an argument a call coerces to its parameter
-        // type, a property the callee writes): the condition has no clause about its new value
-        $right_assigned_var_ids = array_filter(
-            array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
-            static fn(int $offset): bool => $offset !== 0,
-        );
-
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
 
         $context->intersectNullArrayOffsets($right_context);
@@ -291,6 +283,13 @@ final class AndAnalyzer
         }
 
         if ($context->if_body_context && !$context->inside_negation) {
+            // offset 0 records what no assignment of the condition writes (an argument a call coerces to its
+            // parameter type, a property the callee writes): the condition has no clause about its new value
+            $right_assigned_var_ids = array_filter(
+                array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+                static fn(int $offset): bool => $offset !== 0,
+            );
+
             // the body context gets them instead
             $context->vars_assigned_in_and = [];
             $context->vars_assigned_always_in_and = [];
@@ -386,6 +385,8 @@ final class AndAnalyzer
                 ...array_diff_key($context->phantom_files, $context->negated_phantom_files),
             ];
         } else {
+            $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
+
             $context->vars_in_scope = $left_context->vars_in_scope;
 
             // the right operand is skipped when the left one is false
@@ -480,7 +481,7 @@ final class AndAnalyzer
         foreach ($assigned_var_ids as $assigned_var_id => $_) {
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])
-                    && FormulaGenerator::namesVarInAnOffsetOrProperty($var_id, $assigned_var_id)
+                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
                 ) {
                     $context->remove($var_id, false);
                 }

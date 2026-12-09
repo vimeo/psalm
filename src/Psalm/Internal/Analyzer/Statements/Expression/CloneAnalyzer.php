@@ -67,10 +67,10 @@ final class CloneAnalyzer
             return false;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
         $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         if ($stmt_expr_type) {
+            $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
             $stmt_expr_type = TypeVariableResolver::resolveTopLevel(
                 $stmt_expr_type,
                 $statements_analyzer->getCodebase(),

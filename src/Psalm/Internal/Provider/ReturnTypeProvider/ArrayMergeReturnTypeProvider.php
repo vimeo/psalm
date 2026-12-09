@@ -258,7 +258,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 continue;
                             }
 
-                            if (isset($unpacked_type_part->class_strings[$key])) {
+                            if (is_string($key) && isset($unpacked_type_part->class_strings[$key])) {
                                 $class_strings[$key] = true;
                             }
 
@@ -287,6 +287,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
                         if (!$unpacked_type_part->is_list) {
                             $all_nonempty_lists = false;
+
+                            // array_replace() keeps the keys, so a shape that is not a list stays unlisted
+                            if ($is_replace) {
+                                $all_int_offsets = false;
+                            }
                         }
 
                         if ($added_inner_values) {
@@ -339,7 +344,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                         $arg_has_unknown_length = $arg_has_unknown_length
                             || self::canHoldAnInt($unpacked_type_part->type_params[0]);
 
-                        if (!$unpacked_type_part->type_params[0]->isInt()) {
+                        // array_replace() keeps the keys, so only array_merge() renumbers int keys into a list
+                        if ($is_replace || !$unpacked_type_part->type_params[0]->isInt()) {
                             $all_int_offsets = false;
                         }
 
@@ -381,10 +387,12 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         $generic_property_count = count($generic_properties);
 
+        // a merge that adds no key to its biggest shape keeps that shape whatever its size
         if ($generic_properties
-            && $generic_property_count < 64
-            && ($generic_property_count < $max_keyed_array_size * 2
-                || $generic_property_count < 16)
+            && ($generic_property_count <= $max_keyed_array_size
+                || ($generic_property_count < 64
+                    && ($generic_property_count < $max_keyed_array_size * 2
+                        || $generic_property_count < 16)))
         ) {
             $objectlike = TKeyedArray::make(
                 $generic_properties,
@@ -396,6 +404,19 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             );
 
             return new Union([$objectlike]);
+        }
+
+        // a shape too big to keep goes into the generic array
+        if ($generic_properties) {
+            $shape = TKeyedArray::make($generic_properties, $class_strings ?: null);
+            [$shape_key_type, $shape_value_type] = $shape instanceof TKeyedArray
+                ? [$shape->getGenericKeyType(), $shape->getGenericValueType()]
+                : $shape->type_params;
+            $inner_key_types = array_merge($inner_key_types, array_values($shape_key_type->getAtomicTypes()));
+            $inner_value_types = array_merge($inner_value_types, array_values($shape_value_type->getAtomicTypes()));
+
+            $inner_key_type = TypeCombiner::combine($inner_key_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
         }
 
         if ($all_empty) {

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Issue\RedundantNullsafeOperator;
+use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -29,6 +32,8 @@ use function is_string;
  */
 final class NullsafeAnalyzer
 {
+    private const ISSET_CHAIN_ATTRIBUTE = 'issetChain';
+
     /**
      * Whether the receiver is a place that keeps its value: a property, a static property or an item of an array.
      * Other receivers (an assignment, a call, an item of an ArrayAccess object) are evaluated once into the
@@ -191,6 +196,46 @@ final class NullsafeAnalyzer
     }
 
     /**
+     * Marks the nullsafe fetches that isset(), empty() and `??` read in isset mode: the links of the chain of fetches
+     * above its root, which is read as anywhere else (`($a = $b?->c)->d ?? 1` needs the `?->`). Where an offset or a
+     * property name above a link is computed, the `?->` stays needed: it skips their evaluation for a null receiver.
+     */
+    public static function markIssetChain(PhpParser\Node\Expr $expr): void
+    {
+        $skipped_is_pure = true;
+
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $skipped_is_pure = $skipped_is_pure && self::isPureOperand($expr->dim);
+            } else {
+                $skipped_is_pure = $skipped_is_pure && $expr->name instanceof PhpParser\Node\Identifier;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch && $skipped_is_pure) {
+                $expr->setAttribute(self::ISSET_CHAIN_ATTRIBUTE, true);
+            }
+
+            $expr = $expr->var;
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isPureOperand(?PhpParser\Node $operand): bool
+    {
+        return $operand === null
+            || ($operand instanceof PhpParser\Node\Scalar
+                && !$operand instanceof PhpParser\Node\Scalar\InterpolatedString)
+            || ($operand instanceof PhpParser\Node\Expr\Variable && is_string($operand->name))
+            || $operand instanceof PhpParser\Node\Expr\ConstFetch
+            || $operand instanceof PhpParser\Node\Expr\ClassConstFetch;
+    }
+
+    /**
      * @param PhpParser\Node\Expr\NullsafePropertyFetch|PhpParser\Node\Expr\NullsafeMethodCall $stmt
      */
     public static function analyze(
@@ -223,13 +268,13 @@ final class NullsafeAnalyzer
             // a chain of variables and properties is analysed as it stands, so that what is known of it applies
             $tmp_var = $stmt->var;
         } elseif (!$stmt->var instanceof PhpParser\Node\Expr\Variable) {
-            $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
-
             // a property, static property or array item is the one the call acts on: what the call does to the
             // object (what it stores in it, for the taint analysis) would be lost on a temporary variable
             if ($var_type
                 && !self::isStoredInPlace($statements_analyzer, $stmt->var)
             ) {
+                $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
+
                 $context->vars_in_scope['$' . $tmp_name] = $var_type;
 
                 $tmp_var = new VirtualVariable($tmp_name, $stmt->var->getAttributes());
@@ -329,6 +374,21 @@ final class NullsafeAnalyzer
             $statements_analyzer->node_data->setType($stmt, $call_type);
 
             return true;
+        }
+
+        // isset(), empty() and `??` give null for a null receiver, with or without the nullsafe operator
+        if ($stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            && $context->inside_isset
+            && $stmt->getAttribute(self::ISSET_CHAIN_ATTRIBUTE) === true
+        ) {
+            $issue = new RedundantNullsafeOperator(
+                'The nullsafe operator is redundant: isset(), empty() and ?? already give null for a null receiver',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
+            // the links of a chain start at the same place
+            $issue->dupe_key = (string) $stmt->getEndFilePos();
+
+            IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
         }
 
         // the null branch is the short-circuit, so any null the call/fetch on the non-null receiver adds is a real one
