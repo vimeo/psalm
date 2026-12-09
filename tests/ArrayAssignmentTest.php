@@ -354,6 +354,40 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nestedWriteUnderOneOfSeveralKeysWritesTheItemOfEachKey' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "x";
+
+                    $lists = ["a" => [1]];
+                    $lists[$k][] = 2;
+
+                    $shapes = ["a" => ["z" => 1]];
+                    $shapes[$k]["y"] = 2;
+
+                    $overwritten = ["a" => ["z" => 1]];
+                    $overwritten[$k]["z"] = "s";
+
+                    $i = rand(0, 1) ? 0 : 1;
+                    $indexed = [[1]];
+                    $indexed[$i][] = 2;',
+                'assertions' => [
+                    '$lists===' => 'array{a: list{1|2, ...<2>}, x?: non-empty-list<2>}',
+                    '$shapes===' => 'array{a: array{y?: 2, z: 1}, x?: array{y: 2}}',
+                    '$overwritten===' => "array{a: array{z: 's'|1}, x?: array{z: 's'}}",
+                    '$indexed===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
+                ],
+            ],
+            'loopWritingBelowEachLiteralKeyWritesAllOfThem' => [
+                'code' => '<?php
+                    /** @return array{a: array{n: int}, b: array{n: int}} */
+                    function counters(): array {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k]["n"] = 1;
+                        }
+                        return $r;
+                    }',
+            ],
             'implicitKeyAfterANegativeKeyFollowsItFromPhp80' => [
                 'code' => '<?php
                     $after_negative = [-42 => "x", "y"];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Assignment;
 
+use Closure;
 use InvalidArgumentException;
 use PhpParser;
 use PhpParser\Node\Expr\Variable;
@@ -207,6 +208,8 @@ final class ArrayAssignmentAnalyzer
 
         $root_is_from_type_variable = $root_type->isFromTypeVariable();
 
+        $write_below = null;
+
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
             $codebase,
@@ -222,24 +225,13 @@ final class ArrayAssignmentAnalyzer
             $offset_already_existed,
             $is_assignment ? $context : null,
             $by_reference,
+            $write_below,
         );
 
         $root_is_string = $root_type->isString();
-        $key_values = [];
-
-        if ($current_dim instanceof PhpParser\Node\Scalar\String_) {
-            $value_type = Type::getAtomicStringFromLiteral($current_dim->value);
-            if ($value_type instanceof TLiteralString) {
-                $key_values[] = $value_type;
-            }
-        } elseif ($current_dim instanceof PhpParser\Node\Scalar\Int_ && !$root_is_string) {
-            $key_values[] = new TLiteralInt($current_dim->value);
-        } elseif ($current_dim
-            && ($key_type = $statements_analyzer->node_data->getType($current_dim))
-            && !$root_is_string
-        ) {
-            $key_values = self::getLiteralKeyValues($key_type);
-        }
+        $key_values = $root_is_string && !$current_dim instanceof PhpParser\Node\Scalar\String_
+            ? []
+            : self::getDimKeyValues($statements_analyzer, $current_dim);
 
         if ($key_values) {
             $new_child_type = self::updateTypeWithKeyValues(
@@ -248,6 +240,7 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $root_was_possibly_undefined,
+                $write_below,
             );
         } elseif (!$root_is_string) {
             $new_child_type = self::updateArrayAssignmentChildType(
@@ -1124,6 +1117,8 @@ final class ArrayAssignmentAnalyzer
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      * @param bool $created_if_undefined whether the array is a variable that may not be defined, which the write
      *     then creates holding only the assigned offset
+     * @param (Closure(Union): ?Union)|null $write_below the write below the keys of a nested write, which gives
+     *     what $current_type is for the item of one key
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
@@ -1131,6 +1126,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         bool $created_if_undefined = false,
+        ?Closure $write_below = null,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1202,7 +1198,9 @@ final class ArrayAssignmentAnalyzer
                         $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
                             $codebase,
                             $properties[$key_value->value],
-                            $current_type,
+                            ($write_below && $has_several_keys
+                                ? $write_below($properties[$key_value->value]->setPossiblyUndefined(false))
+                                : null) ?? $current_type,
                             $has_several_keys,
                             $type->fallback_params[1] ?? null,
                             $type->is_list,
@@ -1216,7 +1214,9 @@ final class ArrayAssignmentAnalyzer
                         $properties[$key_value->value] ??= self::writeItemUnderOneOfTheKeys(
                             $codebase,
                             new Union([new TNever()]),
-                            $current_type,
+                            ($write_below && $type->fallback_params === null
+                                ? $write_below(Type::getNull())
+                                : null) ?? $current_type,
                             true,
                             $type->fallback_params[1] ?? null,
                         );
@@ -2274,6 +2274,8 @@ final class ArrayAssignmentAnalyzer
     /**
      * @param  non-empty-list<PhpParser\Node\Expr\ArrayDimFetch>  $child_stmts
      * @param-out PhpParser\Node\Expr $child_stmt
+     * @param (Closure(Union): ?Union)|null $write_below
+     * @param-out (Closure(Union): ?Union)|null $write_below the write below the outermost key, for the item of one key
      */
     private static function analyzeNestedArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -2290,6 +2292,7 @@ final class ArrayAssignmentAnalyzer
         bool &$offset_already_existed,
         ?Context $assignment_context,
         bool $by_reference,
+        ?Closure &$write_below,
     ): void {
         $var_id_additions = [];
         $written_offsets = [];
@@ -2502,6 +2505,7 @@ final class ArrayAssignmentAnalyzer
             $current_type,
             $current_dim,
             $var_id_additions,
+            $write_below,
         );
     }
 
@@ -2509,6 +2513,8 @@ final class ArrayAssignmentAnalyzer
      * @param list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
      * @param array<int, bool> $existing_offsets
      * @param list<string> $var_id_additions
+     * @param (Closure(Union): ?Union)|null $write_below
+     * @param-out (Closure(Union): ?Union)|null $write_below
      */
     private static function updateParentTypes(
         StatementsAnalyzer $statements_analyzer,
@@ -2522,6 +2528,7 @@ final class ArrayAssignmentAnalyzer
         Union &$current_type,
         ?PhpParser\Node\Expr &$current_dim,
         array &$var_id_additions,
+        ?Closure &$write_below,
     ): void {
         $previous_child_stmt = null;
 
@@ -2533,69 +2540,60 @@ final class ArrayAssignmentAnalyzer
                 throw new InvalidArgumentException('Should never get here');
             }
 
-            $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
+            $new_child_type = self::writeItemOfChild(
+                $statements_analyzer,
+                $codebase,
+                $child_stmt_type,
+                $current_type,
+                $current_dim,
+                $previous_child_stmt !== null,
+                $previous_child_stmt !== null && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false),
+                $write_below,
+            );
 
-            if ($key_values) {
-                $new_child_type = self::updateTypeWithKeyValues(
-                    $codebase,
-                    $child_stmt_type,
-                    $current_type,
-                    $key_values,
+            // the same write, for the item of one key when the array is written under one of several keys
+            $written_type = $current_type;
+            $written_dim = $current_dim;
+            $is_nested = $previous_child_stmt !== null;
+            $offset_existed = $is_nested && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false);
+            $write_below = static function (Union $item_type) use (
+                $statements_analyzer,
+                $codebase,
+                $written_type,
+                $written_dim,
+                $is_nested,
+                $offset_existed,
+            ): ?Union {
+                $item_type = self::getItemTakingTheKeys(
+                    $item_type,
+                    self::getDimKeyValues($statements_analyzer, $written_dim),
                 );
-            } else {
-                if (!$current_dim
-                    || self::isExistingOffsetOfList(
-                        $statements_analyzer,
-                        $child_stmt_type,
-                        $current_dim,
-                        $previous_child_stmt !== null
-                            && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false),
-                    )
-                ) {
-                    $array_assignment_type = Type::getNonEmptyList($current_type);
-                } else {
-                    $key_type = $statements_analyzer->node_data->getType($current_dim);
 
-                    $array_assignment_type = new Union([
-                        new TNonEmptyArray([
-                            $key_type && !$key_type->hasMixed()
-                                ? $key_type
-                                : Type::getArrayKey(),
-                            $current_type,
-                        ]),
-                    ]);
+                if ($item_type === null) {
+                    return null;
                 }
 
-                $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
-                $child_shape = $current_dim && !$written_key_type
-                    ? null
-                    : self::writeUnknownKeyOfTheRootShape(
-                        $child_stmt_type,
-                        $written_key_type
-                            ? ($written_key_type->hasMixed()
-                                ? Type::getArrayKey()
-                                : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
-                                    ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
-                                ))
-                            : null,
-                        $current_type,
-                        false,
-                    );
+                $written_item_type = self::writeItemOfChild(
+                    $statements_analyzer,
+                    $codebase,
+                    $item_type,
+                    $written_type,
+                    $written_dim,
+                    $is_nested,
+                    $offset_existed,
+                    null,
+                );
 
-                $new_child_type = $child_shape
-                    ? $child_stmt_type->setTypes([$child_shape])
-                    // the deepest array holds the written value, as the root of a write that is not nested does
-                    : self::withoutDisjointShapesOfAWrite(
-                        Type::combineArrayWithWrite(
-                            $child_stmt_type,
-                            $array_assignment_type,
-                            $codebase,
-                            $previous_child_stmt !== null,
-                        ),
-                        $child_stmt_type,
-                        $array_assignment_type,
-                    );
-            }
+                if (!$written_item_type->hasNull() && !$written_item_type->possibly_undefined) {
+                    return $written_item_type;
+                }
+
+                $written_item_type = $written_item_type->getBuilder();
+                $written_item_type->removeType('null');
+                $written_item_type->possibly_undefined = false;
+
+                return $written_item_type->isUnionEmpty() ? null : $written_item_type->freeze();
+            };
             if ($new_child_type->hasNull() || $new_child_type->possibly_undefined) {
                 $new_child_type = $new_child_type->getBuilder();
                 $new_child_type->removeType('null');
@@ -2651,6 +2649,127 @@ final class ArrayAssignmentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * An item of a nested write as it is when the keys are written to it: a shape has them. Null when the write is
+     * not that of the keys alone (a list, several shapes).
+     *
+     * @param list<TLiteralInt|TLiteralString> $key_values
+     */
+    private static function getItemTakingTheKeys(Union $item_type, array $key_values): ?Union
+    {
+        // a key the array may not have holds nothing the write keeps
+        if ($item_type->isNever() || $item_type->isNull()) {
+            return Type::getNull();
+        }
+
+        if (!$key_values) {
+            return $item_type;
+        }
+
+        if (!$item_type->isSingleAtomic()) {
+            return null;
+        }
+
+        $shape = $item_type->getSingleAtomic();
+
+        if (!$shape instanceof TKeyedArray
+            || $shape->is_list
+            || $shape->fallback_params !== null
+            || $shape->disjoint_shapes !== null
+        ) {
+            return null;
+        }
+
+        $properties = $shape->properties;
+
+        foreach ($key_values as $key_value) {
+            $properties[$key_value->value] ??= new Union([new TNever()], ['possibly_undefined' => true]);
+        }
+
+        return $item_type->setTypes([$shape->setProperties($properties)]);
+    }
+
+    /**
+     * The type of an array of a nested write after the write under $current_dim of what is written below it
+     *
+     * @param (Closure(Union): ?Union)|null $write_below
+     */
+    private static function writeItemOfChild(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Union $child_stmt_type,
+        Union $current_type,
+        ?PhpParser\Node\Expr $current_dim,
+        bool $is_nested,
+        bool $offset_existed,
+        ?Closure $write_below,
+    ): Union {
+        $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
+
+        if ($key_values) {
+            return self::updateTypeWithKeyValues(
+                $codebase,
+                $child_stmt_type,
+                $current_type,
+                $key_values,
+                false,
+                $write_below,
+            );
+        }
+
+        if (!$current_dim
+            || self::isExistingOffsetOfList(
+                $statements_analyzer,
+                $child_stmt_type,
+                $current_dim,
+                $offset_existed,
+            )
+        ) {
+            $array_assignment_type = Type::getNonEmptyList($current_type);
+        } else {
+            $key_type = $statements_analyzer->node_data->getType($current_dim);
+
+            $array_assignment_type = new Union([
+                new TNonEmptyArray([
+                    $key_type && !$key_type->hasMixed()
+                        ? $key_type
+                        : Type::getArrayKey(),
+                    $current_type,
+                ]),
+            ]);
+        }
+
+            $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+            $child_shape = $current_dim && !$written_key_type
+                ? null
+                : self::writeUnknownKeyOfTheRootShape(
+                    $child_stmt_type,
+                    $written_key_type
+                        ? ($written_key_type->hasMixed()
+                            ? Type::getArrayKey()
+                            : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
+                                ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
+                            ))
+                        : null,
+                    $current_type,
+                    false,
+                );
+
+            return $child_shape
+                ? $child_stmt_type->setTypes([$child_shape])
+                // the deepest array holds the written value, as the root of a write that is not nested does
+                : self::withoutDisjointShapesOfAWrite(
+                    Type::combineArrayWithWrite(
+                        $child_stmt_type,
+                        $array_assignment_type,
+                        $codebase,
+                        $is_nested,
+                    ),
+                    $child_stmt_type,
+                    $array_assignment_type,
+                );
     }
 
     private static function markExternalReferenceAsUsed(
