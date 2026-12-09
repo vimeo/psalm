@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -98,7 +99,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
-use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -2538,15 +2538,6 @@ final class ForeachAnalyzer
             new VirtualIdentifier($method_name, $foreach_expr->getAttributes()),
         );
 
-        // the call is made on the whole iterated expression: its other parts (null, false, arrays…) are
-        // reported by checkIteratorType()
-        $added_suppressions = array_values(array_diff(
-            ['PossiblyInvalidMethodCall', 'PossiblyUndefinedMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
-            array_keys($statements_analyzer->getSuppressedIssues()),
-        ));
-
-        $statements_analyzer->addSuppressedIssues($added_suppressions);
-
         $was_inside_call = $context->inside_call;
         $was_inside_type_only_call = $context->inside_type_only_call;
 
@@ -2556,23 +2547,29 @@ final class ForeachAnalyzer
 
         // the iterated expression was analysed and counted by the loop, which also may have side effects
         // (`$a ??= new B()`)
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
-        $file_path = $statements_analyzer->getFilePath();
-        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-        MethodCallAnalyzer::analyze(
-            $statements_analyzer,
-            $fake_method_call,
-            $context,
-            receiver_analyzed: true,
-        );
-
-        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-
-        $context->inside_call = $was_inside_call;
-        $context->inside_type_only_call = $was_inside_type_only_call;
-
-        $statements_analyzer->removeSuppressedIssues($added_suppressions);
+        try {
+            SideAnalysis::run(
+                $statements_analyzer,
+                static fn() => MethodCallAnalyzer::analyze(
+                    $statements_analyzer,
+                    $fake_method_call,
+                    $context,
+                    receiver_analyzed: true,
+                ),
+                SideAnalysis::KEEP_ALL,
+                // the call is made on the whole iterated expression: its other parts (null, false, arrays…) are
+                // reported by checkIteratorType()
+                [
+                    'PossiblyInvalidMethodCall',
+                    'PossiblyUndefinedMethod',
+                    'PossiblyNullReference',
+                    'PossiblyFalseReference',
+                ],
+            );
+        } finally {
+            $context->inside_call = $was_inside_call;
+            $context->inside_type_only_call = $was_inside_type_only_call;
+        }
 
         $iterator_class_type = $statements_analyzer->node_data->getType($fake_method_call) ?? null;
 

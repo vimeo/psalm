@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
@@ -823,55 +824,46 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $context->inside_call = true;
 
-        // the user's code was counted already
         $codebase = $statements_analyzer->getCodebase();
-        $analyzer = $codebase->analyzer;
-        $file_path = $statements_analyzer->getFilePath();
-        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
-        if ($fake_call instanceof PhpParser\Node\Expr\StaticCall) {
-            StaticCallAnalyzer::analyze(
+        try {
+            // the user's code was counted already
+            SideAnalysis::run(
                 $statements_analyzer,
-                $fake_call,
-                $context,
-            );
-        } elseif ($fake_call instanceof PhpParser\Node\Expr\MethodCall) {
-            MethodCallAnalyzer::analyze(
-                $statements_analyzer,
-                $fake_call,
-                $context,
-            );
-        } elseif ($fake_call instanceof PhpParser\Node\Expr\FuncCall) {
-            FunctionCallAnalyzer::analyze(
-                $statements_analyzer,
-                $fake_call,
-                $context,
-            );
-        } else {
-            throw new UnexpectedValueException('UnrecognizedCall');
-        }
-
-        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-
-        if ($assertions !== null) {
-            $anded_assertions = AssertionFinder::scrapeAssertions(
-                $fake_call,
-                null,
-                $statements_analyzer,
-                $codebase,
+                static function () use ($statements_analyzer, $fake_call, $context): void {
+                    if ($fake_call instanceof PhpParser\Node\Expr\StaticCall) {
+                        StaticCallAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+                    } elseif ($fake_call instanceof PhpParser\Node\Expr\MethodCall) {
+                        MethodCallAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+                    } elseif ($fake_call instanceof PhpParser\Node\Expr\FuncCall) {
+                        FunctionCallAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+                    } else {
+                        throw new UnexpectedValueException('UnrecognizedCall');
+                    }
+                },
+                SideAnalysis::KEEP_ALL,
             );
 
-            $assertions = $anded_assertions[0] ?? [];
-        }
+            if ($assertions !== null) {
+                $anded_assertions = AssertionFinder::scrapeAssertions(
+                    $fake_call,
+                    null,
+                    $statements_analyzer,
+                    $codebase,
+                );
 
-        $context->inside_call = $was_inside_call;
+                $assertions = $anded_assertions[0] ?? [];
+            }
+        } finally {
+            if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
+                $statements_analyzer->removeSuppressedIssues(['PossiblyInvalidMethodCall']);
+            }
 
-        if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-            $statements_analyzer->removeSuppressedIssues(['PossiblyInvalidMethodCall']);
-        }
+            if (!isset($suppressed_issues['MixedArrayOffset'])) {
+                $statements_analyzer->removeSuppressedIssues(['MixedArrayOffset']);
+            }
 
-        if (!isset($suppressed_issues['MixedArrayOffset'])) {
-            $statements_analyzer->removeSuppressedIssues(['MixedArrayOffset']);
+            $context->inside_call = $was_inside_call;
         }
 
         $return_type = $statements_analyzer->node_data->getType($fake_call) ?? null;

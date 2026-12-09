@@ -12,6 +12,7 @@ use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -242,9 +243,7 @@ final class LoopAnalyzer
             $original_parent_context = clone $loop_parent_context;
             $original_protected_var_ids = $loop_parent_context->protected_var_ids;
 
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
-
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($statements_analyzer->getFilePath());
+            $earlier_passes = SideAnalysis::startPass($statements_analyzer);
 
             // record all the vars that existed before we did the first pass through the loop
             $pre_loop_context = clone $loop_context;
@@ -602,7 +601,7 @@ final class LoopAnalyzer
                 $vars_at_iteration_start = self::copyWithoutReferences($continue_context->vars_in_scope);
                 $pass_start_types = $vars_at_iteration_start;
 
-                $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
+                $earlier_passes->supersede();
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
                 IssueBuffer::startRecording();
 
