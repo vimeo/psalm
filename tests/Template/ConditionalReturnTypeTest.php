@@ -94,6 +94,133 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$k===' => "'other'",
                 ],
             ],
+            'conditionalOnAnArrayShorthandWithoutParentheses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is int[] ? "list" : "other")
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind([1, 2]);
+                    $b = kind("x");',
+                'assertions' => [
+                    '$a===' => "'list'",
+                    '$b===' => "'other'",
+                ],
+            ],
+            'negatedConditionalOnAnArrayShorthandWithoutParentheses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is not int[] ? "other" : "list")
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind([1, 2]);
+                    $b = kind("x");',
+                'assertions' => [
+                    '$a===' => "'list'",
+                    '$b===' => "'other'",
+                ],
+            ],
+            'conditionalOnAParamAndAnArrayShorthandWithoutParentheses' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @return ($x is array<int>[] ? "nested" : "other")
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind([[1], [2]]);
+                    $b = kind("x");',
+                'assertions' => [
+                    '$a===' => "'nested'",
+                    '$b===' => "'other'",
+                ],
+            ],
+            'conditionalOnACallableWithoutParentheses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is callable(int): void ? "callable" : "other")
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind(static function (int $i): void {});
+                    $b = kind(5);',
+                'assertions' => [
+                    '$a===' => "'callable'",
+                    '$b===' => "'other'",
+                ],
+            ],
+            'conditionalOnAClosureWithANullableReturnTypeWithoutParentheses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is Closure(): ?int ? "closure" : "other")
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind(static function (): ?int { return null; });
+                    $b = kind(5);',
+                'assertions' => [
+                    '$a===' => "'closure'",
+                    '$b===' => "'other'",
+                ],
+            ],
+            'nestedConditionalsOnAnArrayShorthandAndACallableWithoutParentheses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is int[] ? "list" : (T is callable(): void ? "callable" : "other"))
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind([1]);
+                    $b = kind(static function (): void {});
+                    $c = kind(5);',
+                'assertions' => [
+                    '$a===' => "'list'",
+                    '$b===' => "'callable'",
+                    '$c===' => "'other'",
+                ],
+            ],
+            'callablesInBothBranchesOfAConditional' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is int ? callable(): void : callable(): int)
+                     */
+                    function kind($x) {
+                        throw new Exception();
+                    }
+
+                    $a = kind(5);
+                    $b = kind("x");',
+                'assertions' => [
+                    '$a===' => 'callable[impure]():void',
+                    '$b===' => 'callable[impure]():int',
+                ],
+            ],
             'unionOfConditionalsOnTheSameTemplateKeepsBoth' => [
                 'code' => '<?php
                     /**
