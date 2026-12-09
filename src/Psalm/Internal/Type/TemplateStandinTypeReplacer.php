@@ -496,48 +496,11 @@ final class TemplateStandinTypeReplacer
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
-            if ($replace) {
-                $atomic_types = [];
+            $replacement_type = $replace
+                ? TemplateInferredTypeReplacer::resolveIndexedAccess($atomic_type, $template_result, $codebase)
+                : null;
 
-                $include_first = true;
-
-                if (isset($template_result->lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class])
-                    && !empty($template_result->lower_bounds[$atomic_type->offset_param_name])
-                ) {
-                    $array_template_type
-                        = self::getReadTypeFromBounds(
-                            $template_result->lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class],
-                            $codebase,
-                        );
-                    $offset_template_type
-                        = self::getReadTypeFromBounds(
-                            array_values($template_result->lower_bounds[$atomic_type->offset_param_name])[0],
-                            $codebase,
-                        );
-
-                    $replacement_type = TemplateInferredTypeReplacer::getIndexedAccessType(
-                        $array_template_type,
-                        $offset_template_type,
-                        $codebase,
-                    );
-
-                    if ($replacement_type !== null) {
-                        $include_first = false;
-
-                        foreach ($replacement_type->getAtomicTypes() as $replacement_atomic_type) {
-                            $atomic_types[] = $replacement_atomic_type;
-                        }
-                    }
-                }
-
-                if ($include_first) {
-                    $atomic_types[] = $atomic_type;
-                }
-
-                return $atomic_types;
-            }
-
-            return [$atomic_type];
+            return $replacement_type !== null ? array_values($replacement_type->getAtomicTypes()) : [$atomic_type];
         }
 
         if ($atomic_type instanceof TTemplateKeyOf
@@ -2122,10 +2085,8 @@ final class TemplateStandinTypeReplacer
             );
         }
 
-        $class_string = new TClassString($atomic_type->as, $as_type);
-
         if (!$atomic_types) {
-            $atomic_types[] = $class_string;
+            $atomic_types[] = new TClassString($atomic_type->as, $as_type);
         }
 
         return $atomic_types;

@@ -37,12 +37,13 @@ final class Worker
 
     public const TEXT = 'text';
     public const ERROR = 'error';
+    public const CRASHED = 'crashed';
     public const OUTDATED = 'outdated';
 
     /** What a language server answers at once, before its answer to the call */
     public const ACCEPTED = 'accepted';
 
-    private bool $is_outdated = false;
+    private bool $should_stop = false;
 
     public function __construct(private readonly Session $session)
     {
@@ -59,7 +60,7 @@ final class Worker
         $output = getStdout();
 
         try {
-            while (!$this->is_outdated) {
+            while (!$this->should_stop) {
                 $output->write("\n" . self::ANSWER . $this->handle($reader->readUntil("\n")) . "\n");
             }
         } catch (StreamException | BufferException) {
@@ -73,13 +74,13 @@ final class Worker
     public function handle(string $call): string
     {
         [$status, $text] = $this->answer($call);
-        $this->is_outdated = $status === self::OUTDATED;
+        $this->should_stop = $status === self::OUTDATED || $status === self::CRASHED;
 
         return self::encode($status, $text);
     }
 
     /**
-     * @param self::TEXT|self::ERROR|self::OUTDATED|self::ACCEPTED $status
+     * @param self::TEXT|self::ERROR|self::CRASHED|self::OUTDATED|self::ACCEPTED $status
      * @psalm-pure
      */
     public static function encode(string $status, string $text): string
@@ -91,7 +92,7 @@ final class Worker
     }
 
     /**
-     * @return array{self::TEXT|self::ERROR|self::OUTDATED, string}
+     * @return array{self::TEXT|self::ERROR|self::CRASHED|self::OUTDATED, string}
      */
     private function answer(string $line): array
     {
@@ -122,7 +123,7 @@ final class Worker
             return [self::ERROR, $e->getMessage()];
         } catch (Throwable $e) {
             return [
-                self::ERROR,
+                self::CRASHED,
                 'Psalm crashed, this says nothing about the code: ' . $e::class . ': ' . $e->getMessage()
                     . "\n" . $e->getTraceAsString(),
             ];

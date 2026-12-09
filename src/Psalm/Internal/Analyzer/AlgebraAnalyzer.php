@@ -115,7 +115,8 @@ final class AlgebraAnalyzer
 
     /**
      * Whether the assertion may hold for every value of the variable's type, or for none: only false when it is known
-     * to hold for some of them and not for others
+     * to hold for some of them and not for others, or when the variable has no type yet (the property of an object
+     * the condition narrows)
      *
      * @param array<string, Union> $vars_in_scope
      */
@@ -127,13 +128,15 @@ final class AlgebraAnalyzer
     ): bool {
         $type = $vars_in_scope[$var_id] ?? null;
 
+        if ($type === null) {
+            return false;
+        }
+
         // reconciling a type variable records bounds on it
-        if ($type === null
-            || array_any(
-                $type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
-            )
-        ) {
+        if (array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
+        )) {
             return true;
         }
 

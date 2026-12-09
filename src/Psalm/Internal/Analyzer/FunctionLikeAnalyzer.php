@@ -1680,6 +1680,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $method_id_lc,
                     $i,
                     $method_id_lc,
+                    $this->getFilePath(),
                 );
 
                 $method_name_lc = strtolower($storage->cased_name);
@@ -1693,6 +1694,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         strtolower((string) $parent_method_id),
                         $i,
                         $method_id_lc,
+                        $this->getFilePath(),
                     );
                 }
             }
@@ -3620,7 +3622,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         bool $add_mutations,
     ): ?array {
-        $classlike_storage_provider = $codebase->classlike_storage_provider;
         $real_method_id = null;
         $method_id = null;
 
@@ -3637,6 +3638,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $real_method_id = $this->getMethodId();
 
             $method_id = $this->getMethodId($context->self);
+
+            $classlike_storage_provider = $codebase->classlike_storage_provider;
 
             $fq_class_name = (string)$context->self;
             $appearing_class_storage = $classlike_storage_provider->get($fq_class_name);
