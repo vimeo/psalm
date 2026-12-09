@@ -2117,12 +2117,13 @@ final class TemplateStandinTypeReplacer
                     // that template, as TemplateInferredTypeReplacer gives it
                     $first_atomic_type = $template_atomic_type->as->getSingleAtomic();
 
-                    $atomic_types[] = new TTemplateParamClass(
-                        $template_atomic_type->param_name,
-                        $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_atomic_type->defining_class,
-                    );
+                    $atomic_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($template_atomic_type)
+                        ?? new TTemplateParamClass(
+                            $template_atomic_type->param_name,
+                            $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
+                            $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                            $template_atomic_type->defining_class,
+                        );
                 }
             }
         }

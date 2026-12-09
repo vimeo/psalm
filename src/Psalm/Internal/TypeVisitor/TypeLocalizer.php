@@ -109,13 +109,14 @@ final class TypeLocalizer extends MutableTypeVisitor
             } elseif ($type instanceof TTemplateParam) {
                 $bound = $type->as->getSingleAtomic();
 
-                $class_strings[] = new TTemplateParamClass(
-                    $type->param_name,
-                    $type->as->hasMixed() ? 'object' : $type->as->getId(),
-                    $bound instanceof TNamedObject ? $bound : null,
-                    $type->defining_class,
-                    $class_string->from_docblock,
-                );
+                $class_strings[] = TTemplateParamClass::ofTemplateBoundedByTemplate($type, $class_string->from_docblock)
+                    ?? new TTemplateParamClass(
+                        $type->param_name,
+                        $type->as->hasMixed() ? 'object' : $type->as->getId(),
+                        $bound instanceof TNamedObject ? $bound : null,
+                        $type->defining_class,
+                        $class_string->from_docblock,
+                    );
             } elseif ($type instanceof TObject || $type instanceof TMixed) {
                 $class_strings[] = new TClassString(from_docblock: $class_string->from_docblock);
             }

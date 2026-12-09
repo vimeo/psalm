@@ -637,12 +637,13 @@ final class UnionTypeComparator
                 if ($class_type instanceof TTemplateParam) {
                     $bound = $class_type->as->isSingleAtomic() ? $class_type->as->getSingleAtomic() : null;
 
-                    $split_parts[] = new TTemplateParamClass(
-                        $class_type->param_name,
-                        $class_type->as->getId(),
-                        $bound instanceof TNamedObject ? $bound : null,
-                        $class_type->defining_class,
-                    );
+                    $split_parts[] = TTemplateParamClass::ofTemplateBoundedByTemplate($class_type)
+                        ?? new TTemplateParamClass(
+                            $class_type->param_name,
+                            $class_type->as->getId(),
+                            $bound instanceof TNamedObject ? $bound : null,
+                            $class_type->defining_class,
+                        );
 
                     continue;
                 }

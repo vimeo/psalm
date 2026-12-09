@@ -409,12 +409,13 @@ final class TemplateInferredTypeReplacer
                 } elseif ($template_type_part instanceof TTemplateParam) {
                     $first_atomic_type = $template_type_part->as->getSingleAtomic();
 
-                    $class_template_types[] = new TTemplateParamClass(
-                        $template_type_part->param_name,
-                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_type_part->defining_class,
-                    );
+                    $class_template_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($template_type_part)
+                        ?? new TTemplateParamClass(
+                            $template_type_part->param_name,
+                            $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
+                            $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                            $template_type_part->defining_class,
+                        );
                 }
             }
         }

@@ -39,6 +39,35 @@ final class TTemplateParamClass extends TClassString
         );
     }
 
+    /**
+     * The class-string of a template bounded by another template (`@template C of U`), null for any other template
+     *
+     * @psalm-pure
+     */
+    public static function ofTemplateBoundedByTemplate(TTemplateParam $template, bool $from_docblock = false): ?self
+    {
+        $bound = $template->as->isSingleAtomic() ? $template->as->getSingleAtomic() : null;
+
+        if (!$bound instanceof TTemplateParam) {
+            return null;
+        }
+
+        $bound_class = $bound->as->isSingleAtomic() ? $bound->as->getSingleAtomic() : null;
+
+        if (!$bound_class instanceof TNamedObject) {
+            $bound_class = null;
+        }
+
+        return new self(
+            $template->param_name,
+            $bound_class->value ?? 'object',
+            $bound_class,
+            $template->defining_class,
+            $from_docblock,
+            $bound,
+        );
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
