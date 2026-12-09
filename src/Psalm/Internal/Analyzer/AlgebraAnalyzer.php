@@ -115,7 +115,8 @@ final class AlgebraAnalyzer
 
     /**
      * Whether the assertion may hold for every value of the variable's type, or for none: only false when it is known
-     * to hold for some of them and not for others
+     * to hold for some of them and not for others, or when the variable has no type yet (the property of an object
+     * the condition narrows)
      *
      * @param array<string, Union> $vars_in_scope
      */
@@ -127,7 +128,6 @@ final class AlgebraAnalyzer
     ): bool {
         $type = $vars_in_scope[$var_id] ?? null;
 
-        // nothing is known yet of a variable without a type (the property of an object the condition narrows)
         if ($type === null) {
             return false;
         }

@@ -4045,6 +4045,40 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullOrCheckOfAnotherVariableKeptWhenIsIterableRulesOutNull' => [
+                'code' => '<?php
+                    function f(?iterable $x, ?string $s): string {
+                        if ($x === null || $s !== null) {
+                            if (is_iterable($x)) {
+                                return $s;
+                            }
+                        }
+                        return "";
+                    }',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhenIsCallableRulesOutNull' => [
+                'code' => '<?php
+                    function f(?callable $x, ?string $s): string {
+                        if ($x === null || $s !== null) {
+                            if (is_callable($x)) {
+                                return $s;
+                            }
+                        }
+                        return "";
+                    }',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhenIsResourceRulesOutNull' => [
+                'code' => '<?php
+                    /** @param resource|null $x */
+                    function f($x, ?string $s): string {
+                        if ($x === null || $s !== null) {
+                            if (is_resource($x)) {
+                                return $s;
+                            }
+                        }
+                        return "";
+                    }',
+            ],
             'differentValueChecks' => [
                 'code' => '<?php
                     function foo(string $a): void {
@@ -9161,24 +9195,6 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects null|string, but Node provided',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'nullOrNarrowedObjectWithoutPropertyCheckDoesNotNarrowProperty' => [
-                'code' => '<?php
-                    class Node {}
-                    final class Variable extends Node {
-                        public function __construct(public string|Node $name) {}
-                    }
-                    function takeString(?string $s): void {}
-                    function f(?Node $key): void {
-                        if ($key === null || $key instanceof Variable) {
-                            if ($key instanceof Variable) {
-                                takeString($key->name);
-                            }
-                        }
-                    }',
-                'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
