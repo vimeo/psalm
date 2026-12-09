@@ -23,6 +23,88 @@ final class TraitTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @template T
+                     * @param iterable<Tk, Tv> $iterable
+                     * @param callable(Tv): T $function
+                     * @return list<T>
+                     */
+                    function map(iterable $iterable, callable $function): array {
+                        $result = [];
+                        foreach ($iterable as $value) {
+                            $result[] = $function($value);
+                        }
+                        return $result;
+                    }
+
+                    /** @template T */
+                    trait Mapper {
+                        /**
+                         * @template Z
+                         * @param callable(T): Z $mapper
+                         * @return list<Z>
+                         */
+                        public function map(callable $mapper): array {
+                            return map($this->getIterator(), $mapper);
+                        }
+                    }
+
+                    final class User {}
+
+                    /** @implements IteratorAggregate<int, User> */
+                    final class UserCollection implements IteratorAggregate {
+                        /** @use Mapper<User> */
+                        use Mapper;
+
+                        /** @param list<User> $users */
+                        public function __construct(private array $users) {}
+
+                        /** @return Traversable<int, User> */
+                        public function getIterator(): Traversable {
+                            yield from $this->users;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodPassesThisToAMethodOfItsParamOfTheTraitTemplate' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+                    }',
+            ],
             'argumentRebuiltForACallableParamKeepsTheTraitTemplateInTheScope' => [
                 'code' => '<?php
                     function takesCallable(callable $c): void {
@@ -1345,6 +1427,38 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureInTraitMethodCallsACallableOfTheTraitTemplatesWithSwappedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    trait Enumerates {
+                        /** @param callable(TValue, TKey): void $callback */
+                        public function each(callable $callback): void {
+                            (function () use ($callback): void {
+                                foreach ($this->items as $key => $value) {
+                                    $callback($key, $value);
+                                }
+                            })();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @use Enumerates<TKey, TValue> */
+                        use Enumerates;
+
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(public array $items) {}
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:47 - Argument 1 expects TValue:Coll as mixed, but TKey:Coll as array-key provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'traitMethodReturningNeitherItsTemplateNorTheUseTypeIsStillReported' => [
                 'code' => '<?php
                     interface a {}
