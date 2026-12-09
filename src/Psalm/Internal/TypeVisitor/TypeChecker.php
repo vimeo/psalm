@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
@@ -15,6 +16,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateBound;
@@ -24,6 +26,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Issue\CodeIssue;
 use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\InvalidDocblock;
@@ -35,6 +38,7 @@ use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
@@ -449,14 +453,62 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkGenericParams(TGenericObject $atomic): ?array
     {
-        $codebase = $this->source->getCodebase();
-
         try {
-            $class_storage = $codebase->classlike_storage_provider->get(strtolower($atomic->value));
+            $class_storage = $this->source->getCodebase()->classlike_storage_provider->get(strtolower($atomic->value));
         } catch (InvalidArgumentException) {
             return null;
         }
 
+        $issues = self::getTypeArgumentIssues(
+            $this->source->getCodebase(),
+            $atomic,
+            $class_storage,
+            $this->code_location,
+        );
+
+        foreach ($issues as $issue) {
+            IssueBuffer::maybeAdd($issue, $this->suppressed_issues);
+        }
+
+        $param_variances = [];
+        foreach ($atomic->type_params as $i => $_) {
+            $param_variances[] = self::getTypeArgumentVariance($atomic, $class_storage, $i);
+        }
+
+        return $param_variances;
+    }
+
+    /**
+     * The variance of a type argument's position: that of its template, unless the argument is projected
+     *
+     * @psalm-pure
+     */
+    private static function getTypeArgumentVariance(
+        TGenericObject $atomic,
+        ClassLikeStorage $class_storage,
+        int $i,
+    ): TemplateVariance {
+        // a `covariant` or `contravariant` argument is in that position, whatever the template is declared as
+        return match ($atomic->getProjection($i)) {
+            TypeArgumentProjection::Covariant => TemplateVariance::Covariant,
+            TypeArgumentProjection::Contravariant => TemplateVariance::Contravariant,
+            default => $class_storage->getTemplateVariance($i),
+        };
+    }
+
+    /**
+     * The issues of the type arguments of a generic object: too few or too many, a projection conflicting with the
+     * variance of its template, or an argument outside the bounds of its template
+     *
+     * @return list<CodeIssue>
+     */
+    public static function getTypeArgumentIssues(
+        Codebase $codebase,
+        TGenericObject $atomic,
+        ClassLikeStorage $class_storage,
+        CodeLocation $code_location,
+    ): array {
+        $issues = [];
         $expected_type_params = $class_storage->template_types ?: [];
 
         $template_type_count = count($expected_type_params);
@@ -464,24 +516,18 @@ final class TypeChecker extends TypeVisitor
 
         // trailing templates with a default need not be given
         if ($class_storage->getRequiredTemplateParamCount() > $template_param_count) {
-            IssueBuffer::maybeAdd(
-                new MissingTemplateParam(
-                    $atomic->value . ' has missing template params, expecting '
-                        . TemplateDefaults::getExpectedParamCount($class_storage),
-                    $this->code_location,
-                ),
-                $this->suppressed_issues,
+            $issues[] = new MissingTemplateParam(
+                $atomic->value . ' has missing template params, expecting '
+                    . TemplateDefaults::getExpectedParamCount($class_storage),
+                $code_location,
             );
         } elseif ($template_type_count < $template_param_count
             || !PurityArguments::fit($atomic->type_params, $class_storage)
         ) {
-            IssueBuffer::maybeAdd(
-                new TooManyTemplateParams(
-                    $atomic->getId(). ' has too many template params, expecting '
-                        . $template_type_count,
-                    $this->code_location,
-                ),
-                $this->suppressed_issues,
+            $issues[] = new TooManyTemplateParams(
+                $atomic->getId(). ' has too many template params, expecting '
+                    . $template_type_count,
+                $code_location,
             );
         }
 
@@ -518,29 +564,18 @@ final class TypeChecker extends TypeVisitor
             }
         }
       
-        $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
             $declared_variance = $class_storage->getTemplateVariance($i);
-            // a `covariant` or `contravariant` argument is in that position, whatever the template is declared as
-            $variance = match ($atomic->getProjection($i)) {
-                TypeArgumentProjection::Covariant => TemplateVariance::Covariant,
-                TypeArgumentProjection::Contravariant => TemplateVariance::Contravariant,
-                default => $declared_variance,
-            };
+            $variance = self::getTypeArgumentVariance($atomic, $class_storage, $i);
 
             if ($variance !== $declared_variance && $declared_variance !== TemplateVariance::Invariant) {
-                IssueBuffer::maybeAdd(
-                    new InvalidTemplateParam(
-                        'The ' . strtolower($variance->name) . ' argument of ' . $atomic->getId()
-                            . ' conflicts with template param ' . ($expected_type_param_keys[$i] ?? $i)
-                            . ' of ' . $class_storage->name . ', which is ' . strtolower($declared_variance->name),
-                        $this->code_location,
-                    ),
-                    $this->suppressed_issues,
+                $issues[] = new InvalidTemplateParam(
+                    'The ' . strtolower($variance->name) . ' argument of ' . $atomic->getId()
+                        . ' conflicts with template param ' . ($expected_type_param_keys[$i] ?? $i)
+                        . ' of ' . $class_storage->name . ', which is ' . strtolower($declared_variance->name),
+                    $code_location,
                 );
             }
-
-            $param_variances[] = $variance;
 
             if (isset($expected_type_param_keys[$i])) {
                 $expected_template_name = $expected_type_param_keys[$i];
@@ -575,34 +610,42 @@ final class TypeChecker extends TypeVisitor
                     );
 
                     $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
+                    $type_lower_bound = $codebase->type_template_lower_bounds->get(
+                        $defining_class,
+                        $expected_template_name,
+                    );
 
                     if (!UnionTypeComparator::isContainedBy($codebase, $type_param, $expected_type_param)) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' expects type '
-                                    . $expected_type_param->getId()
-                                    . ', type ' . $type_param->getId() . ' given',
-                                $this->code_location,
-                            ),
-                            $this->suppressed_issues,
+                        $issues[] = new InvalidTemplateParam(
+                            'Extended template param ' . $expected_template_name
+                                . ' of ' . $atomic->getId()
+                                . ' expects type '
+                                . $expected_type_param->getId()
+                                . ', type ' . $type_param->getId() . ' given',
+                            $code_location,
                         );
                     } elseif ($lower_bound !== null
                         && Capabilities::isPurityType($type_param)
                         && !Capabilities::allowsAnyOf(Capabilities::fromType($type_param), $lower_bound)
                     ) {
                         // a purity template with a lower bound: the value must require at least that
-                        IssueBuffer::maybeAdd(
-                            new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' must include at least '
-                                    . Capabilities::toString($lower_bound)
-                                    . ', ' . $type_param->getId() . ' given',
-                                $this->code_location,
-                            ),
-                            $this->suppressed_issues,
+                        $issues[] = new InvalidTemplateParam(
+                            'Extended template param ' . $expected_template_name
+                                . ' of ' . $atomic->getId()
+                                . ' must include at least '
+                                . Capabilities::toString($lower_bound)
+                                . ', ' . $type_param->getId() . ' given',
+                            $code_location,
+                        );
+                    } elseif ($type_lower_bound !== null
+                        && !LowerBoundProof::isContainedBy($codebase, $type_lower_bound, $type_param)
+                    ) {
+                        $issues[] = new InvalidTemplateParam(
+                            'Extended template param ' . $expected_template_name
+                                . ' of ' . $atomic->getId()
+                                . ' expects a supertype of ' . $type_lower_bound->getId()
+                                . ', type ' . $type_param->getId() . ' given',
+                            $code_location,
                         );
                     } else {
                         $template_result->lower_bounds[$expected_template_name][$defining_class][]
@@ -612,7 +655,7 @@ final class TypeChecker extends TypeVisitor
             }
         }
 
-        return $param_variances;
+        return $issues;
     }
 
     public function checkScalarClassConstant(TClassConstant $atomic): void

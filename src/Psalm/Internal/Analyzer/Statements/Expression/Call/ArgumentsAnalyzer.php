@@ -31,6 +31,7 @@ use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
@@ -385,14 +386,18 @@ final class ArgumentsAnalyzer
                     $args,
                     $method_id,
                     $context,
-                    self::withBoundsOfPrecedingByRefArgs(
-                        $statements_analyzer,
-                        $args,
-                        $function_params,
-                        $last_param,
-                        $argument_offset,
-                        $context,
-                        $template_result ?? new TemplateResult([], []),
+                    TypeTemplateLowerBounds::withLowerBounds(
+                        $statements_analyzer->getCodebase(),
+                        self::withBoundsOfPrecedingByRefArgs(
+                            $statements_analyzer,
+                            $args,
+                            $function_params,
+                            $last_param,
+                            $argument_offset,
+                            $context,
+                            $template_result ?? new TemplateResult([], []),
+                        ),
+                        $method_id,
                     ),
                     $argument_offset,
                     $arg,
@@ -1749,10 +1754,16 @@ final class ArgumentsAnalyzer
         // what replaces the templates in the types of the parameters: a template of the function itself that an
         // argument outside its bound gave is not replaced, as the bound is compared with the argument then. Nor is
         // one that a type variable gave: the variable fits the bound only by taking it as an upper bound, which
-        // checking the argument records
+        // checking the argument records. A template with a lower bound is replaced by its join with what the
+        // arguments gave it, which is what the call infers
         $param_class_generic_params = [];
+        $joined_lower_bounds = TypeTemplateLowerBounds::withLowerBounds(
+            $codebase,
+            $template_result,
+            $method_id === null ? null : (string) $method_id,
+        )->lower_bounds;
 
-        foreach ($template_result->lower_bounds as $template_name => $type_map) {
+        foreach ($joined_lower_bounds as $template_name => $type_map) {
             foreach ($type_map as $class => $lower_bounds) {
                 if (count($lower_bounds) !== 1) {
                     continue;
@@ -2631,10 +2642,18 @@ final class ArgumentsAnalyzer
                         $context->calling_method_id ?: $context->calling_function_id,
                     );
 
-                    if ($template_result->lower_bounds) {
+                    // what the call infers for a template with a lower bound, as for the out type
+                    $joined_template_result = TypeTemplateLowerBounds::withLowerBounds(
+                        $codebase,
+                        $template_result,
+                        $method_id,
+                        true,
+                    );
+
+                    if ($joined_template_result->lower_bounds) {
                         $original_by_ref_type = TemplateInferredTypeReplacer::replace(
                             $original_by_ref_type,
-                            $template_result,
+                            $joined_template_result,
                             $codebase,
                         );
 
@@ -2656,10 +2675,17 @@ final class ArgumentsAnalyzer
                         $context->calling_method_id ?: $context->calling_function_id,
                     );
 
-                    if ($template_result->lower_bounds) {
+                    $joined_template_result = TypeTemplateLowerBounds::withLowerBounds(
+                        $codebase,
+                        $template_result,
+                        $method_id,
+                        true,
+                    );
+
+                    if ($joined_template_result->lower_bounds) {
                         $original_by_ref_out_type = TemplateInferredTypeReplacer::replace(
                             $original_by_ref_out_type,
-                            $template_result,
+                            $joined_template_result,
                             $codebase,
                         );
 

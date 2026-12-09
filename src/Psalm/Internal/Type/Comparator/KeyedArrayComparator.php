@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Type;
@@ -679,7 +680,8 @@ final class KeyedArrayComparator
                 $property_type_comparison,
                 $allow_interface_equality,
             )
-            || $property_type_comparison->type_coerced_from_scalar
+            // a lower bound proof takes no coercion of a scalar
+            || ($property_type_comparison->type_coerced_from_scalar && !LowerBoundProof::isRunning())
         ) {
             return true;
         }
@@ -704,7 +706,7 @@ final class KeyedArrayComparator
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public static function coerceToObjectWithProperties(
         Codebase $codebase,
@@ -741,11 +743,19 @@ final class KeyedArrayComparator
                 continue;
             }
 
-            $property_type = $codebase->properties->hasStorage($property_id)
-                ? $codebase->properties->getStorage($property_id)->type
+            $property_storage = $codebase->properties->hasStorage($property_id)
+                ? $codebase->properties->getStorage($property_id)
                 : null;
 
-            $properties[$property_name] = $property_type ?? Type::getMixed();
+            // a property that can't be read from outside proves no shape
+            if (LowerBoundProof::isRunning()
+                && $property_storage !== null
+                && $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            ) {
+                continue;
+            }
+
+            $properties[$property_name] = $property_storage->type ?? Type::getMixed();
         }
 
         // a `@property` is readable as the fetch of the property finds it: through `__get()`, or where the

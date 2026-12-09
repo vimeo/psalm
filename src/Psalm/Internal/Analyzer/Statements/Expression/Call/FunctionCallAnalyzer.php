@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\CallableTemplates;
@@ -507,7 +508,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->function_id,
         );
 
-        $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
+        // a template with a lower bound keeps what the check inferred for it (TypeTemplateLowerBounds::infer()), which
+        // the first pass over the arguments did not join with the lower bound
+        foreach ($already_inferred_lower_bounds as $template_name => $bounds) {
+            if (!array_any(
+                array_keys($bounds),
+                static fn(string $defining_id): bool
+                    => TypeTemplateLowerBounds::getLowerBound($codebase, $defining_id, $template_name) !== null,
+            )) {
+                $template_result->lower_bounds[$template_name] = $bounds;
+            }
+        }
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
@@ -1664,7 +1675,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $template_types = self::getInferableTemplateTypes($storage->template_types ?? []);
 
-        if ($template_types === []) {
+        // the closure of a function whose templates have lower bounds has their bounds: its call doesn't infer them
+        if ($template_types === [] || $storage->type_template_lower_bounds !== []) {
             return [];
         }
 
@@ -1725,7 +1737,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $method_id = MethodIdentifier::wrap($callable_id);
 
-        if (!$codebase->methods->hasStorage($method_id)) {
+        // the closure of a method whose templates have lower bounds has their bounds: its call doesn't infer them
+        if (!$codebase->methods->hasStorage($method_id)
+            || $codebase->methods->getStorage($method_id)->type_template_lower_bounds !== []
+        ) {
             return [];
         }
 

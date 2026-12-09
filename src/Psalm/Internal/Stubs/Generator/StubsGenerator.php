@@ -264,12 +264,14 @@ final class StubsGenerator
         foreach ($function_storage->template_types ?: [] as $template_name => $map) {
             $type = array_values($map)[0];
 
+            $lower_bound = $function_storage->type_template_lower_bounds[$template_name] ?? null;
+
             $docblock->tags['template'][] = $template_name . ' as ' . $type->toNamespacedString(
                 $namespace_name,
                 [],
                 null,
                 false
-            );
+            ) . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString($namespace_name, [], null, false) : '');
         }
 
         foreach ($function_storage->params as $param) {

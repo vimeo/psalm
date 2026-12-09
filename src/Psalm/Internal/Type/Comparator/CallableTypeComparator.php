@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\CallableTemplates;
@@ -170,13 +171,20 @@ final class CallableTypeComparator
                 }
 
                 // a callee that takes the argument by reference can't be called with a value: it is a subtype all the
-                // same, and reported where the type is checked
-                if ($input_param->by_ref && !$container_param->by_ref && $atomic_comparison_result) {
-                    $atomic_comparison_result->callable_by_reference_mismatch = true;
+                // same, and reported where the type is checked. A lower bound proof fails, at any depth.
+                if ($input_param->by_ref && !$container_param->by_ref) {
+                    if (LowerBoundProof::isRunning()) {
+                        return false;
+                    }
+
+                    if ($atomic_comparison_result) {
+                        $atomic_comparison_result->callable_by_reference_mismatch = true;
+                    }
                 }
 
-                // a callable that may be called without the parameter must not require it
-                if ($codebase->config->strict_optional_callable_params
+                // a callable that may be called without the parameter must not require it, always in a lower bound
+                // proof
+                if (($codebase->config->strict_optional_callable_params || LowerBoundProof::isRunning())
                     && $container_param->is_optional
                     && !$input_param->is_optional
                     && !$input_param->is_variadic
@@ -198,7 +206,11 @@ final class CallableTypeComparator
             }
         }
 
-        if ($input_variadic_param_idx && isset($input_type_part->params[$input_variadic_param_idx])) {
+        // a variadic first parameter is compared too in a lower bound proof
+        if ($input_variadic_param_idx !== null
+            && ($input_variadic_param_idx > 0 || LowerBoundProof::isRunning())
+            && isset($input_type_part->params[$input_variadic_param_idx])
+        ) {
             $input_param = $input_type_part->params[$input_variadic_param_idx];
 
             foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {
@@ -629,6 +641,7 @@ final class CallableTypeComparator
                     $callable,
                     $method_storage->template_types,
                     $container_type_part,
+                    (string) $method_id,
                 );
             }
 
@@ -674,7 +687,8 @@ final class CallableTypeComparator
 
     /**
      * The templates of a method passed as a callable take the types of the expected callable: those of its return
-     * type, and the types its params are called with for a template only the params name
+     * type, and the types its params are called with for a template only the params name. A template with a lower bound
+     * is joined with it, as a call of the method infers it.
      *
      * @param array<string, non-empty-array<string, Union>> $method_template_types
      */
@@ -683,6 +697,7 @@ final class CallableTypeComparator
         TCallable $callable,
         array $method_template_types,
         TCallable $container_type_part,
+        string $method_id,
     ): TCallable {
         $template_result = new TemplateResult($method_template_types, []);
 
@@ -729,7 +744,7 @@ final class CallableTypeComparator
 
         $replaced = TemplateInferredTypeReplacer::replace(
             new Union([$callable]),
-            $template_result,
+            TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result, $method_id, true),
             $codebase,
         )->getSingleAtomic();
 
@@ -1114,6 +1129,7 @@ final class CallableTypeComparator
                             $callable,
                             $method_storage->template_types,
                             $container_type_part,
+                            (string) $invoke_id,
                         );
                     }
 

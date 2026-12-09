@@ -1486,8 +1486,10 @@ final class MethodCallReturnTypeFetcher
                     $bound = TemplateInferredTypeReplacer::replace($bound, $bounds_result, $codebase);
                 }
 
+                // array_map() binds a template it keeps without its lower bound: one that has one stands for its bound
                 $bounds_result->lower_bounds[$template_name][$defining_class] = [new TemplateBound(
                     $keep_method_templates
+                        && $codebase->type_template_lower_bounds->get($defining_class, $template_name) === null
                         ? new Union([new TTemplateParam($template_name, $bound, $defining_class)])
                         : $bound,
                 )];

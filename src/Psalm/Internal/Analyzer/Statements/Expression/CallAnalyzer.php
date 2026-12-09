@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
@@ -32,6 +33,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -2182,6 +2184,8 @@ abstract class CallAnalyzer
         CodeLocation $code_location,
         ?string $function_id,
     ): void {
+        self::inferTemplatesWithLowerBounds($statements_analyzer, $template_result, $code_location, $function_id);
+
         if ($template_result->lower_bounds && $template_result->upper_bounds) {
             foreach ($template_result->upper_bounds as $template_name => $defining_map) {
                 foreach ($defining_map as $defining_id => $upper_bound) {
@@ -2471,5 +2475,73 @@ abstract class CallAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Infers the templates of the called function-like that have a lower bound, with
+     * {@see TypeTemplateLowerBounds::infer()}. The templates of a class are not inferred here: the object binds them.
+     */
+    private static function inferTemplatesWithLowerBounds(
+        StatementsAnalyzer $statements_analyzer,
+        TemplateResult $template_result,
+        CodeLocation $code_location,
+        ?string $function_id,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($codebase->type_template_lower_bounds->isEmpty()) {
+            return;
+        }
+
+        $joined = false;
+
+        foreach ($template_result->template_types as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $_) {
+                $lower_bound = TypeTemplateLowerBounds::getLowerBound($codebase, $defining_id, $template_name);
+
+                if ($lower_bound === null) {
+                    continue;
+                }
+
+                $lower_bound = TypeTemplateLowerBounds::resolveFor($codebase, $lower_bound, $function_id);
+                $upper_bound = $template_result->upper_bounds[$template_name][$defining_id] ?? null;
+                $type = TypeTemplateLowerBounds::infer(
+                    $statements_analyzer,
+                    TemplateInferredTypeReplacer::replace($lower_bound, $template_result, $codebase),
+                    $template_result->lower_bounds[$template_name][$defining_id] ?? [],
+                    $upper_bound === null ? [] : [$upper_bound],
+                    false,
+                    $template_name,
+                    $code_location,
+                    $function_id,
+                );
+
+                if ($type !== null) {
+                    $template_result->lower_bounds[$template_name][$defining_id] = [new TemplateBound($type)];
+                    $joined = true;
+                }
+            }
+        }
+
+        if (!$joined) {
+            return;
+        }
+
+        // a default naming a template the call joined with its lower bound takes the joined type
+        foreach ($template_result->lower_bounds as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $bounds) {
+                $default = count($bounds) === 1 ? $bounds[0]->default : null;
+
+                if ($default !== null) {
+                    $default_bound = new TemplateBound(
+                        TemplateDefaults::resolve($default, $template_result, $codebase),
+                    );
+                    $default_bound->from_constraint_fallback = true;
+                    $default_bound->from_default = true;
+                    $default_bound->default = $default;
+                    $template_result->lower_bounds[$template_name][$defining_id] = [$default_bound];
+                }
+            }
+        }
     }
 }

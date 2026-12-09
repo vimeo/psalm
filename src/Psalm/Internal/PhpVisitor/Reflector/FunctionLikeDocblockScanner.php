@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -934,6 +935,7 @@ final class FunctionLikeDocblockScanner
                                 $storage->template_types[$template_name] = [
                                     $template_function_id => $template_as_type,
                                 ];
+                                $storage->generated_templates[$template_name] = true;
 
                                 $function_template_types[$template_name]
                                     = $storage->template_types[$template_name];
@@ -2324,7 +2326,7 @@ final class FunctionLikeDocblockScanner
             $template_name = $template_map[0];
 
             if ($template_map[1] !== null && $template_map[2] !== null) {
-                if (trim($template_map[2])) {
+                if (trim($template_map[2]) !== '') {
                     $type_string = $template_map[2];
                     try {
                         $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
@@ -2457,6 +2459,21 @@ final class FunctionLikeDocblockScanner
                 new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
             );
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
+
+        // a stub declaring the templates of a function-like it overrides replaces their lower bounds too
+        [$storage->type_template_lower_bounds, $lower_bound_issues] = TypeTemplateLowerBounds::parse(
+            $docblock_info->template_lower_bounds,
+            $storage->template_types,
+            $storage->template_types + ($template_types ?? []),
+            $aliases,
+            $type_aliases,
+            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+            $classlike_storage?->parent_class,
+            new CodeLocation($file_scanner, $stmt, null, true),
+            $cased_function_id,
+            new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
+        );
+        $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
 
         return array_merge($template_types ?: [], $storage->template_types);
     }

@@ -52,7 +52,6 @@ final class CallableTemplateTest extends TestCase
             'identity' => ['Closure<T>(T): T', 'Closure[impure]<T>(T):T'],
             'namesAsWritten' => ['Closure<TValue>(TValue $value): TValue', 'Closure[impure]<TValue>(TValue):TValue'],
             'boundAndDefault' => ['callable<T of int = 5>(T): T', 'callable[impure]<T of int = 5>(T):T'],
-            'superReadAsBound' => ['callable<T super int>(T): T', 'callable[impure]<T of int>(T):T'],
             'pure' => ['pure-Closure<T>(T): T', 'Closure[pure]<T>(T):T'],
             'twoTemplates' => ['callable<A, B,>(A, B): B', 'callable[impure]<A, B>(A, B):B'],
             'nested' => [
@@ -724,8 +723,8 @@ final class CallableTemplateTest extends TestCase
                      * @param callable<T as int>(T): T $d
                      * @param callable<T = int>(T): T $e
                      * @param callable<T of int = int>(T): T $f
-                     * @param callable<T super int>(T): T $g
-                     * @param callable<T of \\Exception super \\RuntimeException>(): void $h
+                     * @param callable<T of int>(T): T $g
+                     * @param callable<T of \\Exception>(): void $h
                      * @param pure-callable<T>(T): T $i
                      * @param \\Closure<T>(T): T $j
                      * @param pure-Closure<T>(T): T $k
@@ -753,7 +752,7 @@ final class CallableTemplateTest extends TestCase
                     }
                     /** @var callable<T>(T): T */
                     $a = null;
-                    /** @var callable<T super int>(T): T */
+                    /** @var callable<T of int>(T): T */
                     $b = null;
                     /** @var pure-Closure<T>(T): T */
                     $c = null;
@@ -1330,6 +1329,12 @@ final class CallableTemplateTest extends TestCase
                     /** @param callable<covariant T>(T): T $f */
                     function f(callable $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, covariant is not allowed',
+            ],
+            'lowerBoundOfACallableTemplate' => [
+                'code' => '<?php
+                    /** @param callable<T super int>(T): T $f */
+                    function f(callable $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template T of a callable type cannot have a lower bound',
             ],
             'templatesOfANonCallableType' => [
                 'code' => '<?php

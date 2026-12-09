@@ -1,0 +1,8 @@
+<?php
+
+/**
+ * @template T super StubOnlyClass
+ * @param T $v
+ * @return T
+ */
+function keepsInvalidLowerBound(mixed $v): mixed {}

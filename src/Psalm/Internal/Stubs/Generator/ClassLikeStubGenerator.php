@@ -88,12 +88,14 @@ final class ClassLikeStubGenerator
                 TemplateVariance::Contravariant => 'template-contravariant',
             };
 
+            $lower_bound = $storage->type_template_lower_bounds[$template_name] ?? null;
+
             $template_lines[] = ' * @' . $key . ' ' . $template_name . ' as ' . $type->toNamespacedString(
                 null,
                 [],
                 null,
                 false
-            );
+            ) . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString(null, [], null, false) : '');
 
             $template_offset++;
         }

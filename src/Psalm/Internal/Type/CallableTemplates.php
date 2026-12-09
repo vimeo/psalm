@@ -358,7 +358,8 @@ final class CallableTemplates
 
     /**
      * The closure of a closure literal declaring `@template`, with the templates it declares bound: its type is
-     * generic, as `Closure<T>(T): T` is
+     * generic, as `Closure<T>(T): T` is. A template with a lower bound (`@template T super Cat`) stands for its bound
+     * instead, as a call of the closure doesn't infer it.
      *
      * @param TClosure $closure the closure as its storage types it, its templates of the owner the storage gives them
      */
@@ -366,6 +367,7 @@ final class CallableTemplates
     {
         $owner = null;
         $templates = [];
+        $erased = new TemplateResult([], []);
 
         foreach ($storage->template_types ?? [] as $name => $bounds) {
             foreach ($bounds as $defining_class => $bound) {
@@ -374,9 +376,19 @@ final class CallableTemplates
                     continue;
                 }
 
+                if ($codebase->type_template_lower_bounds->get($defining_class, $name) !== null) {
+                    $erased->lower_bounds[$name][$defining_class] = [new TemplateBound($bound)];
+
+                    continue;
+                }
+
                 $owner = $defining_class;
                 $templates[] = new CallableTemplateParam($name, $bound, $storage->template_defaults[$name] ?? null);
             }
+        }
+
+        if ($erased->lower_bounds) {
+            $closure = self::replace($codebase, $closure, $erased);
         }
 
         if ($owner === null || $templates === []) {
