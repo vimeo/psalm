@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
@@ -407,22 +408,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
-            // the `__invoke()` call of an invoked object counted the arguments already
-            $analyzer = $codebase->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_params,
-                $function_call_info->function_id,
-                $context,
-                $template_result,
-            );
-
             if ($function_call_info->arguments_counted) {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                // the `__invoke()` call of an invoked object counted the arguments already
+                SideAnalysis::run(
+                    $statements_analyzer,
+                    static fn(): ?bool => ArgumentsAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt->getArgs(),
+                        $function_call_info->function_params,
+                        $function_call_info->function_id,
+                        $context,
+                        $template_result,
+                    ),
+                    SideAnalysis::KEEP_ALL,
+                );
+            } else {
+                ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_params,
+                    $function_call_info->function_id,
+                    $context,
+                    $template_result,
+                );
             }
         }
 
@@ -1024,23 +1032,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $statements_analyzer->node_data->startTrial();
-            IssueBuffer::startRecording();
-
             // the call's arguments were counted already
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+            $parent_nodes = SideAnalysis::run(
+                $statements_analyzer,
+                static function () use ($statements_analyzer, $call, $context): array {
+                    ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
 
-            try {
-                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
-                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
-            } finally {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
-                $statements_analyzer->node_data->rollbackTrial();
-            }
+                    return $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
+                },
+            );
 
             if ($parent_nodes !== []) {
                 $statements_analyzer->node_data->setType(
@@ -2139,6 +2139,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         $function_call_info->addCallable(Capabilities::ALL);
+        $function_call_info->calls_mixed = true;
 
         $statements_analyzer->signalMutation(
             Capabilities::ALL,
@@ -2520,159 +2521,182 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $var_atomic_types = $stmt_name_type->getAtomicTypes();
 
-            while ($var_atomic_types) {
-                $var_type_part = array_shift($var_atomic_types);
+            try {
+                while ($var_atomic_types) {
+                    $var_type_part = array_shift($var_atomic_types);
 
-                $called_types = self::getCalledTypesOf($statements_analyzer, $var_type_part);
+                    $called_types = self::getCalledTypesOf($statements_analyzer, $var_type_part);
 
-                if ($called_types !== null) {
-                    $var_atomic_types = [...$called_types[0], ...$var_atomic_types, ...$called_types[1]];
-                    continue;
-                }
-
-                if ($var_type_part instanceof TClosure || $var_type_part instanceof TCallable) {
-                    self::analyzeCallOfAClosure(
-                        $statements_analyzer,
-                        $context,
-                        $stmt,
-                        $real_stmt,
-                        $function_name,
-                        $var_type_part,
-                        $function_call_info,
-                    );
-                    $has_valid_function_call_type = true;
-                } elseif ($var_type_part instanceof TMixed) {
-                    $has_valid_function_call_type = true;
-
-                    self::reportCallOfMixed($statements_analyzer, $context, $stmt, $var_type_part, $function_call_info);
-                    self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
-                } elseif ($var_type_part instanceof TCallableObject
-                    || ($var_type_part instanceof TNamedObject
-                        && array_any(
-                            $var_type_part->extra_types,
-                            static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
-                        ))
-                ) {
-                    $has_valid_function_call_type = true;
-                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
-                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
-                        || $var_type_part->callable !== null;
-                    self::analyzeInvokeCall(
-                        $statements_analyzer,
-                        $stmt,
-                        $real_stmt,
-                        $function_name,
-                        $context,
-                        $var_type_part,
-                    );
-                } elseif ($var_type_part instanceof TCallableString
-                    || ($var_type_part instanceof TNamedObject && $var_type_part->value === 'Closure')
-                    || ($var_type_part instanceof TObjectWithProperties && isset($var_type_part->methods['__invoke']))
-                ) {
-                    // this is fine, but the callee is unknown, so it may do anything
-                    $has_valid_function_call_type = true;
-                    $function_call_info->addCallable(Capabilities::ALL);
-
-                    $statements_analyzer->signalMutation(
-                        Capabilities::ALL,
-                        $context,
-                        'function call on ' . $var_type_part->getId(),
-                        ImpureFunctionCall::class,
-                        $stmt,
-                    );
-
-                    // next to a callable declared with a signature, a callable-string is its string form:
-                    // that part gives the type
-                    if (!$var_type_part instanceof TCallableString
-                        || !self::hasCallableWithSignature($stmt_name_type)
-                    ) {
-                        self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
+                    if ($called_types !== null) {
+                        $var_atomic_types = [...$called_types[0], ...$var_atomic_types, ...$called_types[1]];
+                        continue;
                     }
-                } elseif ($var_type_part instanceof TString
-                    || $var_type_part instanceof TArray
-                    || ($var_type_part instanceof TKeyedArray
-                        && count($var_type_part->properties) === 2)
-                ) {
-                    $potential_method_id = null;
 
-                    if ($var_type_part instanceof TKeyedArray) {
-                        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                    if ($var_type_part instanceof TClosure || $var_type_part instanceof TCallable) {
+                        self::analyzeCallOfAClosure(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $real_stmt,
+                            $function_name,
                             $var_type_part,
-                            $codebase,
-                            $context->calling_method_id,
-                            $statements_analyzer->getFilePath(),
+                            $function_call_info,
+                        );
+                        $has_valid_function_call_type = true;
+                    } elseif ($var_type_part instanceof TMixed) {
+                        $has_valid_function_call_type = true;
+
+                        self::reportCallOfMixed(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $var_type_part,
+                            $function_call_info,
+                        );
+                        self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
+                    } elseif ($var_type_part instanceof TCallableObject
+                        || ($var_type_part instanceof TNamedObject
+                            && array_any(
+                                $var_type_part->extra_types,
+                                static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
+                            ))
+                    ) {
+                        $has_valid_function_call_type = true;
+                        // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
+                        $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
+                            || $var_type_part->callable !== null;
+                        self::analyzeInvokeCall(
+                            $statements_analyzer,
+                            $stmt,
+                            $real_stmt,
+                            $function_name,
+                            $context,
+                            $var_type_part,
+                            $function_call_info,
+                        );
+                    } elseif ($var_type_part instanceof TCallableString
+                        || ($var_type_part instanceof TNamedObject && $var_type_part->value === 'Closure')
+                        || ($var_type_part instanceof TObjectWithProperties
+                            && isset($var_type_part->methods['__invoke']))
+                    ) {
+                        // this is fine, but the callee is unknown, so it may do anything
+                        $has_valid_function_call_type = true;
+                        $function_call_info->addCallable(Capabilities::ALL);
+
+                        $statements_analyzer->signalMutation(
+                            Capabilities::ALL,
+                            $context,
+                            'function call on ' . $var_type_part->getId(),
+                            ImpureFunctionCall::class,
+                            $stmt,
                         );
 
-                        if ($potential_method_id === 'not-callable') {
-                            $potential_method_id = null;
+                        // next to a callable declared with a signature, a callable-string is its string form:
+                        // that part gives the type
+                        if (!$var_type_part instanceof TCallableString
+                            || !self::hasCallableWithSignature($stmt_name_type)
+                        ) {
+                            self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
                         }
-                    } elseif ($var_type_part instanceof TLiteralString) {
-                        if (!$var_type_part->value) {
-                            $invalid_function_call_types[] = '\'\'';
-                            continue;
+                    } elseif ($var_type_part instanceof TString
+                        || $var_type_part instanceof TArray
+                        || ($var_type_part instanceof TKeyedArray
+                            && count($var_type_part->properties) === 2)
+                    ) {
+                        $potential_method_id = null;
+
+                        if ($var_type_part instanceof TKeyedArray) {
+                            $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                                $var_type_part,
+                                $codebase,
+                                $context->calling_method_id,
+                                $statements_analyzer->getFilePath(),
+                            );
+
+                            if ($potential_method_id === 'not-callable') {
+                                $potential_method_id = null;
+                            }
+                        } elseif ($var_type_part instanceof TLiteralString) {
+                            if (!$var_type_part->value) {
+                                $invalid_function_call_types[] = '\'\'';
+                                continue;
+                            }
+
+                            if (strpos($var_type_part->value, '::')) {
+                                $parts = explode('::', strtolower($var_type_part->value));
+                                $fq_class_name = $parts[0];
+                                $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
+                                $potential_method_id = new MethodIdentifier($fq_class_name, $parts[1]);
+                            } else {
+                                $function_call_info->new_function_name = new VirtualFullyQualified(
+                                    $var_type_part->value,
+                                    $function_name->getAttributes(),
+                                );
+                            }
                         }
 
-                        if (strpos($var_type_part->value, '::')) {
-                            $parts = explode('::', strtolower($var_type_part->value));
-                            $fq_class_name = $parts[0];
-                            $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
-                            $potential_method_id = new MethodIdentifier($fq_class_name, $parts[1]);
-                        } else {
-                            $function_call_info->new_function_name = new VirtualFullyQualified(
-                                $var_type_part->value,
-                                $function_name->getAttributes(),
+                        if ($potential_method_id) {
+                            $function_call_info->callable_methods[] = [
+                                $potential_method_id,
+                                $var_type_part instanceof TKeyedArray
+                                    ? array_values($var_type_part->properties)[0]
+                                    : null,
+                            ];
+                        }
+
+                        if ($potential_method_id) {
+                            $codebase->methodExists(
+                                $potential_method_id,
+                                $context->calling_method_id,
+                                null,
+                                $statements_analyzer,
+                                $statements_analyzer->getFilePath(),
                             );
                         }
-                    }
 
-                    if ($potential_method_id) {
-                        $function_call_info->callable_methods[] = [
-                            $potential_method_id,
-                            $var_type_part instanceof TKeyedArray ? array_values($var_type_part->properties)[0] : null,
-                        ];
-                    }
+                        // this is also kind of fine
+                        $has_valid_function_call_type = true;
 
-                    if ($potential_method_id) {
-                        $codebase->methodExists(
-                            $potential_method_id,
-                            $context->calling_method_id,
-                            null,
+                        self::signalCallableArrayCall(
                             $statements_analyzer,
-                            $statements_analyzer->getFilePath(),
+                            $context,
+                            $stmt,
+                            $function_name,
+                            $var_type_part,
+                            $potential_method_id,
+                            $function_call_info,
+                            $real_stmt,
+                        );
+                    } elseif ($var_type_part instanceof TNull) {
+                        // handled above
+                    } elseif (!$var_type_part instanceof TNamedObject
+                        || ($invoke_member = CallableTypeComparator::getInvokeMember($codebase, $var_type_part))
+                            === null
+                        || !$codebase->classlikes->classOrInterfaceOrEnumExists($invoke_member->value, null, $context)
+                    ) {
+                        $invalid_function_call_types[] = (string)$var_type_part;
+                    } else {
+                        $function_call_info->arguments_counted = true;
+                        self::analyzeInvokeCall(
+                            $statements_analyzer,
+                            $stmt,
+                            $real_stmt,
+                            $function_name,
+                            $context,
+                            $var_type_part,
+                            $function_call_info,
                         );
                     }
-
-                    // this is also kind of fine
-                    $has_valid_function_call_type = true;
-
-                    self::signalCallableArrayCall(
-                        $statements_analyzer,
-                        $context,
-                        $stmt,
-                        $function_name,
-                        $var_type_part,
-                        $potential_method_id,
-                        $function_call_info,
-                        $real_stmt,
-                    );
-                } elseif ($var_type_part instanceof TNull) {
-                    // handled above
-                } elseif (!$var_type_part instanceof TNamedObject
-                    || ($invoke_member = CallableTypeComparator::getInvokeMember($codebase, $var_type_part)) === null
-                    || !$codebase->classlikes->classOrInterfaceOrEnumExists($invoke_member->value, null, $context)
-                ) {
-                    $invalid_function_call_types[] = (string)$var_type_part;
-                } else {
-                    $function_call_info->arguments_counted = true;
-                    self::analyzeInvokeCall(
-                        $statements_analyzer,
-                        $stmt,
-                        $real_stmt,
-                        $function_name,
-                        $context,
-                        $var_type_part,
-                    );
                 }
+            } finally {
+                CallTargets::stop($statements_analyzer, $function_call_info->invoke_targets_started);
+            }
+
+            if ($function_call_info->invoke_counted_as_mixed !== null) {
+                $statements_analyzer->countMixed(
+                    $context,
+                    $function_call_info->invoke_counted_as_mixed || $function_call_info->calls_mixed,
+                );
             }
 
             if ($invalid_function_call_types) {
@@ -2761,7 +2785,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $function_name,
         Context $context,
         Atomic $atomic_type,
+        FunctionCallInfo $function_call_info,
     ): void {
+        // each type of the object with `__invoke()` is a target of the call: its arguments count once
+        $function_call_info->invoke_targets_started = $function_call_info->invoke_targets_started
+            || CallTargets::start($statements_analyzer, $stmt);
+        CallTargets::next($statements_analyzer, $stmt);
+
         // a first-class callable of a method is looked up in the first member of an intersection only
         if ($stmt->isFirstClassCallable() && $atomic_type instanceof TNamedObject) {
             $atomic_type = CallableTypeComparator::getInvokeMember($statements_analyzer->getCodebase(), $atomic_type)
@@ -2790,6 +2820,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
             false,
         );
+
+        if ($fake_method_call->hasAttribute(MethodCallAnalyzer::COUNTED_AS_MIXED)) {
+            $function_call_info->invoke_counted_as_mixed = $function_call_info->invoke_counted_as_mixed === true
+                || $fake_method_call->getAttribute(MethodCallAnalyzer::COUNTED_AS_MIXED) === true;
+        }
 
         if ($function_name_type !== null) {
             $statements_analyzer->node_data->setType($function_name, $function_name_type);

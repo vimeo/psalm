@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
@@ -2783,16 +2784,36 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            AssignmentAnalyzer::assignByRefParam(
-                $statements_analyzer,
-                $arg->value,
-                $by_ref_type,
-                $by_ref_out_type,
-                $context,
-                $method_id && (str_contains($method_id, '::') || !InternalCallMapHandler::inCallMap($method_id)),
-                $check_null_ref,
-                $out_type_holds_value,
-            );
+            $infer_from_signature = $method_id
+                && (str_contains($method_id, '::') || !InternalCallMapHandler::inCallMap($method_id));
+
+            if (CallTargets::writesBackAgain($statements_analyzer, $arg->value)) {
+                SideAnalysis::run(
+                    $statements_analyzer,
+                    static fn() => AssignmentAnalyzer::assignByRefParam(
+                        $statements_analyzer,
+                        $arg->value,
+                        $by_ref_type,
+                        $by_ref_out_type,
+                        $context,
+                        $infer_from_signature,
+                        $check_null_ref,
+                        $out_type_holds_value,
+                    ),
+                    SideAnalysis::KEEP_ALL,
+                );
+            } else {
+                AssignmentAnalyzer::assignByRefParam(
+                    $statements_analyzer,
+                    $arg->value,
+                    $by_ref_type,
+                    $by_ref_out_type,
+                    $context,
+                    $infer_from_signature,
+                    $check_null_ref,
+                    $out_type_holds_value,
+                );
+            }
         }
 
         return null;

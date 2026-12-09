@@ -1654,6 +1654,17 @@ final class IssueBuffer
     }
 
     /**
+     * How many recordings are in progress, see startRecording()
+     *
+     * @internal
+     * @psalm-capabilities read-globals
+     */
+    public static function getRecordingLevel(): int
+    {
+        return self::$recording_level;
+    }
+
+    /**
      * Increase the recording level in order to start recording issues instead of adding them while in a loop
      *
      * @param bool $is_trial whether what is analysed until stopRecording() may not hold for the code: remove() then

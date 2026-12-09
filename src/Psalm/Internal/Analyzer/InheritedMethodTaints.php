@@ -12,7 +12,6 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -112,19 +111,31 @@ final class InheritedMethodTaints
             $statements_analyzer->getRootFilePath(),
             $statements_analyzer->getRootFileName(),
             static function (FileAnalyzer $file_analyzer) use (
+                $statements_analyzer,
                 $class,
                 $declaring_class,
                 $declaring_method_id,
                 $suffix,
             ): void {
-                self::analyzeBody($file_analyzer, $class, $declaring_class, $declaring_method_id, $suffix);
+                self::analyzeBody(
+                    $statements_analyzer,
+                    $file_analyzer,
+                    $class,
+                    $declaring_class,
+                    $declaring_method_id,
+                    $suffix,
+                );
             },
         );
 
         return $suffix;
     }
 
+    /**
+     * @param StatementsAnalyzer $statements_analyzer the one of the call the body is analyzed for
+     */
     private static function analyzeBody(
+        StatementsAnalyzer $statements_analyzer,
         FileAnalyzer $file_analyzer,
         string $class,
         string $declaring_class,
@@ -149,13 +160,18 @@ final class InheritedMethodTaints
 
         DataFlowNode::$body_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
-        IssueBuffer::startRecording();
 
         try {
-            $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
+            // what is wrong with the body is reported, and the body counted, where its class is analyzed
+            SideAnalysis::run(
+                $statements_analyzer,
+                static fn() => $class_analyzer->analyzeMethodForInheritingClass(
+                    $declaring_method_id->method_name,
+                    $context,
+                ),
+                SideAnalysis::KEEP_NODE_DATA,
+            );
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
             DataFlowNode::$body_suffix = $old_body_suffix;
 
             if ($old_method_suffix === null) {

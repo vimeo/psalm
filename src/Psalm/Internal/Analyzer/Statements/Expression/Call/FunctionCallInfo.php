@@ -44,6 +44,23 @@ final class FunctionCallInfo
      */
     public bool $arguments_counted = false;
 
+    /**
+     * What the type coverage counts the `__invoke()` calls of all the types of the object as, once: mixed if one of
+     * them is. Null if none counts.
+     */
+    public ?bool $invoke_counted_as_mixed = null;
+
+    /**
+     * Whether a type of the called value is mixed: the `__invoke()` calls of the other types count as mixed then
+     */
+    public bool $calls_mixed = false;
+
+    /**
+     * Whether the `__invoke()` calls of the types of the object started the frame of the call's targets (see
+     * CallTargets)
+     */
+    public bool $invoke_targets_started = false;
+
     public ?FunctionLikeStorage $function_storage = null;
 
     public ?PhpParser\Node\Name $new_function_name = null;

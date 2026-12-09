@@ -12,6 +12,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -825,11 +826,11 @@ final class AtomicPropertyFetchAnalyzer
                 $statements_analyzer->addSuppressedIssues(['InternalMethod']);
             }
 
-            MethodCallAnalyzer::analyze(
+            // the receiver and the name are counted already
+            SideAnalysis::run(
                 $statements_analyzer,
-                $fake_method_call,
-                $context,
-                false,
+                static fn() => MethodCallAnalyzer::analyze($statements_analyzer, $fake_method_call, $context, false),
+                SideAnalysis::KEEP_ALL,
             );
 
             if ($receiver_type !== null) {

@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -91,6 +92,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // every type of a union bound has to have the method
             if (!$lhs_type_part->as->isSingleAtomic()) {
                 foreach ($lhs_type_part->as->getAtomicTypes() as $bound_atomic_type) {
+                    CallTargets::next($statements_analyzer, $stmt);
+
                     self::analyze(
                         $statements_analyzer,
                         $stmt,
@@ -190,7 +193,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $statements_analyzer->countMixed($context, false);
+        $result->counted_as_mixed ??= false;
 
         $result->has_valid_method_call_type = true;
 
@@ -423,6 +426,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $intersection_types,
                     $intersection_siblings,
                 );
+
+            // the type the intersection is part of is analysed after its other parts
+            CallTargets::next($statements_analyzer, $stmt);
         }
 
         if (($fake_method_exists
@@ -647,6 +653,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $intersection_result->return_type = null;
             $intersection_result->existent_method_ids = [];
 
+            CallTargets::next($statements_analyzer, $stmt);
+
             self::analyze(
                 $statements_analyzer,
                 $stmt,
@@ -673,6 +681,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
+            // the clone starts with the verdict so far, which a part can only make mixed
+            $result->counted_as_mixed = $intersection_result->counted_as_mixed;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
 
             $all_intersection_existent_method_ids = array_merge(
@@ -785,7 +795,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNonEmptyMixed::class:
             case TObject::class:
             case TObjectWithProperties::class:
-                $statements_analyzer->countMixed($context, true);
+                $result->counted_as_mixed = true;
 
                 $result->has_mixed_method_call = true;
 

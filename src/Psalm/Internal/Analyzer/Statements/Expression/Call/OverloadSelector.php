@@ -7,10 +7,10 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -95,23 +95,20 @@ final class OverloadSelector
         $trial_context = clone $context;
         $trial_context->inside_call = true;
 
-        $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        // the real analysis of the arguments counts them
+        return SideAnalysis::run(
+            $statements_analyzer,
+            static function () use ($statements_analyzer, $args, $trial_context): array {
+                $types = [];
 
-        $types = [];
+                foreach ($args as $arg) {
+                    ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
+                    $types[] = $statements_analyzer->node_data->getType($arg->value);
+                }
 
-        try {
-            foreach ($args as $arg) {
-                ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
-                $types[] = $statements_analyzer->node_data->getType($arg->value);
-            }
-        } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
-            $statements_analyzer->node_data->rollbackTrial();
-        }
-
-        return $types;
+                return $types;
+            },
+        );
     }
 
     /**

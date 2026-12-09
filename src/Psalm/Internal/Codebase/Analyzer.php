@@ -47,6 +47,7 @@ use UnexpectedValueException;
 use function Amp\Future\await;
 use function array_filter;
 use function array_intersect_key;
+use function array_key_last;
 use function array_keys;
 use function array_merge;
 use function array_pop;
@@ -60,6 +61,7 @@ use function number_format;
 use function pathinfo;
 use function preg_replace;
 use function sort;
+use function spl_object_id;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
@@ -120,6 +122,21 @@ final class Analyzer
      * @var array<string, list{int, int}>
      */
     private array $mixed_counts = [];
+
+    /**
+     * How many side analyses are in progress: nothing they analyse counts, in any file
+     */
+    private int $uncounted_depth = 0;
+
+    /**
+     * The calls analysed once for each of their targets in progress, innermost last: the side-analysis depth and the
+     * call each is for, the target being analysed, the first target that analysed each argument (-1 for none yet),
+     * the verdict of each check of an argument, with its file, and the first target that wrote each by-reference
+     * argument back
+     *
+     * @var array<int, array{int, int, int, array<int, int>, array<int, array{string, bool}>, array<int, int>}>
+     */
+    private array $call_targets = [];
 
     /**
      * Used to store member names of mixed property/method access
@@ -1191,10 +1208,177 @@ final class Analyzer
     }
 
     /**
+     * @psalm-internal Psalm\Internal\Analyzer\SideAnalysis
+     * @psalm-external-mutation-free
+     */
+    public function startUncounted(): void
+    {
+        ++$this->uncounted_depth;
+    }
+
+    /**
+     * @psalm-internal Psalm\Internal\Analyzer\SideAnalysis
+     * @psalm-external-mutation-free
+     */
+    public function stopUncounted(): void
+    {
+        --$this->uncounted_depth;
+    }
+
+    /**
+     * Starts the analysis of a call once for each of its targets, unless it is in progress: whether it started it
+     *
+     * @psalm-internal Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets
+     * @psalm-external-mutation-free
+     */
+    public function startCallTargets(PhpParser\Node\Expr\CallLike $call): bool
+    {
+        $call_id = spl_object_id($call);
+        $last = array_key_last($this->call_targets);
+
+        if ($last !== null
+            && $this->call_targets[$last][0] === $this->uncounted_depth
+            && $this->call_targets[$last][1] === $call_id
+        ) {
+            return false;
+        }
+
+        $first_targets = [];
+
+        foreach ($call->isFirstClassCallable() ? [] : $call->getArgs() as $arg) {
+            $first_targets[spl_object_id($arg->value)] = -1;
+        }
+
+        $this->call_targets[] = [$this->uncounted_depth, $call_id, 0, $first_targets, [], $first_targets];
+
+        return true;
+    }
+
+    /**
+     * @psalm-internal Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets
+     * @psalm-external-mutation-free
+     */
+    public function nextCallTarget(PhpParser\Node\Expr\CallLike $call): void
+    {
+        $last = array_key_last($this->call_targets);
+
+        if ($last !== null
+            && $this->call_targets[$last][0] === $this->uncounted_depth
+            && $this->call_targets[$last][1] === spl_object_id($call)
+        ) {
+            ++$this->call_targets[$last][2];
+        }
+    }
+
+    /**
+     * @psalm-internal Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets
+     * @psalm-external-mutation-free
+     */
+    public function stopCallTargets(): void
+    {
+        $call_targets = array_pop($this->call_targets);
+
+        foreach ($call_targets[4] ?? [] as [$file_path, $is_mixed]) {
+            if ($is_mixed) {
+                $this->incrementMixedCount($file_path);
+            } else {
+                $this->incrementNonMixedCount($file_path);
+            }
+        }
+    }
+
+    /**
+     * Whether an expression is an argument that an earlier target of the call whose targets are being analysed
+     * analysed already. If none did, the current target is the first one.
+     *
+     * @psalm-internal Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer
+     * @psalm-external-mutation-free
+     */
+    public function analysesArgumentAgain(PhpParser\Node\Expr $expr): bool
+    {
+        return $this->isArgumentRepeated($expr, 3);
+    }
+
+    /**
+     * Whether an earlier target of the call whose targets are being analysed wrote the by-reference argument back
+     * already. If none did, the current target is the first one.
+     *
+     * @psalm-internal Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargets
+     * @psalm-external-mutation-free
+     */
+    public function writesArgumentBackAgain(PhpParser\Node\Expr $arg_value): bool
+    {
+        return $this->isArgumentRepeated($arg_value, 5);
+    }
+
+    /**
+     * @param 3|5 $phase
+     * @psalm-external-mutation-free
+     */
+    private function isArgumentRepeated(PhpParser\Node\Expr $expr, int $phase): bool
+    {
+        $last = array_key_last($this->call_targets);
+
+        if ($last === null || $this->call_targets[$last][0] !== $this->uncounted_depth) {
+            return false;
+        }
+
+        $arg_id = spl_object_id($expr);
+        $first_target = $this->call_targets[$last][$phase][$arg_id] ?? null;
+
+        if ($first_target === null) {
+            return false;
+        }
+
+        if ($first_target === -1) {
+            $this->call_targets[$last][$phase][$arg_id] = $this->call_targets[$last][2];
+
+            return false;
+        }
+
+        return $first_target < $this->call_targets[$last][2];
+    }
+
+    /**
+     * The verdict of a check of an argument against its parameter. Of a call analysed once for each of its targets,
+     * each argument gets one verdict when the call ends, mixed if a check is mixed.
+     *
+     * @psalm-internal Psalm\Internal\Analyzer\StatementsAnalyzer
+     * @psalm-external-mutation-free
+     */
+    public function countArgument(string $file_path, PhpParser\Node\Expr $arg_value, bool $is_mixed): void
+    {
+        $last = array_key_last($this->call_targets);
+
+        if ($last !== null && $this->call_targets[$last][0] === $this->uncounted_depth) {
+            $arg_id = spl_object_id($arg_value);
+
+            if (isset($this->call_targets[$last][3][$arg_id])) {
+                $this->call_targets[$last][4][$arg_id] = [
+                    $file_path,
+                    $is_mixed || ($this->call_targets[$last][4][$arg_id][1] ?? false),
+                ];
+
+                return;
+            }
+        }
+
+        if ($is_mixed) {
+            $this->incrementMixedCount($file_path);
+        } else {
+            $this->incrementNonMixedCount($file_path);
+        }
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function incrementMixedCount(string $file_path): void
     {
+        if ($this->uncounted_depth > 0) {
+            return;
+        }
+
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1207,6 +1391,10 @@ final class Analyzer
      */
     public function decrementMixedCount(string $file_path): void
     {
+        if ($this->uncounted_depth > 0) {
+            return;
+        }
+
         if (!isset($this->mixed_counts[$file_path])) {
             return;
         }
@@ -1223,6 +1411,10 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
+        if ($this->uncounted_depth > 0) {
+            return;
+        }
+
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }

@@ -141,6 +141,16 @@ final class NodeDataProvider implements NodeTypeProvider
         $this->trial_starts[] = count($this->trial_log);
     }
 
+    /**
+     * How many trial analyses are in progress
+     *
+     * @psalm-mutation-free
+     */
+    public function getTrialDepth(): int
+    {
+        return count($this->trial_starts);
+    }
+
     public function rollbackTrial(): void
     {
         $start = array_pop($this->trial_starts);
