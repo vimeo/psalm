@@ -146,7 +146,7 @@ final class IntRangeTest extends TestCase
                             || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
                             || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
                         ) {
-                            /** @psalm-check-type-exact $cp = int<10, 175> */;
+                            /** @psalm-check-type-exact $cp = int<10, 15>|int<20, 25>|int<30, 35>|int<40, 45>|int<50, 55>|int<60, 65>|int<70, 75>|int<80, 175> */;
                         }
                     }',
             ],
@@ -155,18 +155,103 @@ final class IntRangeTest extends TestCase
                     /** @param int|string $c */
                     function scope(int $a, int $b, $c, int $d): void {
                         if ($a >= 50 && $a <= 60 || $a >= 10 && $a <= 20 || $a > 29 && $a < 41) {
-                            /** @psalm-check-type-exact $a = int<10, 60> */;
+                            /** @psalm-check-type-exact $a = int<10, 20>|int<30, 40>|int<50, 60> */;
                         }
                         if ($b < 10 || $b > 20 && $b < 30 || $b > 40) {
                             return;
                         }
-                        /** @psalm-check-type-exact $b = int<10, 40> */;
+                        /** @psalm-check-type-exact $b = int<10, 20>|int<30, 40> */;
                         if ($c >= 10 && $c <= 20 || $c >= 30 && $c <= 40) {
-                            /** @psalm-check-type-exact $c = int<10, 40>|string */;
+                            /** @psalm-check-type-exact $c = int<10, 20>|int<30, 40>|string */;
                         }
                         if ($d >= 10 && $d <= 20 || $d >= 21 && $d <= 30) {
                             /** @psalm-check-type-exact $d = int<10, 30> */;
                         }
+                    }',
+            ],
+            'disjointIntRangesOfADocblockAreKept' => [
+                'code' => '<?php
+                    /** @return int<0, 5>|int<10, 20> */
+                    function getA(): int {
+                        return 0;
+                    }
+                    /** @return -1|positive-int */
+                    function getB(): int {
+                        return -1;
+                    }
+                    $a = getA();
+                    $b = getB();',
+                'assertions' => [
+                    '$a===' => 'int<0, 5>|int<10, 20>',
+                    '$b===' => '-1|int<1, max>',
+                ],
+            ],
+            'gapsOfIntRangesAreKeptWhenBranchesMerge' => [
+                'code' => '<?php
+                    /** @return int<0, 10> */
+                    function getA(): int {
+                        return 0;
+                    }
+                    /** @return int<-5, 5> */
+                    function getB(): int {
+                        return 0;
+                    }
+                    $a = getA();
+                    if ($a === 5) {
+                        $a = 0;
+                    }
+                    $b = getB();
+                    if (!$b) {
+                        $b = 1;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int<0, 4>|int<6, 10>',
+                    '$b===' => 'int<-5, -1>|int<1, 5>',
+                ],
+            ],
+            'literalRemovedFromALiteralBesideAnIntRange' => [
+                'code' => '<?php
+                    /** @return -1|positive-int */
+                    function getInt(): int {
+                        return rand(0, 1) ? 234 : -1;
+                    }
+
+                    final class C {
+                        /** @var positive-int|null */
+                        private ?int $p = null;
+
+                        public function doFoo(): void {
+                            $i = getInt();
+                            if ($i === -1) {
+                                $i = null;
+                            }
+                            $this->p = $i;
+                        }
+                    }',
+            ],
+            'truthinessOfIntRangesWithGapsIsNotRisky' => [
+                'code' => '<?php
+                    /** @param int<0, 5>|int<min, -2> $limit */
+                    function f(int $limit): void {
+                        if (!$limit) {}
+                    }',
+            ],
+            'additionInALoopToALiteralBesideARangeKeepsTheBound' => [
+                'code' => '<?php
+                    /** @param int<2, max> $x */
+                    function takesAtLeastTwo(int $x): void {}
+
+                    $o = 0;
+                    while (rand(0, 1)) {
+                        takesAtLeastTwo($o + 2);
+                        $o += 6 + rand(0, 10);
+                    }',
+            ],
+            'truthinessOfIntLiteralsAndNullIsNotRisky' => [
+                'code' => '<?php
+                    /** @param 0|5|null $a */
+                    function f(?int $a): void {
+                        if ($a) {}
                     }',
             ],
             'orOfBoundsOnABoolKeepsWhatTheOtherOperandSays' => [
@@ -1047,6 +1132,30 @@ final class IntRangeTest extends TestCase
                     '$i===' => '1',
                 ],
             ],
+            'intRangeGrowingInAGapOfTheStartTypeIsWidened' => [
+                'code' => '<?php
+                    function a(): void {
+                        $j = 0;
+                        while (rand(0, 1)) {
+                            $j += 10;
+                            if (rand(0, 1)) {
+                                $j = -5;
+                            }
+                        }
+                        if ($j === 15) {}
+                    }
+
+                    function b(): void {
+                        $j = 0;
+                        foreach ([1, 2, 3, 4, 5] as $_) {
+                            $j += 3;
+                            if (rand(0, 1)) {
+                                $j = -1;
+                            }
+                        }
+                        if ($j === 5) {}
+                    }',
+            ],
             'loopAlwaysEnteredIsLeftWithTheNegatedCondition' => [
                 'code' => '<?php
                     $w = 5;
@@ -1108,7 +1217,7 @@ final class IntRangeTest extends TestCase
                 'assertions' => [
                     '$a===' => 'int<-1, 2>',
                     '$b===' => 'int<-1, 3>',
-                    '$c===' => 'int<0, 7>',
+                    '$c===' => '7|int<0, 2>',
                 ],
             ],
             'loopLeftWithWhatItsConditionWroteWhenTheBodyRestoresIt' => [
@@ -1757,7 +1866,7 @@ final class IntRangeTest extends TestCase
                     $a = getInt();
                     $_arr[$a] = 12;',
                 'assertions' => [
-                    '$_arr===' => "non-empty-array<int<0, max>, 'a'|'b'|'c'|12>",
+                    '$_arr===' => "non-empty-array<int<0, 2>|int<5, max>, 'a'|'b'|'c'|12>",
                 ],
             ],
             'integrateExistingArrayNegative' => [
@@ -2378,6 +2487,22 @@ final class IntRangeTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
+            'truthinessOfIntRangesWithGapsAndNullIsRisky' => [
+                'code' => '<?php
+                    /** @param int<0, 5>|int<10, 20>|null $limit */
+                    function f(?int $limit): void {
+                        if (!$limit) {}
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'truthinessOfIntLiteralsAndStringIsRisky' => [
+                'code' => '<?php
+                    /** @param 0|1|string $a */
+                    function f($a): void {
+                        if ($a) {}
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
             'checkInsideAnOrOfRangesIsRedundant' => [
                 'code' => '<?php
                     function f(int $cp): void {
@@ -2385,7 +2510,7 @@ final class IntRangeTest extends TestCase
                             if ($cp >= 10) {}
                         }
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Type int<10, 60> for $cp is always >= 10',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Type int<10, 20>|int<30, 40>|int<50, 60> for $cp is always >= 10',
             ],
             'checkInsideAnOrOfManyRangesIsImpossible' => [
                 'code' => '<?php
@@ -2400,7 +2525,7 @@ final class IntRangeTest extends TestCase
                             if ($cp > 175) {}
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 175> for $cp is never > 175',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 15>|int<20, 25>|int<30, 35>|int<40, 45>|int<50, 55>|int<60, 65>|int<70, 75>|int<80, 175> for $cp is never > 175',
             ],
             'checkInsideAnOrOfManyRangesWithABoundFromAVariableIsImpossible' => [
                 'code' => '<?php
@@ -2418,7 +2543,7 @@ final class IntRangeTest extends TestCase
                             if ($cp > 175) {}
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Type int<10, 175> for $cp is never > 175',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Type int<10, 15>|int<20, 25>|int<30, 35>|int<40, 45>|int<50, 55>|int<60, 65>|int<70, 75>|int<80, 175> for $cp is never > 175',
             ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2714,7 +2839,7 @@ final class IntRangeTest extends TestCase
                             echo $value;
                         }
                     }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type int<1, 7> for $value is never > 9223372036854775807',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type 7|int<1, 5> for $value is never > 9223372036854775807',
             ],
             'lessThanPhpIntMinIsImpossibleForInt' => [
                 'code' => '<?php
@@ -2733,7 +2858,7 @@ final class IntRangeTest extends TestCase
                             echo $value;
                         }
                     }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type int<-5, 7> for $value is never < -9223372036854775808',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type 7|int<-5, 5> for $value is never < -9223372036854775808',
             ],
             'notGreaterThanPhpIntMaxIsRedundantForInt' => [
                 'code' => '<?php
