@@ -3744,7 +3744,8 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * What a template is bounded by, looking through the templates that bound it (`U of T`, `T of string`)
+     * What a template is bounded by, looking through the templates in its bound (`U of T`, `U of T|bool`,
+     * `T of string`)
      *
      * @psalm-pure
      */
@@ -3752,17 +3753,23 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         $bound = $template->as;
 
-        while ($bound->isSingleAtomic()) {
-            $atomic = $bound->getSingleAtomic();
-
-            if (!$atomic instanceof TTemplateParam) {
-                break;
-            }
-
-            $bound = $atomic->as;
+        if (!$bound->hasTemplate()) {
+            return $bound;
         }
 
-        return $bound;
+        $atomic_types = [];
+
+        foreach ($bound->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                foreach (self::getTemplateBound($atomic_type)->getAtomicTypes() as $bound_atomic_type) {
+                    $atomic_types[] = $bound_atomic_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return $bound->setTypes($atomic_types);
     }
 
     /**

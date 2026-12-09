@@ -54,6 +54,30 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of array<int, string>|int|string
+                     * @template T of U|bool
+                     * @param T $x
+                     * @return list<string>
+                     */
+                    function f($x): array {
+                        if (is_array($x)) {
+                            return array_values($x);
+                        }
+
+                        if (is_int($x)) {
+                            return [(string) $x];
+                        }
+
+                        if (is_string($x)) {
+                            return [$x];
+                        }
+
+                        return [$x ? "yes" : "no"];
+                    }',
+            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
@@ -6170,6 +6194,20 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'typeCheckATemplateBoundedByAUnionWithAnotherTemplateCannotPass' => [
+                'code' => '<?php
+                    /**
+                     * @template U of array<int, string>|int
+                     * @template T of U|bool
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        if (is_string($x)) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
                 'code' => '<?php
                     /**
