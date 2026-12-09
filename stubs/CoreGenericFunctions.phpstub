@@ -766,7 +766,7 @@ function substr_replace($string, $replace, $offset, $length = null) {}
  * @psalm-pure
  * @template T as string
  * @param T $needle
- * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @psalm-return positive-int|0|false
  */
 function strpos(string $haystack, string $needle, int $offset = 0) {}
@@ -775,7 +775,7 @@ function strpos(string $haystack, string $needle, int $offset = 0) {}
  * @psalm-pure
  * @template T as string
  * @param T $needle
- * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
+ * @psalm-assert-if-true =(T is '' ? string : (T is non-falsy-string ? non-falsy-string : non-empty-string)) $haystack
  * @psalm-return positive-int|0|false
  */
 function stripos(string $haystack, string $needle, int $offset = 0) {}
