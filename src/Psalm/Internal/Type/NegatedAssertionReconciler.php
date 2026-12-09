@@ -51,7 +51,6 @@ use Psalm\Type\Union;
 
 use function array_filter;
 use function count;
-use function is_nan;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -567,11 +566,12 @@ final class NegatedAssertionReconciler extends Reconciler
                 if ($existing_var_type->getLiteralFloats()) {
                     $did_match_literal_type = true;
 
-                    // `NAN` is equal to no value, itself included
-                    if (!is_nan($assertion_type->value)
-                        && $existing_var_type->removeType($assertion_type->getKey())
-                    ) {
-                        $redundant = false;
+                    // -0.0 is identical to 0.0, and `NAN` to no value, itself included
+                    foreach ($existing_var_type->getLiteralFloats() as $float_key => $literal_float) {
+                        if ($literal_float->value === $assertion_type->value) {
+                            $existing_var_type->removeType($float_key);
+                            $redundant = false;
+                        }
                     }
                 }
             } else {
