@@ -2202,6 +2202,51 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The type with the templates of the trait declaring the method replaced by what the `@use` of the class the
+     * method is analyzed in gives them
+     */
+    private static function localizeTraitTemplates(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        Union $type,
+    ): Union {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+            || $context->self === null
+            || strtolower($storage->defining_fqcln) === strtolower($context->self)
+        ) {
+            return $type;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+            return $type;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_storage,
+            $codebase->classlike_storage_provider->get($context->self),
+            strtolower($storage->cased_name),
+            null,
+            true,
+        );
+
+        if ($class_template_params === null) {
+            return $type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $type,
+            new TemplateResult([], $class_template_params),
+            $codebase,
+        );
+    }
+
+    /**
      * A trait method is analyzed as a method of the class using the trait, where the templates of the trait
      * are the types given to `@use`: an argument of such a template type fits the parameter of a call the
      * concrete type fits.
@@ -2582,6 +2627,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
 
                 $checked_type = $param_type;
+
+                // the body of a trait method is analyzed as one of the class using the trait: the templates of the
+                // trait are what its `@use` gives them, as in the types of `$this` and its properties
+                $param_type = self::localizeTraitTemplates($codebase, $storage, $context, $param_type);
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
