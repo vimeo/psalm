@@ -290,10 +290,32 @@ final class ValueTest extends TestCase
                 'code' => '<?php
                     function f(string|int|object $value, string|bool $flag, object $object): void {
                         if ($value == $object) {
-                            /** @psalm-check-type-exact $value = object|string */
+                            /** @psalm-check-type-exact $value = 1|object|string */
                         }
                         if ($flag == $object) {
                             /** @psalm-check-type-exact $flag = bool|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfANumberWithAnObjectKeepsOne' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, 9>|2|float|null $other
+                     */
+                    function f(int|string $value, $other, int|float $number, object $object, stdClass $named): void {
+                        if ($value == $object) {
+                            /** @psalm-check-type-exact $value = 1|string */
+                        }
+                        if ($other == $object) {
+                            /** @psalm-check-type-exact $other = 1.0 */
+                        }
+                        if ($number == $named) {
+                            /** @psalm-check-type-exact $number = 1|1.0 */
+                        } else {
+                            /** @psalm-check-type-exact $number = float|int */
                         }
                     }',
                 'assertions' => [],
