@@ -28,6 +28,8 @@ final class AtomicMethodCallAnalysisResult
      */
     public bool $arguments_analyzed = false;
 
+    public bool $arguments_analysis_failed = false;
+
     /**
      * @var array<string>
      */

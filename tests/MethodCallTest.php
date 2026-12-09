@@ -258,6 +258,38 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testArgumentsThatFailAnalysisOfAMethodCallThatFindsNoMethodStillEndTheAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param mixed $m */
+                function onMixed($m): void {
+                    $m->foo($this->bar());
+                    echo $undefined;
+                }
+
+                final class A {}
+
+                function namedByAVariable(A $a, string $name): void {
+                    $a->$name($this->bar());
+                    echo $undefined;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['4: MixedMethodCall', '4: InvalidScope', '11: InvalidScope'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;

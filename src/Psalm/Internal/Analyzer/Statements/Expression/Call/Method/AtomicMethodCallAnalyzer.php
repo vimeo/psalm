@@ -209,13 +209,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $result->return_type = Type::getMixed();
 
-            ArgumentsAnalyzer::analyze(
+            if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 null,
                 null,
                 $context,
-            );
+            ) === false) {
+                $result->arguments_analysis_failed = true;
+            }
 
             $result->arguments_analyzed = true;
 
@@ -260,13 +262,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 return;
             }
 
-            ArgumentsAnalyzer::analyze(
+            if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 null,
                 null,
                 $context,
-            );
+            ) === false) {
+                $result->arguments_analysis_failed = true;
+            }
 
             $result->arguments_analyzed = true;
 
@@ -886,6 +890,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         null,
                         $context,
                     ) === false) {
+                        $result->arguments_analysis_failed = true;
+
                         return;
                     }
 

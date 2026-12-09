@@ -514,7 +514,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         if (!$result->existent_method_ids) {
             if ($result->arguments_analyzed) {
-                return true;
+                return !$result->arguments_analysis_failed;
             }
 
             return $stmt->isFirstClassCallable() || ($magic_args_analyzed ?? self::checkMethodArgs(
