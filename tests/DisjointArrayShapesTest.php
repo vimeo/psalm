@@ -16,6 +16,8 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function implode;
+
 use const DIRECTORY_SEPARATOR;
 
 final class DisjointArrayShapesTest extends TestCase
