@@ -1173,6 +1173,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\FromTypeVariableMarker::class,
         \Psalm\Internal\TypeVisitor\FunctionPurityTemplateReplacer::class,
         \Psalm\Internal\TypeVisitor\GeneratedParamNamer::class,
+        \Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander::class,
         \Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower::class,
         \Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer::class,
         \Psalm\Internal\TypeVisitor\PurityWildcardBinder::class,
