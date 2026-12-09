@@ -1274,63 +1274,59 @@ final class IntRangeTest extends TestCase
                     '$i===' => 'int<0, 100>',
                 ],
             ],
-            'assertGreaterOrEqualNarrowsToIntRange' => [
-                'code' => '<?php
-                    /**
-                     * @param int<0, max> $min
-                     * @return int<0, max>
-                     */
-                    function f(int $min, int $max): int {
-                        assert($max >= $min);
-                        return $max;
-                    }',
-            ],
-            'assertGreaterThanNarrowsToIntRange' => [
-                'code' => '<?php
-                    /**
-                     * @param int<0, max> $min
-                     * @return int<1, max>
-                     */
-                    function f(int $min, int $max): int {
-                        assert($max > $min);
-                        return $max;
-                    }',
-            ],
-            'assertLessThanOrEqualNarrowsToIntRange' => [
-                'code' => '<?php
-                    /**
-                     * @param int<min, 10> $max
-                     * @return int<min, 10>
-                     */
-                    function f(int $min, int $max): int {
-                        assert($min <= $max);
-                        return $min;
-                    }',
-            ],
             'intRangeBoundComparisonNarrowsBothOperands' => [
                 'code' => '<?php
                     /**
                      * @param int<5, max> $a
                      * @param int<min, 20> $b
                      */
-                    function f(int $a, int $b): void {
+                    function greaterOrEqual(int $a, int $b): void {
                         if ($b >= $a) {
                             /** @psalm-check-type-exact $a = int<5, 20> */;
                             /** @psalm-check-type-exact $b = int<5, 20> */;
                         }
-                    }',
-            ],
-            'intRangeBoundComparisonStrictNarrowsBothOperands' => [
-                'code' => '<?php
+                    }
+
                     /**
                      * @param int<5, max> $a
                      * @param int<min, 20> $b
                      */
-                    function f(int $a, int $b): void {
+                    function greater(int $a, int $b): void {
                         if ($b > $a) {
                             /** @psalm-check-type-exact $a = int<5, 19> */;
                             /** @psalm-check-type-exact $b = int<6, 20> */;
                         }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function lessOrEqual(int $a, int $b): void {
+                        if ($a <= $b) {
+                            /** @psalm-check-type-exact $a = int<5, 20> */;
+                            /** @psalm-check-type-exact $b = int<5, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function less(int $a, int $b): void {
+                        if ($a < $b) {
+                            /** @psalm-check-type-exact $a = int<5, 19> */;
+                            /** @psalm-check-type-exact $b = int<6, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<0, max> $min
+                     * @return int<0, max>
+                     */
+                    function asserted(int $min, int $max): int {
+                        assert($max >= $min);
+                        return $max;
                     }',
             ],
             'intRangeBoundComparisonUsesBoundSetEarlierInCondition' => [
@@ -1356,14 +1352,23 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
-            'intRangeBoundComparisonUsesLowestBoundOfUnion' => [
+            'intRangeBoundComparisonUsesTheWidestBoundOfAUnion' => [
                 'code' => '<?php
                     /**
                      * @param int<5, max>|int<-10, -1> $min
                      */
-                    function f(int $min, int $max): void {
+                    function lowest(int $min, int $max): void {
                         if ($max >= $min) {
                             /** @psalm-check-type-exact $max = int<-10, max> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<min, -5>|int<1, 10> $b
+                     */
+                    function highest(int $a, int $b): void {
+                        if ($a <= $b) {
+                            /** @psalm-check-type-exact $a = int<min, 10> */;
                         }
                     }',
             ],
@@ -1394,19 +1399,7 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
-            'intRangeBoundComparisonKeepsNullOfOtherOperand' => [
-                'code' => '<?php
-                    /**
-                     * @param int<min, 0> $b
-                     */
-                    function f(?int $a, int $b): void {
-                        // null < -1 is true
-                        if ($a < $b) {
-                            /** @psalm-check-type-exact $a = int<min, -1>|null */;
-                        }
-                    }',
-            ],
-            'intRangeBoundComparisonFiltersNullWhenTheOtherOperandIsNeverZero' => [
+            'intRangeBoundComparisonFiltersNullOnlyWhenItCannotPass' => [
                 'code' => '<?php
                     /**
                      * @param int<5, max> $b
@@ -1436,6 +1429,16 @@ final class IntRangeTest extends TestCase
                         if ($a >= $b) {
                             /** @psalm-check-type-exact $a = int<0, max>|null */;
                         }
+                    }
+
+                    /**
+                     * @param int<min, 0> $b
+                     */
+                    function less(?int $a, int $b): void {
+                        // null < -1 is true
+                        if ($a < $b) {
+                            /** @psalm-check-type-exact $a = int<min, -1>|null */;
+                        }
                     }',
             ],
             'intRangeBoundComparisonIsNotATautologyWithComplement' => [
@@ -1453,69 +1456,63 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
-            'intRangeBoundComparisonHasNoComplementInOrClause' => [
-                'code' => '<?php
-                    /**
-                     * @param int<5, max> $b
-                     * @param int<0, max> $c
-                     */
-                    function f(int $a, int $b, int $c, bool $flag): void {
-                        if (($a >= $b) && (($a >= $c) === false || $flag)) {
-                            // $a = 10, $b = 5, $c = 20, $flag = false ends up here
-                            if ($flag) {
-                                echo "possible";
-                            }
-                        }
-                    }',
-            ],
             'intRangeBoundComparisonComparedToFalseHasNoComplement' => [
                 'code' => '<?php
                     /**
                      * @param int<5, max> $b
                      * @param int<0, max> $c
                      */
-                    function f(int $a, int $b, int $c, ?string $s): void {
+                    function inOrClause(int $a, int $b, int $c, bool $flag): void {
+                        if (($a >= $b) && (($a >= $c) === false || $flag)) {
+                            // $a = 10, $b = 5, $c = 20, $flag = false ends up here
+                            if ($flag) {
+                                echo "possible";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $b
+                     * @param int<0, max> $c
+                     */
+                    function inBothClauses(int $a, int $b, int $c, ?string $s): void {
                         if ((($a >= $b) === false || $s !== null) && (!(($a >= $c) === false) || $s !== null)) {
                             // $a = 3, $b = 5, $c = 0, $s = null ends up here
                             /** @psalm-check-type-exact $s = null|string */;
                         }
                     }',
             ],
-            'intRangeBoundComparisonIgnoresOperandsThatWriteVariables' => [
+            'intRangeBoundComparisonIgnoresOperandsThatAreNotPlainVariables' => [
                 'code' => '<?php
                     /**
                      * @param int<10, 20> $hi
                      * @param int<5, 10> $lo
                      */
-                    function f(int $hi, int $lo): void {
+                    function assignments(int $hi, int $lo): void {
                         // $hi = 10, $lo = 5 ends up here with $a = 5
                         if (($a = $hi) > ($a = $lo)) {
                             if ($a === 5) {
                                 echo "reachable";
                             }
                         }
-                    }',
-            ],
-            'intRangeBoundComparisonIgnoresOperandsWithByRefCalls' => [
-                'code' => '<?php
+                    }
+
                     /** @return int<5, 10> */
                     function change(int &$n): int {
                         $n = -100;
                         return 5;
                     }
 
-                    function f(int $a): void {
+                    function byRefCall(int $a): void {
                         $xs = [$a];
-                        // f(20) ends up here with $xs[0] = -100
+                        // byRefCall(20) ends up here with $xs[0] = -100
                         if ($xs[0] > change($xs[0])) {
                             if ($xs[0] < 0) {
                                 echo "reachable";
                             }
                         }
-                    }',
-            ],
-            'intRangeBoundComparisonIgnoresMagicProperties' => [
-                'code' => '<?php
+                    }
+
                     /**
                      * @property-read int<5, 10> $magic
                      */
@@ -1528,23 +1525,12 @@ final class IntRangeTest extends TestCase
                         }
                     }
 
-                    function f(C $c): void {
+                    function magicProperty(C $c): void {
                         // reading $c->magic sets $c->value to -100
                         if ($c->value > $c->magic) {
                             if ($c->value < 0) {
                                 echo "reachable";
                             }
-                        }
-                    }',
-            ],
-            'intRangeBoundComparisonUsesHighestBoundOfUnion' => [
-                'code' => '<?php
-                    /**
-                     * @param int<min, -5>|int<1, 10> $b
-                     */
-                    function f(int $a, int $b): void {
-                        if ($a <= $b) {
-                            /** @psalm-check-type-exact $a = int<min, 10> */;
                         }
                     }',
             ],
