@@ -133,6 +133,27 @@ function isNull($value): bool {
 }
 ```
 
+### Asserting empty values
+
+In an assertion, `empty` and `falsy` are the values `empty()` is true for, also inside a union or a generic (elsewhere, `empty` is `never`):
+
+```php
+<?php
+/** @psalm-assert empty $value */
+function isEmpty(mixed $value): void {}
+
+/** @psalm-assert iterable<empty|null> $value */
+function allNullOrEmpty(mixed $value): void {}
+
+/** @param list<int|bool> $l */
+function f(?string $s, array $l): void {
+  isEmpty($s);
+  /** @psalm-check-type-exact $s = ''|'0'|null */
+  allNullOrEmpty($l);
+  /** @psalm-check-type-exact $l = list<0|false> */
+}
+```
+
 ### Asserting that an array key exists
 
 `array-key-exists` asserts that the array in one parameter has the key held by another parameter. The same works with `@psalm-assert-if-true` and `@psalm-assert-if-false` (`!array-key-exists` asserts the opposite):
@@ -229,7 +250,7 @@ if( $result->hasException() ) {
 }
 ```
 
-The assertion on `$this->getException()` only holds because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). For a mutable class, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
+The assertion on `$this->getException()` only holds because Psalm knows `getException()` doesn't change the object, here because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). A final class, or a getter annotated `@psalm-capabilities read-props`, works too. Otherwise, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
 
 
 You can use `@psalm-this-out` to change the template arguments of a method after a method call, to reflect changes to the object's internal state.  

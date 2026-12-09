@@ -271,6 +271,7 @@ final class ReturnTypeAnalyzer
             $function_stmts,
             $inferred_yield_types,
             true,
+            !$function_like_storage || $function_like_storage->has_yield,
         );
 
         if (!$inferred_return_type_parts) {
