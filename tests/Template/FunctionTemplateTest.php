@@ -4549,6 +4549,42 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template I of object|bool
+                     * @template P of array<I>|I
+                     * @param P $p
+                     */
+                    function boolOrObject($p): string {
+                        if (is_bool($p)) {
+                            return "bool";
+                        }
+
+                        if (is_array($p)) {
+                            return "array";
+                        }
+
+                        return "object";
+                    }
+
+                    /**
+                     * @template I of int|string
+                     * @template P of list<I>|I|null
+                     * @param P $p
+                     */
+                    function intOrString($p): string {
+                        if (is_int($p)) {
+                            return "int";
+                        }
+
+                        if (is_string($p)) {
+                            return "string";
+                        }
+
+                        return "other";
+                    }',
+            ],
             'templateBoundedByNumericCanBeIdenticalToAString' => [
                 'code' => '<?php
                     /**
@@ -5311,6 +5347,20 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
+                'code' => '<?php
+                    /**
+                     * @template I of int|string
+                     * @template P of list<I>|I|null
+                     * @param P $p
+                     */
+                    function f($p): void {
+                        if (is_object($p)) {
+                            echo "object";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
             'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
                 'code' => '<?php
                     /**

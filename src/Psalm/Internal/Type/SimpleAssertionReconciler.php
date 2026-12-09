@@ -3744,25 +3744,29 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * What a template is bounded by, looking through the templates that bound it (`U of T`, `T of string`)
+     * What a template is bounded by, looking through the templates that bound it (`U of T`, `T of string`), those
+     * of a union too (`P of array<I>|I`, `I of bool|object`)
      *
      * @psalm-pure
      */
-    private static function getTemplateBound(TTemplateParam $template): Union
+    private static function getTemplateBound(TTemplateParam $template, int $depth = 0): Union
     {
-        $bound = $template->as;
+        $parts = [];
+        $has_template = false;
 
-        while ($bound->isSingleAtomic()) {
-            $atomic = $bound->getSingleAtomic();
+        foreach ($template->as->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam && $depth < 8) {
+                $has_template = true;
 
-            if (!$atomic instanceof TTemplateParam) {
-                break;
+                foreach (self::getTemplateBound($atomic, $depth + 1)->getAtomicTypes() as $part) {
+                    $parts[] = $part;
+                }
+            } else {
+                $parts[] = $atomic;
             }
-
-            $bound = $atomic->as;
         }
 
-        return $bound;
+        return $has_template ? new Union($parts) : $template->as;
     }
 
     /**
