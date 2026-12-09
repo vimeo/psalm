@@ -752,11 +752,17 @@ final class IssueBuffer
 
     /**
      * @param array<string, array<int, int>> $unused_suppressions
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            if (!isset(self::$unused_suppressions[$file])) {
+                self::$unused_suppressions[$file] = $offsets;
+            } else {
+                self::$unused_suppressions[$file] += $offsets;
+            }
+        }
     }
 
     /**
