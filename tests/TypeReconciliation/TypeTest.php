@@ -110,6 +110,35 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofANonFinalClassOrAnInterfaceKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /** @param pure-callable(int): string $c */
+                    function takesCallable(callable $c): void {}
+
+                    /**
+                     * @param object&pure-callable(int): string $c
+                     * @param callable-object|int $u
+                     */
+                    function f(object $c, object|int $u): void {
+                        if ($c instanceof Countable) {
+                            /** @psalm-check-type-exact $c = Countable&(callable-object[pure](int):string) */;
+                            echo $c(1);
+                            takesCallable($c);
+                        }
+
+                        if ($c instanceof ArrayObject) {
+                            echo $c(1);
+                        }
+
+                        if ($u instanceof Countable) {
+                            /** @psalm-check-type-exact $u = Countable&callable-object */;
+                            $u();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedFunctionCall'],
+                'php_version' => '8.0',
+            ],
             'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
                 'code' => '<?php
                     class Open {}
