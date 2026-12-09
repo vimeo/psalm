@@ -1233,10 +1233,10 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): TTemplateKeyOf|TTemplateValueOf|null {
-        if ($type_1->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_2)) {
+        if ($type_1->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_2)) {
             $template_of = $type_1->getSingleAtomic();
             $other_type = $type_2;
-        } elseif ($type_2->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_1)) {
+        } elseif ($type_2->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_1)) {
             $template_of = $type_2->getSingleAtomic();
             $other_type = $type_1;
         } else {
@@ -1293,20 +1293,6 @@ abstract class Type
                 $narrowed_template,
                 $template_of->from_docblock,
             );
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function hasTemplateKeyOrValueOf(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

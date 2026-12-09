@@ -2535,7 +2535,8 @@ final class ArrayFetchAnalyzer
                 $can_be_int = true;
             } elseif ($key_atomic_type instanceof TLiteralString) {
                 $can_be_string = true;
-                $can_be_int = $can_be_int || (string) (int) $key_atomic_type->value === $key_atomic_type->value;
+                $can_be_int = $can_be_int
+                    || ArrayAnalyzer::getLiteralArrayKeyInt($key_atomic_type->value) !== false;
             } elseif ($key_atomic_type instanceof TClassString) {
                 $can_be_string = true;
             } else {

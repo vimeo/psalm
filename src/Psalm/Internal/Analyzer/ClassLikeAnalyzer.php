@@ -11,6 +11,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -1148,6 +1149,25 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $self_visitor->traverse($mixin);
 
         return $self_visitor->matches();
+    }
+
+    protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void
+    {
+        $new_const_name = $codebase->class_constants_to_rename[strtolower($this->fq_class_name) . '::' . $const->name]
+            ?? null;
+
+        if ($new_const_name !== null) {
+            FileManipulationBuffer::add(
+                $this->getFilePath(),
+                [
+                    new FileManipulation(
+                        (int) $const->name->getAttribute('startFilePos'),
+                        (int) $const->name->getAttribute('endFilePos') + 1,
+                        $new_const_name,
+                    ),
+                ],
+            );
+        }
     }
 
     protected function checkTemplateParams(

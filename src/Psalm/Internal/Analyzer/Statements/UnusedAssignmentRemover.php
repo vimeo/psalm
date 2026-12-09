@@ -336,19 +336,9 @@ final class UnusedAssignmentRemover
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_
                 || $stmt instanceof PhpParser\Node\Stmt\While_
+                || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+                || $stmt instanceof PhpParser\Node\Stmt\For_
             ) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\For_) {
                 $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
 
                 if ($search_result[0] && $search_result[1]) {

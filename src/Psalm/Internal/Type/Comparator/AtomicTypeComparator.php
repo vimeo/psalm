@@ -1544,7 +1544,7 @@ final class AtomicTypeComparator
     /**
      * @psalm-mutation-free
      */
-    private static function canBeTheEmptyArray(Atomic $type): bool
+    public static function canBeTheEmptyArray(Atomic $type): bool
     {
         return $type::class === TArray::class
             || ($type instanceof TKeyedArray && !$type->isNonEmpty());

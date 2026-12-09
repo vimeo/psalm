@@ -2223,7 +2223,7 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_2,
         bool &$any_scalar_type_match_found,
     ): ?Atomic {
-        if (!self::canBeTheEmptyArray($type_1) || !self::canBeTheEmptyArray($type_2)) {
+        if (!AtomicTypeComparator::canBeTheEmptyArray($type_1) || !AtomicTypeComparator::canBeTheEmptyArray($type_2)) {
             return null;
         }
 
@@ -2247,15 +2247,6 @@ final class AssertionReconciler extends Reconciler
         return $type_1 instanceof TKeyedArray || $type_2 instanceof TKeyedArray
             ? Type::getListAtomic($value)
             : new TArray([$key, $value]);
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function canBeTheEmptyArray(Atomic $type): bool
-    {
-        return $type::class === TArray::class
-            || ($type instanceof TKeyedArray && !$type->isNonEmpty());
     }
 
     /**
