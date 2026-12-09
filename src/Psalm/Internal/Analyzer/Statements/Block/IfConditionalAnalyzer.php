@@ -68,9 +68,9 @@ final class IfConditionalAnalyzer
         if ($if_scope->negated_clauses) {
             $entry_clauses = [...$outer_context->clauses, ...$if_scope->negated_clauses];
 
-            $changed_var_ids = [];
-
             if ($if_scope->negated_types) {
+                $changed_var_ids = [];
+
                 [$vars_reconciled, $references_reconciled] = Reconciler::reconcileKeyedTypes(
                     $if_scope->negated_types,
                     [],

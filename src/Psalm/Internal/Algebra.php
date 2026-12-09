@@ -13,8 +13,14 @@ use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
 use UnexpectedValueException;
 
 use function array_filter;
@@ -227,8 +233,21 @@ final class Algebra
             $only_type = $only_possibilities[array_key_first($only_possibilities)];
             $negated_clause_type = $only_type->getNegation();
             $negated_clause_type_string = (string)$negated_clause_type;
+            $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
 
-            if (!isset($present_possibilities[$clause_var][$negated_clause_type_string])) {
+            // a variable that is an object, a scalar, an array, an iterable, a callable or a resource is not null
+            $remove_null = isset($present_possibilities[$clause_var]['null'])
+                && $only_type instanceof IsType
+                && ($only_type->type instanceof TNamedObject
+                    || $only_type->type instanceof TObject
+                    || $only_type->type instanceof Scalar
+                    || $only_type->type instanceof TArray
+                    || $only_type->type instanceof TKeyedArray
+                    || $only_type->type instanceof TIterable
+                    || $only_type->type instanceof TCallable
+                    || $only_type->type instanceof TResource);
+
+            if (!$remove_negation && !$remove_null) {
                 continue;
             }
 
@@ -239,9 +258,17 @@ final class Algebra
 
                 if (isset($clause_b->possibilities[$clause_var])) {
                     $clause_var_possibilities = $clause_b->possibilities[$clause_var];
+                    $has_negation = $remove_negation && isset($clause_var_possibilities[$negated_clause_type_string]);
+                    $has_null = $remove_null && isset($clause_var_possibilities['null']);
 
-                    if (isset($clause_var_possibilities[$negated_clause_type_string])) {
-                        unset($clause_var_possibilities[$negated_clause_type_string]);
+                    if ($has_negation || $has_null) {
+                        if ($has_negation) {
+                            unset($clause_var_possibilities[$negated_clause_type_string]);
+                        }
+
+                        if ($has_null) {
+                            unset($clause_var_possibilities['null']);
+                        }
 
                         if (!$clause_var_possibilities) {
                             $updated_clause = $clause_b->removePossibilities($clause_var);

@@ -407,6 +407,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
+            // the `__invoke()` call of an invoked object counted the arguments already
+            $analyzer = $codebase->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
@@ -415,6 +420,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $template_result,
             );
+
+            if ($function_call_info->arguments_counted) {
+                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+            }
         }
 
         $context->inside_assert = $was_inside_assert;
@@ -1358,14 +1367,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $is_predefined = true;
 
-        $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
-
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
         if (!$function_call_info->in_call_map) {
             $predefined_functions = $codebase->config->getPredefinedFunctions();
             $is_predefined = isset($predefined_functions[strtolower($original_function_id)])
                 || isset($predefined_functions[strtolower($function_call_info->function_id)]);
+
+            $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
 
             $function_is_missing = $context->check_functions
                 ? self::checkFunctionExists(
@@ -2545,6 +2554,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
+                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
+                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
+                        || $var_type_part->callable !== null;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
@@ -2651,6 +2663,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     $invalid_function_call_types[] = (string)$var_type_part;
                 } else {
+                    $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
