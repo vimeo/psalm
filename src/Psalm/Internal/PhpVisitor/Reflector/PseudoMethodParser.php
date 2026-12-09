@@ -157,9 +157,10 @@ final class PseudoMethodParser
         $method_entry = str_replace([', ', '( '], [',', '('], $method_entry);
         $method_entry = (string) preg_replace('/ (?!(\$|\.\.\.|&))/', '', trim($method_entry));
 
-        // replace array bracket contents, but not the purity of a type (`Closure[pure]`)
+        // empty the arrays of defaults, whose commas would end the parameter, but not the brackets after the end of a
+        // type: purity (`Closure[pure]`) or an offset (`array{a: int}['a']`, `list<int>[0]`)
         $method_entry = (string) preg_replace(
-            '/(?<!\w)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
+            '/(?<![\w)}\]])(?<![^=]>)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
             '[]',
             $method_entry,
         );

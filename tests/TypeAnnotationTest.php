@@ -971,6 +971,62 @@ final class TypeAnnotationTest extends TestCase
                     '$output===' => 'list<1|2>',
                 ],
             ],
+            'offsetAccessOfATypeAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Shape = array{a: string}
+                     * @psalm-type ConstantArray = array{a: int, b: string}
+                     */
+                    final class Constants {
+                        public const A = "a";
+                        public const B = "b";
+
+                        /**
+                         * @param Shape["a"] $x
+                         * @return Shape["a"]
+                         */
+                        public static function shape($x) {
+                            return $x;
+                        }
+
+                        /**
+                         * @template T of self::*
+                         * @param T $name
+                         * @return ConstantArray[T]
+                         */
+                        public static function get(string $name) {
+                            return $name === "a" ? 1 : $name;
+                        }
+                    }
+
+                    /** @psalm-import-type ConstantArray from Constants */
+                    final class Importer {
+                        /**
+                         * @template T of Constants::*
+                         * @param T $name
+                         * @return ConstantArray[T]
+                         */
+                        public function get(string $name) {
+                            return Constants::get($name);
+                        }
+
+                        /** @return ConstantArray["b"] */
+                        public function b() {
+                            return "b";
+                        }
+                    }
+
+                    $s = Constants::shape("x");
+                    $a = Constants::get(Constants::A);
+                    $b = (new Importer())->get("b");
+                    $c = (new Importer())->b();',
+                'assertions' => [
+                    '$s===' => 'string',
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+            ],
             'callableWithReturnTypeTypeAliasWithinBrackets' => [
                 'code' => '<?php
                     /** @psalm-type TCallback (callable():int) */
@@ -1605,6 +1661,34 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'offsetAccessOfAnImportedTypeAliasWithoutTheOffset' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /** @return Row["name"] */
+                        public function name() {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - array{id: int} has no offset \'name',
+            ],
+            'offsetAccessOfATypeAliasTakesOneOffset' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Schema {}
+
+                    /** @psalm-import-type Row from Schema */
+                    final class Repo {
+                        /** @return Row["id", "name"] */
+                        public function name() {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A type alias takes one offset in brackets, as Row[K] in docblock for Repo::name',
+            ],
             'classTypeInvalidAliasImport' => [
                 'code' => '<?php
                     namespace Barrr;
@@ -1714,6 +1798,12 @@ final class TypeAnnotationTest extends TestCase
                      */
                     function test(array $input):void {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'noCrashWithATypeAliasReadingAnOffsetOfItself' => [
+                'code' => '<?php
+                    /** @psalm-type A = array{x: int, y: A["x"]} */
+                    final class SelfReference {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Invalid type alias A provided',
             ],
             'noCrashWithMutuallyReferencingTypes' => [
                 'code' => '<?php

@@ -2879,6 +2879,20 @@ final class MagicMethodAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidPassByReference',
             ],
+            'methodParamAfterANestedArrayDefaultIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array $x = ["a" => ["b", "c"]], int $y = 5)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    (new C())->m([], "s");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Argument 2 of m expects int, but \'s\' provided',
+            ],
             'staticInTheParamsOfAMethodTagRejectsAnotherClass' => [
                 'code' => '<?php
                     /**

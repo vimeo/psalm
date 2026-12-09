@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Internal\TypeVisitor\IndexedAccessBoundReader;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpureMethodCall;
@@ -424,7 +425,11 @@ final class ForeachAnalyzer
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
             );
-            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
+            $comment_type = IndexedAccessBoundReader::read(
+                $codebase,
+                TypeParser::narrowIntersectedTemplates($comment_type, $codebase),
+                $context->self,
+            );
 
             if (isset($foreach_context->vars_in_scope[$var_comment->var_id])) {
                 $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];

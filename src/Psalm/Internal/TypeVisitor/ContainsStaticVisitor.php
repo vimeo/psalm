@@ -6,6 +6,7 @@ namespace Psalm\Internal\TypeVisitor;
 
 use Override;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -46,10 +47,15 @@ final class ContainsStaticVisitor extends TypeVisitor
         }
 
         // `T[static::KEY]` reads the class the method is called on, wherever the offset names it
-        if ($type instanceof TTemplateIndexedAccess) {
+        if ($type instanceof TTemplateIndexedAccess || $type instanceof TIndexedAccess) {
             $in_offset = $this->in_offset;
             $this->in_offset = true;
             $this->traverse($type->offset);
+
+            if ($type instanceof TIndexedAccess) {
+                $this->traverse($type->array_type);
+            }
+
             $this->in_offset = $in_offset;
 
             return $this->contains_static ? self::STOP_TRAVERSAL : self::DONT_TRAVERSE_CHILDREN;

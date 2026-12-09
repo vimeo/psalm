@@ -57,6 +57,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\IndexedAccessBoundReader;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\AssignmentToVoid;
@@ -1348,6 +1349,9 @@ final class AssignmentAnalyzer
             'by_ref' => $by_ref,
         ]);
 
+        // in the body of the function, an offset access of its templates is read at their bounds
+        $var_comment_type = IndexedAccessBoundReader::read($codebase, $var_comment_type, $context->self);
+
         $type_location = null;
 
         if ($var_comment->type_start
@@ -1458,7 +1462,7 @@ final class AssignmentAnalyzer
         }
 
         try {
-            TypeChecker::checkDeferredIntersections(
+            TypeChecker::checkDeferredTypes(
                 $var_comment->type,
                 $statements_analyzer,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),

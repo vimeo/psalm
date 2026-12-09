@@ -23,10 +23,12 @@ use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyOf;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -152,6 +154,19 @@ final class AtomicIdTest extends TestCase
             'T[0]',
             'T[int]',
         ];
+        yield 'indexedAccessOfANullableTemplate' => [
+            new TIndexedAccess(
+                new Union([new TTemplateParam('T', Type::getArray(), 'Foo'), new TNull()]),
+                new Union([new TLiteralInt(0)]),
+            ),
+            '(T|null)[0]',
+            '(T|null)[int]',
+        ];
+        yield 'indexedAccessOfAClassConstant' => [
+            new TIndexedAccess(new Union([$const]), new Union([new TLiteralInt(0)])),
+            'Foo::BAR[0]',
+            'Foo::BAR[int]',
+        ];
         yield 'templatePropertiesOf' => [
             new TTemplatePropertiesOf('T', 'Foo', $template, null),
             'properties-of<T:Foo as object>',
@@ -213,6 +228,27 @@ final class AtomicIdTest extends TestCase
 
         $this->assertSame($distinct[0]->getKey(), $swapped->getKey());
         $this->assertTrue((new Union([$distinct[0]]))->equals(new Union([$swapped])));
+    }
+
+    public function testIndexedAccessKeysTellOperandsApart(): void
+    {
+        $access = static fn(Atomic $array_type, Atomic $offset): TIndexedAccess
+            => new TIndexedAccess(new Union([$array_type]), new Union([$offset]));
+        $template = static fn(string $scope): TTemplateParam => new TTemplateParam('T', Type::getArray(), $scope);
+        $long = str_repeat('a', 90);
+
+        $distinct = [
+            $access($template('fn-a'), TLiteralString::make('a')),
+            $access($template('fn-b'), TLiteralString::make('a')),
+            $access(TLiteralString::make('a'), $template('fn-a')),
+            $access($template('fn-a'), TLiteralString::make($long . '1')),
+            $access($template('fn-a'), TLiteralString::make($long . '2')),
+            $access(TKeyedArray::make(['k' => new Union([TLiteralString::make($long . '1')])]), TLiteralString::make('k')),
+            $access(TKeyedArray::make(['k' => new Union([TLiteralString::make($long . '2')])]), TLiteralString::make('k')),
+            new TTemplateIndexedAccess('T', new Union([TLiteralString::make('a')]), 'fn-a'),
+        ];
+
+        $this->assertCount(count($distinct), (new Union($distinct))->getAtomicTypes());
     }
 
     public function testIdMustBeWrittenByADirectSubclass(): void

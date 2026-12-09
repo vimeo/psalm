@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -636,6 +637,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateValueOf
                 || $part instanceof TTypeAlias
                 || $part instanceof TClassConstant
+                || $part instanceof TIndexedAccess
             ) {
                 return true;
             }
@@ -1395,16 +1397,20 @@ final class UnionTypeComparator
                 }
             }
 
-            if (!$atomic_type instanceof TTypeAlias && !$atomic_type instanceof TClassConstant) {
+            if (!$atomic_type instanceof TTypeAlias
+                && !$atomic_type instanceof TClassConstant
+                && !$atomic_type instanceof TIndexedAccess
+            ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
-            if ($atomic_type instanceof TTypeAlias) {
-                $fq_classlike_name = $atomic_type->declaring_fq_classlike_name;
-            } else {
-                $fq_classlike_name = $atomic_type->fq_classlike_name;
-            }
+            // an offset access whose templates are not bound is what it gives at their bounds
+            $fq_classlike_name = match (true) {
+                $atomic_type instanceof TTypeAlias => $atomic_type->declaring_fq_classlike_name,
+                $atomic_type instanceof TClassConstant => $atomic_type->fq_classlike_name,
+                default => null,
+            };
 
             $expanded = TypeExpander::expandAtomic(
                 $codebase,

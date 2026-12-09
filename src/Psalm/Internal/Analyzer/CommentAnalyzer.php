@@ -26,6 +26,7 @@ use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeVisitor\IndexedAccessBoundReader;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
@@ -768,7 +769,7 @@ final class CommentAnalyzer
             }
 
             try {
-                TypeChecker::checkDeferredIntersections(
+                TypeChecker::checkDeferredTypes(
                     $var_comment->type,
                     $statements_analyzer,
                     new CodeLocation($statements_analyzer->getSource(), $var),
@@ -784,8 +785,11 @@ final class CommentAnalyzer
                     $statements_analyzer->getParentFQCLN(),
                 );
 
-                $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)
-                    ->setFromDocblock();
+                $var_comment_type = IndexedAccessBoundReader::read(
+                    $codebase,
+                    TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)->setFromDocblock(),
+                    $context->self,
+                );
 
                 /** @psalm-suppress UnusedMethodCall */
                 $var_comment_type->check(

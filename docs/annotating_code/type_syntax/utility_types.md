@@ -265,9 +265,76 @@ $a = a(['test' => 123], 'test');
 /** @psalm-trace $a */; // 123
 ```
 
-Only a template can appear before the brackets. Offsets can be literals (`T['id']`), class constants (`T[Columns::ID]`), key types (`T[int]`), or unions (`T[K|L]`).
+Offsets can be literals (`T['id']`), class constants (`T[Columns::ID]`), key types (`T[int]`), or unions (`T[K|L]`).
 
-For `T` bound to `array{id: int}`, `T['id']` gives `int` and `T['name']` gives `mixed`. An empty array also gives `mixed`. Psalm reads `null` as `''`, and `true` and `'1'` as `1`.
+For `T` bound to `array{id: int}`, `T['id']` gives `int` and `T['name']` gives `mixed`. An empty array also gives `mixed`. Psalm reads a `null` offset as `''`, and `true` and `'1'` as `1`.
+
+The type before the brackets can also be a shape, a generic array, a type alias, a class constant, or any type in parentheses. A `null` in it gives `null`, as in PHP:
+
+```php
+<?php
+
+/** @psalm-type Row = array{id: int, name: string} */
+final class Users
+{
+    public const ROLES = ['admin' => 1, 'user' => 2];
+
+    /** @return Row['name'] */
+    public function name(): string
+    {
+        return 'Ann';
+    }
+
+    /** @return self::ROLES['admin'] */
+    public function admin(): int
+    {
+        return self::ROLES['admin'];
+    }
+}
+
+/**
+ * @template K of 'a'|'b'
+ * @param K $k
+ * @return (array{a: int, b: string}|array{a: float, b: bool})[K]
+ */
+function fromUnion(string $k): int|string|float|bool
+{
+    return $k === 'a' ? 1 : 's';
+}
+
+/**
+ * @template T of array{a: int}
+ * @param ?T $row
+ * @return (?T)['a']
+ */
+function fromNullable(?array $row): ?int
+{
+    return $row['a'] ?? null;
+}
+
+$name = (new Users())->name();
+/** @psalm-trace $name */; // string
+$admin = (new Users())->admin();
+/** @psalm-trace $admin */; // 1
+$b = fromUnion('b');
+/** @psalm-trace $b */; // bool|string
+$a = fromNullable(null);
+/** @psalm-trace $a */; // int|null
+```
+
+Offsets chain (`array{a: array{b: float}}['a']['b']` is `float`). A type that has nothing at a known offset is reported:
+
+```php
+<?php
+
+/** @return list<int>['x'] */ // InvalidDocblock
+function missing(): int
+{
+    return 1;
+}
+```
+
+A class name before the brackets takes purity arguments (`Foo[pure]`), so `Foo['a']` is an `InvalidDocblock` too.
 
 ## Type aliases
 
