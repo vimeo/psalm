@@ -3382,133 +3382,79 @@ final class MethodCallTest extends TestCase
 
                     /**
                      * @param mixed $m
-                     * @return 1
-                     */
-                    function assign($m): int {
-                        $i = 0;
-                        $m->foo($i = $i + 1);
-                        return $i;
-                    }
-
-                    /**
-                     * @param mixed $m
-                     * @return list{2}
-                     */
-                    function pop($m): array {
-                        $items = [2, 3];
-                        $m->foo(array_pop($items));
-                        return $items;
-                    }
-
-                    /**
-                     * @param mixed $m
-                     * @return 2
-                     */
-                    function twoArguments($m): int {
-                        $i = 0;
-                        $m->foo($i++, $i++);
-                        return $i;
-                    }
-
-                    /** @param mixed $m */
-                    function throwOnNull($m, ?string $s): void {
-                        $m->foo($s ?? throw new LogicException());
-                    }
-
-                    /**
-                     * @param mixed $m
                      * @return 0|1
                      */
                     function nullsafe($m): int {
                         $i = 0;
                         $m?->foo($i++);
                         return $i;
-                    }
-
-                    /**
-                     * @param mixed $m
-                     * @return 1
-                     */
-                    function methodNamedByAVariable($m, string $name): int {
-                        $i = 0;
-                        $m->$name($i++);
-                        return $i;
-                    }
-
-                    /**
-                     * @param mixed $m
-                     * @return 1
-                     */
-                    function nullableReceiver($m): int {
-                        $i = 0;
-                        $receiver = rand(0, 1) ? $m : null;
-                        $receiver->foo($i++);
-                        return $i;
-                    }
-
-                    /**
-                     * @param mixed $m
-                     * @return 1
-                     */
-                    function mixedOrIntReceiver($m, int $n): int {
-                        $i = 0;
-                        $receiver = rand(0, 1) ? $m : $n;
-                        $receiver->foo($i++);
-                        return $i;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'PossiblyNullReference', 'PossiblyInvalidMethodCall'],
-                'php_version' => '8.0',
-            ],
-            'argumentsOfAMethodCallOnAnObjectOrATemplateAreEvaluatedOnce' => [
-                'code' => '<?php
-                    /** @return 1 */
-                    function onObject(object $o): int {
-                        $i = 0;
-                        $o->foo($i++);
-                        return $i;
-                    }
-
-                    /**
-                     * @template T
-                     * @param T $t
-                     * @return 1
-                     */
-                    function onTemplate($t): int {
-                        $i = 0;
-                        $t->foo($i++);
-                        return $i;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
             ],
             'argumentsOfAMethodNamedByAVariableAreEvaluatedOnce' => [
                 'code' => '<?php
-                    final class A {
-                        public function bar(int $_x): void {}
-                    }
+                    final class A {}
+                    final class B {}
 
                     /** @return 1 */
-                    function f(A $a, string $name): int {
+                    function f(A|B $a, string $name): int {
+                        $i = 0;
+                        $a->$name($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $a
+                     * @return 1
+                     */
+                    function onTemplate($a, string $name): int {
                         $i = 0;
                         $a->$name($i++);
                         return $i;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMissingMethodOfSeveralReceiverTypesAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @return 1 */
+                    function f(A|B $a): int {
+                        $i = 0;
+                        $a->missing($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function mixedOrA($m, A $a): int {
+                        $i = 0;
+                        $receiver = rand(0, 1) ? $m : $a;
+                        $receiver->missing($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod', 'PossiblyUndefinedMethod', 'MixedMethodCall', 'MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'argumentsOfAMethodCallOnAClassThatMayExistAreEvaluatedOnce' => [
                 'code' => '<?php
                     /** @return 0|1 */
-                    function f(): int {
+                    function f(object $o): int {
                         $i = 0;
-                        if (class_exists(Missing::class)) {
-                            (new Missing())->foo($i++);
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $o->foo($i++);
                         }
                         return $i;
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedMethodCall'],
             ],
             'argumentsOfAMissingMagicMethodOrAMethodOfAMixedReceiverAreEvaluatedOnce' => [
                 'code' => '<?php

@@ -209,17 +209,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $result->return_type = Type::getMixed();
 
-            if (ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
-            ) === false) {
-                $result->arguments_analysis_failed = true;
-            }
-
-            $result->arguments_analyzed = true;
+            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
 
             return;
         }
@@ -262,17 +252,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 return;
             }
 
-            if (ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
-            ) === false) {
-                $result->arguments_analysis_failed = true;
-            }
-
-            $result->arguments_analyzed = true;
+            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
 
             $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
                 $statements_analyzer,
@@ -881,17 +861,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($stmt->isFirstClassCallable()) {
                     $result->return_type = Type::getClosure();
                 } else {
-                    $result->arguments_analyzed = true;
-
-                    if (ArgumentsAnalyzer::analyze(
-                        $statements_analyzer,
-                        $stmt->getArgs(),
-                        null,
-                        null,
-                        $context,
-                    ) === false) {
-                        $result->arguments_analysis_failed = true;
-
+                    if (!self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
                         return;
                     }
 
@@ -907,6 +877,32 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
                 return;
         }
+    }
+
+    /**
+     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did
+     *
+     * @return bool false if the analysis of the arguments failed
+     */
+    public static function analyzeArgumentsOnce(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        AtomicMethodCallAnalysisResult $result,
+    ): bool {
+        if (!$result->arguments_analyzed) {
+            $result->arguments_analyzed = true;
+
+            $result->arguments_analysis_failed = ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            ) === false;
+        }
+
+        return !$result->arguments_analysis_failed;
     }
 
     /**
