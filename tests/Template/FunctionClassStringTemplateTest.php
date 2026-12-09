@@ -21,6 +21,45 @@ final class FunctionClassStringTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringOfATemplateBoundedByATemplateIsForwardedToAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function same(string $class): string {
+                        return $class;
+                    }
+
+                    /** @template U of object */
+                    abstract class Factory {
+                        /**
+                         * @template C of U
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function direct(string $class): object {
+                            return $this->build($class);
+                        }
+
+                        /**
+                         * @template C of U
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function throughAFunction(string $class): object {
+                            return $this->build(same($class));
+                        }
+
+                        /**
+                         * @template C2 of U
+                         * @param class-string<C2> $class
+                         * @return C2
+                         */
+                        abstract public function build(string $class): object;
+                    }',
+            ],
             'classStringOfATemplateBoundedByAnotherTemplateNamesItsOwnTemplate' => [
                 'code' => '<?php
                     class Animal {

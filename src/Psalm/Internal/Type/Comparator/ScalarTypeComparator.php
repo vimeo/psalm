@@ -268,12 +268,13 @@ final class ScalarTypeComparator
             if ($first_type instanceof TTemplateParam) {
                 $object_type = $first_type->as->getSingleAtomic();
 
-                $input_type_part = new TTemplateParamClass(
-                    $first_type->param_name,
-                    $first_type->as->getId(),
-                    $object_type instanceof TNamedObject ? $object_type : null,
-                    $first_type->defining_class,
-                );
+                $input_type_part = TTemplateParamClass::ofTemplateBoundedByTemplate($first_type)
+                    ?? new TTemplateParamClass(
+                        $first_type->param_name,
+                        $first_type->as->getId(),
+                        $object_type instanceof TNamedObject ? $object_type : null,
+                        $first_type->defining_class,
+                    );
             } else {
                 $input_type_part = new TClassString(
                     'object',
