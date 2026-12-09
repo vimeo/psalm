@@ -13065,13 +13065,6 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
-            'taintedStringKeepsItsTaintThroughAnIncrement' => [
-                'code' => '<?php
-                    $s = (string) $_GET["x"];
-                    $s++;
-                    echo $s;',
-                'error_message' => 'TaintedHtml',
-            ],
             'anUnboundTemplateIsStillTaintedNoSql' => [
                 'code' => '<?php
                     /** @psalm-taint-sink nosql $filter */
@@ -16670,6 +16663,13 @@ final class TaintTest extends TestCase
 
                     level($_GET["level"]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintedStringKeepsItsTaintThroughAnIncrement' => [
+                'code' => '<?php
+                    $s = (string) $_GET["x"];
+                    $s++;
+                    echo $s;',
+                'error_message' => 'TaintedHtml',
             ],
             'arrayCastToAStringFoundInAListHoldingArray' => [
                 'code' => '<?php

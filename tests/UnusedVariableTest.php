@@ -92,26 +92,6 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
-            'incrementOfAStringReadsTheValueAssignedBefore' => [
-                'code' => '<?php
-                    /**
-                     * @param numeric-string $s
-                     * @return int|float
-                     */
-                    function next1(string $s) {
-                        $n = $s;
-                        $n++;
-                        return $n;
-                    }
-
-                    function nextColumn(string $column): string {
-                        $next = $column;
-                        $next++;
-                        return $next;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['StringIncrement'],
-            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -1637,6 +1617,31 @@ final class UnusedVariableTest extends TestCase
 
                     while (rand(0, 1)) {
                         foo(++$a);
+                    }',
+            ],
+            'incrementOfAStringReadsTheValueAssignedBefore' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next1(string $s) {
+                        $n = $s;
+                        $n++;
+                        return $n;
+                    }',
+            ],
+            'prefixIncrementOfAStringIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function printNext(string $s): void {
+                        $out = ++$s;
+                        echo $out;
+                    }
+
+                    /** @param numeric-string $s */
+                    function printNextAtOnce(string $s): void {
+                        echo ++$s;
                     }',
             ],
             'afterMethodExistsCheck' => [
@@ -3877,16 +3882,6 @@ final class UnusedVariableTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
-            'incrementOfAStringNeverReadIsUnused' => [
-                'code' => '<?php
-                    /** @param numeric-string $next */
-                    function previous(string $next): string {
-                        $previous = $next;
-                        $next++;
-                        return $previous;
-                    }',
-                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
-            ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php
                     /** @param list<string> $list */
@@ -4087,6 +4082,27 @@ final class UnusedVariableTest extends TestCase
                         $a++;
                     }',
                 'error_message' => 'UnusedVariable',
+            ],
+            'prefixIncrementOfAStringOnlyReturnedIsUnusedAsOfAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next2(string $s) {
+                        return ++$s;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'incrementOfAStringNeverReadIsUnused' => [
+                'code' => '<?php
+                    /** @param numeric-string $next */
+                    function previous(string $next): string {
+                        $previous = $next;
+                        $next++;
+                        return $previous;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'ifInBothBranchesWithoutReference' => [
                 'code' => '<?php

@@ -138,14 +138,24 @@ final class IncDecExpressionAnalyzer
                 $statements_analyzer->node_data->setType($stmt, $stmt_var_type);
             }
 
-            AssignmentAnalyzer::analyze(
+            $assigned_type = AssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->var,
                 null,
                 $result_type,
                 $context,
                 null,
+                null,
+                $stmt,
             );
+
+            if ($assigned_type === null) {
+                return false;
+            }
+
+            if ($stmt instanceof PreInc || $stmt instanceof PreDec) {
+                $statements_analyzer->node_data->setType($stmt, $assigned_type);
+            }
         } else {
             $fake_right_expr = new VirtualInt(1, $stmt->getAttributes());
 

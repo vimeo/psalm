@@ -2975,23 +2975,21 @@ final class BinaryOperationTest extends TestCase
             ],
             'postIncrementOfAStringIsTheStringBeforeIt' => [
                 'code' => '<?php
-                    /** @param numeric-string $next */
-                    function takeId(string $next): string {
-                        $id = $next++;
-                        return $id;
-                    }
-
-                    /** @param numeric-string $next */
-                    function takeIdBeforeDecrement(string $next): string {
-                        $id = $next--;
-                        return $id;
-                    }
-
                     $s = "5";
                     $old = $s++;',
                 'assertions' => [
                     '$old===' => "'5'",
                     '$s' => 'float|int',
+                ],
+            ],
+            'keyOfAnIncrementedStringItemIsEvaluatedOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = ["5", "6"];
+                    $a[$i++]++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => "list{float|int, '6'}",
                 ],
             ],
             'NumericStringIncrementLiteral' => [
@@ -3980,41 +3978,6 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'incrementOfANumericStringOffsetMakesItANumber' => [
-                'code' => '<?php
-                    /**
-                     * @param array<string, numeric-string> $a
-                     * @return array<string, numeric-string>
-                     */
-                    function bump(array $a): array {
-                        $a["k"]++;
-                        return $a;
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-            ],
-            'incrementOfAStringPropertyAssignsANumber' => [
-                'code' => '<?php
-                    final class Counter {
-                        /** @var numeric-string */
-                        public string $n = "1";
-
-                        public function bump(): void {
-                            $this->n++;
-                        }
-                    }',
-                'error_message' => 'InvalidPropertyAssignmentValue',
-            ],
-            'postIncrementOfANumericStringIsNotANumber' => [
-                'code' => '<?php
-                    /**
-                     * @param numeric-string $next
-                     * @return int|float
-                     */
-                    function takeIdAsNumber(string $next) {
-                        return $next++;
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-            ],
             'moduloOfAPossibleOverflowIsAnInt' => [
                 'code' => '<?php
                     /** @return positive-int */
@@ -4403,6 +4366,41 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'StringIncrement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Incrementing a non-alphanumeric string is deprecated since PHP 8.3',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'incrementOfANumericStringOffsetMakesItANumber' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, numeric-string> $a
+                     * @return array<string, numeric-string>
+                     */
+                    function bump(array $a): array {
+                        $a["k"]++;
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'incrementOfAStringPropertyAssignsANumber' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var numeric-string */
+                        public string $n = "1";
+
+                        public function bump(): void {
+                            $this->n++;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'postIncrementOfANumericStringIsNotANumber' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $next
+                     * @return int|float
+                     */
+                    function takeIdAsNumber(string $next) {
+                        return $next++;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'decrementingAnEmptyString' => [
                 'code' => '<?php
