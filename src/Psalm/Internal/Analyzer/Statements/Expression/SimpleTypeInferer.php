@@ -835,9 +835,10 @@ final class SimpleTypeInferer
                         }
                         $array_creation_info->int_key_seen = true;
 
-                        // an optional item of an unsealed shape, as in list<T>, may be missing
-                        if ($property_value->possibly_undefined && $unpacked_atomic_type->fallback_params !== null) {
+                        // an optional item may be missing, so the length is unknown
+                        if ($property_value->possibly_undefined) {
                             $array_creation_info->int_offset_known = false;
+                            $array_creation_info->can_create_objectlike = false;
                         }
 
                         if (!$array_creation_info->int_offset_known) {

@@ -1604,6 +1604,36 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classConstantSpreadingSealedShapeWithOptionalIntKey' => [
+                'code' => '<?php
+                    class P {
+                        /** @var array{0: string, 1?: string} */
+                        public const S = ["a"];
+                        public const X = [...self::S, "z"];
+                    }
+                    $x = P::X;
+                ',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantExplicitKeyAfterUnknownLengthSpread' => [
+                'code' => '<?php
+                    class A {
+                        /** @var list<string> */
+                        public const BASE = ["id"];
+                        public const X = [...self::BASE, 5 => "x", "y"];
+                    }
+                    $x = A::X;
+                ',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'lateConstantResolutionSpreadEmptyArray' => [
                 'code' => '<?php
                     class A {
