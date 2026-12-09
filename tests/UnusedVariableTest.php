@@ -3832,6 +3832,41 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
             ],
+            'valueOfAChainedAssignmentToANonVariableTargetIsUsed' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 0;
+                        public int $q = 0;
+                        public static int $s = 0;
+                        public static int $t = 0;
+                    }
+
+                    function a(O $o, O $o2): void {
+                        $x = 1;
+                        $o->p = $o2->q = $x;
+                    }
+
+                    function b(): void {
+                        $x = 1;
+                        O::$s = O::$t = $x;
+                    }
+
+                    function c(O $o): void {
+                        $x = 1;
+                        $o->p = $o->q = $x + 1;
+                    }
+
+                    function d(): void {
+                        $x = 1;
+                        $_SESSION["a"] = $_SESSION["b"] = $x;
+                    }
+
+                    function e(O $o): void {
+                        $x = 1;
+                        $arr = [];
+                        $o->p = $arr["a"] = $x;
+                    }',
+            ],
         ];
     }
 
@@ -3981,6 +4016,16 @@ final class UnusedVariableTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'keyOfAnIncrementedArrayItemIsIncrementedOnce' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): array {
+                        $i = 0;
+                        $a[$i++]++;
+                        return $a;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:28',
             ],
             'counterChangedInTheSecondPassOfALoopButNeverReadIsStillUnused' => [
                 'code' => '<?php
@@ -5206,6 +5251,15 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+            ],
+            'variablesAChainedAssignmentAssignsAreUnusedWhenNeverRead' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        $a = $b = $x;
+                        echo $b;
+                    }',
+                'error_message' => 'UnusedVariable',
             ],
         ];
     }

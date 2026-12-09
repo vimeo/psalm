@@ -2036,7 +2036,6 @@
       <code><![CDATA[$container_type_part->params]]></code>
       <code><![CDATA[$file_name]]></code>
       <code><![CDATA[$file_name]]></code>
-      <code><![CDATA[$input_variadic_param_idx]]></code>
       <code><![CDATA[$member_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
