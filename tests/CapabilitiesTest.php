@@ -3741,6 +3741,138 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
                 'php_version' => '8.0',
             ],
+            'unionMemberThisReturnedAsThisNullOrAnotherMember' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    final class Counter {
+                        /** @return ?$this */
+                        public function self(): ?static {
+                            return $this;
+                        }
+
+                        /** @return ?$this */
+                        public function none(): ?static {
+                            return null;
+                        }
+
+                        /** @return ?$this */
+                        public function thisOrNull(bool $v): ?static {
+                            return $v ? $this : null;
+                        }
+
+                        /** @return $this|null */
+                        public function thisOrFail(bool $v): ?static {
+                            return $v ? $this : throw new RuntimeException();
+                        }
+
+                        /** @return ?$this */
+                        public function byMatch(int $v): ?static {
+                            return match ($v) {
+                                0 => $this,
+                                1 => null,
+                                default => throw new InvalidArgumentException(),
+                            };
+                        }
+
+                        /** @return $this|Other */
+                        public function thisOrOther(bool $v): static|Other {
+                            return $v ? $this : new Other();
+                        }
+
+                        /** @return $this|false */
+                        public function thisOrFalse(): static|false {
+                            return false;
+                        }
+
+                        /** @return static|null */
+                        public function staticOrNull(): ?static {
+                            return new static();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAMethodWithThisAsAMemberGivesBackThisAsAMember' => [
+                'code' => '<?php
+                    class Finder {
+                        /** @return ?$this */
+                        public function find(): ?static {
+                            return $this;
+                        }
+
+                        /** @return ?$this */
+                        public function again(): ?static {
+                            return $this->find();
+                        }
+
+                        /** @return ?$this */
+                        public function orThis(): ?static {
+                            return $this->find() ?? $this;
+                        }
+
+                        /** @return ?$this */
+                        public function viaSelf(): ?static {
+                            return self::find();
+                        }
+                    }
+
+                    final class SubFinder extends Finder {
+                        #[Override]
+                        public function find(): ?static {
+                            return parent::find();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'thisMemberNextToStaticIsNotEnforced' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return $this|static */
+                        public function a(): static {
+                            return new static();
+                        }
+
+                        /** @return static|$this */
+                        public function b(): static {
+                            return new static();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'thisMemberOfAStaticMethodIsNotEnforced' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return ?$this */
+                        public static function make(): ?static {
+                            return new static();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'thisMemberNextToATemplateIsNotEnforced' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of Foo */
+                    final class Holder {
+                        /** @return T|$this */
+                        public function get(): object {
+                            /** @var T */
+                            return new Foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'ternaryOfThisAsReceiverOnlyMutatesThis' => [
                 'code' => '<?php
                     final class Counter {
@@ -10188,6 +10320,135 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'$this\' for Copying::inc requires returning $this, but this may return another object',
+            ],
+            'nullableThisMustReturnThis' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return ?$this */
+                        public function copy(): ?static {
+                            return new static();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'?$this\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisOrNullMustReturnThis' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return $this|null */
+                        public function copy(): ?static {
+                            return new static();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'$this|null\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisOrAnotherClassMustReturnThisForItsOwnObjects' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    final class Counter {
+                        /** @return $this|Other */
+                        public function copy(): static|Other {
+                            return new static();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - The declared return type \'$this|Other\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideOfMethodDeclaringNullableThisMustReturnThis' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        /** @return ?$this */
+                        abstract public function inc(): ?static;
+                    }
+
+                    final class Copying extends Counter {
+                        #[Override]
+                        public function inc(): ?static {
+                            return new static();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'?$this\' for Copying::inc requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryWithABranchNotReturningNullableThisIsNotThis' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return ?$this */
+                        public function copyIf(bool $v): ?static {
+                            return $v ? $this : new static();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'?$this\' for Counter::copyIf requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchWithAnArmNotReturningNullableThisIsNotThis' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return ?$this */
+                        public function copyIf(int $v): ?static {
+                            return match ($v) {
+                                0 => $this,
+                                1 => null,
+                                default => clone $this,
+                            };
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'?$this\' for Counter::copyIf requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'psalmReturnWithThisAsAMemberMustReturnThis' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @psalm-return ?$this */
+                        public function copy(): ?static {
+                            return clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'?$this\' for Counter::copy requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAMethodNotGivingBackThisIsNotThisAsAMember' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @return static */
+                        public function copy(): static {
+                            return clone $this;
+                        }
+
+                        /** @return ?$this */
+                        public function copyMaybe(): ?static {
+                            return $this->copy();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'?$this\' for Counter::copyMaybe requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAMethodWithThisAsAMemberOnAnotherObjectIsNotThisAsAMember' => [
+                'code' => '<?php
+                    final class Finder {
+                        /** @return ?$this */
+                        public function find(): ?static {
+                            return $this;
+                        }
+
+                        /** @return ?$this */
+                        public function other(self $o): ?static {
+                            return $o->find();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'?$this\' for Finder::other requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'ternaryWithABranchNotReturningThisIsNotThis' => [
                 'code' => '<?php
