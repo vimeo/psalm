@@ -2011,6 +2011,7 @@ final class PreloaderList {
         \Psalm\Type\Atomic\DependentType::class,
         \Psalm\Type\Atomic\GenericTrait::class,
         \Psalm\Type\Atomic\HasIntersectionTrait::class,
+        \Psalm\Type\Atomic\IndexedAccessOperandTrait::class,
         \Psalm\Type\Atomic\Scalar::class,
         \Psalm\Type\Atomic\TAnonymousClassInstance::class,
         \Psalm\Type\Atomic\TArray::class,
