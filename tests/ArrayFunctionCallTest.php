@@ -3292,6 +3292,25 @@ final class ArrayFunctionCallTest extends TestCase
                     '$list===' => '\'x,y\'',
                 ],
             ],
+            'implodeOfAShapeWrittenInTheCallIsOneLiteral' => [
+                'code' => '<?php
+                    $shape = implode(",", ["a" => "x", "b" => "y"]);
+                    $unordered_keys = implode(",", [1 => "a", 0 => "b"]);
+                    $mixed_keys = implode(",", ["x", "a" => "y", 5 => "z", "w"]);
+                    $unpacked = implode(",", ["k" => "x", ...["p" => "q", "r" => "s"]]);
+
+                    $variable = ["a" => "x", "b" => "y"];
+                    $of_variable = implode(",", $variable);',
+                'assertions' => [
+                    '$shape===' => "'x,y'",
+                    '$unordered_keys===' => "'a,b'",
+                    '$mixed_keys===' => "'x,y,z,w'",
+                    '$unpacked===' => 'non-empty-literal-string',
+                    '$of_variable===' => 'non-empty-literal-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'implodeOfASortedShapeMayBeAnyOrderOfItsPieces' => [
                 'code' => '<?php
                     function cacheKey(): string {
