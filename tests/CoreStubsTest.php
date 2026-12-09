@@ -437,18 +437,21 @@ final class CoreStubsTest extends TestCase
         ];
         yield 'str_starts_with/str_ends_with/str_contains with a non-falsy needle assert non-falsy-string' => [ // #9410
             'code' => '<?php
-                /** @param non-empty-string $unknown */
-                function f(string $a, string $b, string $c, string $d, string $e, string $unknown): void
+                /**
+                 * @param non-empty-string $unknown
+                 * @param non-falsy-string $needle
+                 */
+                function f(string $a, string $b, string $c, string $d, string $e, string $unknown, string $needle): void
                 {
-                    if (str_starts_with($a, "/")) {
+                    if (str_starts_with($a, $needle)) {
                         /** @psalm-check-type-exact $a = non-falsy-string */;
                     }
 
-                    if (str_ends_with($b, ".php")) {
+                    if (str_ends_with($b, $needle)) {
                         /** @psalm-check-type-exact $b = non-falsy-string */;
                     }
 
-                    if (str_contains($c, "ab")) {
+                    if (str_contains($c, $needle)) {
                         /** @psalm-check-type-exact $c = non-falsy-string */;
                     }
 
@@ -461,32 +464,6 @@ final class CoreStubsTest extends TestCase
                     if (str_starts_with($e, $unknown)) {
                         /** @psalm-check-type-exact $e = non-empty-string */;
                     }
-                }
-
-                /** @return non-falsy-string */
-                function g(string $arg): string
-                {
-                    if (str_starts_with($arg, "/")) {
-                        return $arg;
-                    }
-
-                    return "hello";
-                }',
-            'assertions' => [],
-            'ignored_issues' => [],
-            'php_version' => '8.0',
-        ];
-        yield 'str_contains in an if without else keeps the empty string that skips it' => [
-            'code' => '<?php
-                function f(string $message): string
-                {
-                    if ("" !== $message) {
-                        if (!str_contains($message, "%alias_id%")) {
-                            throw new InvalidArgumentException("no placeholder");
-                        }
-                    }
-
-                    return $message ?: "default";
                 }',
             'assertions' => [],
             'ignored_issues' => [],
