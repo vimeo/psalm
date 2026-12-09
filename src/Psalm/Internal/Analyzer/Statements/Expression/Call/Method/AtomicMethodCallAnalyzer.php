@@ -190,7 +190,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $statements_analyzer->countMixed($context, false);
+        $result->counted_as_mixed ??= false;
 
         $result->has_valid_method_call_type = true;
 
@@ -673,6 +673,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
+            // the clone starts with the verdict so far, which a part can only make mixed
+            $result->counted_as_mixed = $intersection_result->counted_as_mixed;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
 
             $all_intersection_existent_method_ids = array_merge(
@@ -785,7 +787,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNonEmptyMixed::class:
             case TObject::class:
             case TObjectWithProperties::class:
-                $statements_analyzer->countMixed($context, true);
+                $result->counted_as_mixed = true;
 
                 $result->has_mixed_method_call = true;
 

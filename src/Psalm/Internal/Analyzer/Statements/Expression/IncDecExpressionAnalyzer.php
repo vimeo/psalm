@@ -181,7 +181,20 @@ final class IncDecExpressionAnalyzer
                 $stmt->getAttributes(),
             );
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
+            // the operation reads the items again, which the read above counted
+            for ($fetch = $stmt->var; $fetch instanceof ArrayDimFetch; $fetch = $fetch->var) {
+                $fetch->setAttribute('incDecReadAgain', true);
+            }
+
+            try {
+                $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context);
+            } finally {
+                for ($fetch = $stmt->var; $fetch instanceof ArrayDimFetch; $fetch = $fetch->var) {
+                    $fetch->setAttribute('incDecReadAgain', false);
+                }
+            }
+
+            if ($analyzed === false) {
                 return false;
             }
 

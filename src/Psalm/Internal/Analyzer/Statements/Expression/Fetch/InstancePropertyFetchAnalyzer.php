@@ -206,8 +206,6 @@ final class InstancePropertyFetchAnalyzer
         }
 
         if ($stmt_var_type->hasMixed()) {
-            $statements_analyzer->countMixed($context, true);
-
             if ($stmt->name instanceof PhpParser\Node\Identifier) {
                 $codebase->analyzer->addMixedMemberName(
                     '$' . $stmt->name->name,
@@ -236,7 +234,7 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        $statements_analyzer->countMixed($context, false);
+        $statements_analyzer->countMixed($context, $stmt_var_type->hasMixed());
 
         if ($stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues) {
             // we can only be sure that the variable is possibly null if we know the var_id
@@ -574,7 +572,10 @@ final class InstancePropertyFetchAnalyzer
         // we don't need to check anything
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        $statements_analyzer->countMixed($context, false);
+        $statements_analyzer->countMixed(
+            $context,
+            $statements_analyzer->node_data->getType($stmt->var)?->hasMixed() ?? false,
+        );
 
         if ($codebase->store_node_types
             && !$context->collect_initializations

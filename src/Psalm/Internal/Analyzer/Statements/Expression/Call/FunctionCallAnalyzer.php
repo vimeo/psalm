@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
@@ -407,22 +408,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
-            // the `__invoke()` call of an invoked object counted the arguments already
-            $analyzer = $codebase->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_params,
-                $function_call_info->function_id,
-                $context,
-                $template_result,
-            );
-
             if ($function_call_info->arguments_counted) {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                // the `__invoke()` call of an invoked object counted the arguments already
+                SideAnalysis::run(
+                    $statements_analyzer,
+                    static fn(): ?bool => ArgumentsAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt->getArgs(),
+                        $function_call_info->function_params,
+                        $function_call_info->function_id,
+                        $context,
+                        $template_result,
+                    ),
+                    SideAnalysis::KEEP_ALL,
+                );
+            } else {
+                ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_params,
+                    $function_call_info->function_id,
+                    $context,
+                    $template_result,
+                );
             }
         }
 
@@ -1024,23 +1032,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $statements_analyzer->node_data->startTrial();
-            IssueBuffer::startRecording();
-
             // the call's arguments were counted already
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+            $parent_nodes = SideAnalysis::run(
+                $statements_analyzer,
+                static function () use ($statements_analyzer, $call, $context): array {
+                    ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
 
-            try {
-                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
-                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
-            } finally {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
-                $statements_analyzer->node_data->rollbackTrial();
-            }
+                    return $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
+                },
+            );
 
             if ($parent_nodes !== []) {
                 $statements_analyzer->node_data->setType(
@@ -2139,6 +2139,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         $function_call_info->addCallable(Capabilities::ALL);
+        $function_call_info->calls_mixed = true;
 
         $statements_analyzer->signalMutation(
             Capabilities::ALL,
@@ -2564,6 +2565,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $function_name,
                         $context,
                         $var_type_part,
+                        $function_call_info,
                     );
                 } elseif ($var_type_part instanceof TCallableString
                     || ($var_type_part instanceof TNamedObject && $var_type_part->value === 'Closure')
@@ -2671,8 +2673,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $function_name,
                         $context,
                         $var_type_part,
+                        $function_call_info,
                     );
                 }
+            }
+
+            if ($function_call_info->invoke_counted_as_mixed !== null) {
+                $statements_analyzer->countMixed(
+                    $context,
+                    $function_call_info->invoke_counted_as_mixed || $function_call_info->calls_mixed,
+                );
             }
 
             if ($invalid_function_call_types) {
@@ -2761,6 +2771,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $function_name,
         Context $context,
         Atomic $atomic_type,
+        FunctionCallInfo $function_call_info,
     ): void {
         // a first-class callable of a method is looked up in the first member of an intersection only
         if ($stmt->isFirstClassCallable() && $atomic_type instanceof TNamedObject) {
@@ -2790,6 +2801,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
             false,
         );
+
+        if ($fake_method_call->hasAttribute(MethodCallAnalyzer::COUNTED_AS_MIXED)) {
+            $function_call_info->invoke_counted_as_mixed = $function_call_info->invoke_counted_as_mixed === true
+                || $fake_method_call->getAttribute(MethodCallAnalyzer::COUNTED_AS_MIXED) === true;
+        }
 
         if ($function_name_type !== null) {
             $statements_analyzer->node_data->setType($function_name, $function_name_type);

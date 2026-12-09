@@ -63,6 +63,9 @@ use function strtolower;
  */
 final class MethodCallAnalyzer extends CallAnalyzer
 {
+    /** The attribute a call that stands for another one leaves its type coverage verdict in (see analyze()) */
+    public const COUNTED_AS_MIXED = 'countedAsMixed';
+
     /**
      * @param bool $receiver_analyzed the receiver was analysed already (offsetGet() for `$a[0]`): it is not
      *      evaluated again
@@ -289,6 +292,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $template_result,
             $literal_method_names,
         );
+
+        if ($result->counted_as_mixed !== null) {
+            if ($real_method_call) {
+                $statements_analyzer->countMixed($context, $result->counted_as_mixed);
+            } else {
+                // the call stands for another one (`$f()` for `$f->__invoke()`), which counts it
+                $stmt->setAttribute(self::COUNTED_AS_MIXED, $result->counted_as_mixed);
+            }
+        }
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
