@@ -19,6 +19,7 @@ use function extension_loaded;
 use function fclose;
 use function function_exists;
 use function fwrite;
+use function gc_mem_caches;
 use function pcntl_alarm;
 use function pcntl_async_signals;
 use function pcntl_fork;
@@ -75,6 +76,11 @@ final class Snapshot
 
         [$output, $input] = $sockets;
         $parent_pid = posix_getpid();
+
+        // The copy starts by rewriting every free slot of the heap with a key of its own (zend_mm_refresh_key_child()),
+        // which copies each page that holds one: after a scan, an editor waited 50 ms more on each change for them
+        gc_mem_caches();
+
         $pid = pcntl_fork();
 
         if ($pid === 0) {
