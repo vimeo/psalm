@@ -1599,8 +1599,6 @@ final class ProjectAnalyzer
         string $root_file_name,
         ?FileAnalyzer $calling_file_analyzer = null,
     ): void {
-        $fq_class_name = $original_method_id->fq_class_name;
-
         $appearing_method_id = $this->codebase->methods->getAppearingMethodId($original_method_id);
 
         if (!$appearing_method_id) {
@@ -1617,6 +1615,7 @@ final class ProjectAnalyzer
         }
 
         if (!$this_context->self) {
+            $fq_class_name = $original_method_id->fq_class_name;
             $this_context->self = $fq_class_name;
             $this_context->vars_in_scope['$this'] = Type::parseString($fq_class_name);
         }

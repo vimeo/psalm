@@ -426,9 +426,9 @@ final class Functions
 
         foreach ($function_map as $function_name => $function) {
             foreach ($match_function_patterns as $pattern) {
-                $pattern_lc = strtolower($pattern);
-
                 if (str_ends_with($pattern, '*')) {
+                    $pattern_lc = strtolower($pattern);
+
                     if (!str_starts_with($function_name, rtrim($pattern_lc, '*'))) {
                         continue;
                     }

@@ -218,8 +218,6 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context->include_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
                 $context->self = $appearing_method_class_name;
 
-                $file_analyzer = $statements_analyzer->getFileAnalyzer();
-
                 $local_vars_in_scope = [];
                 $local_vars_possibly_in_scope = [];
 
@@ -238,6 +236,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 if (!isset($context->initialized_methods[(string) $appearing_method_id])) {
                     $context->initialized_methods[(string) $appearing_method_id] = true;
 
+                    $file_analyzer = $statements_analyzer->getFileAnalyzer();
                     $file_analyzer->getMethodMutations($appearing_method_id, $context);
 
                     foreach ($local_vars_in_scope as $var => $type) {
@@ -302,8 +301,6 @@ final class ExistingAtomicStaticCallAnalyzer
             ? (string) $statements_analyzer->getFQCLN()
             : $fq_class_name;
 
-        $self_fq_class_name = $fq_class_name;
-
         $return_type_candidate = null;
 
         if ($codebase->methods->return_type_provider->has($fq_class_name)) {
@@ -342,6 +339,8 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         if (!$return_type_candidate) {
+            $self_fq_class_name = $fq_class_name;
+
             $return_type_candidate = self::getMethodReturnType(
                 $statements_analyzer,
                 $codebase,

@@ -1468,6 +1468,100 @@ final class FunctionTemplateTest extends TestCase
 
                     bar(A::foo("string"));',
             ],
+            'staticCallOnTheMethodsOwnTemplateBindsItOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @return list<T>
+                         */
+                        public static function first(array $e): array {
+                            $x = self::first([$e]);
+                            /** @psalm-check-type-exact $x = list<list<T>> */
+                            return $x[0] ?? $e;
+                        }
+                    }',
+            ],
+            'instanceCallOnTheMethodsOwnTemplateBindsItOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @return list<T>
+                         */
+                        public function first(array $e): array {
+                            $x = $this->first([$e]);
+                            /** @psalm-check-type-exact $x = list<list<T>> */
+                            return $x[0] ?? $e;
+                        }
+                    }',
+            ],
+            'closureOfARecursiveCallTakesTheTemplateBound' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e], function (array $_x): void {});
+                            self::each([$e, 1], function (int|array $_x): void {});
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invariantArgumentOfARecursiveCallHoldingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Inv {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+
+                    final class Wrap {
+                        /**
+                         * @template T
+                         * @param Inv<T> $b
+                         * @return Inv<T>
+                         */
+                        public static function wrap(Inv $b): Inv {
+                            /** @var Inv<list<T>> $c */
+                            $c = new Inv([$b->v]);
+                            $x = self::wrap($c);
+                            /** @psalm-check-type-exact $x = Inv<list<T>> */
+                            return $b;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverBindingAClassTemplateToAListOfItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @param Box<list<T>> $b */
+                        public function wrapInto(Box $b): void {
+                            $b->set([$this->v]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'validTemplatedInstanceMethodType' => [
                 'code' => '<?php
                     namespace FooFoo;
@@ -6512,6 +6606,55 @@ final class FunctionTemplateTest extends TestCase
 
                     bar(A::foo(4));',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'callableOfARecursiveCallTakesTheTemplateBoundOnce' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e], function (int $_x): void {});
+                        }
+                    }',
+                'error_message' => 'Argument 2 of Vec::each expects callable',
+            ],
+            'callableOfARecursiveCallTakesAMixedTemplateBound' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each([$e, 1], function (string $_x): void {});
+                        }
+                    }',
+                'error_message' => 'Argument 2 of Vec::each expects callable',
+            ],
+            'receiverBindingAClassTemplateToAListOfItselfChecksTheArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @param Box<list<T>> $b */
+                        public function putInto(Box $b): void {
+                            $b->set($this->v);
+                        }
+                    }',
+                'error_message' => 'Argument 1 of Box::set expects list',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidTemplatedInstanceMethodType' => [
                 'code' => '<?php

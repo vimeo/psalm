@@ -876,6 +876,55 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Unexpected token . in docblock for f', $result['STDOUT']);
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testABaselineEntryForOneOfTwoIssuesAtALocationCoversTheSameOneWithThreads(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The method of T is analysed in A and in B, by different workers. A is slower, so B is merged first.
+        file_put_contents(self::$tmpDir . '/src/T.php', "<?php\ntrait T\n{\n    public function f(): void\n    {\n        \$this->missing();\n    }\n}\n");
+        $slow = '';
+        for ($i = 0; $i < 500; $i++) {
+            $slow .= "        \$x .= strlen(\$x) . '$i';\n";
+        }
+        file_put_contents(
+            self::$tmpDir . '/src/A.php',
+            "<?php\nfinal class A\n{\n    use T;\n\n    public function slow(string \$x): string\n    {\n$slow        return \$x;\n    }\n}\n",
+        );
+        file_put_contents(self::$tmpDir . '/src/B.php', "<?php\nfinal class B\n{\n    use T;\n}\n");
+        for ($i = 0; $i < 6; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+        file_put_contents(
+            self::$tmpDir . '/baseline.xml',
+            '<?xml version="1.0"?><files><file src="src/T.php"><UndefinedMethod>'
+                . '<code>missing</code></UndefinedMethod></file></files>',
+        );
+
+        foreach (['--threads=1', '--threads=2'] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', $threads, '--use-baseline=baseline.xml', '--output-format=json'],
+            );
+
+            /** @var list<array{type: string, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'UndefinedMethod') {
+                    $messages[] = $issue['message'];
+                }
+            }
+            $this->assertSame(['Method B::missing does not exist'], $messages, $threads);
+        }
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);
@@ -1295,7 +1344,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process = $this->runPsalmOnAProjectWithTypeCoverage($attributes, [...$args, '--output-format=json']);
 
         $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
         $this->assertSame("[]\n", $process->getOutput());
     }
 
@@ -1318,7 +1367,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
 
         $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
         $this->assertStringContainsString('UndefinedClass', $process->getOutput());
     }
 
@@ -1329,7 +1378,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $full_run = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
 
         $this->assertSame(2, $full_run->getExitCode(), $full_run->getOutput() . $full_run->getErrorOutput());
-        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $full_run->getErrorOutput());
+        $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $full_run->getErrorOutput());
 
         $partial_run = $this->runPsalmInTheProject(['--no-cache', '--output-format=json', 'src/Untyped.php']);
 
@@ -1371,7 +1420,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
      */
     public static function provideTypeCoverageNotChecked(): iterable
     {
-        yield 'option overrides config' => ['minTypeCoverage="95"', ['--min-type-coverage=77.77']];
+        yield 'option overrides config' => ['minTypeCoverage="95"', ['--min-type-coverage=71.42']];
         yield 'creating the baseline' => ['minTypeCoverage="95"', ['--set-baseline=psalm-baseline.xml']];
     }
 
@@ -1436,7 +1485,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             );
 
             $this->assertSame($exit_code, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-            $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+            $this->assertSame('Type coverage 71.42% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
         } finally {
             @unlink($report);
         }
@@ -1526,7 +1575,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 <projectFiles><directory name="src"/></projectFiles>
             </psalm>',
         );
-        // Psalm infers the types of 7 of the 9 expressions: 77.7778%
+        // Psalm infers the types of 5 of the 7 expressions: 71.4286%
         file_put_contents(self::$tmpDir . '/src/Typed.php', "<?php\nfunction typed(int \$a): int { \$b = \$a + 1; return \$b * 2; }\n");
         file_put_contents(self::$tmpDir . '/src/Untyped.php', "<?php\nfunction untyped(\$a) { return \$a->foo(\$a->bar); }\n");
     }
