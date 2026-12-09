@@ -144,7 +144,7 @@ final class ElseAnalyzer
                         $else_context->vars_in_scope,
                     )
                         && !array_key_exists($var_id, $changed_var_ids)
-                        && !Reconciler::narrowingKeepsProperty(
+                        && !Reconciler::narrowingKeepsDescendant(
                             $codebase,
                             $original_context->vars_in_scope[$changed_var_id] ?? null,
                             $else_context->vars_in_scope[$changed_var_id] ?? null,

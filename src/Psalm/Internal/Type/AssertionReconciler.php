@@ -2887,6 +2887,15 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
+        // an enum case narrowed to its enum is still that case
+        if ($type_1_atomic instanceof TEnumCase
+            && $type_2_atomic::class === TNamedObject::class
+            && strtolower($type_1_atomic->value) === strtolower($type_2_atomic->value)
+            && !$type_2_atomic->extra_types
+        ) {
+            return $type_1_atomic;
+        }
+
         if ($type_coerced
             && $type_2_atomic::class === TNamedObject::class
             && $type_1_atomic instanceof TGenericObject

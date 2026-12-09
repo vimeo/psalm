@@ -4209,7 +4209,7 @@ final class AssignmentAnalyzer
         $known_clauses = [];
 
         foreach ($clauses as $clause) {
-            $clause = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id);
+            $clause = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, []);
 
             if (!$clause->wedge) {
                 $known_clauses[] = $clause;
