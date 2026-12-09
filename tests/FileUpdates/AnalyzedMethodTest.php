@@ -107,7 +107,9 @@ final class AnalyzedMethodTest extends TestCase
             }
         }
 
-        $codebase->reloadFiles($this->project_analyzer, array_keys($end_files), $files_were_deleted);
+        // a deleted file has no contents to compare, and the list of deleted files is kept until the reference
+        // caches are cleared: force both
+        $codebase->reloadFiles($this->project_analyzer, array_keys($end_files), force: $files_were_deleted);
 
         $codebase->analyzer->loadCachedResults($this->project_analyzer);
 

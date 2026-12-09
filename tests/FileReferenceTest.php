@@ -269,12 +269,13 @@ final class FileReferenceTest extends TestCase
     }
 
     /**
-     * @param Closure(ClassLikeStorageProvider): mixed $break_the_chain
+     * @param Closure(ClassLikeStorageProvider, string): mixed $break_the_chain
+     * @param array<string, array<string, true>> $expected_references
      */
     #[DataProvider('providerBrokenInheritanceChains')]
     public function testReferencedMethodsStopWhereTheChainIsBroken(
         Closure $break_the_chain,
-        ?array $declaring_method_references,
+        array $expected_references,
     ): void {
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
@@ -284,30 +285,39 @@ final class FileReferenceTest extends TestCase
         $this->analyzeFile($file_path, new Context());
 
         $codebase = $this->project_analyzer->getCodebase();
-        $break_the_chain($codebase->classlike_storage_provider);
+        $break_the_chain($codebase->classlike_storage_provider, $file_path);
 
         $this->assertTrue($codebase->methods->methodExists($codebase, new MethodIdentifier('C', 'm'), 'caller::f'));
 
         $references = $codebase->code_use_graph->getAllReferences();
 
-        $this->assertSame(['func caller::f' => true], $references['func c::m'] ?? null);
-        $this->assertSame(['func caller::f' => true], $references['func b::m'] ?? null);
-        $this->assertSame($declaring_method_references, $references['func a::m'] ?? null);
+        foreach ($expected_references as $node => $callers) {
+            $this->assertSame($callers, $references[$node] ?? null, $node);
+        }
     }
 
     /**
-     * @return array<string, array{Closure(ClassLikeStorageProvider): mixed, array<string, true>|null}>
+     * @return array<string, array{Closure(ClassLikeStorageProvider, string): mixed, array<string, array<string, true>>}>
      */
     public static function providerBrokenInheritanceChains(): array
     {
         return [
+            // the file of B was deleted: the call still resolves to A::m
             'storageIsGone' => [
-                static fn(ClassLikeStorageProvider $provider) => $provider->remove('B', ''),
-                ['func caller::f' => true],
+                static fn(ClassLikeStorageProvider $provider, string $file_path) => $provider->remove('B', $file_path),
+                [
+                    'func c::m' => ['func caller::f' => true],
+                    'func b::m' => ['func caller::f' => true],
+                    'func a::m' => ['func caller::f' => true],
+                ],
             ],
+            // the populator never writes a cycle; the walk must still stop
             'pointerCycle' => [
                 static fn(ClassLikeStorageProvider $provider) => $provider->get('B')->inherited_method_sources['m'] = 'c',
-                null,
+                [
+                    'func c::m' => ['func caller::f' => true],
+                    'func b::m' => ['func caller::f' => true],
+                ],
             ],
         ];
     }
@@ -769,6 +779,7 @@ final class FileReferenceTest extends TestCase
                     class B extends A {}
                     echo (new B())->sharedA();',
                 [
+                    // as before the pointers: the alias is looked up by its own name in TA, which knows only `shared`
                     'TX::shared' => [],
                     'TA::shared' => ['6:37:sharedA'],
                     'A::sharedA' => ['6:37:sharedA'],
