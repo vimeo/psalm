@@ -1614,20 +1614,18 @@ final class AtomicTypeComparator
             return self::canKeyedArraysBeIdentical($codebase, $first, $second);
         }
 
-        // a shape with a rest, as a generic list, is compared as the generic array it is
-        if ($first instanceof TKeyedArray && $first->fallback_params === null && $second instanceof TArray) {
+        if ($first instanceof TKeyedArray && $second instanceof TArray) {
             return self::canKeyedArrayBeIdenticalToArray($codebase, $first, $second);
         }
 
         return $second instanceof TKeyedArray
-            && $second->fallback_params === null
             && $first instanceof TArray
             && self::canKeyedArrayBeIdenticalToArray($codebase, $second, $first);
     }
 
     /**
      * Whether some array of the shape could be one of the generic array: each key the shape requires can be a key of
-     * the array, with a value both can have
+     * the array, with a value both can have, and when one of them is not empty, so is some item of the shape
      */
     private static function canKeyedArrayBeIdenticalToArray(Codebase $codebase, TKeyedArray $shape, TArray $array): bool
     {
@@ -1649,7 +1647,31 @@ final class AtomicTypeComparator
             }
         }
 
-        return true;
+        if (!$array instanceof TNonEmptyArray || $shape->isNonEmpty()) {
+            return true;
+        }
+
+        foreach ($shape->properties as $key => $property) {
+            $key_type = new Union([is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key)]);
+
+            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, $array->type_params[0])
+                && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $property, $array->type_params[1])
+            ) {
+                return true;
+            }
+        }
+
+        return $shape->fallback_params !== null
+            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                $shape->fallback_params[0],
+                $array->type_params[0],
+            )
+            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                $shape->fallback_params[1],
+                $array->type_params[1],
+            );
     }
 
     private static function keyedArrayRequirementsFit(

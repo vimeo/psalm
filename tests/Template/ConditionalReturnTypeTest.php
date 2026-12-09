@@ -73,6 +73,28 @@ final class ConditionalReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'conditionalOnAnArrayThatMayBeAListKeepsBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @param array<array-key, mixed> $array
+                     * @return ($array is list ? false : true)
+                     */
+                    function isAssoc(array $array): bool {
+                        return !array_is_list($array);
+                    }
+
+                    /** @return array<int, stdClass> */
+                    function rows(): array {
+                        return [];
+                    }
+
+                    $assoc = isAssoc(rows());',
+                'assertions' => [
+                    '$assoc===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'conditionalOnAnArrayOfOtherKeysTakesTheElseBranch' => [
                 'code' => '<?php
                     /**
